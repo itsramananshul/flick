@@ -10,6 +10,7 @@ pub mod jpeg;
 pub mod launch;
 pub mod monitor;
 pub mod probe;
+pub mod update;
 
 use flick_client_core::backend::Backends;
 use flick_client_core::privacy::TargetBinding;

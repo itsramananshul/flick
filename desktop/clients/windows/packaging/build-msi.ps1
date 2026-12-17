@@ -15,7 +15,12 @@
      (--require-hashes --no-deps, wheels only, PyPI only, no pip config), then
      the brain built offline from this checkout, by a host Python of the same
      minor version (the embeddable one has no pip).
-  4. WiX Toolset 5 (pinned) builds out\Flick-<version>-x64.msi.
+  4. WiX Toolset 5 (pinned) builds out\Flick-<version>-x64.msi. With
+     -StageOnly it stops before this step: out\stage is the portable Flick
+     that scripts\release-windows.ps1 zips for the in-app updater.
+
+  The version is -Version, else the repository's VERSION file. It is
+  stamped into the binaries (FLICK_VERSION, see clients\windows\build.rs).
 
   It builds a file. It does not sign, upload or publish anything. It prints
   the shipped executables, DLLs and .pyd files that are not signed (the
@@ -33,8 +38,11 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
   # A full Python of the same major.minor that runs pip (CI: actions/setup-python).
   [string] $HostPython = "python",
-  [string] $Version = "0.2.0",
-  [string] $WixVersion = "5.0.2"
+  # Empty: the repository's VERSION file.
+  [string] $Version = "",
+  [string] $WixVersion = "5.0.2",
+  # Build out\stage only (no MSI, no WiX, no .NET).
+  [switch] $StageOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -44,6 +52,11 @@ $Here = $PSScriptRoot
 $Root = (Resolve-Path -LiteralPath (Join-Path $Here "..\..\..")).Path
 $Out = Join-Path $Here "out"
 $Stage = Join-Path $Out "stage"
+if (-not $Version) {
+  $VersionFile = Join-Path $Root "..\VERSION"
+  $Version = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -Raw -LiteralPath $VersionFile).Trim() } else { "0.2.0" }
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$Version' is not MAJOR.MINOR.PATCH" }
 
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
@@ -54,20 +67,23 @@ Write-Host "1/4 client (release)"
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $PreviousEncoded = $env:CARGO_ENCODED_RUSTFLAGS
 $PreviousRustFlags = $env:RUSTFLAGS
+$PreviousVersion = $env:FLICK_VERSION
 try {
+  $env:FLICK_VERSION = $Version
   # Cargo splits RUSTFLAGS on spaces, including those inside checkout paths.
   $Flags = @("--remap-path-prefix=$Root=flick", "--remap-path-prefix=$CargoHome=cargo")
   $env:RUSTFLAGS = $Flags -join " "
   $env:CARGO_ENCODED_RUSTFLAGS = $Flags -join [char]31
-  $Artifacts = cargo build -j 4 --locked --release --message-format=json-render-diagnostics --manifest-path (Join-Path $Root "clients\Cargo.toml") -p flick-windows --bin flick-windows --bin flick-windows-app
+  $Artifacts = cargo build -j 4 --locked --release --message-format=json-render-diagnostics --manifest-path (Join-Path $Root "clients\Cargo.toml") -p flick-windows --bin flick-windows --bin flick-windows-app --bin flick-updater
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
   $env:CARGO_ENCODED_RUSTFLAGS = $PreviousEncoded
+  $env:FLICK_VERSION = $PreviousVersion
 }
 foreach ($Line in $Artifacts) {
   $Artifact = ConvertFrom-Json -InputObject $Line
-  if ($Artifact.reason -eq "compiler-artifact" -and $Artifact.target.name -in @("flick-windows", "flick-windows-app") -and $Artifact.executable) {
+  if ($Artifact.reason -eq "compiler-artifact" -and $Artifact.target.name -in @("flick-windows", "flick-windows-app", "flick-updater") -and $Artifact.executable) {
     Copy-Item -LiteralPath $Artifact.executable -Destination (Join-Path $Stage "bin")
   }
 }
@@ -78,7 +94,7 @@ $Archive = Join-Path $Out "python-embed.zip"
 if (-not (Test-Path -LiteralPath $Archive) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash -ne $PythonSha256) {
   Invoke-WebRequest -Uri $PythonUrl -OutFile $Archive -UseBasicParsing
 }
-foreach ($Name in @("flick-windows.exe", "flick-windows-app.exe")) {
+foreach ($Name in @("flick-windows.exe", "flick-windows-app.exe", "flick-updater.exe")) {
   if (-not (Test-Path -LiteralPath (Join-Path $Stage "bin\$Name"))) { throw "Missing release binary $Name" }
 }
 foreach ($Name in @("flick.ico", "pointer.ico", "strip.ico")) {
@@ -295,6 +311,11 @@ $Unsigned = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object $P
   Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne "Valid" })
 Write-Host "not signed ($($Unsigned.Count)):"
 $Unsigned | ForEach-Object { Write-Host "  $($_.FullName.Substring($Stage.Length + 1))" }
+
+if ($StageOnly) {
+  Write-Host "staged Flick $Version in $Stage (no MSI: -StageOnly)"
+  return
+}
 
 Write-Host "4/4 MSI (WiX $WixVersion)"
 # Keep each pin in its own directory so changing -WixVersion or building

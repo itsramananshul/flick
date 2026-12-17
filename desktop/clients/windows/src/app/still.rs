@@ -14,9 +14,10 @@ use super::{
     island::{self, Ctx},
     onboard::Steps,
     pointer,
-    prefs::{AGENT, PAGES, Page},
+    prefs::{AGENT, PAGES, Page, UPDATES},
     settings::{Provider, Settings},
     style::{self, hex},
+    updates::{State, Updates},
     view::{Phase, Sheet, View, Who},
 };
 use std::{
@@ -248,6 +249,21 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
     let _ = g.render(8, 8, 1., |cv| page.draw(cv, g, w, h));
     page.scroll_to_end(h);
     out.push(save(g, dir, "settings-agent-scan", w, h, |cv| page.draw(cv, g, w, h))?);
+    // Updates, in each state.
+    page.page = UPDATES;
+    page.scroll = 0.;
+    let next = flick_windows::update::Version(9, 9, 9);
+    for (name, state, at) in [
+        ("checking", State::Checking, None),
+        ("up-to-date", State::UpToDate, Some("14:05")),
+        ("available", State::Available(next), Some("14:05")),
+        ("installing", State::Installing(next), Some("14:05")),
+        ("restarting", State::Restarting(next), Some("14:05")),
+        ("failed", State::Failed("Could not check for updates".into(), "could not reach GitHub (Could not resolve host: api.github.com)".into()), None),
+    ] {
+        page.updates = Updates::fixed(state, at);
+        out.push(save(g, dir, &format!("settings-updates-{name}"), w, h, |cv| page.draw(cv, g, w, h))?);
+    }
     let mut s = base.clone();
     s.provider = Provider::Claude;
     s.plan_model = "opus".into();

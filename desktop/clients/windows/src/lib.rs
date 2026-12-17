@@ -28,6 +28,7 @@ pub mod keys;
 pub mod launch;
 pub mod typing;
 pub mod uia;
+pub mod update;
 pub mod winlist;
 
 #[cfg(windows)]

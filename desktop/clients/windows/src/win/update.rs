@@ -1,0 +1,206 @@
+//! The Windows half of `crate::update`: ask GitHub, download, check the
+//! SHA-256, unpack, and hand over to `flick-updater`. HTTPS through the
+//! system's own `curl.exe` and the zip through its `tar.exe` (both in
+//! System32 since Windows 10 1803); the hash through CNG (BCrypt). No
+//! prompt, no installer, no service: everything stays in the user's folder.
+
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALGORITHM, BCryptCloseAlgorithmProvider, BCryptCreateHash,
+    BCryptDestroyHash, BCryptFinishHash, BCryptHashData, BCryptOpenAlgorithmProvider,
+};
+
+use crate::update::{self, APP_EXE, Folders, Found, UPDATER_EXE, Version};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+/// The version built into this binary (the VERSION file, `build.rs`).
+pub fn running_version() -> Version {
+    Version::parse(env!("FLICK_VERSION")).unwrap_or(Version(0, 0, 0))
+}
+
+fn system32(tool: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    root.join("System32").join(tool)
+}
+
+/// Per-user folders Flick may update itself in.
+pub fn per_user_dirs() -> Vec<PathBuf> {
+    ["LOCALAPPDATA", "USERPROFILE"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v).map(PathBuf::from))
+        .collect()
+}
+
+/// This copy's install root, when it may update itself.
+pub fn install_root() -> Option<PathBuf> {
+    update::install_root(&std::env::current_exe().ok()?, &per_user_dirs())
+}
+
+fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
+    let out = Command::new(system32("curl.exe"))
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+        ])
+        .args(["--user-agent", concat!("Flick-updater/", env!("FLICK_VERSION"))])
+        .args(args)
+        .arg(url)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("could not run curl: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why.trim().lines().last().unwrap_or("no answer");
+        return Err(format!("could not reach GitHub ({why})"));
+    }
+    Ok(out.stdout)
+}
+
+/// Ask GitHub for the latest release. No release at all (404) is up to date.
+pub fn check(running: Version) -> Result<Found, String> {
+    match curl(
+        &["--max-time", "20", "--header", "Accept: application/vnd.github+json"],
+        update::LATEST_URL,
+    ) {
+        Ok(body) => update::decide(running, &String::from_utf8_lossy(&body)),
+        Err(e) if e.contains("error: 404") => Ok(Found::UpToDate),
+        Err(e) => Err(e),
+    }
+}
+
+/// SHA-256 of a file, lower-case hex.
+pub fn sha256(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("could not read the download: {e}"))?;
+    let mut alg: BCRYPT_ALG_HANDLE = std::ptr::null_mut();
+    let mut hash: BCRYPT_HASH_HANDLE = std::ptr::null_mut();
+    let mut digest = [0u8; 32];
+    // SAFETY: CNG calls with handles this function opens and closes, and
+    // buffers that outlive each call.
+    let status = unsafe {
+        let mut st = BCryptOpenAlgorithmProvider(&mut alg, BCRYPT_SHA256_ALGORITHM, std::ptr::null(), 0);
+        if st >= 0 {
+            st = BCryptCreateHash(alg, &mut hash, std::ptr::null_mut(), 0, std::ptr::null(), 0, 0);
+        }
+        let mut buf = vec![0u8; 1 << 20];
+        while st >= 0 {
+            let n = match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(_) => {
+                    st = -1;
+                    break;
+                }
+            };
+            st = BCryptHashData(hash, buf.as_ptr(), n as u32, 0);
+        }
+        if st >= 0 {
+            st = BCryptFinishHash(hash, digest.as_mut_ptr(), 32, 0);
+        }
+        if !hash.is_null() {
+            BCryptDestroyHash(hash);
+        }
+        if !alg.is_null() {
+            BCryptCloseAlgorithmProvider(alg, 0);
+        }
+        st
+    };
+    if status < 0 {
+        return Err("could not check the download".into());
+    }
+    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn remove(p: &Path) {
+    if p.is_dir() {
+        let _ = std::fs::remove_dir_all(p);
+    } else if p.exists() {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Download the new version, check it, and unpack it beside the root
+/// (`Folders::staged`). The download is checked before it is unpacked.
+pub fn stage(found: &Found, f: &Folders) -> Result<Version, String> {
+    let Found::Available { version, zip, sums } = found else {
+        return Err("Flick is up to date".into());
+    };
+    remove(&f.staged);
+    remove(&f.zip);
+    let sums_text = curl(&["--max-time", "30"], &sums.url)?;
+    let sums_text = String::from_utf8_lossy(&sums_text).into_owned();
+    let zip_path = f.zip.to_string_lossy().into_owned();
+    curl(&["--max-time", "900", "--output", &zip_path], &zip.url)?;
+    let actual = sha256(&f.zip)?;
+    if let Err(e) = update::verify(&sums_text, &zip.name, &actual) {
+        remove(&f.zip);
+        return Err(e);
+    }
+    std::fs::create_dir_all(&f.staged).map_err(|e| format!("could not make {}: {e}", f.staged.display()))?;
+    let out = Command::new(system32("tar.exe"))
+        .arg("-xf")
+        .arg(&f.zip)
+        .arg("-C")
+        .arg(&f.staged)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("could not unpack the download: {e}"))?;
+    remove(&f.zip);
+    if !out.status.success() || !f.staged.join(APP_EXE).is_file() || !f.staged.join(UPDATER_EXE).is_file() {
+        remove(&f.staged);
+        return Err(format!("the download of version {version} is not a whole Flick"));
+    }
+    Ok(*version)
+}
+
+/// Start the new version's updater from a copy in %TEMP% (the root is
+/// about to move). It waits for this process to exit, then swaps.
+pub fn hand_off(f: &Folders) -> Result<(), String> {
+    let pid = std::process::id();
+    let copy = std::env::temp_dir().join(format!("flick-updater-{pid}.exe"));
+    std::fs::copy(f.staged.join(UPDATER_EXE), &copy).map_err(|e| format!("could not start the update: {e}"))?;
+    let spawn = |flags: u32| {
+        Command::new(&copy)
+            .arg("--pid")
+            .arg(pid.to_string())
+            .arg("--root")
+            .arg(&f.root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(flags)
+            .spawn()
+    };
+    // Out of any job this app runs in, so the updater outlives it.
+    spawn(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+        .or_else(|_| spawn(DETACHED_PROCESS))
+        .map(|_| ())
+        .map_err(|e| format!("could not start the update: {e}"))
+}
+
+/// Updater copies left in %TEMP% by earlier updates.
+pub fn clean_up() {
+    let mine = format!("flick-updater-{}.exe", std::process::id());
+    if let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in dir.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("flick-updater-") && name.ends_with(".exe") && name != mine {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}

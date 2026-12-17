@@ -99,6 +99,33 @@ twice into a stop while ignoring the agent's own tagged Esc.
 
 The Windows build and installer need verification on a Windows host. Run Clippy and the Rust client tests, then check capture, UI Automation and hooks against the fixture in an isolated desktop session. Use the packaging scripts below to verify the installer.
 
+## Updates
+
+Settings > Updates. Flick asks GitHub for the latest release
+(`releases/latest` of itsramananshul/flick, tags `vMAJOR.MINOR.PATCH`,
+drafts and prereleases ignored) 5 seconds after it starts, every 6 hours,
+and on "Check now". When the release is newer than the version built in
+(the repository's `VERSION` file, stamped by `build.rs`), the page shows
+"Version Y is available" and Install. Install downloads
+`Flick-windows-<ver>.zip` and `SHA256SUMS.txt`, checks the zip's SHA-256,
+unpacks it into `<root>.new` beside the install folder and starts
+`flick-updater` (from a copy in %TEMP%), then Flick quits. The updater waits
+for Flick to exit, renames the install folder to `<root>.old` and
+`<root>.new` into its place, starts the new Flick, and removes `<root>.old`
+once the new one is still running 10 seconds later. When the new one exits
+sooner, it goes to `<root>.failed` and the old one comes back and starts.
+It logs to `%LOCALAPPDATA%\Flick\update.log`. No installer, prompt, UAC,
+service or scheduled task. Only a copy in a per-user folder (under
+%LOCALAPPDATA% or the user profile, never Program Files) updates itself;
+an MSI install says it cannot. The rules (version compare, asset pick,
+checksum, swap and roll back) are in `src/update.rs` and tested on any OS.
+
+`scripts/release-windows.ps1 <ver>` (repository root) builds the portable
+Flick with `build-msi.ps1 -StageOnly`, zips it, adds its line to the
+release's `SHA256SUMS.txt` (the Mac line stays) and uploads both with
+`gh release upload --clobber`, creating release `v<ver>` if the Mac side
+has not.
+
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Flick-<version>-x64.msi` (WiX 5, pinned):

@@ -24,6 +24,7 @@ use super::{
     onboard::Onboard,
     pointer::Pointer,
     prefs::{Outcome, Prefs},
+    updates::{self, State, Updates},
     settings::Settings,
     still,
     style,
@@ -106,7 +107,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 /// Local diagnostics only (`%LOCALAPPDATA%\Flick\app.log`), never sent anywhere.
-fn log(line: &str) {
+pub(crate) fn log(line: &str) {
     if let Some(dir) = data_dir() {
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
@@ -130,6 +131,7 @@ struct App {
     capsule: Capsule,
     tray: Tray,
     prefs: Option<Prefs>,
+    updates: Updates,
     onboard: Option<Onboard>,
     /// The hotkey registered now, if any.
     hotkey_on: Option<super::settings::Hotkey>,
@@ -191,6 +193,7 @@ fn run(args: Args) -> Result<(), String> {
         }
         other => other,
     };
+    log(&format!("Flick {} starting", updates::running()));
     let queue = comp::ui_thread().map_err(|e| e.to_string())?;
     let g = Gfx::new().map_err(|e| e.to_string())?;
     wnd::register()?;
@@ -213,6 +216,7 @@ fn run(args: Args) -> Result<(), String> {
         capsule,
         tray,
         prefs: None,
+        updates: if args.demo.is_none() && args.task.is_none() { Updates::start() } else { Updates::fixed(State::NotChecked, None) },
         onboard: None,
         hotkey_on: None,
         view: View { full_access: settings.full_access, ..View::default() },
@@ -423,7 +427,7 @@ impl App {
             wnd::activate(p.hwnd);
             return;
         }
-        match Prefs::open(&self.g, &self.settings, self.args.capturable) {
+        match Prefs::open(&self.g, &self.settings, &self.updates, self.args.capturable) {
             Ok(p) => {
                 // Stills: above the plain backdrop, so nothing else shows.
                 if self.args.demo.is_some() {
@@ -793,6 +797,11 @@ impl App {
             self.linger = None;
             let full = self.view.full_access;
             self.view = View { full_access: full, asking: self.view.asking, ..View::default() };
+        }
+        if self.updates.take_quit() {
+            log("quitting for the update");
+            // SAFETY: ends this thread's loop.
+            unsafe { PostQuitMessage(0) };
         }
         if self.quit_at.is_some_and(|t| now >= t) && !self.pointer.busy() {
             // SAFETY: ends this thread's loop.

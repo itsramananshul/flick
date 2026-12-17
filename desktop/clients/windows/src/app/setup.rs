@@ -42,6 +42,9 @@ pub enum Hit {
     Side(usize),
     Rescan,
     MicSettings,
+    /// Settings > Updates.
+    CheckUpdates,
+    InstallUpdate,
     Back,
     Next,
 }

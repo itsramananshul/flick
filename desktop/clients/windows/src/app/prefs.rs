@@ -12,6 +12,7 @@ use super::{
     onboard::mic_allowed,
     settings::{CursorSpeed, Hotkey, Provider, Settings, Side},
     setup::{self, Draft, Hit, Hits, Scan},
+    updates::{self, State, Updates},
     style::{self, Rgba},
     widgets::{self, ON_INK},
     wnd::{self, Edit},
@@ -32,16 +33,18 @@ pub enum Outcome {
     Closed,
 }
 
-pub const PAGES: [(&str, char); 7] = [
+pub const PAGES: [(&str, char); 8] = [
     ("General", '\u{E9E9}'),
     ("Agent", '\u{E945}'),
     ("Voice", '\u{E720}'),
     ("Safety", '\u{EA18}'),
     ("Privacy", '\u{ED1A}'),
     ("Shortcuts", '\u{E765}'),
+    ("Updates", '\u{E895}'),
     ("About", '\u{E946}'),
 ];
 pub const AGENT: usize = 1;
+pub const UPDATES: usize = 6;
 
 /// What Settings shows, without a window: the window draws it, and so do
 /// the stills (`--render`).
@@ -57,6 +60,8 @@ pub struct Page {
     rects: [Rect; 4],
     caret_since: Instant,
     mic: Option<bool>,
+    pub updates: Updates,
+    seen: u64,
 }
 
 /// A row's control, on the right.
@@ -131,6 +136,8 @@ impl Page {
             rects: [Rect::default(); 4],
             caret_since: Instant::now(),
             mic: mic_allowed(),
+            updates: Updates::fixed(State::NotChecked, None),
+            seen: 0,
         }
     }
 
@@ -433,6 +440,34 @@ impl Page {
                     row("", "Esc twice always stops everything and cannot be changed. Shortcuts Windows already uses are refused.", Ctl::None),
                 ], hits)?;
             }
+            UPDATES => {
+                let (state, at) = self.updates.state();
+                let now = updates::running();
+                let every = "Flick checks on its own when it starts and every 6 hours.";
+                let checked = at.map_or(every.to_string(), |t| format!("Last checked at {t}. {every}"));
+                let (title, note, ctl) = match &state {
+                    State::NotChecked => ("Updates".to_string(), every.to_string(), Ctl::Button("Check now", Hit::CheckUpdates)),
+                    State::Checking => ("Checking for updates\u{2026}".to_string(), every.to_string(), Ctl::None),
+                    State::UpToDate => (format!("Flick is up to date (v{now})"), checked, Ctl::Button("Check now", Hit::CheckUpdates)),
+                    State::Available(v) => (
+                        format!("Version {v} is available"),
+                        format!("You have {now}. Install downloads it, checks it and restarts Flick."),
+                        Ctl::Button("Install", Hit::InstallUpdate),
+                    ),
+                    State::Installing(v) => (
+                        format!("Installing version {v}\u{2026}"),
+                        "Downloading it and checking its SHA-256. Flick restarts on its own.".to_string(),
+                        Ctl::None,
+                    ),
+                    State::Restarting(v) => (format!("Restarting into version {v}\u{2026}"), String::new(), Ctl::None),
+                    State::Failed(what, why) => (what.clone(), why.clone(), Ctl::Button("Check now", Hit::CheckUpdates)),
+                };
+                y = self.group(cv, g, gx, y, gw, Some("Updates"), &[row(&title, note, ctl)], hits)?;
+                y = self.group(cv, g, gx, y, gw, Some("This copy"), &[
+                    row("Version", "", Ctl::Value(format!("{now}"))),
+                    row("Where updates come from", "Flick's releases on GitHub. Each download is checked against its SHA-256 before it is installed. No installer, no prompt: Flick swaps the new version in and starts it.", Ctl::None),
+                ], hits)?;
+            }
             _ => {
                 let card = Rect::new(gx, y, gw, 84.);
                 cv.fill_round(card, style::CARD_RADIUS, style::CARD_FILL);
@@ -441,7 +476,7 @@ impl Page {
                 let t = g.text("Flick", style::font(style::Face::Display, 17., 600), 300., false)?;
                 let tx = card.x + 76.;
                 cv.text(&t, tx, card.y + 14., p.text);
-                let v = g.text(&format!("Version {}. Open source, model-agnostic.", env!("CARGO_PKG_VERSION")), style::ROW, gw - 90., false)?;
+                let v = g.text(&format!("Version {}. Open source, model-agnostic.", updates::running()), style::ROW, gw - 90., false)?;
                 cv.text(&v, tx, card.y + 16. + t.h, p.dim);
                 let l = g.text("MIT licensed", style::ROW, 200., false)?;
                 cv.text(&l, tx, card.y + 18. + t.h + v.h, p.faint);
@@ -497,6 +532,14 @@ impl Page {
             Hit::SaveEndpoint => {
                 self.d.s.provider = Provider::Compatible;
                 return self.save();
+            }
+            Hit::CheckUpdates => {
+                self.updates.check_now();
+                return None;
+            }
+            Hit::InstallUpdate => {
+                self.updates.install();
+                return None;
             }
             Hit::CustomModel => {
                 self.d.click(hit, &self.scan);
@@ -574,7 +617,7 @@ pub struct Prefs {
 }
 
 impl Prefs {
-    pub fn open(g: &Gfx, settings: &Settings, capturable: bool) -> Result<Self, String> {
+    pub fn open(g: &Gfx, settings: &Settings, updates: &Updates, capturable: bool) -> Result<Self, String> {
         let e = |e: windows::core::Error| e.to_string();
         let hwnd = centred_window(w!("Flick Settings"), style::PREFS_W, style::PREFS_H)?;
         wnd::exclude_from_capture(hwnd, capturable);
@@ -587,7 +630,9 @@ impl Prefs {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
         }
         wnd::activate(hwnd);
-        Ok(Self { hwnd, _host: host, panel, scale: wnd::scale_of(hwnd), page: Page::new(settings), dirty: true })
+        let mut page = Page::new(settings);
+        page.updates = updates.clone();
+        Ok(Self { hwnd, _host: host, panel, scale: wnd::scale_of(hwnd), page, dirty: true })
     }
 
     pub fn layout(&mut self) {
@@ -607,6 +652,11 @@ impl Prefs {
     /// Scan results and the caret blink; redraw when needed.
     pub fn frame(&mut self, g: &Gfx) -> bool {
         if self.page.scan.poll() {
+            self.dirty = true;
+        }
+        let seq = self.page.updates.seq();
+        if seq != self.page.seen {
+            self.page.seen = seq;
             self.dirty = true;
         }
         let blink = self.page.d.focus.is_some();

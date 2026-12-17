@@ -1,0 +1,119 @@
+<#
+.SYNOPSIS
+  Build Flick for Windows and put it on the GitHub release v<ver>.
+
+.DESCRIPTION
+  1. desktop\clients\windows\packaging\build-msi.ps1 -StageOnly: the client,
+     the updater and the bundled brain in packaging\out\stage, stamped with
+     <ver>.
+  2. Zips the stage to Flick-windows-<ver>.zip: everything the app needs,
+     so a downloaded zip runs on its own.
+  3. SHA256SUMS.txt: the release's existing file (the Mac line stays), with
+     this zip's line added or replaced.
+  4. gh release upload --clobber, creating release v<ver> first when the Mac
+     side has not. Not a draft, not a prerelease: the in-app updater offers
+     it at once.
+
+  Needs gh, signed in with write access to the repository. No GitHub Actions.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1 0.2.1 -HostPython desktop\.venv\Scripts\python.exe
+#>
+param(
+  [Parameter(Mandatory = $true, Position = 0)]
+  [ValidatePattern('^v?\d+\.\d+\.\d+$')] [string] $Version,
+  # A full Python 3.13 that runs pip (build-msi.ps1 -HostPython).
+  [string] $HostPython = "python",
+  [string] $Repo = "itsramananshul/flick"
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+$Version = $Version.TrimStart("v")
+$Tag = "v$Version"
+$Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..")).Path
+$Packaging = Join-Path $Root "desktop\clients\windows\packaging"
+$Out = Join-Path $Packaging "out"
+$Stage = Join-Path $Out "stage"
+$ZipName = "Flick-windows-$Version.zip"
+$Zip = Join-Path $Out $ZipName
+$SumsName = "SHA256SUMS.txt"
+$Tar = Join-Path $env:SystemRoot "System32\tar.exe"
+
+$VersionFile = Join-Path $Root "VERSION"
+if (Test-Path -LiteralPath $VersionFile) {
+  $FileVersion = (Get-Content -Raw -LiteralPath $VersionFile).Trim()
+  if ($FileVersion -ne $Version) { Write-Host "note: VERSION says $FileVersion; this build is stamped $Version" }
+}
+
+gh auth status *> $null
+if ($LASTEXITCODE -ne 0) { throw "gh is not signed in (gh auth login)" }
+
+Write-Host "1/4 build Flick $Version (stage only)"
+& (Join-Path $Packaging "build-msi.ps1") -Version $Version -HostPython $HostPython -StageOnly
+foreach ($Need in @("bin\flick-windows-app.exe", "bin\flick-updater.exe", "brain")) {
+  if (-not (Test-Path -LiteralPath (Join-Path $Stage $Need))) { throw "the stage has no $Need" }
+}
+
+Write-Host "2/4 $ZipName"
+if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip -Force }
+# The stage's own top-level entries, so the zip has bin\, brain\ ... at its root.
+$Entries = @(Get-ChildItem -LiteralPath $Stage -Force | ForEach-Object { $_.Name })
+& $Tar -a -c -f $Zip -C $Stage @Entries
+if ($LASTEXITCODE -ne 0) { throw "tar could not make $ZipName" }
+$Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Zip).Hash.ToLowerInvariant()
+Write-Host "sha256 $Hash"
+
+Write-Host "3/4 release $Tag and $SumsName"
+$Work = Join-Path ([IO.Path]::GetTempPath()) ("flick-release-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $Work | Out-Null
+try {
+  gh release view $Tag --repo $Repo *> $null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "creating release $Tag"
+    gh release create $Tag --repo $Repo --title "Flick $Version" --notes "Flick $Version." --latest
+    if ($LASTEXITCODE -ne 0) { throw "could not create release $Tag" }
+  }
+
+  # Add this zip's line to the release's sums, keeping every other line.
+  function Write-Sums {
+    $Sums = Join-Path $Work $SumsName
+    if (Test-Path -LiteralPath $Sums) { Remove-Item -LiteralPath $Sums -Force }
+    $Listed = @(gh release view $Tag --repo $Repo --json assets --jq ".assets[].name")
+    if ($Listed -contains $SumsName) {
+      gh release download $Tag --repo $Repo --pattern $SumsName --dir $Work --clobber
+      if ($LASTEXITCODE -ne 0) { throw "could not download $SumsName" }
+    }
+    $Lines = @()
+    if (Test-Path -LiteralPath $Sums) {
+      $Lines = @(Get-Content -LiteralPath $Sums | Where-Object { $_.Trim() -and ($_ -notmatch ("\s\*?" + [Regex]::Escape($ZipName) + "$")) })
+    }
+    $Lines += "$Hash  $ZipName"
+    # LF line endings, no BOM, like sha256sum.
+    [IO.File]::WriteAllText($Sums, (($Lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+    return $Sums
+  }
+
+  Write-Host "4/4 upload"
+  $Sums = Write-Sums
+  gh release upload $Tag $Zip $Sums --repo $Repo --clobber
+  if ($LASTEXITCODE -ne 0) { throw "upload failed" }
+
+  # The Mac side may have replaced the sums at the same moment: check ours
+  # is there, and add it once more if not.
+  $Check = Join-Path $Work "check"
+  New-Item -ItemType Directory -Path $Check | Out-Null
+  gh release download $Tag --repo $Repo --pattern $SumsName --dir $Check --clobber
+  $Text = Get-Content -Raw -LiteralPath (Join-Path $Check $SumsName)
+  if ($Text -notmatch ([Regex]::Escape("$Hash  $ZipName"))) {
+    Write-Host "$SumsName changed during the upload; adding this zip's line again"
+    $Sums = Write-Sums
+    gh release upload $Tag $Sums --repo $Repo --clobber
+    if ($LASTEXITCODE -ne 0) { throw "upload of $SumsName failed" }
+  }
+} finally {
+  Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host "released $ZipName on $Repo $Tag"

@@ -42,6 +42,8 @@ mod still;
 mod style;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod updates;
 mod vad;
 mod view;
 #[cfg(windows)]
