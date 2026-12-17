@@ -1284,8 +1284,11 @@ class Session:
                 # A session bound to one app cannot open another one or a
                 # link: "open wikipedia" in a shared browser is the planner's
                 # job (ctrl+l, the address, return), not a refusal. Guide
-                # keeps the instant line, which it refuses at once.
-                intent = None
+                # keeps the instant line, which it refuses at once. A
+                # well-known site said by name ("open YouTube") opens at its
+                # address where a web address may.
+                site = instant.known_site(intent.text)
+                intent = replace(intent, text=site) if site and self.opens_here(site) else None
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)

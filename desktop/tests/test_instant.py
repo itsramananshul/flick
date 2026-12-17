@@ -596,15 +596,17 @@ def test_a_session_bound_to_one_app_plans_opening_anything_else(monkeypatch, req
     "request_text, instant_line",
     [
         ("open youtube.com", 'open "https://youtube.com"'),
-        ("open wikipedia", None),
+        # A well-known site by name opens at its address (review: "Open YouTube").
+        ("open wikipedia", 'open "https://www.wikipedia.org"'),
+        ("Let's open YouTube", 'open "https://www.youtube.com"'),
         ("open Notes", None),
         ("open Google Chrome", 'open "Google Chrome"'),
     ],
 )
 def test_on_the_mac_a_shared_browser_opens_a_web_address_at_once(monkeypatch, request_text, instant_line):
     """The Mac client opens a link in the shared browser itself (Private
-    mode): a web address stays instant there, with no model turn. A bare
-    name still goes to the planner."""
+    mode): a web address, or a well-known site said by name, stays instant
+    there, with no model turn. Any other bare name still goes to the planner."""
     as_brain_host(monkeypatch, "macos")
     built = []
 
