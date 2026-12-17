@@ -361,9 +361,55 @@ def mcp_server_names(codex: str, run: Callable[..., Any] = _run, flags: Sequence
     return names
 
 
-def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
+def _names_key(codex: str, flags: Sequence[str]) -> dict[str, Any] | None:
+    """What a cached MCP server list depends on: this Codex binary and the
+    user's Codex config file, as they are now. None: either cannot be read."""
+    home = Path(os.environ["CODEX_HOME"]) if os.environ.get("CODEX_HOME") else Path.home() / ".codex"
+    config = home / "config.toml"
+    try:
+        exe = os.stat(codex)
+        conf = os.stat(config) if config.exists() else None
+    except OSError:
+        return None
+    return {
+        "codex": [str(codex), exe.st_mtime_ns, exe.st_size],
+        "flags": list(flags),
+        "config": [str(config), conf.st_mtime_ns, conf.st_size] if conf else None,
+    }
+
+
+def cached_mcp_server_names(
+    codex: str, run: Callable[..., Any], flags: Sequence[str], cache: Path | None
+) -> list[str] | None:
+    """`mcp_server_names`, kept in `cache` (Flick's own Codex folder) while the
+    Codex binary and the user's config file are unchanged. `codex mcp list`
+    took 3.7 s on a Windows PC with 17 servers in its config, most of the
+    first reply's wait (7 to 8 s against 2.6 to 3.8 s on the Mac). A cached
+    list is still proven against the running app-server (`verify_no_mcp`),
+    and the provider asks Codex again when that fails."""
+    key = _names_key(codex, flags) if cache is not None else None
+    if cache is not None and key is not None:
+        try:
+            kept = json.loads(cache.read_text(encoding="utf-8"))
+            names = kept.get("names") if isinstance(kept, dict) and kept.get("key") == key else None
+            if isinstance(names, list) and all(isinstance(n, str) and _BARE_KEY.match(n) for n in names):
+                return names
+        except (OSError, ValueError):
+            pass
+    names = mcp_server_names(codex, run, flags)
+    if names is not None and cache is not None and key is not None:
+        try:
+            cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            cache.write_text(json.dumps({"key": key, "names": names}), encoding="utf-8")
+        except OSError:
+            pass  # only slower next time
+    return names
+
+
+def launch_argv(codex: str, run: Callable[..., Any] = _run, cache: Path | None = None) -> list[str]:
     """The locked-down `codex app-server` command line. Raises ProviderError when
-    this Codex cannot be locked down (fail closed)."""
+    this Codex cannot be locked down (fail closed). `cache`: where the MCP
+    server list may be kept (`cached_mcp_server_names`)."""
     features = available_features(codex, run)
     missing = [f for f in REQUIRED_DISABLED if f not in features]
     if missing:
@@ -372,15 +418,14 @@ def launch_argv(codex: str, run: Callable[..., Any] = _run) -> list[str]:
             "Update Codex (`codex --version`) and try again."
         )
     flags = [x for f in DISABLE_FEATURES if f in features for x in ("--disable", f)]
-    names = mcp_server_names(codex, run, flags)
+    names = cached_mcp_server_names(codex, run, flags, cache)
     if names is None:
         raise ProviderError(MCP_LIST_FAILED)
     argv = [codex, "app-server", *flags, "-c", 'web_search="disabled"']
     for name in names:  # every server, also those already off: the override is what we can prove
         if not _BARE_KEY.match(name):
             raise ProviderError(
-                f"cannot turn off the Codex MCP server {name!r} for Flick; rename or disable "
-                "it in ~/.codex/config.toml"
+                f"cannot turn off the Codex MCP server {name!r} for Flick; rename or disable it in ~/.codex/config.toml"
             )
         argv += ["-c", f"mcp_servers.{name}.enabled=false"]
     return argv
@@ -763,18 +808,32 @@ class ChatGPTProvider:
         self.idle_gap_s = idle_gap_s
         self.timing = StreamTiming()
 
+    def _names_cache(self) -> Path | None:
+        return Path(self.workdir) / "mcp-servers.json" if self.workdir else None
+
     def _launch(self) -> list[str]:
         if self._argv is None:
             if not self.codex_bin:
                 raise ProviderError(ownership_issue() or INSTALL_HINT)
-            self._argv = launch_argv(self.codex_bin)
+            self._argv = launch_argv(self.codex_bin, cache=self._names_cache())
         return self._argv
 
     async def _client(self) -> CodexClient:
+        cache = self._names_cache()
+        kept = self._argv is None and cache is not None and cache.exists()
         argv = await asyncio.to_thread(self._launch) if self._argv is None else self._argv
         if self.workdir:
             Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
-        client = await shared_client(argv, self.workdir, self._factory)
+        try:
+            client = await shared_client(argv, self.workdir, self._factory)
+        except ProviderError:
+            if not kept or cache is None:
+                raise
+            # The kept MCP server list may no longer match this Codex: ask it again.
+            cache.unlink(missing_ok=True)
+            self._argv = None
+            argv = await asyncio.to_thread(self._launch)
+            client = await shared_client(argv, self.workdir, self._factory)
         if not client.account:
             raise ProviderError(f"the Codex CLI is not signed in. {SIGN_IN_HINT}")
         return client
