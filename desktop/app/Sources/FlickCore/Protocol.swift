@@ -267,13 +267,21 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     public var ancestor: String?
     /// The title and text of the sheet, dialog or alert it sits in.
     public var dialog: String?
-    /// The open menu, popover, sheet or dialog it sits in (`ElementContext.layer`), on top of the app.
+    /// The open menu, popover, sheet or dialog it sits in (`ElementContext.layer`), on top of the app;
+    /// in a whole-screen table also `menubar` and `dock` (`ElementLayer`).
     public var layer: String?
+    /// true when it has keyboard focus (omitted otherwise).
+    public var focused: Bool?
+    /// true when it is the selected row, tab or option (omitted otherwise).
+    public var selected: Bool?
     public init(role: String, title: String? = nil, label: String? = nil, placeholder: String? = nil, id: String? = nil, value: String? = nil,
                 x: Int, y: Int, w: Int, h: Int, n: Int? = nil, enabled: Bool? = nil,
-                help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil) {
+                help: String? = nil, ancestor: String? = nil, dialog: String? = nil, layer: String? = nil,
+                focused: Bool? = nil, selected: Bool? = nil) {
         self.n = n
         self.layer = layer
+        self.focused = focused
+        self.selected = selected
         self.enabled = enabled
         self.help = help
         self.ancestor = ancestor

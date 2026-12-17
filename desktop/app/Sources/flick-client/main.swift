@@ -13,6 +13,7 @@ import FlickCore
 //   flick-client locate --app NAME --id IDENT [--in-app-frame] [--rect]   element center (or x y w h) in frame pixels
 //   flick-client read --app NAME --id IDENT                        element value or title
 //   flick-client elements --app NAME [--mode ...] [LINE...]        the element table; run `press #N` lines on it
+//   flick-client elements --screen [--rows]                       the whole-screen table (app in front, menu bar, Dock) and its read time
 //   flick-client overlay-demo [--seconds N] [--state all|...]      show the overlay states
 //   flick-client draw-shots --fixture PNG [--fixture-dark PNG] --out DIR   render every drawing offscreen
 //   flick-client doctor                                            permissions and displays
@@ -24,7 +25,7 @@ struct Args {
 
     init(_ argv: [String]) {
         var i = 0
-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"]
+        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "screen", "rows"]
         while i < argv.count {
             let a = argv[i]
             if a.hasPrefix("--") {
@@ -113,6 +114,10 @@ case "hit":
     }
 case "elements":
     // flick-client elements --app NAME [--mode dry-run] ['press #2' ...]
+    if args.flags.contains("screen") {
+        Probe.screenElements(rows: args.flags.contains("rows"))
+        break
+    }
     guard let app = args.app else { fail("elements needs --app") }
     let mode = args.mode()
     if mode == .drive { fail("elements refuses drive mode") }

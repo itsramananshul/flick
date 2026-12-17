@@ -165,6 +165,14 @@ public final class Executor {
 
     /// Drive glides the pointer to a click (EventPlanner.driven). Off: it jumps.
     public var glide = true
+    /// The whole screen is shared: an element command acts on the app the
+    /// table listed the element from (the app in front, its menu bar, the
+    /// Dock). Off: no element command runs without a target app. Sessions
+    /// set this from the capture mode.
+    public var screenElements = false
+    /// Whole-screen Drive: would a click at this point land in this app's
+    /// own window? Tests replace it; nil asks the window server (`pointBelongs`).
+    public var hitCheck: ((pid_t, CGPoint) -> Bool)?
     /// The real pointer (Quartz points), where a press without a point lands.
     public var pointerLocation: () -> (x: Double, y: Double) = {
         let p = CGEvent(source: nil)?.location ?? .zero
@@ -809,17 +817,35 @@ public final class Executor {
     /// refuse with `ax_focus_failed` instead, so the brain checks the line
     /// the normal way before it is sent again.
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?,
-                               axOnly: Bool = false) -> ExecOutcome {
+                               axOnly: Bool = false, layer: String? = nil) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         func fail(_ why: String, _ detail: String? = nil) -> ExecOutcome {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
-        guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
+        let pid: pid_t
+        if let name = targetApp {
+            guard let p = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+            guard expected.pid == p, node.pid == p else { return fail("off_target_element") }
+            pid = p
+        } else {
+            guard screenElements else { return fail("no_target_app") }
+            // The whole screen is shared: the element is in whichever app the
+            // table listed it from (the app in front, its menu bar, the
+            // Dock), never in Flick itself.
+            guard node.pid == expected.pid, expected.pid != ownPID else { return fail("off_target_element") }
+            pid = expected.pid
+        }
         let now = ElementReader.snapshot(node)
-        if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
+        if let why = ElementCheck.changed(expected, now) {
+            // On the whole screen an element that only moved (the page
+            // scrolled, the window was dragged) and kept its role and name
+            // is still that element: act on it where it is now.
+            guard targetApp == nil, why == "frame changed", let moved = now, ElementAct.sameElementMoved(expected, moved) else {
+                return fail("stale_target", why)
+            }
+        }
         guard let now else { return fail("stale_target", "element gone") }
         let center = now.center.map { CGPoint(x: $0.x, y: $0.y) }
         if cmd.isShow {
@@ -836,6 +862,8 @@ public final class Executor {
             releaseAll()
             return fail("target_changed")
         }
+        // Whole-screen Drive acts in the foreground: the real pointer and keyboard.
+        if targetApp == nil { return driveElement(cmd, node: node, now: now, layer: layer, mapping: mapping, axOnly: axOnly) }
         let app = AXNode.application(pid: pid)
         let t = clock.now()
 

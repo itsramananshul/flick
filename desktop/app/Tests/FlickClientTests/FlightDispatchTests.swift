@@ -180,7 +180,8 @@ import Testing
         let (s, overlay) = session()
         var info = AXElementInfo(role: "AXButton", title: "Send", x: 880, y: 490, w: 40, h: 20)
         info.n = 1
-        // launchd's pid: with no target app, dry-run refuses it before any AX read.
+        // launchd's pid: with no target app and no whole-screen table, dry-run refuses it before any AX read.
+        s.simulation.screenElements = false
         let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [880, 490, 40, 20], enabled: true, pid: 1)
         let table = s.tables.add([ElementEntry(info: info, actionable: true, snapshot: snap, ref: AXNode.application(pid: 1))])
         var done: [(out: ExecOutcome, flying: Bool)] = []

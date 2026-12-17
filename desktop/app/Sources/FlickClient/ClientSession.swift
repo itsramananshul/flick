@@ -35,6 +35,9 @@ public struct SessionConfig {
     /// The companion flies to each pointer or element action. It flies
     /// alongside the action: the action never waits for it to land.
     public var flyToTargets = true
+    /// With the whole screen shared: send the screen's element table (the
+    /// app in front, its menu bar, the Dock) with every changed frame.
+    public var screenElements = true
     /// Stop a running command when the user touches the mouse or keyboard.
     /// nil = by mode: on for drive and dry-run (Esc twice still stops
     /// everything).
@@ -218,6 +221,11 @@ public final class ClientSession {
         ApplicationNames.warm()
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
+        // With the whole screen shared, the table lists the screen and an
+        // element command acts on whichever app it was listed from.
+        let screenActs = config.targetApp == nil && config.captureMode == .screen && config.screenElements
+        executor.screenElements = screenActs
+        simulation.screenElements = screenActs
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
         let browser: () -> URL? = { [weak self] in
@@ -668,6 +676,8 @@ public final class ClientSession {
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<AXNode>()
+    /// The whole-screen table's reader (it keeps the menu bar and Dock between frames).
+    let screenReader = ScreenElementReader()
     var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
@@ -680,7 +690,11 @@ public final class ClientSession {
     /// of the process instance the capture is bound to). One read at a time;
     /// the newest frame waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        guard !stopped else { return }
+        // With the whole screen shared and no target app, the table is the
+        // screen's: the app in front, its menu bar and the Dock.
+        let wholeScreen = config.targetApp == nil
+        if wholeScreen && (config.captureMode != .screen || !config.screenElements) { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
         if readingElements {
@@ -689,10 +703,20 @@ public final class ClientSession {
         }
         readingElements = true
         let target = config.targetApp
+        let reader = screenReader
         axWork.async { [weak self] in
             let t0 = Date()
-            let app = AXSearch.app(target: target, bound: bound)
-            let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
+            let entries: [ElementEntry<AXNode>]
+            let truncated: Bool
+            if wholeScreen {
+                let read = reader.table(front: AXSearch.app(target: nil), mapping: mapping)
+                entries = read.entries
+                truncated = read.truncated
+            } else {
+                let read = ElementReader.table(of: AXSearch.app(target: target, bound: bound), mapping: mapping)
+                entries = read.entries
+                truncated = read.truncated
+            }
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -1276,7 +1300,7 @@ public final class ClientSession {
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true)
+                                             axOnly: cmd.ax_only == true, layer: entry.info.layer)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {

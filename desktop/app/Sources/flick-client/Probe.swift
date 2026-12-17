@@ -145,6 +145,33 @@ enum Probe {
         exec.releaseAll()
     }
 
+    /// The table a whole-screen session sends: the app in front, its menu
+    /// bar and the Dock. Prints how long the read took (the first one, then
+    /// one with the menu bar and Dock kept) and how many rows each part has;
+    /// `rows` also prints the rows. Reads only: nothing is acted on.
+    static func screenElements(rows: Bool) {
+        let m = Displays.mapping(for: Displays.main)
+        let reader = ScreenElementReader()
+        reader.onSecure = { _, _, _ in }  // a probe: the frame mask of a running session is not touched
+        let front = AXSearch.app(target: nil)
+        let first = reader.table(front: front, mapping: m)
+        let again = reader.table(front: front, mapping: m)
+        print(String(format: "frame %dx%d, %d elements%@ from %d nodes, read %.0f ms (again %.0f ms)", m.shotW, m.shotH,
+                     again.entries.count, again.truncated ? " (truncated)" : "", again.stats.nodes, first.stats.ms, again.stats.ms))
+        var parts: [String: Int] = [:]
+        for e in again.entries { parts[e.info.layer ?? "app", default: 0] += 1 }
+        print(parts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
+        guard rows else { return }
+        for e in again.entries {
+            let i = e.info
+            let name = [i.title, i.label, i.placeholder, i.help, i.id].compactMap { $0 }.first ?? ""
+            let value = i.value.map { " = \"\($0.prefix(40))\"" } ?? ""
+            let state = (i.focused == true ? " (focused)" : "") + (i.selected == true ? " (selected)" : "")
+                + (i.enabled == false ? " (disabled)" : "") + (i.layer.map { " [\($0)]" } ?? "")
+            print("#\(i.n ?? 0) \(i.role) \"\(name)\"\(value)\(state) @\(i.x + i.w / 2),\(i.y + i.h / 2) \(i.w)x\(i.h)")
+        }
+    }
+
     static func fmt(_ p: CGPoint) -> String { String(format: "%.1f,%.1f", p.x, p.y) }
 }
 

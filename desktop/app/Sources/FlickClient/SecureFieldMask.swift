@@ -151,6 +151,22 @@ public final class SecureFieldMask: @unchecked Sendable {
         return .mask(out)
     }
 
+    /// Password fields another walk of `pid`'s windows just found: the
+    /// element table reads the same tree for every changed frame, so its
+    /// walk counts as this mask's scan and the tree is not read twice. A
+    /// walk that was cut short only adds what it found; the mask's own scan
+    /// then still runs when it is due.
+    public func record(pid: pid_t, rects: [CGRect], capped: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if capped {
+            guard last?.pid == pid else { return }
+            for r in rects where !(last?.rects.contains(r) ?? true) { last?.rects.append(r) }
+            return
+        }
+        last = (pid, now(), rects)
+    }
+
     /// Focus is somewhere in this page and the page would not say where. Held
     /// unless a check of the page under `pageTTL` old found no password field;
     /// a page check is started when none is under `pageRefresh` old. Held on

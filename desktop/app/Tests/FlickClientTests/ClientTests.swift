@@ -53,7 +53,8 @@ import Testing
     @Test func elementCommandsAreRefusedOutsideTheTargetApp() {
         let node = AXNode.application(pid: 1)  // launchd: never acted on, only its pid is read
         let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: 1)
-        // No target app: no element command runs, in any mode (Guide refuses it before looking).
+        // No target app and the screen is not shared: no element command runs, in any mode
+        // (Guide refuses it before looking).
         for mode in InputMode.allCases {
             let out = Executor(mode: mode).executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
             #expect(!out.ok && out.error == (mode == .guide ? Executor.guideRefusal : "no_target_app") && out.planned.isEmpty)
@@ -67,6 +68,28 @@ import Testing
         // Element lines never run through the pixel path.
         let out = Executor(mode: .dryRun).execute(.pressElement(n: 1), mapping: nil)
         #expect(!out.ok && out.error?.hasPrefix("bad_command") == true)
+    }
+
+    @Test func wholeScreenElementCommandsNeverTouchFlickItselfOrAnElementThatIsGone() {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let e = Executor(mode: .dryRun)
+        e.screenElements = true  // the session shares the whole screen
+        // An element of this process (Flick's own windows) is never acted on.
+        let mine = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: own)
+        let flick = e.executeElement(.pressElement(n: 1), node: AXNode.application(pid: own), expected: mine, mapping: nil)
+        #expect(!flick.ok && flick.error == "off_target_element")
+        // The table listed it from one process and the handle is in another: refused before any AX read.
+        let other = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: 1)
+        let mixed = e.executeElement(.pressElement(n: 1), node: AXNode.application(pid: own), expected: other, mapping: nil)
+        #expect(!mixed.ok && mixed.error == "off_target_element")
+        // Gone since the table was read (launchd has nothing to read): stale, and nothing is posted.
+        let gone = e.executeElement(.pressElement(n: 1), node: AXNode.application(pid: 1), expected: other, mapping: nil)
+        #expect(!gone.ok && gone.error == "stale_target" && e.postedCount == 0)
+        // Guide never acts, here either.
+        let guide = Executor(mode: .guide)
+        guide.screenElements = true
+        #expect(guide.executeElement(.pressElement(n: 1), node: AXNode.application(pid: 1), expected: other, mapping: nil).error
+            == Executor.guideRefusal)
     }
 
     @Test func driveTypeIntoElementNeverSendsKeysToAnotherApp() {
