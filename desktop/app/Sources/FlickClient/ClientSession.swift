@@ -44,6 +44,9 @@ public struct SessionConfig {
     public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .guide) }
     /// How much pointer motion counts as a takeover (Settings > Safety).
     public var pointerTolerance: PointerTolerance = .standard
+    /// Flick's own shortcuts (talk, start listening, open, stop): pressing
+    /// them is talking to Flick, never taking over a running task.
+    public var ownShortcuts: Set<Shortcut> = []
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for flick-client.
     public var speakLive = false
@@ -287,6 +290,7 @@ public final class ClientSession {
         if config.inputTap || config.mode == .drive {
             let t = UserInputTap(clock: clock)
             t.tolerance = config.takeoverTolerance
+            t.ownShortcuts = config.ownShortcuts
             t.agentBusy = { [weak self] in self?.acceptsTakeover ?? false }
             t.onDecision = { [weak self] d, _ in
                 DispatchQueue.main.async { self?.userInput(d) }
@@ -1323,6 +1327,11 @@ public final class ClientSession {
             overlay?.model.set(state: .paused, text: "Stopped")
         }
     }
+
+    /// The user started or stopped speaking to Flick (push to talk held, or
+    /// always listening heard speech). Until 0.5 s after they stop, their
+    /// mouse and keys do not count as taking over (InputArbiter.speaking).
+    public func userSpeaking(_ on: Bool) { tap?.speaking(on) }
 
     public func userStop() {
         stopped = true

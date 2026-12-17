@@ -19,31 +19,23 @@ import Testing
 
     func arbiter(_ t: PointerTolerance) -> InputArbiter { InputArbiter(tolerance: t) }
 
-    @Test func standardIsTheDefaultAndEqualsTheOldRule() {
+    @Test func standardIsTheDefault() {
         let fresh = InputArbiter()
         let standard = arbiter(.standard)
-        #expect(fresh.moveThreshold == 3 && fresh.moveWindow == 0.25 && fresh.minTravel == 0)
+        #expect(fresh.moveThreshold == 3 && fresh.moveWindow == 0.25 && fresh.minTravel == 6)
         #expect(standard.moveThreshold == fresh.moveThreshold && standard.moveWindow == fresh.moveWindow
                 && standard.minTravel == fresh.minTravel)
-        // Same decisions as the default arbiter on a mixed stream, with and
-        // without locations.
-        var old = InputArbiter(), new = arbiter(.standard)
-        let stream: [ObservedInput] = [
-            .init(kind: .mouseMove, time: 1.0, x: 0, y: 0), .init(kind: .mouseMove, time: 1.1, x: 0.5, y: 0),
-            .init(kind: .mouseMove, time: 1.2, x: 1, y: 0), .init(kind: .mouseMove, time: 2.0),
-            .init(kind: .mouseMove, time: 2.3), .init(kind: .mouseMove, time: 2.4), .init(kind: .mouseMove, time: 2.45),
-            .init(kind: .scroll, time: 3), .init(kind: .keyDown, keyCode: 0, time: 4),
-        ]
-        for e in stream { #expect(old.observe(e, agentBusy: true) == new.observe(e, agentBusy: true)) }
         #expect(PointerTolerance(rawValue: "standard") == .standard)
     }
 
-    @Test func standardCountsEventsAtAnyDistance() {
-        // Just below: 2 events in the window. Just above: 3, even with no travel.
+    /// A resting hand's jitter (a few points) never stops a task; a real move does.
+    @Test func standardNeedsThreeEventsThatTravelAFewPoints() {
         var a = arbiter(.standard)
         #expect(drift(&a, events: 2, span: 0.2, travel: 500) == .ignore)
         a = arbiter(.standard)
-        #expect(drift(&a, events: 3, span: 0.2, travel: 0) == .interrupt)
+        #expect(drift(&a, events: 3, span: 0.2, travel: 3) == .ignore)
+        a = arbiter(.standard)
+        #expect(drift(&a, events: 3, span: 0.2, travel: 8) == .interrupt)
         // The window: 3 events over 0.26 s are not 3 inside 0.25 s.
         a = arbiter(.standard)
         #expect(drift(&a, events: 3, span: 0.26, travel: 100) == .ignore)

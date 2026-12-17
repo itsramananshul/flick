@@ -767,7 +767,7 @@ import Testing
         return ev
     }
 
-    @Test func tapIgnoresRepeatedModifierStateButNotARealPress() {
+    @Test func tapNeverTakesOverOnModifiersAlone() {
         let tap = UserInputTap(clock: SessionClock())
         tap.agentBusy = { true }
         var seen: [InputArbiter.Decision] = []
@@ -778,9 +778,10 @@ import Testing
         #expect(UserInputTap.observe(.flagsChanged, noise, time: 1)?.flags == 0)
         tap.handle(UserInputTap.observe(.flagsChanged, noise, time: 1)!)
         #expect(seen.isEmpty)
-        // The user presses shift during the run: takes over.
+        // The user presses shift, or lets go of the talk keys, during the
+        // run: modifiers alone are not a takeover.
         tap.handle(UserInputTap.observe(.flagsChanged, flagsEvent(.maskShift), time: 2)!)
-        #expect(seen == [.interrupt])
+        #expect(seen.isEmpty)
     }
 
     @Test @MainActor func firstMicrophoneClickRequestsAccessAndUpdatesStatus() async {

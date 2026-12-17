@@ -72,26 +72,22 @@ import Testing
         #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 4), agentBusy: true) == .interrupt)
     }
 
-    @Test func realModifierPressOrReleaseStillTakesOver() {
-        let shift: UInt64 = 0x20000, command: UInt64 = 0x100000
+    /// Modifier keys alone never take over. Live: letting go of the talk
+    /// shortcut (⌃⌘) while "open Safari" went out stopped it, and it had to
+    /// be said twice.
+    @Test func modifiersAloneNeverTakeOver() {
+        let shift: UInt64 = 0x20000, command: UInt64 = 0x100000, control: UInt64 = 0x40000
         var a = InputArbiter()
         let d = run(&a, [
-            (ObservedInput(kind: .flagsChanged, time: 1, flags: shift), true),          // press shift
-            (ObservedInput(kind: .flagsChanged, time: 2, flags: shift | command), true), // add command while holding shift
-            (ObservedInput(kind: .flagsChanged, time: 3, flags: shift), true),          // release command
-            (ObservedInput(kind: .flagsChanged, time: 4, flags: 0), true),              // release shift
+            (ObservedInput(kind: .flagsChanged, time: 1, flags: control | command), true),  // the talk keys
+            (ObservedInput(kind: .flagsChanged, time: 2, flags: 0), true),                  // let go
+            (ObservedInput(kind: .flagsChanged, time: 3, flags: shift), true),
+            (ObservedInput(kind: .flagsChanged, time: 4), true),                            // state unknown
         ])
-        #expect(d == [.interrupt, .interrupt, .interrupt, .interrupt])
-    }
-
-    @Test func modifierHeldBeforeTheRunThenReleasedTakesOver() {
-        let option: UInt64 = 0x80000
-        var a = InputArbiter()
-        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1, flags: option), agentBusy: false) == .ignore)
-        // A remapper repeating the held state mid-run is not a takeover.
-        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2, flags: option), agentBusy: true) == .ignore)
-        // Letting go of the key is.
-        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 3, flags: 0), agentBusy: true) == .interrupt)
+        #expect(d == [.ignore, .ignore, .ignore, .ignore])
+        #expect(a.idleFor(now: 4) == 0)  // still the user's activity
+        // A real key still takes over.
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 5), agentBusy: true) == .interrupt)
     }
 
     @Test func ownTaggedModifierEventsDoNotMoveTheKnownState() {
@@ -99,15 +95,31 @@ import Testing
         var a = InputArbiter()
         #expect(a.observe(ObservedInput(kind: .flagsChanged, userData: Flick.eventTag, time: 1, flags: command), agentBusy: true) == .ignore)
         #expect(a.lastFlags == 0)
-        // An untagged event that repeats the state before ours is still no change.
-        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 2, flags: 0), agentBusy: true) == .ignore)
-        // The user pressing command is a change.
-        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 3, flags: command), agentBusy: true) == .interrupt)
     }
 
-    @Test func flagsChangedWithoutKnownStateStillInterrupts() {
+    @Test func flicksOwnShortcutKeysNeverTakeOver() {
+        let control: UInt64 = 0x40000
         var a = InputArbiter()
-        #expect(a.observe(ObservedInput(kind: .flagsChanged, time: 1), agentBusy: true) == .interrupt)
+        a.ownShortcuts = [Shortcut(keyCode: 9, modifiers: [.control]), Shortcut(keyCode: 11, modifiers: [.control])]
+        // ⌃V (the talk shortcut) down and up: talking to Flick.
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 9, time: 1, flags: control), agentBusy: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .keyUp, keyCode: 9, time: 1.2, flags: control), agentBusy: true) == .ignore)
+        // V alone is typing, and takes over.
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 9, time: 2, flags: 0), agentBusy: true) == .interrupt)
+    }
+
+    @Test func inputWhileTheUserSpeaksAndHalfASecondAfterDoesNotTakeOver() {
+        var a = InputArbiter()
+        a.speaking(true, at: 1)
+        #expect(a.observe(ObservedInput(kind: .mouseDown, time: 2), agentBusy: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 3), agentBusy: true) == .ignore)
+        a.speaking(false, at: 4)
+        #expect(a.observe(ObservedInput(kind: .scroll, time: 4.4), agentBusy: true) == .ignore)
+        #expect(a.observe(ObservedInput(kind: .mouseDown, time: 4.6), agentBusy: true) == .interrupt)
+        // Esc twice always stops everything, even mid-sentence.
+        a.speaking(true, at: 5)
+        _ = a.observe(ObservedInput(kind: .keyDown, keyCode: Keys.escapeKeyCode, time: 5.1), agentBusy: true)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: Keys.escapeKeyCode, time: 5.3), agentBusy: true) == .killAll)
     }
 
     @Test func smallMouseJitterDoesNotInterrupt() {

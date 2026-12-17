@@ -81,17 +81,21 @@ public struct ObservedInput: Equatable, Sendable {
 ///
 /// - Agent-tagged events are ignored.
 /// - Esc twice within 1 s: `.killAll` (NACK scope "escape").
-/// - Any other user key or mouse button/scroll while commands are in flight:
+/// - Any other user key, click, drag or scroll while commands are in flight:
 ///   `.interrupt` (NACK scope "user-input").
-/// - A `flagsChanged` event whose modifier state equals the last known one
-///   changes nothing and is ignored. Keyboard remappers such as
-///   Karabiner-Elements post such untagged events when the frontmost app
-///   changes (#371). A real modifier press or release changes the state and
-///   interrupts like any other key.
+/// - Modifier keys alone (`flagsChanged`) never interrupt: pressing or
+///   letting go of ⌃⌘ (the talk shortcut), or a keyboard remapper such as
+///   Karabiner-Elements repeating the modifier state (#371), is not the user
+///   taking over. Live, letting go of the talk keys stopped "open Safari".
+/// - The keys of Flick's own shortcuts (`ownShortcuts`: talk, start
+///   listening, open) never interrupt.
+/// - While the user speaks to Flick and for `afterSpeech` seconds after
+///   (`speaking(_:at:)`), nothing but Esc counts: a hand still on the
+///   trackpad or the talk keys being let go is part of talking to Flick.
 /// - Plain mouse motion interrupts only past `moveThreshold` events inside
-///   `moveWindow` seconds, so a bumped trackpad does not stop a task, and,
-///   when `minTravel` is above 0, only once that motion covers `minTravel`
-///   points in a straight line (the pointer tolerance, `PointerTolerance`).
+///   `moveWindow` seconds that also cover `minTravel` points in a straight
+///   line (the pointer tolerance, `PointerTolerance`), so a bumped trackpad
+///   does not stop a task.
 public struct InputArbiter: Sendable {
     public enum Decision: Equatable, Sendable { case ignore, interrupt, killAll }
 
@@ -101,8 +105,14 @@ public struct InputArbiter: Sendable {
     /// Straight-line travel (points) from the oldest motion event inside the
     /// window to the newest one before motion counts; 0 = any distance.
     /// Without locations on the events the count alone decides.
-    public var minTravel = 0.0
+    public var minTravel = PointerTolerance.standard.minTravel
     private var moves: [(time: Double, x: Double?, y: Double?)] = []
+    /// Flick's own shortcuts: their keys are the user talking to Flick.
+    public var ownShortcuts: Set<Shortcut> = []
+    /// Input before this time (session clock) is the user talking to Flick.
+    public private(set) var quietUntil = -Double.infinity
+    /// How long after the user stops speaking their input still counts as talking to Flick.
+    public static let afterSpeech = 0.5
     public private(set) var lastUserInput: Double?
     /// Modifier state from the last untagged `flagsChanged` event that
     /// carried one; nothing held at start.
@@ -123,17 +133,49 @@ public struct InputArbiter: Sendable {
         moves.removeAll()
     }
 
+    /// The user started (`true`) or stopped speaking to Flick at `t`.
+    public mutating func speaking(_ on: Bool, at t: Double) {
+        quietUntil = on ? .infinity : t + Self.afterSpeech
+        moves.removeAll()
+    }
+
+    /// A key event of one of Flick's own shortcuts (its key with its modifiers).
+    func isOwnShortcut(_ e: ObservedInput) -> Bool {
+        guard let code = e.keyCode else { return false }
+        let held = e.flags ?? lastFlags
+        return ownShortcuts.contains { $0.keyCode == code && Self.flags(of: $0.modifiers) == held & Self.shortcutBits }
+    }
+
+    /// CGEventFlags bits of shortcut modifiers (control, option, shift, command).
+    static let shortcutBits: UInt64 = 0x40000 | 0x80000 | 0x20000 | 0x100000
+    static func flags(of modifiers: Set<Shortcut.Modifier>) -> UInt64 {
+        modifiers.reduce(0) { bits, m in
+            switch m {
+            case .control: return bits | 0x40000
+            case .option: return bits | 0x80000
+            case .shift: return bits | 0x20000
+            case .cmd: return bits | 0x100000
+            }
+        }
+    }
+
     public mutating func observe(_ e: ObservedInput, agentBusy: Bool) -> Decision {
         if e.isOurs { return .ignore }
-        if e.kind == .flagsChanged, let f = e.flags {
-            let unchanged = f == lastFlags
-            lastFlags = f
-            if unchanged { return .ignore }
+        if e.kind == .flagsChanged {
+            // Still activity (idleFor) when the state really changed.
+            if e.flags != lastFlags { lastUserInput = e.time }
+            if let f = e.flags { lastFlags = f }
+            return .ignore
         }
         if e.kind == .keyDown, e.keyCode == Keys.escapeKeyCode {
             lastUserInput = e.time
             if killSwitch.onEscape(at: e.time) { return .killAll }
             return agentBusy ? .interrupt : .ignore
+        }
+        if (e.kind == .keyDown || e.kind == .keyUp) && isOwnShortcut(e) { return .ignore }
+        if e.time < quietUntil {
+            moves.removeAll()
+            return .ignore
         }
         lastUserInput = e.time
         guard agentBusy else { return .ignore }
@@ -159,9 +201,9 @@ public struct InputArbiter: Sendable {
 /// Gamepad and assistive pointers (head pointers, joysticks, eye trackers)
 /// drift and jitter by themselves, which Standard can read as a takeover.
 ///
-/// - `standard` (default): 3 motion events within 0.25 s, any distance:
-///   exactly the rule before this setting existed.
-/// - `sensitive`: 2 motion events within 0.25 s.
+/// - `standard` (default): 3 motion events within 0.25 s that travel at
+///   least 6 points, so a resting hand's jitter never stops a task.
+/// - `sensitive`: 2 motion events within 0.25 s, any distance.
 /// - `assistive`: 3 motion events within 0.5 s that also travel at least
 ///   48 points in a straight line, so drift and jitter in place never stop a
 ///   task while a deliberate move (about 100 points a second or faster) does.
@@ -173,7 +215,13 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
 
     public var moveThreshold: Int { self == .sensitive ? 2 : 3 }
     public var moveWindow: Double { self == .assistive ? 0.5 : 0.25 }
-    public var minTravel: Double { self == .assistive ? 48 : 0 }
+    public var minTravel: Double {
+        switch self {
+        case .sensitive: return 0
+        case .standard: return 6
+        case .assistive: return 48
+        }
+    }
 
     public var title: String {
         switch self {

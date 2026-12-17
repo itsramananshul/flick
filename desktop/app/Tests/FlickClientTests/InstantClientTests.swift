@@ -248,7 +248,7 @@ import Testing
         tap.tolerance = .assistive
         #expect(tap.arbiter.minTravel == 48 && tap.arbiter.moveWindow == 0.5)
         tap.tolerance = .standard
-        #expect(tap.arbiter.minTravel == 0 && tap.arbiter.moveWindow == 0.25 && tap.arbiter.moveThreshold == 3)
+        #expect(tap.arbiter.minTravel == 6 && tap.arbiter.moveWindow == 0.25 && tap.arbiter.moveThreshold == 3)
     }
 
     @Test func tapReadsThePointerLocation() {

@@ -43,7 +43,7 @@ public final class UserInputTap {
         let isKey = kind == .keyDown || kind == .keyUp || kind == .flagsChanged
         let code = (kind == .keyDown || kind == .keyUp) ? UInt16(event.getIntegerValueField(.keyboardEventKeycode)) : nil
         let p = isKey ? nil : Optional(event.location)
-        let flags = kind == .flagsChanged ? Optional(event.flags.rawValue & modifierMask) : nil
+        let flags = isKey ? Optional(event.flags.rawValue & modifierMask) : nil
         return ObservedInput(kind: kind, keyCode: code, userData: event.getIntegerValueField(.eventSourceUserData), time: time,
                              x: p.map { Double($0.x) }, y: p.map { Double($0.y) }, flags: flags)
     }
@@ -71,6 +71,15 @@ public final class UserInputTap {
     }
 
     public func resetKillSwitch() { arbiter.killSwitch.reset() }
+
+    /// The user started or stopped speaking to Flick (`InputArbiter.speaking`).
+    public func speaking(_ on: Bool) { arbiter.speaking(on, at: clock.now()) }
+
+    /// Flick's own shortcuts: their keys never count as taking over.
+    public var ownShortcuts: Set<Shortcut> {
+        get { arbiter.ownShortcuts }
+        set { arbiter.ownShortcuts = newValue }
+    }
 
     /// Install on the main run loop. Needs Accessibility or Input Monitoring;
     /// returns false (and sets `error`) when the system refuses.

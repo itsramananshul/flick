@@ -795,6 +795,7 @@ final class AppState: ObservableObject {
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
+        cfg.ownShortcuts = Set([companion.talk, companion.start, companion.open, companion.stop].compactMap { $0 })
         cfg.capture.includeOwnWindows = letModelSeeFlick
         overlay.setVisibleToCapture(letModelSeeFlick)
         cfg.drawingsVisible = drawingsVisible
@@ -1146,6 +1147,7 @@ final class AppState: ObservableObject {
         do {
             try mic.start()
             listening = true
+            session?.userSpeaking(true)
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
@@ -1158,6 +1160,7 @@ final class AppState: ObservableObject {
         mic.stop()
         endAudioCapture()
         listening = false
+        session?.userSpeaking(false)
         session?.endAudio()
         overlay.model.set(state: .thinking)
     }
@@ -1290,6 +1293,7 @@ final class AppState: ObservableObject {
         session?.stopSpeaking()
         endReply()  // the user is talking: their words take the island
         session?.resumeInput()  // a new instruction after Esc Esc, like typed text
+        session?.userSpeaking(true)
         hearing = true
         if pillShowsMicState { overlay.model.set(state: .listening) }
     }
@@ -1297,6 +1301,7 @@ final class AppState: ObservableObject {
     private func heardSpeechEnd(_ gen: Int) {
         guard audioGeneration == gen else { return }
         hearing = false
+        session?.userSpeaking(false)
         // The brain's own label (Thinking, Working) follows once it has the words.
         if overlay.model.state == .listening { overlay.model.set(state: .idle) }
     }
