@@ -46,7 +46,7 @@ DELETE = el(3, "AXButton", "Delete selected", 60, 70, w=40)
 SEND = el(4, "AXButton", "Send", 100, 2)
 
 
-async def replay(monkeypatch, elements, script, task="Tidy up.", focus=None, mode="background", platform="macos"):
+async def replay(monkeypatch, elements, script, task="Tidy up.", focus=None, mode="drive", platform="macos"):
     """Run `task`; the fake planner writes `script`, every risk question
     scores 0.1, and the client reports `focus` as its ax_focus. Returns the
     lines the client ran and the confirmation summaries, refusing each one."""

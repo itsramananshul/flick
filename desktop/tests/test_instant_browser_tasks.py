@@ -204,6 +204,8 @@ def test_the_planner_may_batch_key_presses_in_a_game():
 
 def test_lower_the_volume_runs_two_presses_through_the_gate_without_asking(monkeypatch):
     NoNetwork(monkeypatch)
+    # The session names no platform, so the host's counts: pin the Mac's.
+    monkeypatch.setattr(instant, "resolve_platform", lambda p: p or "macos")
 
     async def run():
         async with client("drive") as (ws, s):  # Auto: confirmations on

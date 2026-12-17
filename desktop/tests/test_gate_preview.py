@@ -87,7 +87,7 @@ def test_a_declined_line_shows_its_target_but_never_reaches_the_client(monkeypat
     # risky click, where dry-run would only record that it would ask.
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set())
     planner(monkeypatch, "click 4 6", 'done "ok"')
-    seen, acted = asyncio.run(run_task("background", approve=False))
+    seen, acted = asyncio.run(run_task("drive", approve=False))
     kinds = [e["type"] for e in seen]
     assert seen[kinds.index("computer.safety.started")]["data"]["target"]["x"] == 4
     assert "confirm.request" in kinds
