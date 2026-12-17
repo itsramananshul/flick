@@ -180,12 +180,11 @@ impl ProcessProbe for FakeProbe {
 }
 
 /// Handles to inspect the fakes after they are boxed into `Backends`.
-/// Every `open` a fake launcher saw: (name, background, target).
-pub type Opens = Rc<RefCell<Vec<(String, bool, Option<TargetBinding>)>>>;
+/// Every `open` a fake launcher saw: (name, target).
+pub type Opens = Rc<RefCell<Vec<(String, Option<TargetBinding>)>>>;
 
 /// A launcher that knows `apps` (lowercased name -> the name it reports and
-/// starts), records every open with whether it ran in background and its
-/// target, and finds a bound target open. `aliases`: names the target
+/// starts), records every open with its target, and finds a bound target open. `aliases`: names the target
 /// answers to besides its own.
 #[derive(Default)]
 pub struct FakeLauncher {
@@ -195,8 +194,8 @@ pub struct FakeLauncher {
 }
 
 impl Launcher for FakeLauncher {
-    fn open(&mut self, name: &str, background: bool, target: Option<TargetBinding>) -> Result<Opened, String> {
-        self.opened.borrow_mut().push((name.to_string(), background, target));
+    fn open(&mut self, name: &str, target: Option<TargetBinding>) -> Result<Opened, String> {
+        self.opened.borrow_mut().push((name.to_string(), target));
         if target.is_some() {
             // Private mode: the bound target is running with its window.
             return Ok(Opened {

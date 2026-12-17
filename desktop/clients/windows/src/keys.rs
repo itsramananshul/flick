@@ -9,8 +9,8 @@
 //! the wheel range check.
 //!
 //! SendInput posts system input: it moves the user's pointer and goes to the
-//! foreground window. Flick uses it only in drive mode. Background mode
-//! acts through UI Automation patterns on the bound target instead.
+//! foreground window, as a person's mouse and keyboard do. It is how Flick
+//! acts on Windows (Drive, the only acting mode).
 
 use flick_client_core::lines::Button;
 use flick_client_core::plan::{Held, PlannedEvent};

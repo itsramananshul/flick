@@ -136,7 +136,7 @@ pub enum ConfirmPolicy {
 
 /// May a command with `cmd_mode` run in a session in `session_mode`?
 /// Err is the `bad_command` reason sent back.
-pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: bool, bound: bool) -> Result<(), String> {
+pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, bound: bool) -> Result<(), String> {
     if let Some(m) = cmd_mode
         && m != session_mode
     {
@@ -153,7 +153,6 @@ pub fn check_mode(session_mode: Mode, cmd_mode: Option<Mode>, drive_consent: boo
         Mode::Guide => Err("bad_command: guide mode never acts".into()),
         Mode::Background if !bound => Err("no_target_app".into()),
         Mode::Background => Ok(()),
-        Mode::Drive if !drive_consent => Err("bad_command: drive needs consent".into()),
         Mode::Drive => Ok(()),
     }
 }
@@ -212,19 +211,17 @@ mod tests {
 
     #[test]
     fn modes_gate_commands() {
-        assert!(check_mode(Mode::DryRun, Some(Mode::DryRun), false, false).is_ok());
-        assert!(check_mode(Mode::DryRun, Some(Mode::Drive), true, true).is_err());
-        assert_eq!(
-            check_mode(Mode::Background, None, false, false),
-            Err("no_target_app".into())
-        );
-        assert!(check_mode(Mode::Drive, None, false, true).is_err());
-        assert!(check_mode(Mode::Drive, None, true, false).is_ok());
+        assert!(check_mode(Mode::DryRun, Some(Mode::DryRun), false).is_ok());
+        assert!(check_mode(Mode::DryRun, Some(Mode::Drive), true).is_err());
+        assert_eq!(check_mode(Mode::Background, None, false), Err("no_target_app".into()));
+        // Drive (the foreground) needs no separate consent step.
+        assert!(check_mode(Mode::Drive, None, true).is_ok());
+        assert!(check_mode(Mode::Drive, None, false).is_ok());
         assert!(
-            check_mode(Mode::Guide, None, true, true).is_err(),
-            "guide never acts, even bound and consented"
+            check_mode(Mode::Guide, None, true).is_err(),
+            "guide never acts, even bound"
         );
-        assert!(check_mode(Mode::Guide, Some(Mode::Guide), true, true).is_err());
+        assert!(check_mode(Mode::Guide, Some(Mode::Guide), true).is_err());
         assert_eq!(ConfirmPolicy::default(), ConfirmPolicy::Deny);
     }
 }

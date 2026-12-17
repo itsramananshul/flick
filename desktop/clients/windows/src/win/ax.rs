@@ -61,8 +61,6 @@ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
 }
 
 pub struct WinAx {
-    /// Background mode (#747): focus-stealing UIA actions are refused.
-    background: bool,
     uia: IUIAutomation,
     cache: IUIAutomationCacheRequest,
     /// Live elements of the last read, indexed by `UiaElement::handle`.
@@ -71,7 +69,7 @@ pub struct WinAx {
 }
 
 impl WinAx {
-    pub fn new(background: bool) -> Result<WinAx, String> {
+    pub fn new() -> Result<WinAx, String> {
         // SAFETY: COM is initialized (MTA) by win::init.
         unsafe {
             let uia: IUIAutomation =
@@ -85,7 +83,6 @@ impl WinAx {
                 .SetTreeFilter(&uia.ControlViewCondition().map_err(err("control view"))?)
                 .map_err(err("tree filter"))?;
             Ok(WinAx {
-                background,
                 uia,
                 cache,
                 store: Vec::new(),
@@ -271,7 +268,7 @@ impl Accessibility for WinAx {
         } else {
             None
         };
-        let act = uia::plan_act(&e, action, current.as_deref(), self.background)?;
+        let act = uia::plan_act(&e, action, current.as_deref())?;
         // SAFETY: pattern calls on a live element of the bound target.
         unsafe {
             match &act {

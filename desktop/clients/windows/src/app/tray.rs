@@ -15,7 +15,6 @@ use windows::{
 
 pub const ASK: usize = 1;
 pub const GUIDE: usize = 2;
-pub const BACKGROUND: usize = 3;
 pub const DRIVE: usize = 4;
 pub const FULL_ACCESS: usize = 5;
 pub const SETTINGS: usize = 6;
@@ -93,7 +92,6 @@ impl Tray {
             item(m, ASK, w!("Ask Flick\tCtrl+Alt+Space"), false);
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             item(m, GUIDE, w!("Guide: point the way"), mode == Mode::Guide);
-            item(m, BACKGROUND, w!("Background: work in the app in front"), mode == Mode::Background);
             item(m, DRIVE, w!("Drive: use the mouse and keyboard"), mode == Mode::Drive);
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             item(m, FULL_ACCESS, w!("Full access (never ask first)"), full_access);

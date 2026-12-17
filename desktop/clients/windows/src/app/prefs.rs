@@ -408,7 +408,6 @@ impl Page {
                 let words = if d.s.full_access { setup::FULL_WORDS } else { setup::AUTO_WORDS };
                 y = self.group(cv, g, gx, y, gw, Some("Safety"), &[
                     row("Mode", words, Ctl::Segments(vec!["Auto", "Full access"], Some(d.s.full_access as usize), |i| Hit::Access(i == 1))),
-                    row("Allow Drive mode", "Drive uses your real mouse and keyboard. Press Esc twice to stop.", Ctl::Switch(d.s.allow_drive, Hit::Drive)),
                     row("Stop", "", Ctl::Value("Esc twice, always on".into())),
                 ], hits)?;
             }

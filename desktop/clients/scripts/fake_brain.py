@@ -14,12 +14,14 @@ import sys
 from websockets.asyncio.server import serve
 
 from flick.config import Config
-from flick.server import Hub
+from flick.server import Hub, take_owner_token
 
 
 async def main(args) -> None:
     cfg = Config(provider=args.provider, decider="fake", stt="fake:search", data_dir=args.data_dir)
-    hub = Hub(cfg)
+    # FLICK_OWNER_TOKEN, when set, makes the client that proves it the owner
+    # (as the app that starts a brain is): its Drive sessions get consent.
+    hub = Hub(cfg, owner_token=take_owner_token())
     async with serve(hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None]) as server:
         port = server.sockets[0].getsockname()[1]
         print(f"PORT {port}", flush=True)

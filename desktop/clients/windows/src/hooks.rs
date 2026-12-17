@@ -6,8 +6,7 @@
 //!
 //! The agent's own SendInput records carry `EVENT_TAG` in dwExtraInfo, so the
 //! arbiter ignores them. Input injected by any other program has another tag
-//! and counts as the user's, which is the safe side. Background mode posts
-//! window messages that never pass through these hooks.
+//! and counts as the user's, which is the safe side.
 
 use flick_client_core::safety::{UserEvent, UserEventKind};
 

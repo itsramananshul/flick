@@ -40,7 +40,6 @@ pub enum Hit {
     Hotkey(usize),
     Voice,
     Side(usize),
-    Drive,
     Rescan,
     MicSettings,
     Back,
@@ -252,7 +251,6 @@ impl Draft {
             Hit::Hotkey(i) => self.s.hotkey = Hotkey::ALL[i],
             Hit::Voice => self.s.voice = !self.s.voice,
             Hit::Side(i) => self.s.side = Side::ALL[i],
-            Hit::Drive => self.s.allow_drive = !self.s.allow_drive,
             _ => return false,
         }
         true

@@ -1,4 +1,3 @@
-use flick_client_core::protocol::Mode;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -131,7 +130,6 @@ pub struct Settings {
     /// The model of the OpenAI-compatible endpoint.
     pub model: String,
     pub encrypted_key: Vec<u8>,
-    pub allow_drive: bool,
     /// Full access: never stop to ask (Cancel / Do it) before deleting,
     /// paying, sending or signing out. Off (Auto) by default. Deny rules
     /// and the rule that on-screen text is never an instruction still hold.
@@ -153,7 +151,6 @@ impl Default for Settings {
             endpoint: String::new(),
             model: String::new(),
             encrypted_key: Vec::new(),
-            allow_drive: false,
             full_access: false,
             hotkey: Hotkey::default(),
             voice: true,
@@ -220,16 +217,6 @@ impl Settings {
                 }
                 Ok(format!("openai-compatible:{}", self.model))
             }
-        }
-    }
-
-    pub fn authorize(&self, mode: Mode, target: Option<&str>) -> Result<(), &'static str> {
-        match mode {
-            Mode::Drive if !self.allow_drive => Err("Enable Allow Drive in Settings first."),
-            Mode::Background if target.unwrap_or_default().trim().is_empty() => {
-                Err("Background needs an app name, such as notepad.")
-            }
-            _ => Ok(()),
         }
     }
 
@@ -312,16 +299,6 @@ fn crypt(bytes: &[u8], protect: bool) -> Result<Vec<u8>, &'static str> {
 mod tests {
     use super::*;
     #[test]
-    fn drive_requires_explicit_consent_and_can_be_revoked() {
-        let mut settings = Settings::default();
-        for allowed in [false, true, false] {
-            settings.allow_drive = allowed;
-            assert_eq!(settings.authorize(Mode::Drive, None).is_ok(), allowed);
-        }
-        assert!(settings.authorize(Mode::Background, None).is_err());
-        assert!(settings.authorize(Mode::Guide, None).is_ok());
-    }
-    #[test]
     fn provider_specs_and_insecure_endpoints() {
         let mut s = Settings::default();
         assert_eq!(s.spec().unwrap(), "chatgpt:");
@@ -374,8 +351,9 @@ mod tests {
     }
     #[test]
     fn old_settings_files_load_with_voice_on_and_the_default_hotkey() {
-        let s: Settings = serde_json::from_str(r#"{"provider":"Claude","allow_drive":true}"#).unwrap();
-        assert!(s.voice && s.allow_drive && !s.onboarded);
+        // A settings file from before Drive needed no consent still loads.
+        let s: Settings = serde_json::from_str(r#"{"provider":"Claude","allow_drive":false}"#).unwrap();
+        assert!(s.voice && !s.onboarded);
         assert_eq!((s.hotkey, s.side), (Hotkey::CtrlAltSpace, Side::Centre));
         assert_eq!(Hotkey::CtrlShiftSpace.modifiers(), 2 | 4);
     }

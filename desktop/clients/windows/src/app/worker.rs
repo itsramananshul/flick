@@ -223,7 +223,6 @@ fn audio_error(code: &str) -> bool {
 
 impl Plan {
     pub fn run(self, stop: Arc<AtomicBool>, cmds: Receiver<Cmd>, tx: Sender<Update>) -> Result<(), String> {
-        self.settings.authorize(self.mode, self.private.as_deref())?;
         let send = |u: Update| {
             let _ = tx.send(u);
         };
@@ -240,10 +239,9 @@ impl Plan {
             std::thread::sleep(Duration::from_millis(100));
         }
         let target = self.private.as_deref().map(win::find_target).transpose()?;
-        let backends = win::backends(target, self.mode == Mode::Background)?;
+        let backends = win::backends(target)?;
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         cfg.mode = self.mode;
-        cfg.drive_consent = self.settings.allow_drive;
         cfg.confirmations = !self.settings.full_access;
         cfg.owner = Some(Owner { token: self.token.clone(), nonce: random_hex(24) });
         if let (Some(name), Some(binding)) = (self.private.clone(), target) {

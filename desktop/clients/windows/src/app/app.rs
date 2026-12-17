@@ -7,7 +7,8 @@
 //! twice stops everything (the session's keyboard hook).
 //!
 //! Flags for unattended runs: `--task TEXT` asks once at start,
-//! `--mode guide|background|drive`, `--private APP`, `--no-voice`,
+//! `--mode drive|guide` (Drive, the default: Flick acts in the foreground
+//! with the mouse and keyboard; Guide only points), `--private APP`, `--no-voice`,
 //! `--exit-when-done`, `--capturable` (screenshots can see Flick's windows),
 //! `--demo SCENE` (one island state on screen, no brain), `--settings`,
 //! `--setup` (first-run setup again), `--render DIR` (every still as PNG
@@ -82,7 +83,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--demo" => a.demo = Some(value()?),
             "--capturable" => a.capturable = true,
             "--task" => a.task = Some(value()?),
-            "--mode" => a.mode = Some(Mode::parse(&value()?).ok_or("mode is guide, background or drive")?),
+            "--mode" => {
+                a.mode = Some(match Mode::parse(&value()?) {
+                    Some(m @ (Mode::Drive | Mode::Guide)) => m,
+                    _ => return Err("mode is drive or guide".into()),
+                })
+            }
             "--private" => a.private = Some(value()?),
             "--no-voice" => a.no_voice = true,
             "--exit-when-done" => a.exit_when_done = true,
@@ -134,7 +140,7 @@ struct App {
     mode: Mode,
     args: Args,
     hotkey: Option<Hotkey>,
-    /// The app in front when Flick was summoned (Background acts on it).
+    /// The app in front when Flick was summoned (Drive acts on it).
     front: Option<String>,
     last_step: String,
     linger: Option<Instant>,
@@ -213,7 +219,7 @@ fn run(args: Args) -> Result<(), String> {
         settings,
         brain: None,
         session: None,
-        mode: args.mode.unwrap_or(Mode::Guide),
+        mode: args.mode.unwrap_or(Mode::Drive),
         args: args.clone(),
         hotkey: None,
         front: None,
@@ -318,7 +324,7 @@ impl App {
     fn apply(&mut self, s: Settings) {
         // What the brain runs with: only a change there restarts it.
         let brain = |x: &Settings| {
-            (x.provider, x.plan_model.clone(), x.endpoint.clone(), x.model.clone(), x.encrypted_key.clone(), x.allow_drive)
+            (x.provider, x.plan_model.clone(), x.endpoint.clone(), x.model.clone(), x.encrypted_key.clone())
         };
         let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
         let access = self.settings.full_access != s.full_access;
@@ -362,13 +368,9 @@ impl App {
             }
         };
         let private = match self.mode {
-            Mode::Background | Mode::Drive => self.args.private.clone().or_else(|| self.front.clone()),
+            Mode::Drive => self.args.private.clone().or_else(|| self.front.clone()),
             _ => self.args.private.clone(),
         };
-        if self.mode == Mode::Background && private.is_none() {
-            self.notice("Background works in the app in front. Click that app, then ask again.");
-            return false;
-        }
         let plan = Plan {
             mode: self.mode,
             private,
@@ -446,10 +448,6 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: Mode) {
-        if mode == Mode::Drive && !self.settings.allow_drive {
-            self.view.sheet = Some(Sheet::DriveConsent);
-            return;
-        }
         self.mode = mode;
         log(&format!("mode {mode:?}"));
     }
@@ -650,20 +648,8 @@ impl App {
             Hit::Gear => self.open_settings(),
             Hit::Mic => self.mic(),
             Hit::Cancel | Hit::DoIt => {
-                let yes = hit == Hit::DoIt;
-                match self.view.sheet.clone() {
-                    Some(Sheet::Confirm { .. }) => self.answer(yes),
-                    Some(Sheet::DriveConsent) => {
-                        self.view.sheet = None;
-                        if !yes {
-                            return;
-                        }
-                        self.settings.allow_drive = true;
-                        let _ = self.settings.save();
-                        self.mode = Mode::Drive;
-                        log("drive allowed");
-                    }
-                    _ => {}
+                if matches!(self.view.sheet, Some(Sheet::Confirm { .. })) {
+                    self.answer(hit == Hit::DoIt);
                 }
             }
         }
@@ -675,7 +661,6 @@ impl App {
             match choice {
                 tray::ASK => self.on_island(Hit::Island, 0.),
                 tray::GUIDE => self.set_mode(Mode::Guide),
-                tray::BACKGROUND => self.set_mode(Mode::Background),
                 tray::DRIVE => self.set_mode(Mode::Drive),
                 tray::FULL_ACCESS => self.set_full_access(!self.settings.full_access),
                 tray::SETTINGS => self.open_settings(),
@@ -900,7 +885,6 @@ impl App {
                 self.pointer.go(&self.g, self.island.home(), at.0, at.1, "", false);
                 self.capsule.show(&self.g, "Send the email to Sam Lee?", at, 6.);
             }
-            "drive" => v.sheet = Some(Sheet::DriveConsent),
             "done" => {
                 v.begin_task(Some("show me where the File menu is"));
                 v.say(Who::Flick, "The File menu is at the top left of Notepad.");
@@ -928,9 +912,13 @@ mod tests {
     #[test]
     fn flags_parse_and_unknown_ones_are_refused() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let a = parse(&s(&["--task", "type hi", "--mode", "background", "--private", "notepad", "--no-voice"])).unwrap();
+        let a = parse(&s(&["--task", "type hi", "--mode", "drive", "--private", "notepad", "--no-voice"])).unwrap();
         assert_eq!(a.task.as_deref(), Some("type hi"));
-        assert_eq!(a.mode, Some(Mode::Background));
+        assert_eq!(a.mode, Some(Mode::Drive));
+        assert_eq!(parse(&s(&["--mode", "guide"])).unwrap().mode, Some(Mode::Guide));
+        // There is no background mode: Flick acts in the foreground.
+        assert!(parse(&s(&["--mode", "background"])).is_err());
+        assert!(parse(&s(&["--mode", "dry-run"])).is_err());
         assert_eq!(a.private.as_deref(), Some("notepad"));
         assert!(a.no_voice);
         assert!(parse(&s(&["--nope"])).is_err());

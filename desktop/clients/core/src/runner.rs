@@ -235,10 +235,6 @@ pub fn run_with_output(
     if !released.is_empty() {
         output(format!("released: {}", released.join(", ")));
     }
-    // Windows Background input refusals, one hint per command (public #900).
-    for hint in c.refusal_hints() {
-        output(hint);
-    }
     // The rest of the session log: capture refusals, brain errors,
     // confirmations and release failures (public #907, #806).
     for line in log_lines("log", c.log.drain(..)) {

@@ -37,8 +37,7 @@ pub enum Hit {
     /// The Auto / Full access chip.
     Access,
     Stop,
-    /// Cancel (the default) / Do it on a question; Not now / Allow on the
-    /// Drive consent.
+    /// Cancel (the default) / Do it on a question.
     Cancel,
     DoIt,
     /// The mic button: switch typing and voice.
@@ -368,13 +367,6 @@ pub fn still(cv: &Canvas, g: &Gfx, v: &View, ctx: &Ctx, cx: f32) -> windows::cor
     drawn
 }
 
-pub fn sheet_labels(sheet: &Sheet) -> (&'static str, &'static str) {
-    match sheet {
-        Sheet::Confirm { .. } => ("Cancel", "Do it"),
-        Sheet::DriveConsent => ("Not now", "Allow Drive"),
-    }
-}
-
 /// Text that keeps its end: cut at the head with an ellipsis to fit `max_w`.
 fn tail(g: &Gfx, s: &str, font: style::Font, max_w: f32) -> windows::core::Result<super::gfx::Text> {
     let t = g.text(s, font, 10_000., false)?;
@@ -463,23 +455,6 @@ fn draw(
         cv.text(&t, x, cy - t.h / 2., c);
         Ok(())
     };
-
-    // Drive consent: the line, Not now (the default) and Allow Drive.
-    if let Some(sheet @ Sheet::DriveConsent) = &v.sheet {
-        let (no, yes) = sheet_labels(sheet);
-        let ph = style::PILL_H;
-        let yes_w = widgets::pill_w(g, yes, style::PILL);
-        let no_w = widgets::pill_w(g, no, style::PILL);
-        let yes_r = Rect::new(right - yes_w, cy - ph / 2., yes_w, ph);
-        let no_r = Rect::new(yes_r.x - 6. - no_w, cy - ph / 2., no_w, ph);
-        widgets::pill(cv, g, no_r, no, style::PILL, true, p)?;
-        widgets::pill(cv, g, yes_r, yes, style::PILL, false, p)?;
-        push(no_r, Hit::Cancel);
-        push(yes_r, Hit::DoIt);
-        line_text(cv, "Use your mouse and keys?", x0, no_r.x - 10., p.text)?;
-        cv.set_alpha(1.);
-        return Ok(());
-    }
 
     // A question (Auto mode): the countdown ring, the question, Cancel. Do it
     // is in the capsule at the cursor; with no cursor out, both are here.

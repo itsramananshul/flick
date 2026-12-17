@@ -47,8 +47,6 @@ pub struct Line {
 pub enum Sheet {
     /// The brain asks before a risky action: Cancel (default) or Do it.
     Confirm { summary: String, seconds: f32 },
-    /// Drive mode needs an explicit yes once.
-    DriveConsent,
 }
 
 pub const MAX_LINES: usize = 4;

@@ -1,10 +1,9 @@
-//! Input. Background mode: window messages posted to the bound target only
-//! (the window under the point, or the target's focused window), checked
-//! against the target's pid and start time; the pointer never moves.
-//! Drive mode: SendInput records tagged with EVENT_TAG in dwExtraInfo,
-//! refused while the user holds a modifier (keys the agent holds aside), kept
-//! on the target's window in Private mode; what the agent holds is tracked
-//! and released (`keys::drive`, `Input::release_all`).
+//! Input, in the foreground only: SendInput records tagged with EVENT_TAG in
+//! dwExtraInfo, as a person uses the mouse and keyboard. In Private mode the
+//! bound app's window is brought forward first (`front::bring`) and the
+//! pointer and keys are kept on it. Refused while the user holds a modifier
+//! (keys the agent holds aside); what the agent holds is tracked and
+//! released (`keys::drive`, `Input::release_all`).
 
 use std::time::Duration;
 
@@ -12,31 +11,25 @@ use flick_client_core::backend::Input;
 use flick_client_core::plan::{Held, PlannedEvent};
 use flick_client_core::privacy::TargetBinding;
 use flick_client_core::protocol::Mode;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
-    KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
+    KEYBDINPUT, MOUSE_EVENT_FLAGS, MOUSEINPUT, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
-use super::{monitor, probe};
-use crate::background::{self, Msg};
+use super::{front, monitor, probe};
 use crate::keys::{self, EXTRA_INFO, Record};
 use crate::winlist;
 
-/// Holds what the agent holds down in drive mode, so the modifier guard
+/// Holds what the agent holds down, so the modifier guard
 /// skips it and `release_all` lets go of it.
 #[derive(Default)]
 pub struct WinInput {
     held: Held,
-}
-
-fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
-    move |e| format!("input: {what}: {e}")
 }
 
 /// The window is the bound instance's (same pid, same start time).
@@ -45,9 +38,10 @@ fn owned_by(h: HWND, target: TargetBinding) -> bool {
 }
 
 /// The target's control that takes keys: the thread's focus window; when
-/// that is null (the app is in the background, so Windows reports no
-/// focus), the caret's window, then the thread's active window, then the
-/// topmost window. Each candidate must belong to the target.
+/// that is null (another app is in front, so Windows reports no focus),
+/// the caret's window, then the thread's active window, then the topmost
+/// window. Each candidate must belong to the target. Read only: typed text
+/// is read back from it.
 pub(crate) fn focus_window(target: TargetBinding) -> Result<HWND, String> {
     let windows = probe::windows();
     let top = winlist::paint_order(&windows, target)
@@ -74,73 +68,6 @@ pub(crate) fn focus_window(target: TargetBinding) -> Result<HWND, String> {
         }
         Ok(h)
     }
-}
-
-fn post(h: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<(), String> {
-    // SAFETY: PostMessageW copies the values; the window was checked to be the target's.
-    unsafe { PostMessageW(Some(h), msg, WPARAM(wparam), LPARAM(lparam)) }.map_err(err("post"))
-}
-
-fn background(events: &[PlannedEvent], target: TargetBinding) -> Result<&'static str, String> {
-    let msgs = background::messages(events)?;
-    let mut focus: Option<HWND> = None;
-    for m in msgs {
-        match m {
-            Msg::Mouse { msg, x, y, wparam } => {
-                let screen = POINT {
-                    x: x.floor() as i32,
-                    y: y.floor() as i32,
-                };
-                // SAFETY: plain queries; the result is checked before use.
-                let h = unsafe { WindowFromPoint(screen) };
-                if !owned_by(h, target) {
-                    return Err("off_target_window".into());
-                }
-                let mut client = screen;
-                // SAFETY: valid window and out pointer.
-                unsafe {
-                    let _ = ScreenToClient(h, &mut client);
-                }
-                post(h, msg, wparam, background::point_lparam(client.x, client.y))?;
-            }
-            Msg::Wheel { msg, x, y, delta } => {
-                let screen = POINT {
-                    x: x.floor() as i32,
-                    y: y.floor() as i32,
-                };
-                // SAFETY: as above.
-                let h = unsafe { WindowFromPoint(screen) };
-                if !owned_by(h, target) {
-                    return Err("off_target_window".into());
-                }
-                post(
-                    h,
-                    msg,
-                    ((delta as u16) as usize) << 16,
-                    background::point_lparam(screen.x, screen.y),
-                )?;
-            }
-            Msg::Key { msg, vk } => {
-                let h = match focus {
-                    Some(h) => h,
-                    None => *focus.insert(focus_window(target)?),
-                };
-                // SAFETY: a pure mapping call.
-                let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
-                let extended = keys::EXTENDED_VKS.contains(&vk);
-                post(h, msg, vk as usize, background::key_lparam(msg, scan, extended))?;
-            }
-            Msg::Char { unit } => {
-                let h = match focus {
-                    Some(h) => h,
-                    None => *focus.insert(focus_window(target)?),
-                };
-                post(h, background::WM_CHAR, unit as usize, 1)?;
-            }
-            Msg::Sleep { ms } => std::thread::sleep(Duration::from_millis(ms)),
-        }
-    }
-    Ok("pid-events")
 }
 
 fn input(r: &Record) -> Option<INPUT> {
@@ -207,6 +134,17 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
     }
 }
 
+/// The batch presses, moves, scrolls or types something (not only sleeps
+/// and releases): the target must be in front for it.
+fn acts(events: &[PlannedEvent]) -> bool {
+    events.iter().any(|e| {
+        !matches!(
+            e,
+            PlannedEvent::Sleep { .. } | PlannedEvent::KeyUp { .. } | PlannedEvent::MouseUp { .. }
+        )
+    })
+}
+
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
         // SAFETY: GetAsyncKeyState only reads key state.
@@ -215,8 +153,12 @@ impl WinInput {
             &keys::held_vks(&self.held),
         )?;
         if let Some(target) = target {
-            // Private mode: the pointer and the keys stay on the bound app,
-            // as in background mode. Checked before anything is sent.
+            // Private mode: the bound app comes to the front first, as a
+            // person clicks a window before typing there; then the pointer
+            // and the keys stay on it. Checked before anything is sent.
+            if acts(events) {
+                front::bring(target)?;
+            }
             let mut cursor = POINT::default();
             // SAFETY: plain reads; results are checked before use.
             let (cursor, front) = unsafe {
@@ -282,8 +224,8 @@ impl Input for WinInput {
         target: Option<TargetBinding>,
     ) -> Result<&'static str, String> {
         match mode {
-            Mode::Background => background(events, target.ok_or("no_target_app")?),
             Mode::Drive => self.drive(events, target),
+            Mode::Background => Err("bad_command: Flick on Windows acts only in the foreground".into()),
             Mode::DryRun | Mode::Guide => Err("bad_command: nothing is posted in this mode".into()),
         }
     }

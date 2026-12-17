@@ -27,7 +27,6 @@ pub struct ClientConfig {
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,
-    pub drive_consent: bool,
     pub confirm: ConfirmPolicy,
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
@@ -46,7 +45,6 @@ impl ClientConfig {
             client_name: client_name.to_string(),
             mode: Mode::DryRun,
             scope: CaptureScope::FullScreen { display: 1 },
-            drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
             confirmations: true,
@@ -55,20 +53,19 @@ impl ClientConfig {
     }
 }
 
+/// `drive_consent` in session.create and client.state: a session in Drive
+/// (the foreground: the user's own mouse and keyboard) asks for it. The app
+/// chose the mode; there is no separate consent step. The brain gives it
+/// only to the app that started it (or when its config allows).
+fn drive_consent(mode: Mode) -> Option<bool> {
+    (mode == Mode::Drive).then_some(true)
+}
+
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
-
-const POINTER_REFUSAL_HINT: &str =
-    "Background pointer input refused. Check that the requested point is inside the target window and unobstructed.";
-const KEYBOARD_REFUSAL_HINT: &str = "Background keyboard/text input refused. Check that the target window is still open and the intended field is selected.";
-
-struct InputRefusal {
-    cmd_id: String,
-    hint: &'static str,
-}
 
 /// How much of a read-back field value goes on the wire besides the text
 /// just typed: its end, where that text is (at most 2000 characters).
@@ -78,28 +75,6 @@ fn field_tail(value: &str, typed: &str) -> String {
     let keep = (typed.chars().count() + FIELD_TAIL).min(2000);
     let n = value.chars().count();
     value.chars().skip(n.saturating_sub(keep)).collect()
-}
-
-/// Only attribute refusals when the plan identifies exactly one input family.
-fn refusal_hint(events: &[plan::PlannedEvent]) -> Option<&'static str> {
-    let (mut pointer, mut keys) = (false, false);
-    for e in events {
-        match e {
-            plan::PlannedEvent::MouseMove { .. }
-            | plan::PlannedEvent::MouseDown { .. }
-            | plan::PlannedEvent::MouseUp { .. }
-            | plan::PlannedEvent::Scroll { .. } => pointer = true,
-            plan::PlannedEvent::KeyDown { .. }
-            | plan::PlannedEvent::KeyUp { .. }
-            | plan::PlannedEvent::Unicode { .. } => keys = true,
-            plan::PlannedEvent::Sleep { .. } => {}
-        }
-    }
-    match (pointer, keys) {
-        (true, false) => Some(POINTER_REFUSAL_HINT),
-        (false, true) => Some(KEYBOARD_REFUSAL_HINT),
-        _ => None,
-    }
 }
 
 pub struct Client<T: Transport> {
@@ -137,8 +112,6 @@ pub struct Client<T: Transport> {
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
-    /// Local Windows diagnostics, kept separate from the session log and wire results.
-    refusals: Vec<InputRefusal>,
 }
 
 impl<T: Transport> Client<T> {
@@ -171,7 +144,6 @@ impl<T: Transport> Client<T> {
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
-            refusals: Vec::new(),
         }
     }
 
@@ -227,7 +199,7 @@ impl<T: Transport> Client<T> {
             },
             target_app,
             capabilities,
-            drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            drive_consent: drive_consent(self.cfg.mode),
             platform: self.cfg.platform.clone(),
             confirmations: (!self.cfg.confirmations).then_some(false),
             owner_nonce: self.cfg.owner.as_ref().map(|o| o.nonce.clone()),
@@ -581,7 +553,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "noop" }));
         }
         let target = self.binding();
-        safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
+        safety::check_mode(self.cfg.mode, c.mode, target.is_some())?;
         if line.is_element() {
             return self.run_element(c, &line);
         }
@@ -626,16 +598,6 @@ impl<T: Transport> Client<T> {
                 let released = self.release_input();
                 if !released.is_empty() {
                     self.log.push(format!("released after a failed post: {released:?}"));
-                }
-                if self.cfg.platform.as_deref() == Some("windows")
-                    && self.cfg.mode == Mode::Background
-                    && e == "off_target_window"
-                    && let Some(hint) = refusal_hint(&events)
-                {
-                    self.refusals.push(InputRefusal {
-                        cmd_id: c.cmd_id.clone(),
-                        hint,
-                    });
                 }
                 Err(e)
             }
@@ -709,7 +671,7 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        let opened = self.b.launcher.open(name, self.cfg.mode == Mode::Background, target)?;
+        let opened = self.b.launcher.open(name, target)?;
         let via = if opened.already { "already-open" } else { "launch" };
         Ok(json!({ "via": via, "opened_app": opened.name }))
     }
@@ -837,14 +799,9 @@ impl<T: Transport> Client<T> {
             held,
             frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
             pointer,
-            drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
+            drive_consent: drive_consent(self.cfg.mode),
         };
         self.send(ev::CLIENT_STATE, &state)
-    }
-
-    /// The CLI prints these once at exit, after releasing input.
-    pub fn refusal_hints(&self) -> impl Iterator<Item = String> + '_ {
-        self.refusals.iter().map(|r| format!("{}: {}", r.cmd_id, r.hint))
     }
 }
 
@@ -855,25 +812,3 @@ impl<T: Transport> Drop for Client<T> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_hint_needs_one_unambiguous_input_family() {
-        use crate::lines::parse;
-        use crate::plan::plan;
-        let m = Mapping {
-            region: [0.0, 0.0, 10.0, 10.0],
-            frame: [10, 10],
-        };
-        let planned = |l: &str| plan(&parse(l).unwrap(), &m).unwrap();
-        assert_eq!(refusal_hint(&planned("click 1 1")), Some(POINTER_REFUSAL_HINT));
-        assert_eq!(refusal_hint(&planned(r#"type "x""#)), Some(KEYBOARD_REFUSAL_HINT));
-        assert_eq!(refusal_hint(&planned("press a")), Some(KEYBOARD_REFUSAL_HINT));
-        assert_eq!(refusal_hint(&planned("wait 10")), None, "sleeps only");
-        assert_eq!(refusal_hint(&[]), None, "nothing to post");
-        let mixed = [planned("click 1 1"), planned("press a")].concat();
-        assert_eq!(refusal_hint(&mixed), None, "both families: no guess");
-    }
-}

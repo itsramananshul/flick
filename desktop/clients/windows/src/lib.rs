@@ -9,10 +9,11 @@
 //!   window, no frame ([`frame`], [`winlist`], `win::capture`).
 //! - accessibility: UI Automation, one cache request on the target's own
 //!   windows; password fields are never read ([`uia`], `win::ax`).
-//! - input: UIA patterns (Invoke, Toggle, Select, Value, SetFocus) for
-//!   element lines and posted window messages for raw lines in background
-//!   mode, never moving the pointer ([`background`]); SendInput tagged with
-//!   EVENT_TAG only in drive mode, refused while a modifier is held ([`keys`]).
+//! - input: in the foreground, as a person does it. UIA patterns (Invoke,
+//!   Toggle, Select, Value, SetFocus) for element lines; SendInput tagged with
+//!   EVENT_TAG for the pointer, clicks, typing and the wheel, after the
+//!   target's window is brought forward, refused while a modifier is held
+//!   ([`keys`]). There is no background mode.
 //! - user monitor: low-level keyboard and mouse hooks; Esc twice stops
 //!   everything, user input takes over ([`hooks`], `win::monitor`).
 //!
@@ -20,7 +21,6 @@
 //! The `win` module only calls the Windows APIs and is compiled on Windows
 //! (checked from a Mac with `make check-windows`).
 
-pub mod background;
 pub mod brain;
 pub mod frame;
 pub mod hooks;
@@ -42,6 +42,18 @@ pub const CLIENT_NAME: &str = concat!(
     env!("CARGO_PKG_VERSION_MINOR")
 );
 
+/// Flick on Windows acts only in the foreground, as a person does.
+pub const NO_BACKGROUND: &str = "Flick on Windows has no background mode: it acts in the foreground.";
+
+/// The shared command line, without background mode.
+pub fn parse_args(args: &[String]) -> Result<Args, String> {
+    let a = runner::parse_args(args)?;
+    if a.mode == flick_client_core::protocol::Mode::Background {
+        return Err(NO_BACKGROUND.into());
+    }
+    Ok(a)
+}
+
 /// Shown before the first frame: what is shared, with whom, and how to stop.
 pub fn disclosure(a: &Args) -> String {
     let what = match &a.private {
@@ -61,7 +73,7 @@ pub fn disclosure(a: &Args) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match runner::parse_args(&args) {
+    let a = match parse_args(&args) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");
@@ -116,7 +128,7 @@ pub fn explain(error: String) -> String {
 fn real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
     win::init()?;
     let target = a.private.as_deref().map(win::find_target).transpose()?;
-    let backends = win::backends(target, a.mode == flick_client_core::protocol::Mode::Background)?;
+    let backends = win::backends(target)?;
     let monitor = win::monitor::Monitor::start()?;
     let hooks = RunHooks {
         // Unused without --private (full screen binds nothing).
@@ -168,6 +180,14 @@ mod tests {
         assert!(explained.contains("--port"), "{explained}");
         let other = "handshake failed: bad response".to_string();
         assert_eq!(explain(other.clone()), other);
+    }
+
+    #[test]
+    fn there_is_no_background_mode() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let err = parse_args(&s(&["--fake", "--mode", "background", "--private", "notepad"])).unwrap_err();
+        assert_eq!(err, NO_BACKGROUND);
+        assert!(parse_args(&s(&["--fake", "--mode", "guide"])).is_ok());
     }
 
     #[test]

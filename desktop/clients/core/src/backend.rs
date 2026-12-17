@@ -107,11 +107,10 @@ pub const NO_LAUNCHER: &str = "bad_command: this client cannot open apps or fold
 pub trait Launcher {
     /// Start the app called `name`, or find it open, and wait until it shows
     /// a window. With `target` (Private mode) the app must be that process:
-    /// when it has a window nothing is started. `background`: do not bring
-    /// it to the front where the OS lets the launch choose. Errors:
-    /// `open_not_found` (no app has that name), `open_failed`.
-    fn open(&mut self, name: &str, background: bool, target: Option<TargetBinding>) -> Result<Opened, String> {
-        let _ = (name, background, target);
+    /// when it has a window nothing is started. The app comes to the front.
+    /// Errors: `open_not_found` (no app has that name), `open_failed`.
+    fn open(&mut self, name: &str, target: Option<TargetBinding>) -> Result<Opened, String> {
+        let _ = (name, target);
         Err(NO_LAUNCHER.into())
     }
 

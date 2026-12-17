@@ -215,7 +215,7 @@ pub fn activate(hwnd: HWND) {
 }
 
 /// The executable name (no extension) of the app in front, if it is not
-/// Flick: the app Private mode and Background act on.
+/// Flick: the app a Drive session acts on.
 pub fn front_app() -> Option<String> {
     // SAFETY: plain queries; the process handle is closed below.
     unsafe {

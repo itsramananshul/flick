@@ -138,8 +138,18 @@ pub fn paint_order(windows: &[(isize, WindowInfo)], binding: TargetBinding) -> V
         .collect()
 }
 
+/// The target's window to bring to the front: its topmost window on screen,
+/// else its topmost minimized one.
+pub fn front_candidate(windows: &[(isize, WindowInfo)], binding: TargetBinding) -> Option<isize> {
+    let mine = || windows.iter().filter(|(_, w)| w.owner == binding);
+    mine()
+        .find(|(_, w)| w.on_screen)
+        .or_else(|| mine().next())
+        .map(|(h, _)| *h)
+}
+
 /// The first non-null window of `candidates` (focus, caret, active), else
-/// `fallback` (the target's topmost window). Background keys go there.
+/// `fallback` (the target's topmost window): the window that takes keys.
 pub fn first_window(candidates: &[isize], fallback: isize) -> isize {
     candidates.iter().copied().find(|h| *h != 0).unwrap_or(fallback)
 }
@@ -397,6 +407,25 @@ mod tests {
                 .unwrap_err()
                 .ends_with("start it first")
         );
+    }
+
+    #[test]
+    fn the_window_brought_forward_is_the_targets_topmost_on_screen() {
+        let a = TargetBinding { pid: 1, start_time: 5 };
+        let b = TargetBinding { pid: 2, start_time: 6 };
+        let w = |owner, on_screen| WindowInfo {
+            owner,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            on_screen,
+        };
+        // Topmost first: a minimized window of a, b's window, a's window.
+        let list = vec![(1, w(a, false)), (2, w(b, true)), (3, w(a, true))];
+        assert_eq!(front_candidate(&list, a), Some(3));
+        assert_eq!(front_candidate(&list, b), Some(2));
+        // Only minimized: that one is restored.
+        assert_eq!(front_candidate(&list[..2], a), Some(1));
+        let c = TargetBinding { pid: 3, start_time: 7 };
+        assert_eq!(front_candidate(&list, c), None);
     }
 
     #[test]

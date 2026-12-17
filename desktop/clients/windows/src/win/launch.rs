@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::{
     SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
     ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::probe;
@@ -89,7 +89,7 @@ fn open_window(name: &str, exe: Option<&str>) -> Option<isize> {
     })
 }
 
-fn start(app: &App, background: bool) -> Result<(), String> {
+fn start(app: &App) -> Result<(), String> {
     let file = HSTRING::from(format!("shell:AppsFolder\\{}", app.parsing));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -97,13 +97,7 @@ fn start(app: &App, background: bool) -> Result<(), String> {
         hwnd: HWND::default(),
         lpVerb: w!("open"),
         lpFile: PCWSTR(file.as_ptr()),
-        // Background mode: ask the app to open its window without taking
-        // the foreground (programs honour it; some Store apps do not).
-        nShow: if background {
-            SW_SHOWNOACTIVATE.0
-        } else {
-            SW_SHOWNORMAL.0
-        },
+        nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
     // SAFETY: info and the strings it points to outlive the call.
@@ -111,12 +105,13 @@ fn start(app: &App, background: bool) -> Result<(), String> {
 }
 
 impl Launcher for WinLauncher {
-    fn open(&mut self, name: &str, background: bool, target: Option<TargetBinding>) -> Result<Opened, String> {
+    fn open(&mut self, name: &str, target: Option<TargetBinding>) -> Result<Opened, String> {
         let name = launch::valid_name(name)?;
         if let Some(t) = target {
-            // Private mode: the session shares this one running app.
+            // Private mode: the session shares this one running app; it
+            // comes to the front, as a person switches to it.
             return match windows_now().into_iter().any(|(_, owner)| owner == t) {
-                true => Ok(Opened {
+                true => super::front::bring(t).map(|()| Opened {
                     name: name.to_string(),
                     already: true,
                 }),
@@ -132,14 +127,15 @@ impl Launcher for WinLauncher {
             .to_lowercase()
             .ends_with(".exe")
             .then(|| launch::exe_stem(&app.parsing));
-        if open_window(&app.name, exe.as_deref()).is_some() {
+        if let Some(h) = open_window(&app.name, exe.as_deref()) {
+            super::front::activate(h);
             return Ok(Opened {
                 name: app.name,
                 already: true,
             });
         }
         let before: HashSet<isize> = windows_now().into_iter().map(|(h, _)| h).collect();
-        start(&app, background)?;
+        start(&app)?;
         let deadline = Instant::now() + WINDOW_WAIT;
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(250));

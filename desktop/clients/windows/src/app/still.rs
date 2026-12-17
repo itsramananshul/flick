@@ -183,8 +183,6 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     v.phase = Phase::Waiting;
     v.cursor_out = true;
     scenes.push(("island-confirm", v, Field::default(), Some(4.)));
-    let v = View { sheet: Some(Sheet::DriveConsent), ..View::default() };
-    scenes.push(("island-drive-consent", v, Field::default(), None));
     let (w, h) = (DESK.0, 120.);
     let wave = wave();
     for (name, v, f, asked) in scenes {

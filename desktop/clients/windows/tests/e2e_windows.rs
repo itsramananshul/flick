@@ -1,7 +1,7 @@
 //! End to end on a real Windows desktop (the windows-latest runner): the real
 //! backends against the Win32 fixture app and the real brain with a scripted
-//! fake model. Private mode, background mode: the client reads the fixture's
-//! UI Automation tree, the scripted planner types into the Name field and
+//! fake model. Private mode, in the foreground (Drive, the only acting
+//! mode on Windows): the client reads the fixture's UI Automation tree, the scripted planner types into the Name field and
 //! presses the button by element number, and the fixture reports the press.
 //! Also: a full-screen frame, and the hooks seeing Esc twice.
 //!
@@ -20,6 +20,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use flick_client_core::backend::{Accessibility, AxAction, Capture, Frame};
+use flick_client_core::owner::Owner;
 use flick_client_core::privacy::{self, AxNode, CapturePlan, CaptureScope, TargetBinding, WindowInfo};
 use flick_client_core::protocol::{AxElement, BrainEvent, DisplayInfo, Mode};
 use flick_client_core::safety::{Decision, InputArbiter};
@@ -64,6 +65,10 @@ fn lines(child: &mut Child) -> Receiver<String> {
     rx
 }
 
+/// The token the test brain takes as its owner's (the app that starts a
+/// brain gives it one): its Drive sessions are the owner's.
+const OWNER_TOKEN: &str = "e2e0owner0token0for0the0windows0fixture0run";
+
 /// The real brain with the scripted fake model, reading its replies from `script`.
 /// Only called once `enabled()`: with FLICK_WINDOWS_E2E=1 a missing
 /// FLICK_PYTHON fails the test, so a CI step without it cannot pass by
@@ -80,6 +85,7 @@ fn brain(script: &PathBuf) -> (Proc, String) {
         .arg(&data)
         .current_dir(&root)
         .env("FLICK_FAKE_SCRIPT_FILE", script)
+        .env("FLICK_OWNER_TOKEN", OWNER_TOKEN)
         .env_remove("OPENAI_API_KEY")
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("GEMINI_API_KEY")
@@ -182,7 +188,7 @@ fn values(nodes: &[AxNode], out: &mut Vec<String>) {
 }
 
 #[test]
-fn private_background_session_types_and_presses_through_ui_automation() {
+fn private_drive_session_types_and_presses_through_ui_automation() {
     if !enabled() {
         return;
     }
@@ -203,9 +209,9 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     };
     assert_eq!(target.pid, fx.pid);
 
-    // A Background session: focus-stealing UIA actions are refused (#747);
-    // typing (SetValue) and pressing (Invoke) still run.
-    let mut b = win::backends(Some(target), true).unwrap();
+    // A Drive session (the foreground): typing (SetValue) and pressing
+    // (Invoke) by element number.
+    let mut b = win::backends(Some(target)).unwrap();
     let trees = Rc::new(RefCell::new(Vec::new()));
     let reads = Rc::new(RefCell::new(Vec::new()));
     let frames = Rc::new(RefCell::new(Vec::new()));
@@ -220,7 +226,11 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     });
 
     let mut cfg = ClientConfig::new(CLIENT_NAME);
-    cfg.mode = Mode::Background;
+    cfg.mode = Mode::Drive;
+    cfg.owner = Some(Owner {
+        token: OWNER_TOKEN.into(),
+        nonce: "e2e0nonce0".repeat(4),
+    });
     cfg.scope = CaptureScope::Private {
         display: 1,
         binding: target,
@@ -315,7 +325,7 @@ fn full_screen_capture_sends_the_primary_display() {
     // Each step is logged first, so a crash in native code names its call.
     eprintln!("capture e2e: backends");
     win::init().unwrap();
-    let mut b = win::backends(None, false).unwrap();
+    let mut b = win::backends(None).unwrap();
     let bounds = b.capture.display_bounds(1).unwrap();
     eprintln!("capture e2e: display 1 is {bounds:?}, grabbing");
     let plan = privacy::plan_capture(&CaptureScope::FullScreen { display: 1 }, bounds, &[]).unwrap();
@@ -369,8 +379,7 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     assert!(decisions.contains(&Decision::KillAll), "{decisions:?}");
 }
 
-/// Drive mode is not reachable from the binary yet (runner.rs refuses it);
-/// this drives the real input backend directly on the runner's desktop.
+/// The headless runner refuses Drive (runner.rs); this drives the real input backend directly on the runner's desktop.
 #[test]
 fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     if !enabled() {
@@ -389,7 +398,7 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
         }
     };
     assert_eq!(target.pid, fx.pid);
-    let mut b = win::backends(Some(target), false).unwrap();
+    let mut b = win::backends(Some(target)).unwrap();
     // SAFETY: reads key state only.
     let lshift_down = || unsafe { GetAsyncKeyState(0xA0) } < 0;
 
