@@ -55,7 +55,9 @@ impl KillSwitch {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserEventKind {
-    KeyDown { escape: bool },
+    KeyDown {
+        escape: bool,
+    },
     KeyUp,
     MouseDown,
     MouseUp,
@@ -70,7 +72,10 @@ pub enum UserEventKind {
     OwnShortcut,
     /// Pointer motion with where it went (physical pixels). Counts only when
     /// it travels `MIN_TRAVEL`, so a resting hand's jitter never stops a task.
-    MouseMoveTo { x: i32, y: i32 },
+    MouseMoveTo {
+        x: i32,
+        y: i32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -301,7 +306,11 @@ mod tests {
         assert_eq!(a.observe(ev(UserEventKind::MouseDown, 10.5), true), Decision::Ignore);
         assert_eq!(a.observe(key(false, 11.0), true), Decision::Ignore);
         a.speaking(false, 12.0);
-        assert_eq!(a.observe(key(false, 12.3), true), Decision::Ignore, "inside the 0.5 s after");
+        assert_eq!(
+            a.observe(key(false, 12.3), true),
+            Decision::Ignore,
+            "inside the 0.5 s after"
+        );
         assert_eq!(a.observe(key(false, 12.6), true), Decision::Interrupt);
         // Esc twice works while speaking.
         let mut a = InputArbiter::new();

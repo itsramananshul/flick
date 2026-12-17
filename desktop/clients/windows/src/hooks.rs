@@ -173,7 +173,10 @@ mod tests {
             a.observe(mouse(WM_LBUTTONDOWN, EXTRA_INFO, 0, 0, 1.1).unwrap(), true),
             Decision::Ignore
         );
-        assert_eq!(keyboard(WM_SYSKEYDOWN, 0x12, 0, 0, &[], 0.0).unwrap().kind, UserEventKind::Modifier);
+        assert_eq!(
+            keyboard(WM_SYSKEYDOWN, 0x12, 0, 0, &[], 0.0).unwrap().kind,
+            UserEventKind::Modifier
+        );
         assert_eq!(
             keyboard(WM_SYSKEYDOWN, 0x41, 0, MOD_ALT, &[], 0.0).unwrap().kind,
             UserEventKind::KeyDown { escape: false }
@@ -198,7 +201,10 @@ mod tests {
         assert!(!user(mouse(WM_LBUTTONUP, 0, 0, 0, 0.0)));
         assert!(!user(mouse(WM_MOUSEMOVE, 0, 0, 0, 0.0)));
         // Nor do the modifiers alone or Flick's own talk key.
-        let talk = [Shortcut { modifiers: MOD_CONTROL | MOD_ALT, vk: 0x20 }];
+        let talk = [Shortcut {
+            modifiers: MOD_CONTROL | MOD_ALT,
+            vk: 0x20,
+        }];
         assert!(!user(keyboard(WM_KEYDOWN, 0x11, 0, 0, &talk, 0.0)));
         assert!(!user(keyboard(WM_KEYDOWN, 0x20, 0, MOD_CONTROL | MOD_ALT, &talk, 0.0)));
     }
@@ -207,7 +213,10 @@ mod tests {
     fn holding_and_letting_go_of_the_talk_key_never_takes_over() {
         // Ctrl+Alt+Space held while a command runs, Space auto-repeating,
         // then let go in any order: the "open Safari" said twice (Mac).
-        let talk = [Shortcut { modifiers: MOD_CONTROL | MOD_ALT, vk: 0x20 }];
+        let talk = [Shortcut {
+            modifiers: MOD_CONTROL | MOD_ALT,
+            vk: 0x20,
+        }];
         let both = MOD_CONTROL | MOD_ALT;
         let seq = [
             keyboard(WM_KEYDOWN, 0xA2, 0, 0, &talk, 0.0),

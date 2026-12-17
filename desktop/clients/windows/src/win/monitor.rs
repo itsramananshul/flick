@@ -98,7 +98,14 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let own = OWN.read().map(|g| g.clone()).unwrap_or_default();
-        forward(hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, held(), &own, now()));
+        forward(hooks::keyboard(
+            wparam.0 as u32,
+            k.vkCode,
+            k.dwExtraInfo,
+            held(),
+            &own,
+            now(),
+        ));
     }
     // SAFETY: always pass the event on; the monitor never swallows input.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
