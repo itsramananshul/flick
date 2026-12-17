@@ -16,18 +16,44 @@ extension Executor {
     /// The end of a field's text that goes back to the brain after typing.
     static let fieldTail = 200
 
+    /// The process whose element Accessibility finds under `p`: the one a
+    /// click there reaches. nil when the system does not say.
+    public static func pidUnder(_ p: CGPoint) -> pid_t? {
+        var el: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &el) == .success, let el else {
+            return nil
+        }
+        var pid: pid_t = 0
+        return AXUIElementGetPid(el, &pid) == .success ? pid : nil
+    }
+
+    /// A window of another process lies over the point. Is the click still
+    /// `pid`'s? A see-through window that passes clicks on (a screen pen, a
+    /// recorder's frame, a second Flick's overlay) is in the window list like
+    /// any other, and counting it as a cover refused every element on screen.
+    /// What a click reaches is what Accessibility finds at the point: only
+    /// when that is `pid`'s own element does the click go ahead.
+    static func reachesThroughCover(_ pid: pid_t, at p: CGPoint, under: (CGPoint) -> pid_t? = pidUnder) -> Bool {
+        under(p) == pid
+    }
+
     /// Would a click at `p` land in `pid`'s own window? The same window
-    /// stack Private Drive checks clicks against (`clickStack`).
-    static func pointBelongs(to pid: pid_t, at p: CGPoint, own: pid_t) -> Bool {
+    /// stack Private Drive checks clicks against (`clickStack`), then, when
+    /// another process's window is over the point, what is really under it.
+    public static func pointBelongs(to pid: pid_t, at p: CGPoint, own: pid_t) -> Bool {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return true  // the window list is unavailable: let the click try
         }
         let ownWindows = OwnWindows.snapshot()
         let primary = NSScreen.screens.first?.frame.height ?? 0
         let dock = dockArea(screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) }, primaryHeight: primary)
-        let stack = clickStack(info, target: pid, own: own, ownClickThrough: ownWindows.clickThrough,
-                               ownTakingClicks: ownWindows.takingClicks, dock: dock)
-        return stack.first { $0.contains(Double(p.x), Double(p.y)) }?.isTarget ?? false
+        // Flick's own windows (the strip, the overlay, the drawing layer) are
+        // see-through and pass clicks on, except the parts that say they take
+        // clicks (`takingClicks`): they never count as covering an element.
+        let others = info.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != own }
+        let stack = clickStack(others, target: pid, own: own, ownClickThrough: [], ownTakingClicks: ownWindows.takingClicks, dock: dock)
+        if stack.first(where: { $0.contains(Double(p.x), Double(p.y)) })?.isTarget ?? false { return true }
+        return reachesThroughCover(pid, at: p)
     }
 
     /// `axOnly` (the brain's fast safety path, text fields only): the field

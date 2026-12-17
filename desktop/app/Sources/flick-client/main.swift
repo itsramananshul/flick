@@ -6,6 +6,7 @@ import FlickCore
 //
 //   flick-client connect [--brain URL] [--mode drive|dry-run|guide] [--target-app NAME] [--capture screen|app]
 //               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--once SECONDS]
+//               [--screen-elements on|off]
 //               [--tts system|openai|off]
 //               [--live [--live-provider gemini-live:gemini-4-live] [--speak]]
 //   flick-client act [--mode ...] [--target-app NAME] LINE...      run lines locally (no brain)
@@ -109,6 +110,11 @@ case "hit":
     let p = CGPoint(x: g.x, y: g.y)
     print("global \(Probe.fmt(p))")
     print("hit test: \(root.element(at: p)?.description ?? "nil")")
+    // What a whole-screen `press #N` checks before it clicks there.
+    let pid = Probe.app(app).processIdentifier
+    let under = Executor.pidUnder(p)
+    print("under the point: pid \(under.map(String.init) ?? "nil") (\(under.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "?")); "
+        + "a click there is \(app)'s: \(Executor.pointBelongs(to: pid, at: p, own: getpid()))")
     if let n = root.elementOrDeepest(at: p) {
         print("refined:  \(n.description) actions=\(n.actions) focusSettable=\(n.isSettable(kAXFocusedAttribute))")
     }
