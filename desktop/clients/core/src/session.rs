@@ -67,6 +67,35 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
 
+/// The element table is read again for a changed frame while the agent is
+/// acting (a command ran in the last TABLE_ACTIVE) and otherwise at most
+/// every TABLE_EVERY, so a playing video does not keep the session reading
+/// the tree (a read after a page change takes about 300 ms on Windows). A
+/// frame that shows nothing new is sent with the last table, unread, unless
+/// a change was skipped: then the screen has settled and it is read once.
+const TABLE_ACTIVE: Duration = Duration::from_secs(2);
+const TABLE_EVERY: Duration = Duration::from_secs(1);
+
+/// When the element table must be read for a frame (TABLE_ACTIVE).
+/// `same`: the frame shows what the last one did; `behind`: a changed frame
+/// went out with an unread table.
+pub fn read_table(same: bool, behind: bool, since_command: Option<Duration>, since_read: Option<Duration>) -> bool {
+    let Some(since_read) = since_read else {
+        return true;
+    };
+    if same {
+        return behind;
+    }
+    since_command.is_some_and(|t| t < TABLE_ACTIVE) || since_read >= TABLE_EVERY
+}
+
+fn digest(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
 /// How much of a read-back field value goes on the wire besides the text
 /// just typed: its end, where that text is (at most 2000 characters).
 pub const FIELD_TAIL: usize = 200;
@@ -90,6 +119,13 @@ pub struct Client<T: Transport> {
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
     table_serial: u32,
+    /// The last frame sent (its digest and size), when the table was last
+    /// read, whether a changed frame went out with an unread table, and
+    /// when the last command ran (read_table).
+    shown: Option<(u64, [u32; 2])>,
+    table_read: Option<Instant>,
+    table_behind: bool,
+    commanded: Option<Instant>,
     arbiter: InputArbiter,
     /// Commands not finished yet, the running one first.
     queue: VecDeque<WireCommand>,
@@ -130,6 +166,10 @@ impl<T: Transport> Client<T> {
             tables: VecDeque::new(),
             last_table: None,
             table_serial: 0,
+            shown: None,
+            table_read: None,
+            table_behind: false,
+            commanded: None,
             arbiter: InputArbiter::new(),
             queue: VecDeque::new(),
             wake: None,
@@ -203,7 +243,11 @@ impl<T: Transport> Client<T> {
             platform: self.cfg.platform.clone(),
             confirmations: (!self.cfg.confirmations).then_some(false),
             owner_nonce: self.cfg.owner.as_ref().map(|o| o.nonce.clone()),
-            owner_proof: self.cfg.owner.as_ref().map(|o| owner::proof(&o.token, owner::APP_ROLE, &o.nonce)),
+            owner_proof: self
+                .cfg
+                .owner
+                .as_ref()
+                .map(|o| owner::proof(&o.token, owner::APP_ROLE, &o.nonce)),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
@@ -213,7 +257,11 @@ impl<T: Transport> Client<T> {
                 // anything else on its port gets no frame and no input.
                 if let Some(o) = &self.cfg.owner {
                     let expected = owner::proof(&o.token, owner::BRAIN_ROLE, &o.nonce);
-                    if !c.owner_proof.as_deref().is_some_and(|p| owner::proofs_match(p, &expected)) {
+                    if !c
+                        .owner_proof
+                        .as_deref()
+                        .is_some_and(|p| owner::proofs_match(p, &expected))
+                    {
                         self.session = None;
                         return Err("another program answered as the brain".into());
                     }
@@ -235,7 +283,8 @@ impl<T: Transport> Client<T> {
             return Ok(());
         }
         self.audio_seq += 1;
-        self.t.send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm))
+        self.t
+            .send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm))
     }
 
     /// Push to talk released. Carries the pointer at that moment (global
@@ -279,6 +328,9 @@ impl<T: Transport> Client<T> {
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
+        let shown = (digest(&frame.jpeg), size);
+        let same = self.shown == Some(shown);
+        self.shown = Some(shown);
         self.t
             .send_binary(media::encode(MediaKind::ScreenFrame, self.now(), seq, &frame.jpeg))?;
         let private = plan.keep.is_some();
@@ -305,29 +357,42 @@ impl<T: Transport> Client<T> {
             self.frames.pop_front();
         }
         if let Some(target) = self.binding() {
-            self.send_table(target, seq, plan.region, size)?;
+            let since = |t: Option<Instant>| t.map(|t| t.elapsed());
+            let fits = self.last_table.as_ref().is_some_and(|(_, s)| *s == size);
+            let read = !fits || read_table(same, self.table_behind, since(self.commanded), since(self.table_read));
+            if read {
+                self.table_read = Some(Instant::now());
+                self.table_behind = false;
+                self.send_table(target, seq, plan.region, size)?;
+            } else {
+                self.table_behind |= !same;
+                self.send_unchanged(seq, size)?;
+            }
         }
         Ok(true)
+    }
+
+    /// The last table still stands for frame `seq`.
+    fn send_unchanged(&mut self, seq: u32, size: [u32; 2]) -> Result<(), String> {
+        let table = self.tables.back().map(|(t, _)| t.clone()).unwrap_or_default();
+        self.send(
+            ev::AX_ELEMENTS,
+            &AxElements {
+                table,
+                frame_seq: seq,
+                frame: size,
+                elements: None,
+                truncated: None,
+                unchanged: Some(true),
+            },
+        )
     }
 
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
         let (elements, truncated) = privacy::element_table(&tree, target, size);
-        if self.last_table.as_ref() == Some(&(elements.clone(), size))
-            && let Some((table, _)) = self.tables.back()
-        {
-            let table = table.clone();
-            return self.send(
-                ev::AX_ELEMENTS,
-                &AxElements {
-                    table,
-                    frame_seq: seq,
-                    frame: size,
-                    elements: None,
-                    truncated: None,
-                    unchanged: Some(true),
-                },
-            );
+        if self.last_table.as_ref() == Some(&(elements.clone(), size)) && !self.tables.is_empty() {
+            return self.send_unchanged(seq, size);
         }
         self.table_serial += 1;
         let table = format!("t{}", self.table_serial);
@@ -449,6 +514,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.commanded = Some(Instant::now());
             self.finished.push(result);
             self.queue.pop_front();
         }
@@ -811,4 +877,3 @@ impl<T: Transport> Drop for Client<T> {
         let _ = self.release_input();
     }
 }
-

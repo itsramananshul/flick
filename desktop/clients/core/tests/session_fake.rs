@@ -594,11 +594,7 @@ fn session_create_carries_the_platform() {
         let (client_end, brain_end) = mem_pair();
         let mut b = Brain(brain_end);
         b.say("session.created", json!({"session": "s_2", "brain": "flick/0.2"}));
-        let mut c = Client::new(
-            ClientConfig::new("flick-test/0.1"),
-            client_end,
-            fakes::backends(None).0,
-        );
+        let mut c = Client::new(ClientConfig::new("flick-test/0.1"), client_end, fakes::backends(None).0);
         c.start(Duration::from_secs(1)).unwrap();
         (c, b)
     };
@@ -883,10 +879,7 @@ fn open_starts_an_app_by_name_through_the_launcher() {
     assert!(r[0]["error"].as_str().unwrap().starts_with("open_not_found"), "{r:?}");
     assert_eq!(
         *h.opened.borrow(),
-        vec![
-            ("notepad".to_string(), None),
-            ("Nothing Like It".to_string(), None)
-        ]
+        vec![("notepad".to_string(), None), ("Nothing Like It".to_string(), None)]
     );
     // Background without a bound app still acts on nothing, open included.
     let (mut c, mut brain, h2) = session(Mode::Background, false);
@@ -1000,7 +993,10 @@ fn interactive_confirmation_is_bound_to_one_request_and_expires() {
     let (mut c, mut brain, _) = session(Mode::Background, true);
     c.enable_interactive_confirmations();
     for yes in [false, true] {
-        brain.say("confirm.request", json!({"confirm_id":"active","summary":"Close tab","countdown_s":60}));
+        brain.say(
+            "confirm.request",
+            json!({"confirm_id":"active","summary":"Close tab","countdown_s":60}),
+        );
         c.pump(T).unwrap();
         assert!(brain.idle());
         assert!(c.answer_confirmation("stale", true).is_err());
@@ -1018,7 +1014,11 @@ fn push_to_talk_streams_audio_then_ends_with_the_pointer() {
     c.send_audio(&[3, 0]).unwrap();
     for seq in [1, 2] {
         let m = brain.expect("media");
-        assert_eq!((m["kind"].as_u64(), m["seq"].as_u64()), (Some(2), Some(seq)), "PCM16 frames in order");
+        assert_eq!(
+            (m["kind"].as_u64(), m["seq"].as_u64()),
+            (Some(2), Some(seq)),
+            "PCM16 frames in order"
+        );
     }
     c.end_audio(Some((640, -12))).unwrap();
     assert_eq!(brain.expect("input.audio.end")["pointer"], json!({"x": 640, "y": -12}));
@@ -1042,7 +1042,10 @@ fn full_access_is_asked_with_the_owner_proof_and_the_brain_must_prove_it_back() 
         let (backends, _h) = fakes::backends(None);
         let mut cfg = ClientConfig::new("flick-windows/0.2");
         cfg.confirmations = confirmations;
-        cfg.owner = Some(Owner { token: token.clone(), nonce: nonce.clone() });
+        cfg.owner = Some(Owner {
+            token: token.clone(),
+            nonce: nonce.clone(),
+        });
         let mut brain = Brain(brain_end);
         let mut created = json!({"session": "s_1", "brain": "flick/0.2"});
         if let Some(p) = reply {
@@ -1059,14 +1062,41 @@ fn full_access_is_asked_with_the_owner_proof_and_the_brain_must_prove_it_back() 
     assert!(result.is_ok());
     assert_eq!(create["confirmations"], json!(false));
     assert_eq!(create["owner_nonce"], json!(nonce));
-    assert_eq!(create["owner_proof"], json!(owner::proof(&token, owner::APP_ROLE, &nonce)));
-    assert!(!create.to_string().contains(&token), "the token never crosses the socket");
+    assert_eq!(
+        create["owner_proof"],
+        json!(owner::proof(&token, owner::APP_ROLE, &nonce))
+    );
+    assert!(
+        !create.to_string().contains(&token),
+        "the token never crosses the socket"
+    );
     // Auto: the brain's default, so nothing is said about confirmations.
     let (_, create) = start(Some(owner::proof(&token, owner::BRAIN_ROLE, &nonce)), true);
     assert!(create.get("confirmations").is_none());
     // A listener that cannot prove the token is not the brain this app started.
-    for reply in [None, Some("0".repeat(64)), Some(owner::proof(&token, owner::APP_ROLE, &nonce))] {
+    for reply in [
+        None,
+        Some("0".repeat(64)),
+        Some(owner::proof(&token, owner::APP_ROLE, &nonce)),
+    ] {
         let (result, _) = start(reply, false);
         assert!(result.unwrap_err().contains("another program"));
     }
+}
+#[test]
+fn the_element_table_is_read_when_the_screen_changed_and_paced_otherwise() {
+    use flick_client_core::session::read_table;
+    let s = Duration::from_millis;
+    // No table yet: always read.
+    assert!(read_table(true, false, None, None));
+    // The same picture: the last table stands, unless a change went out unread.
+    assert!(!read_table(true, false, Some(s(100)), Some(s(100))));
+    assert!(read_table(true, true, None, Some(s(300))));
+    // A changed picture right after a command: read every time.
+    assert!(read_table(false, false, Some(s(1500)), Some(s(250))));
+    // A changed picture with nothing done for a while (a video plays): at
+    // most once a second.
+    assert!(!read_table(false, false, Some(s(5000)), Some(s(250))));
+    assert!(!read_table(false, false, None, Some(s(999))));
+    assert!(read_table(false, false, None, Some(s(1000))));
 }

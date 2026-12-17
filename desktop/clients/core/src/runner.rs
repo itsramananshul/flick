@@ -368,7 +368,8 @@ mod tests {
             let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
             assert_eq!(outcome, expected);
             assert_eq!(*h.grabs.borrow(), frames);
-            assert_eq!(h.ax_reads.borrow().len(), frames as usize);
+            // The fake's frames are all the same: the table is read once.
+            assert_eq!(h.ax_reads.borrow().len(), 1);
         };
         check(&["done"], u64::MAX, Ok(()), 1);
         check(&["stopped"], 2, Err("task stopped".into()), 1);

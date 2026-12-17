@@ -110,7 +110,12 @@ pub fn random_hex(n: usize) -> String {
     let mut bytes = vec![0u8; n];
     // SAFETY: a valid buffer of the given length.
     let status = unsafe {
-        BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), n as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            bytes.as_mut_ptr(),
+            n as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
     };
     assert!(status >= 0, "the system random number generator failed");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -151,7 +156,10 @@ impl Brain {
             std::fs::create_dir_all(&d).ok()?;
             File::create(d.join("brain.log")).ok()
         });
-        match log.as_ref().and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?))) {
+        match log
+            .as_ref()
+            .and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?)))
+        {
             Some((out, err)) => cmd.stdout(out).stderr(err),
             None => cmd.stdout(Stdio::null()).stderr(Stdio::null()),
         };
@@ -164,7 +172,12 @@ impl Brain {
         let job = Job::new()?;
         drop(socket);
         let child = cmd.spawn().map_err(|e| format!("Cannot start the brain: {e}"))?;
-        let brain = Self { child, addr, token, _job: job };
+        let brain = Self {
+            child,
+            addr,
+            token,
+            _job: job,
+        };
         if !brain._job.adopt(&brain.child) {
             return Err("Could not manage the brain process.".into());
         }
@@ -216,6 +229,10 @@ pub const IDLE_END: Duration = Duration::from_secs(20);
 /// Or this long after it began with no request at all.
 pub const NOTHING_END: Duration = Duration::from_secs(30);
 const LEVEL_EVERY: Duration = Duration::from_millis(33);
+/// Frames as the Mac streams them: up to 4 a second, so the brain sees an
+/// action's result within a quarter second. A frame that shows nothing new
+/// keeps the last element table (core `read_table`).
+pub const FRAME_EVERY: Duration = Duration::from_millis(250);
 
 fn audio_error(code: &str) -> bool {
     code == "audio" || code.starts_with("audio_")
@@ -243,7 +260,10 @@ impl Plan {
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         cfg.mode = self.mode;
         cfg.confirmations = !self.settings.full_access;
-        cfg.owner = Some(Owner { token: self.token.clone(), nonce: random_hex(24) });
+        cfg.owner = Some(Owner {
+            token: self.token.clone(),
+            nonce: random_hex(24),
+        });
         if let (Some(name), Some(binding)) = (self.private.clone(), target) {
             let displays = backends.capture.displays();
             let display = match displays.as_slice() {
@@ -418,7 +438,7 @@ impl Plan {
                 }
                 _ => {}
             }
-            if !vad.speaking() && last_frame.elapsed() >= Duration::from_secs(1) {
+            if !vad.speaking() && last_frame.elapsed() >= FRAME_EVERY {
                 c.capture_once()?;
                 last_frame = Instant::now();
             }
