@@ -351,7 +351,7 @@ impl Page {
             AGENT => {
                 y += setup::para(cv, g, "Flick plans every step with an agent you already pay for, or with an API key.", style::ROW, px, y - 8., pw, p.dim)? + 6.;
                 y += setup::plan_cards(cv, g, p, false, px, y, pw, &self.scan, d, hits)? + 22.;
-                y += setup::agent_rows(cv, g, p, false, px, y, pw, &self.scan, hits)? + 22.;
+                y += setup::agent_rows(cv, g, p, false, px, y, pw, &self.scan, d, hits)? + 22.;
                 // Your own endpoint: an OpenAI-compatible API and its key.
                 let on = d.s.provider == Provider::Compatible;
                 let card_top = y;

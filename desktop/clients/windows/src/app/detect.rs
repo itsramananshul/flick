@@ -7,7 +7,7 @@
 //! folder and an environment without keys or tokens, in a job that is killed
 //! with everything it started if it runs past its deadline.
 
-use super::settings::Provider;
+use super::settings::{Agent, Provider};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -56,7 +56,7 @@ pub struct Cli {
     classify: fn(i32, &str) -> Status,
     /// Extra folders its installer uses, relative to the user profile.
     dirs: &'static [&'static str],
-    /// The plan Flick's brain runs tasks through with this CLI, if any.
+    /// How Flick's brain runs tasks through this CLI, if it can.
     pub drives: Option<Provider>,
 }
 
@@ -127,8 +127,13 @@ const fn only_version(id: &'static str, name: &'static str, binary: &'static str
     Cli { id, name, binary, args: &["--version"], classify: version, dirs: &[], drives: None }
 }
 
+const fn agent(id: &'static str, name: &'static str, binary: &'static str, agent: Agent) -> Cli {
+    Cli { drives: Some(Provider::Agent(agent)), ..only_version(id, name, binary) }
+}
+
 /// The plans Flick runs tasks through first, then every other agent CLI it
-/// knows (found ones are shown; Flick cannot run tasks through them yet).
+/// knows: the brain plans through OpenCode, Gemini CLI, Cursor Agent, Qwen
+/// Code and Pi too (as on the Mac); the rest are only shown.
 pub const CLIS: [Cli; 13] = [
     Cli {
         id: "codex",
@@ -155,9 +160,9 @@ pub const CLIS: [Cli; 13] = [
         args: &["auth", "list", "--standalone", "--format", "json"],
         classify: opencode,
         dirs: &[".opencode/bin"],
-        drives: None,
+        drives: Some(Provider::Agent(Agent::OpenCode)),
     },
-    only_version("gemini", "Gemini CLI", "gemini"),
+    agent("gemini", "Gemini CLI", "gemini", Agent::Gemini),
     Cli {
         id: "cursor",
         name: "Cursor Agent",
@@ -165,10 +170,10 @@ pub const CLIS: [Cli; 13] = [
         args: &["status"],
         classify: cursor,
         dirs: &["AppData/Local/cursor-agent"],
-        drives: None,
+        drives: Some(Provider::Agent(Agent::Cursor)),
     },
-    only_version("qwen", "Qwen Code", "qwen"),
-    only_version("pi", "Pi", "pi"),
+    agent("qwen", "Qwen Code", "qwen", Agent::Qwen),
+    agent("pi", "Pi", "pi", Agent::Pi),
     only_version("aider", "Aider", "aider"),
     Cli {
         id: "antigravity",
@@ -359,9 +364,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_plans_run_tasks() {
+    fn the_plans_and_the_agent_clis_the_brain_supports_run_tasks() {
         let driven: Vec<_> = CLIS.iter().filter(|c| c.drives.is_some()).map(|c| c.id).collect();
-        assert_eq!(driven, ["codex", "claude"]);
+        assert_eq!(driven, ["codex", "claude", "opencode", "gemini", "cursor", "qwen", "pi"]);
+        let vendors: Vec<_> = CLIS
+            .iter()
+            .filter_map(|c| match c.drives {
+                Some(Provider::Agent(a)) => Some(a.vendor()),
+                _ => None,
+            })
+            .collect();
+        // The brain's names (desktop/src/flick/providers/__init__.py).
+        assert_eq!(vendors, ["opencode", "gemini-cli", "cursor-agent", "qwen-code", "pi"]);
     }
 
     #[test]

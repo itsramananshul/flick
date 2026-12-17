@@ -11,7 +11,7 @@ use super::{
     detect::{self, Found, Status},
     field::Field,
     gfx::{Canvas, Gfx, Rect},
-    settings::{CursorSpeed, Hotkey, Provider, Settings, Side, model_name_ok},
+    settings::{Agent, CursorSpeed, Hotkey, Provider, Settings, Side, agent_model_ok, model_name_ok},
     style,
     widgets::{self, Palette},
 };
@@ -111,6 +111,23 @@ pub fn models(p: Provider) -> &'static [(&'static str, &'static str)] {
         Provider::ChatGpt => &[("", "Codex default")],
         Provider::Claude => &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")],
         Provider::Compatible => &[],
+        Provider::Agent(_) => &[("", "Default")],
+    }
+}
+
+/// The plan cards' providers: every other CLI that drives a task is a row.
+fn plan_card(p: Option<Provider>) -> bool {
+    matches!(p, Some(Provider::ChatGpt | Provider::Claude))
+}
+
+/// An agent row's one line (the Mac's words, AgentAccounts.swift).
+fn agent_line(a: Agent) -> &'static str {
+    match a {
+        Agent::OpenCode => "Whatever model OpenCode is set up with. Tools stay off.",
+        Agent::Pi => "Pi's own sign-in. Tools, extensions and sessions stay off.",
+        Agent::Gemini => "Your Google sign-in through Gemini CLI, in plan mode.",
+        Agent::Qwen => "Your Qwen sign-in through Qwen Code, in plan mode.",
+        Agent::Cursor => "Your Cursor plan, read-only ask mode. Sees the element list, not the screen.",
     }
 }
 
@@ -167,7 +184,11 @@ impl Draft {
         next.model = self.fields[MODEL].text().trim().to_string();
         if self.custom {
             let m = self.fields[CUSTOM].text().trim().to_string();
-            if !model_name_ok(&m) {
+            if matches!(next.provider, Provider::Agent(_)) {
+                if !agent_model_ok(&m) {
+                    return Err("Type a model name, such as provider/model: letters, digits and . / _ : # -.".into());
+                }
+            } else if !model_name_ok(&m) {
                 return Err("Type a model name: letters, digits, dots, dashes and underscores.".into());
             }
             next.plan_model = m;
@@ -431,7 +452,7 @@ pub fn plan_cards(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32
 /// found (glyph, name, version and sign-in state, a note), then the ones
 /// not found. Returns the height.
 #[allow(clippy::too_many_arguments)]
-pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32, w: f32, scan: &Scan, hits: &mut Hits) -> Result<f32> {
+pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32, w: f32, scan: &Scan, d: &Draft, hits: &mut Hits) -> Result<f32> {
     let mut cy = y;
     let head = g.text("Other agents on this PC", style::ROW_STRONG, w - 120., false)?;
     cv.text(&head, x, cy, p.text);
@@ -442,7 +463,7 @@ pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32
     hits.push((sr, Hit::Rescan));
     cy += head.h + 12.;
     let found: Vec<usize> =
-        (0..detect::CLIS.len()).filter(|i| detect::CLIS[*i].drives.is_none() && scan.present(*i)).collect();
+        (0..detect::CLIS.len()).filter(|i| !plan_card(detect::CLIS[*i].drives) && scan.present(*i)).collect();
     let row_h = 56.;
     if !found.is_empty() {
         let card = Rect::new(x, cy, w, row_h * found.len() as f32);
@@ -458,18 +479,32 @@ pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32
             let f = scan.get(*i);
             let r = Rect::new(x, cy + k as f32 * row_h, w, row_h);
             let tile = Rect::new(r.x + 12., r.y + (row_h - 28.) / 2., 28., 28.);
-            cv.fill_round(tile, 7., p.raised);
-            agent_glyph(cv, g, cli.id, tile, p.text)?;
+            let on = cli.drives.is_some() && cli.drives == Some(d.s.provider);
+            // The agent in use: an inverted tile, as on the plan cards.
+            let (tile_fill, glyph) = if on { (p.text, if paper { style::PAPER } else { style::INK }) } else { (p.raised, p.text) };
+            cv.fill_round(tile, 7., tile_fill);
+            agent_glyph(cv, g, cli.id, tile, glyph)?;
             let tx = tile.right() + 12.;
-            let bw = widgets::pill_w_pad(g, "Use", style::ROW_STRONG, 16.);
-            let br = Rect::new(r.right() - 12. - bw, r.y + (row_h - 32.) / 2., bw, 32.);
-            // Flick for Windows runs tasks only through the two plans and an
-            // endpoint: Use is shown dimmed and says so when clicked.
-            let a0 = cv.alpha();
-            cv.set_alpha(a0 * 0.45);
-            widgets::button(cv, g, br, "Use", style::ROW_STRONG, false, p, 10.)?;
-            cv.set_alpha(a0);
-            hits.push((br, Hit::Cli(*i)));
+            let br = if on {
+                let t = g.text("In use", style::ROW_STRONG, 100., false)?;
+                let tr = Rect::new(r.right() - 12. - t.w, r.y + (row_h - t.h) / 2., t.w, t.h);
+                cv.text(&t, tr.x, tr.y, p.text);
+                widgets::check(cv, tr.x - 13., tr.y + t.h / 2., 11., p.text, 1.6);
+                Rect::new(tr.x - 17., tr.y, t.w + 17., t.h)
+            } else {
+                let bw = widgets::pill_w_pad(g, "Use", style::ROW_STRONG, 16.);
+                let br = Rect::new(r.right() - 12. - bw, r.y + (row_h - 32.) / 2., bw, 32.);
+                // A CLI the brain cannot plan through: Use is dimmed and says
+                // so when clicked.
+                let a0 = cv.alpha();
+                if cli.drives.is_none() {
+                    cv.set_alpha(a0 * 0.45);
+                }
+                widgets::button(cv, g, br, "Use", style::ROW_STRONG, false, p, 10.)?;
+                cv.set_alpha(a0);
+                hits.push((br, Hit::Cli(*i)));
+                br
+            };
             let name = g.text(cli.name, style::ROW_STRONG, br.x - tx - 12., false)?;
             let status = match f {
                 Some(f) => match &f.version {
@@ -482,7 +517,11 @@ pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32
             cv.text(&name, tx, line1_y, p.text);
             let stt = g.text(&status, style::NOTE, (br.x - 12. - tx - name.w - 8.).max(20.), false)?;
             cv.text(&stt, tx + name.w + 8., line1_y + (name.h - stt.h) / 2. + 1., p.dim);
-            let note = g.text("Found and checked. Flick for Windows can't run tasks through it yet.", style::NOTE, br.x - 12. - tx, false)?;
+            let line = match cli.drives {
+                Some(Provider::Agent(a)) => agent_line(a),
+                _ => "Found and checked. Flick for Windows can't run tasks through it yet.",
+            };
+            let note = g.text(line, style::NOTE, br.x - 12. - tx, false)?;
             cv.text(&note, tx, line1_y + name.h + 1., p.dim);
             if k + 1 < found.len() {
                 cv.line((tx, r.bottom()), (r.right(), r.bottom()), if paper { style::GREY_2 } else { style::ROW_DIVIDER }, 1.);
@@ -496,7 +535,7 @@ pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32
         let missing: Vec<&str> = detect::CLIS
             .iter()
             .enumerate()
-            .filter(|(i, c)| c.drives.is_none() && scan.get(*i).is_some_and(|f| !f.status.found()))
+            .filter(|(i, c)| !plan_card(c.drives) && scan.get(*i).is_some_and(|f| !f.status.found()))
             .map(|(_, c)| c.name)
             .collect();
         if missing.is_empty() {
@@ -553,8 +592,18 @@ pub fn model_picker(
         h += field_row(cv, g, p, d, CUSTOM, "", "Model name", x, y + h, w.min(320.), blink, hits, rects)?;
     }
     h += 8.;
+    // The Mac's words for the agent CLIs (BrainLaunch.swift).
     let note = match d.s.provider {
         Provider::ChatGpt => "Codex uses its own default model unless you name another one.",
+        Provider::Agent(Agent::OpenCode) => {
+            "Uses the model OpenCode is set up with (opencode auth login). Custom takes provider/model, as in your OpenCode config."
+        }
+        Provider::Agent(Agent::Pi) => "Uses Pi's own sign-in (pi auth). Custom takes any model name it accepts.",
+        Provider::Agent(Agent::Gemini) => "Uses your Google sign-in in Gemini CLI. Custom takes any model name it accepts.",
+        Provider::Agent(Agent::Qwen) => "Uses your sign-in in Qwen Code. Custom takes any model name it accepts.",
+        Provider::Agent(Agent::Cursor) => {
+            "Uses your Cursor plan (cursor-agent login). Custom takes any model name it accepts."
+        }
         _ => "Claude Code's own model names. Custom takes any model name it accepts.",
     };
     h += para(cv, g, note, style::NOTE, x, y + h, w, p.dim)?;

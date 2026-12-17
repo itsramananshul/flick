@@ -354,7 +354,7 @@ impl Steps {
                 cy = self.title(cv, g, x, cy, w, "Pick your agent", "It plans every step. Use an account already on this PC, or set one up.")?;
                 cy -= 6.;
                 cy += setup::plan_cards(cv, g, p, true, x, cy, w, &self.scan, d, hits)? + 24.;
-                cy += setup::agent_rows(cv, g, p, true, x, cy, w, &self.scan, hits)? + 18.;
+                cy += setup::agent_rows(cv, g, p, true, x, cy, w, &self.scan, d, hits)? + 18.;
                 if d.s.provider != Provider::Compatible {
                     let t = g.text("Model", style::ROW_STRONG, w, false)?;
                     cv.text(&t, x, cy, style::ON_PAPER);

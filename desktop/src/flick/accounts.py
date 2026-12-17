@@ -185,6 +185,26 @@ def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = N
     return None
 
 
+def launcher(cli_id: str, env: dict[str, str] | None = None, home: Path | None = None) -> list[str] | None:
+    """The command that starts a trusted agent CLI: [exe], or on Windows also
+    [node.exe, script] for a CLI npm installed as a Node script. None when not found.
+    `cli_id` is an id in CLIS, or "varlock"."""
+    env = os.environ if env is None else env
+    home = home or Path.home()
+    cli = next((c for c in CLIS if c.id == cli_id), None)
+    binary = cli.binary if cli else cli_id
+    exe = find(cli, env, home) if cli else find(AgentCLI(cli_id, binary, (), "", "", _classify_exit), env, home)
+    if exe:
+        return [exe]
+    if os.name != "nt" or chatgpt.ownership_issue():
+        return None
+    from .providers import windows_cli
+
+    if cli_id == "cursor-agent":
+        return windows_cli.cursor_launcher(home, dict(env))
+    return windows_cli.npm_launcher(cli_id, home, dict(env))
+
+
 def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = TIMEOUT) -> tuple[int, str] | None:
     """(exit code, output) or None when it could not start or ran past `timeout`.
     The CLI runs in its own process group, so a child it left behind is stopped too."""
@@ -224,14 +244,14 @@ def check(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = 
     """One CLI's category: signed-in, api-key-only, signed-out, unknown, timed-out or missing."""
     env = dict(os.environ if env is None else env)
     home = home or Path.home()
-    exe = find(cli, env, home)
-    if not exe:
+    argv = launcher(cli.id, env, home)
+    if not argv:
         return MISSING
     if not cli.args:
         return UNKNOWN
-    child = child_env(cli, exe, env, home)
+    child = child_env(cli, argv[0], env, home)
     with tempfile.TemporaryDirectory(prefix="flick-status-") as cwd:
-        r = run_status([exe, *cli.args], child, cwd, timeout)
+        r = run_status([*argv, *cli.args], child, cwd, timeout)
     if r is None:
         return TIMED_OUT
     return cli.classify(*r)

@@ -13,6 +13,32 @@ pub enum Provider {
     ChatGpt,
     Claude,
     Compatible,
+    /// Another agent CLI the brain plans through (`agent_cli.py`): one turn
+    /// per request, tools, MCP servers and sessions off, its own sign-in.
+    Agent(Agent),
+}
+
+/// The agent CLIs the brain can plan through, besides the two plans.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub enum Agent {
+    OpenCode,
+    Gemini,
+    Qwen,
+    Cursor,
+    Pi,
+}
+
+impl Agent {
+    /// The brain's provider name for this CLI.
+    pub fn vendor(self) -> &'static str {
+        match self {
+            Agent::OpenCode => "opencode",
+            Agent::Gemini => "gemini-cli",
+            Agent::Qwen => "qwen-code",
+            Agent::Cursor => "cursor-agent",
+            Agent::Pi => "pi",
+        }
+    }
 }
 
 
@@ -147,9 +173,27 @@ pub fn model_name_ok(m: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
+/// A model name an agent CLI accepts, such as `litellm/explabs/deepseek-v4.1-flash`
+/// (the brain checks the same pattern). Never a flag.
+pub fn agent_model_ok(m: &str) -> bool {
+    let b = m.as_bytes();
+    !b.is_empty()
+        && b.len() <= 181
+        && b[0].is_ascii_alphanumeric()
+        && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'/' | b'_' | b':' | b'#' | b'-'))
+}
+
 impl Settings {
     pub fn spec(&self) -> Result<String, &'static str> {
         match self.provider {
+            Provider::Agent(agent) => {
+                let m = self.plan_model.trim();
+                if !m.is_empty() && !agent_model_ok(m) {
+                    return Err("Model names use letters, digits and . / _ : # -, and start with a letter or digit.");
+                }
+                let m = if m == "default" { "" } else { m };
+                Ok(format!("{}:{m}", agent.vendor()))
+            }
             Provider::ChatGpt | Provider::Claude => {
                 let m = self.plan_model.trim();
                 if !m.is_empty() && !model_name_ok(m) {
@@ -304,6 +348,29 @@ mod tests {
         }
         s.endpoint = "http://localhost:9999/v1".into();
         assert_eq!(s.spec().unwrap(), "openai-compatible:a/b");
+    }
+    #[test]
+    fn agent_cli_specs() {
+        let mut s = Settings { provider: Provider::Agent(Agent::OpenCode), ..Settings::default() };
+        assert_eq!(s.spec().unwrap(), "opencode:");
+        s.plan_model = "litellm/explabs/deepseek-v4.1-flash".into();
+        assert_eq!(s.spec().unwrap(), "opencode:litellm/explabs/deepseek-v4.1-flash");
+        for bad in ["--auto", "-m", "a b", "a;b", "/abs"] {
+            s.plan_model = bad.into();
+            assert!(s.spec().is_err(), "{bad}");
+        }
+        for (agent, vendor) in [
+            (Agent::Gemini, "gemini-cli"),
+            (Agent::Qwen, "qwen-code"),
+            (Agent::Cursor, "cursor-agent"),
+            (Agent::Pi, "pi"),
+        ] {
+            let s = Settings { provider: Provider::Agent(agent), plan_model: "default".into(), ..Settings::default() };
+            assert_eq!(s.spec().unwrap(), format!("{vendor}:"));
+        }
+        let json = serde_json::to_string(&Settings { provider: Provider::Agent(Agent::Pi), ..Settings::default() }).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.provider, Provider::Agent(Agent::Pi));
     }
     #[test]
     fn old_settings_files_load_with_voice_on_and_the_default_hotkey() {
