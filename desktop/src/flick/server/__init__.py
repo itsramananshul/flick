@@ -24,6 +24,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from ..link.runtime import running as link_running
 from .dispatch import DryRunOnly, MissingKey
 from .session import Session
 
@@ -285,7 +286,8 @@ async def serve(host, port, cfg):
             prune_dead_control_sockets(path)
             control = await asyncio.start_unix_server(hub.control, path)
         try:
-            async with control:
+            # Flick Link (docs/link.md): serves paired devices only while turned on in Settings.
+            async with control, link_running(hub):
                 await asyncio.Future()
         finally:
             if sys.platform != "win32":

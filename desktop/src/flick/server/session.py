@@ -41,6 +41,7 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
+from ..link import runtime as link
 
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
@@ -245,6 +246,7 @@ class Session:
         self.serial = 0
         self.sent_cmd_id = None  # the last cmd_id sent in computer.commands (dispatch.py)
         self.pending = {}
+        self.asking = {}  # confirm.request keys still unanswered -> summary (Flick Link asks remotely too)
         self.audio = bytearray()
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
@@ -382,6 +384,8 @@ class Session:
 
     async def request(self, key, kind, timeout, **data):
         future = self.pending[key] = asyncio.get_running_loop().create_future()
+        if kind == "confirm.request":
+            self.asking[key] = str(data.get("summary", ""))[:300]
         try:
             await self.emit(kind, **data)
             async with asyncio.timeout(timeout):
@@ -390,6 +394,7 @@ class Session:
             return None
         finally:
             self.pending.pop(key, None)
+            self.asking.pop(key, None)
 
     def resolve(self, key, value):
         future = self.pending.get(key)
@@ -650,6 +655,7 @@ class Session:
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
+                link.user_stopped()  # and the user's tasks on paired devices
                 return
             if hands_free:
                 await self.hear(text)
@@ -822,6 +828,7 @@ class Session:
             case "computer.input.nack":
                 await self.stop()
                 if d.get("scope") == "escape":
+                    link.user_stopped()  # and the user's tasks on paired devices
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
                 if "routines" not in self.capabilities:
@@ -1060,6 +1067,10 @@ class Session:
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
+        if user and key is None and provider is None and (routed := link.route(text)) is not None:
+            if not routed.local:  # "on my Mac, ..." or the default device: runs there (docs/link.md)
+                return link.start_remote(self, routed, mode)
+            text = routed.text  # named this device: run here without the device phrase
         self.validate_mode(mode or self.mode)
         routine = None
         if user and key is None and provider is None:
@@ -1674,6 +1685,12 @@ class Session:
             case "stop":
                 await self.stop()
                 return dict(stopped=True)
+            case "confirmations":
+                return [dict(confirm_id=k, summary=v) for k, v in self.asking.items()]
+            case "confirm":
+                if args.get("confirm_id") in self.asking:  # never a command result's future
+                    self.resolve(args["confirm_id"], args.get("approved") is True)
+                return dict(ok=True)
             case "run_task":
                 args.pop("user", None)
                 # The caller names where frames go only within what the user
