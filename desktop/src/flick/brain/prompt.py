@@ -67,7 +67,7 @@ done "summary"            (the whole task is complete)
 How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
-- A game or page played with keys (arrow keys in 2048, a slideshow): send a batch of up to 12 presses in one turn, then look again. Keep the batch going while each press still makes sense without seeing its result.
+- A game or page played with keys (arrow keys in 2048, a slideshow): send a batch of up to 12 presses in one turn, then look again. Keep the batch going while each press still makes sense without seeing its result. When the user asked for a number of moves, count them with "Key presses that ran" and write done once it is reached.
 - To swipe a carousel or photo gallery, scroll sideways at a point on it (DX > 0 shows the next item, DX < 0 the one before). A drag does not swipe most web carousels.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
@@ -311,6 +311,26 @@ def system_prompt(
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 
+_KEY_PRESS = re.compile(r"press ([^#\s]\S*) \(ok")
+
+
+def key_presses(confirmed: list[str]) -> str:
+    """How many key presses ran in this task, by key, once the confirmed
+    list is longer than the context shows. Live: asked for 30 moves in 2048,
+    the planner saw only its last batch of 12, lost count, played on to game
+    over and started a new game to be sure (99 s instead of about 20).
+    """
+    counts: dict[str, int] = {}
+    for line in confirmed:
+        if m := _KEY_PRESS.match(line):
+            counts[m[1]] = counts.get(m[1], 0) + 1
+    if not counts:
+        return ""
+    total = sum(counts.values())
+    by_key = ", ".join(f"{key} {n}" for key, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    return f"Key presses that ran in this task: {total} ({by_key})"
+
+
 def build_context(
     *,
     task: str,
@@ -374,6 +394,8 @@ def build_context(
         lines.extend(elements)
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
+    if len(confirmed) > 12 and (presses := key_presses(confirmed)):
+        lines.append(presses)
     if feedback:
         lines.append("Feedback: " + " | ".join(feedback[-6:]))
     for h in hints or []:

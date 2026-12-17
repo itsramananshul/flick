@@ -254,3 +254,26 @@ def test_go_to_a_web_address_opens_it_at_once(text, link):
 def test_go_to_anything_but_a_web_address_is_for_the_model(text):
     intent = instant.match(text, platform="macos")
     assert intent is None or intent.kind != "open"
+
+
+def test_the_planner_sees_how_many_key_presses_ran_past_its_last_batch():
+    """Live: asked for 30 moves of 2048, the planner saw only the last 12
+    confirmed commands, lost count, played to game over and began a new game
+    (99 s for a task done after about 20 s). The context now counts them."""
+    from flick.brain.prompt import build_context
+    from flick.types import Frame
+
+    frame = Frame(b"\xff\xd8jpeg", 1280, 800, 0.0)
+    keys = ["up", "down", "left", "right"]
+    confirmed = ["press #21 (ok)"] + [f"press {keys[i % 4]} (ok)" for i in range(31)]
+    confirmed += ["press up (error: off_target_window)", 'note "17 presses" (ok)']
+    ctx = build_context(task="play 2048: 30 moves", frame=frame, turn=4, max_turns=40, held="none",
+                        confirmed=confirmed, feedback=[])
+    assert "Key presses that ran in this task: 31 (down 8, left 8, up 8, right 7)" in ctx
+    # A short task shows its commands in full and needs no count.
+    short = build_context(task="t", frame=frame, turn=2, max_turns=40, held="none",
+                          confirmed=["press up (ok)"] * 5, feedback=[])
+    assert "Key presses that ran" not in short
+    from flick.brain.prompt import _PROMPTS
+
+    assert all('count them with "Key presses that ran"' in p for p in _PROMPTS.values())
