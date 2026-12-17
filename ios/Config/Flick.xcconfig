@@ -1,0 +1,2 @@
+FLICK_BUNDLE_ID = dev.flick.remote
+#include? "Local.xcconfig"

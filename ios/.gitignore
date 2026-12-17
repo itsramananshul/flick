@@ -1,0 +1,8 @@
+.build/
+*.xcuserstate
+xcuserdata/
+__pycache__/
+*.pem
+*.flickpair
+
+Config/Local.xcconfig

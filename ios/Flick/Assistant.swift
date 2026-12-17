@@ -1,0 +1,293 @@
+import AgentLoop
+import StardiveProtocol
+import SwiftUI
+
+enum Request: Equatable {
+    case stop, time, date, unsupported
+    case maps(String), mac(String), phone(String)
+
+    init(_ transcript: String, paired: Bool) {
+        let raw = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = raw.lowercased().trimmingCharacters(in: .punctuationCharacters)
+        let phrase = clean.split { $0.isWhitespace || $0.isPunctuation }.joined(separator: " ")
+        if ["stop", "stop flick", "flick stop", "please stop", "stop please", "cancel"].contains(phrase) {
+            self = .stop
+            return
+        }
+        let prefix = "on my phone "
+        let words = clean.replacingOccurrences(of: "on my phone, ", with: prefix)
+        let phone = words.hasPrefix(prefix)
+        guard !phrase.isEmpty, phrase != "on my phone" else { self = .unsupported; return }
+        let local = phone ? String(words.dropFirst(prefix.count)) : words
+        if paired && !phone {
+            self = .mac(raw)
+        } else if ["what time is it", "tell me the time", "time"].contains(local) {
+            self = .time
+        } else if ["what day is it", "what's the date", "what’s the date", "date"].contains(local) {
+            self = .date
+        } else if local == "open maps" {
+            self = .maps("")
+        } else if local.hasPrefix("find "), local.hasSuffix(" in maps"), local.count > 13 {
+            self = .maps(String(local.dropFirst(5).dropLast(8)))
+        } else {
+            self = .phone(phone ? String(raw.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces) : raw)
+        }
+    }
+}
+
+@MainActor
+final class Assistant: ObservableObject {
+    static let shared = Assistant()
+    @Published private(set) var running = false
+    @Published private(set) var ready = false
+    @Published private(set) var working = false
+    @Published private(set) var caption = ""
+    @Published private(set) var setupNote = ""
+
+    func refreshSetup() {
+        setupNote = targetMac ? (paired ? "" : "Computer not paired") : Phone.setup(base: base, model: model)
+    }
+    @Published private(set) var paired: Bool
+    @Published var settings = false
+    @AppStorage("speak") var spokenReplies = true
+
+    @AppStorage("targetMac") var targetMac = false
+    @AppStorage("access") var access = Access.auto
+    @AppStorage("base") var base = Proxy.base
+    @AppStorage("model") var model = Proxy.model
+    @Published private(set) var seconds: Int?
+    private let island = Island()
+    private let makeLoop: (String, String, Access) -> AgentLoop?
+    private var loop: AgentLoop?
+    private var statusTask: Task<Void, Never>?
+    private var input: Task<Void, Never>?
+    private var heard = ""
+    private var speaking = false
+
+    private let voice: VoiceSession
+    private var remote: Remote?
+    private var startup: Task<Void, Never>?
+    private var work: Task<Void, Never>?
+    private var current: UUID?
+    private var stopping: Task<Bool, Never>?
+
+    init(remote: Remote? = Pairing.load().map(Mac.init), voice: VoiceSession? = nil,
+         makeLoop: @escaping (String, String, Access) -> AgentLoop? = Phone.loop) {
+        self.makeLoop = makeLoop
+        let voice = voice ?? Voice()
+        self.voice = voice
+        self.remote = remote
+        paired = remote != nil
+        let migrated = Proxy.migratedModel(model, base: base)
+        if model != migrated { model = migrated }
+        voice.preview = { [weak self] words in
+            guard let self, running else { return }
+            self.voice.hush()
+            if !speaking {
+                SessionLog.record("speech partial interrupt=\(phoneTurn)")
+                speaking = true
+                cancelTurn()
+                if phoneTurn {
+                    phoneTurn = false
+                    seconds = nil
+                    enqueue { await $0.stop() }
+                }
+            }
+            heard = words
+            caption = "Heard: " + words
+            island.show(words, "Listening", seconds: nil)
+        }
+        voice.command = { [weak self] words in self?.handle(words) }
+        voice.failure = { [weak self] reason in self?.end(reason) }
+    }
+
+    func connect(_ pair: Pairing?) {
+        end()
+        remote = pair.map(Mac.init)
+        paired = remote != nil
+        if !paired { targetMac = false }
+    }
+
+    func start() {
+        guard !running else { return }
+        guard !targetMac || paired else { settings = true; return }
+        settings = false
+        heard = ""
+        speaking = false
+        refreshSetup()
+        SessionLog.record("session start target=" + (targetMac ? "computer" : "phone"))
+        loop = makeLoop(base, model, access)
+        if let loop {
+            statusTask = Task { [weak self] in
+                for await status in loop.statuses.dropFirst() {
+                    guard !Task.isCancelled else { return }
+                    self?.apply(status)
+                }
+            }
+        }
+        caption = ""
+        running = true
+        startup = Task {
+            await voice.start()
+            guard !Task.isCancelled, running else { return }
+            ready = true
+            SessionLog.record("speech ready")
+            if self === Assistant.shared { island.start() }
+        }
+    }
+
+    func end(_ note: String = "") {
+        guard running || current != nil else { return }
+        SessionLog.record(note.isEmpty ? "session stop" : "session error " + note)
+        startup?.cancel()
+        island.end()
+        statusTask?.cancel()
+        statusTask = nil
+        enqueue { await $0.stop() }
+        loop = nil
+        seconds = nil
+        phoneTurn = false
+        voice.end()
+        running = false
+        ready = false
+        caption = note
+        cancelTurn()
+    }
+
+    private func cancelTurn() {
+        work?.cancel()
+        working = false
+        guard let id = current, let remote else { return }
+        current = nil
+        stopping = Task {
+            do {
+                let update = try await remote.send("stop", id: id, text: nil)
+                guard update.state == .stopped else { throw URLError(.badServerResponse) }
+                return true
+            } catch {
+                SessionLog.record("computer stop error " + SessionLog.issue(error))
+                caption = "Stop unconfirmed. Check your Mac."
+                return false
+            }
+        }
+    }
+
+    private var phoneTurn = false
+
+    // Preserve microphone event order across the hop to the loop actor.
+    private func enqueue(_ command: @escaping (AgentLoop) async -> Void) {
+        guard let loop else { return }
+        let previous = input
+        input = Task {
+            await previous?.value
+            await command(loop)
+        }
+    }
+
+    func cancelAction() async {
+        await loop?.cancelPendingConfirmation()
+    }
+
+    private func apply(_ status: AgentStatus) {
+        guard running, phoneTurn else { return }
+        seconds = status.countdown.map(Int.init)
+        working = [.thinking, .acting, .confirming].contains(status.phase)
+        guard !speaking else { return }
+        var line = status.label
+        switch status.phase {
+        case .confirming: line = status.detail
+        case .done:
+            SessionLog.record("turn " + status.label)
+            if status.label == "Done", !status.detail.isEmpty { line = status.detail }
+            if status.label == "Done" { answer(line) }
+        case .error:
+            line = status.label == "Step Limit" ? "Reached the step limit" : status.detail
+            SessionLog.record("turn error " + line)
+            answer(line)
+            return
+        case .listening:
+            phoneTurn = false
+            island.show(heard, "Listening", seconds: nil)
+            return
+        default: break
+        }
+        caption = line
+        island.show(heard, line, seconds: seconds)
+    }
+
+    func handle(_ text: String) {
+        guard running else { return }
+        speaking = false
+        heard = text
+        let request = Request(text, paired: targetMac && paired)
+        let target: String
+        switch request {
+        case .phone: target = "phone"
+        case .mac: target = "computer"
+        default: target = "local"
+        }
+        SessionLog.record("command target=\(target) heard=" + SessionLog.transcript(text))
+        if request == .stop { end(); return }
+        cancelTurn()
+        switch request {
+        case .time: answer(Date.now.formatted(date: .omitted, time: .shortened))
+        case .date: answer(Date.now.formatted(date: .complete, time: .omitted))
+        case .unsupported: answer("Try asking for the time.")
+        case .phone(let task):
+            guard loop != nil else {
+                SessionLog.record("turn error Phone control not paired")
+                return answer("Phone control not paired. Open Settings.")
+            }
+            working = true
+            phoneTurn = true
+            enqueue { await $0.handle(utterance: task) }
+        case .maps(let query):
+            caption = "Opening Maps"
+            island.show(text, caption, seconds: nil)
+            var link = URLComponents(string: "https://maps.apple.com/")
+            link?.queryItems = [URLQueryItem(name: "q", value: query)]
+            if let url = link?.url { UIApplication.shared.open(url) }
+        case .mac(let task):
+            guard let remote else { return }
+            island.show(task, "Working on Mac", seconds: nil)
+            caption = task
+            working = true
+            work = Task {
+                if let stopping {
+                    let confirmed = await stopping.value
+                    guard !Task.isCancelled else { return }
+                    self.stopping = nil
+                    guard confirmed else {
+                        working = false
+                        return answer("Check your Mac before trying again.")
+                    }
+                }
+                let id = UUID()
+                current = id
+                do {
+                    var update = try await remote.send("run", id: id, text: task)
+                    while update.state == .active {
+                        try await Task.sleep(for: .milliseconds(600))
+                        update = try await remote.send("status", id: id, text: nil)
+                    }
+                    guard !Task.isCancelled else { return }
+                    current = nil
+                    working = false
+                    answer(update.reply)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    cancelTurn()
+                    SessionLog.record("computer error " + SessionLog.issue(error))
+                    answer("Check Flick and the bridge on your Mac.")
+                }
+            }
+        case .stop: break
+        }
+    }
+
+    private func answer(_ text: String) {
+        caption = text
+        island.show(heard, text, seconds: nil)
+        if spokenReplies && ready { voice.speak(text) }
+    }
+}

@@ -1,0 +1,12 @@
+Flick for iPhone includes portions of Stardive
+Copyright 2026 Daniel Ou
+https://github.com/DanielOu1208/stardive
+Licensed under the Apache License, Version 2.0.
+See vendor/Stardive/LICENSE and vendor/Stardive/NOTICE.
+
+Flick includes iCTRL by OpenMinis, copyright its authors.
+https://github.com/OpenMinis/iCTRL
+Licensed under the Apache License, Version 2.0.
+See vendor/iCTRL/LICENSE and vendor/iCTRL/NOTICE.md for third-party notices.
+
+Source revisions, modifications and attribution are recorded in vendor/VENDORED.md.
