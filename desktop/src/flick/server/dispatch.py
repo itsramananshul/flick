@@ -95,6 +95,11 @@ def stale(cmd, frame, latest, now):
         latest.meta.get("display"),
     ):
         return True
+    if cmd.verb == "scroll":
+        # A scroll moves whatever scrolls under its point, not the thing drawn
+        # there: the page moving on under it (a scroll still gliding, a lazy
+        # image) does not make it wrong. Refusing it cost a turn each time.
+        return False
     if frame.jpeg == latest.jpeg:
         return False
     x, y = point["x"], point["y"]
