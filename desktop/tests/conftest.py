@@ -54,6 +54,8 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     "tests/test_elements.py::test_stale_element_result_replans_on_a_newer_frame": TMP_PATH,
     "tests/test_elements.py::test_no_table_from_a_client_that_shares_nothing": TMP_PATH,
     "tests/test_elements.py::test_whole_screen_client_sends_its_table_and_acts_by_id": TMP_PATH,
+    # tests/test_release_mac.py
+    "tests/test_release_mac.py::test_a_bad_version_is_refused_before_anything_runs": "runs scripts/release-mac.sh with /bin/sh, which Windows does not have",
     # tests/test_safety_tasks_capture.py
     "tests/test_safety_tasks_capture.py::test_run_logs_are_owner_only": POSIX_MODES,
 }

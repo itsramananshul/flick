@@ -52,7 +52,11 @@ def test_another_process_holds_it_until_it_dies():
             with acting.acting():
                 pass
     finally:
-        holder.kill()  # no clean exit: the OS lets go of the lock
+        # No clean exit: the OS lets go of the lock. A venv's python.exe on
+        # Windows is a launcher, so the interpreter it started goes too.
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(holder.pid)], capture_output=True)
+        holder.kill()
         holder.wait(10)
     with acting.acting():
         pass
