@@ -184,3 +184,21 @@ def test_the_page_wait_is_bounded_and_only_after_what_keeps_moving():
     for text in ('type "x"', "press tab", "move 10 10"):
         assert settle_page(brain_after_click(ring, clock), text) < 0.05, text
     assert settle_page(brain_after_click(ring, clock, dry_run=True), "press return") < 0.05
+
+
+def test_after_opening_a_web_address_the_next_look_waits_for_the_page():
+    # Live: `open "https://www.youtube.com/results?..."`, then the next look
+    # saw the page half drawn and spent a model turn on `wait 1500`.
+    from flick.brain.loop import OPEN_QUIET_S, OPEN_SETTLE_MAX_S
+
+    ring, clock = SimpleNamespace(changes=1), Clock()
+
+    async def page_loads():
+        for _ in range(8):  # longer than a click's 1 s cap: a whole page arriving
+            await asyncio.sleep(0.18)
+            ring.changes += 1
+
+    waited = settle_page(brain_after_click(ring, clock), 'open "https://example.com/results?q=x"', page_loads())
+    assert 1.44 + OPEN_QUIET_S - 0.05 <= waited < OPEN_SETTLE_MAX_S + 0.2
+    # An app or a folder opens no page: no wait.
+    assert settle_page(brain_after_click(ring, clock), 'open "Safari"') < 0.05

@@ -119,6 +119,13 @@ TYPED_SETTLE_MAX_S = 1.5
 # stops).
 PAGE_QUIET_S = 0.3
 PAGE_SETTLE_MAX_S = 1.0
+# A web address opened in the browser loads a whole page: the look after it
+# waits longer for the page to stop repainting, so the model sees the page
+# instead of spending a turn on `wait`.
+OPEN_SETTLE_MAX_S = 2.5
+# and a loading page pauses between its network round trips: still means
+# still this long.
+OPEN_QUIET_S = 0.8
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -128,9 +135,12 @@ TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field
 
 def keeps_moving(cmd: Command) -> bool:
     """A click, a press on an element or Return (what opens a link or submits
-    a search), or a scroll (which the app animates after the wheel stops)."""
+    a search), a scroll (which the app animates after the wheel stops), or
+    `open` of a web address (a page loading)."""
     if cmd.verb in ("click", "double", "el_press", "scroll"):
         return True
+    if cmd.verb == "open":
+        return str(cmd.args.get("text", "")).lower().startswith(("https://", "http://"))
     return cmd.verb == "press" and "return" in cmd.args.get("keys", [])
 
 
@@ -2361,14 +2371,14 @@ class Brain:
         if self.cfg.dry_run or not keeps_moving(cmd):
             return
         start = self.clock.now()
-        deadline = start + PAGE_SETTLE_MAX_S
+        deadline = start + (OPEN_SETTLE_MAX_S if cmd.verb == "open" else PAGE_SETTLE_MAX_S)
         changes = getattr(self.ring, "changes", None)
         still_since = start
         while self.clock.now() < deadline and not self._stopping():
             now_changes = getattr(self.ring, "changes", None)
             if now_changes != changes:
                 changes, still_since = now_changes, self.clock.now()
-            elif self.clock.now() - still_since >= PAGE_QUIET_S:
+            elif self.clock.now() - still_since >= (OPEN_QUIET_S if cmd.verb == "open" else PAGE_QUIET_S):
                 return
             await asyncio.sleep(SHORTCUT_POLL_S)
 
