@@ -1,6 +1,6 @@
 # How Flick Android works
 
-Flick is a voice and screen agent: you talk (or type), and it uses your phone for you, or shows you where to tap. The companion parts come from Clicky (the floating bubble, the blue cursor that swoops to its target with a label, spoken replies, always-listening voice with no wake word, the type panel, the setup screen). The agent core follows Freefall's architecture (`desktop/src/freefall`, MIT).
+Flick is a voice and screen agent: you talk (or type), and it uses your phone for you, or shows you where to tap. The companion parts come from Clicky (the floating bubble, the cursor that flies to its target with a label, spoken replies, always-listening voice with no wake word, the type panel, the setup screen). The agent core follows Freefall's architecture (`desktop/src/flick`, MIT).
 
 ## One task, turn by turn
 

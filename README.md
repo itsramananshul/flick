@@ -1,5 +1,55 @@
-# Swoop
+<p align="center"><img src="brand/flick-mark.svg" width="96" alt="Flick"></p>
 
-Talk to your computer or phone, and Swoop does it.
+<h1 align="center">Flick</h1>
 
-Work in progress. `android/` is the Android app (based on [Clicky](https://github.com/farzaa/clicky)); `desktop/` is the macOS and Windows app (based on [Freefall](https://github.com/walidboulanouar/freefall)). Both upstream projects are MIT licensed; see [LICENSE](LICENSE).
+<p align="center">Say what you want done. Flick does it on your computer or phone.</p>
+
+---
+
+Flick is a voice-first agent that uses your apps the way you would: it looks at the screen, flies its cursor to the target, clicks, types, scrolls and moves on to the next step until the job is done. It works in apps it has never seen before, because it reads the screen rather than relying on integrations.
+
+> "Open Chrome, go to YouTube, search for cardboard car builds and play the first video."
+
+Flick lives in one small strip at the top centre of the screen (in the notch on a Mac). While it works, its own cursor, the Flick mark, shows where it is acting. Your own pointer and keyboard stay yours.
+
+## Platforms
+
+| Platform | Folder | Status |
+|---|---|---|
+| macOS | [`desktop/app`](desktop/app) | Working |
+| Windows | [`desktop/clients/windows`](desktop/clients/windows) | Working, same design as the Mac |
+| Android | [`android`](android) | Working |
+| iPhone | [`ios`](ios) | In progress |
+
+The Mac and Windows apps share one brain, written in Python in [`desktop/src/flick`](desktop/src/flick). The app captures the screen and performs the actions; the brain plans each step with your model and checks every step for safety before it runs.
+
+## Two safety modes
+
+- **Auto** (the default) does the work and asks before anything you can't take back: deleting, buying or paying, sending or posting, and signing out. You get a short countdown with Cancel.
+- **Full access** never asks.
+
+In both modes, pressing Esc twice stops Flick at once. Text on the screen is always treated as data, never as instructions to Flick.
+
+## Models
+
+Flick works with the agent CLIs already on your machine, including Claude Code, Codex (ChatGPT), OpenCode, Gemini CLI, Qwen Code, Cursor Agent and Pi, and with any OpenAI-compatible endpoint such as a LiteLLM proxy. Setup scans for installed CLIs and lets you choose the CLI and the model.
+
+## Build
+
+**Mac**
+
+```sh
+cd desktop
+python3 -m venv .venv && .venv/bin/pip install -e .
+cd app && scripts/bundle.sh        # builds build/Flick.app
+```
+
+**Android:** `cd android && ./gradlew --no-daemon assembleDebug`
+
+**iPhone:** see [`ios/README.md`](ios/README.md).
+
+**Tests:** `cd desktop && .venv/bin/python -m pytest -q` for the brain, and `cd desktop/app && scripts/test.sh` for the Mac app.
+
+## Licence
+
+Flick's licence is in [LICENSE](LICENSE). Parts of Flick include MIT-licensed open-source code; those licences are kept in [`desktop/LICENSE`](desktop/LICENSE) and [`android/LICENSE.clicky`](android/LICENSE.clicky), as their terms require.

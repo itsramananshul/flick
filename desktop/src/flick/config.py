@@ -168,11 +168,12 @@ def check_base_url(vendor: str, url: str) -> None:
         )
 
 
-# Turn limits when the user has not set max_turns. Drive tasks often need
-# more than six turns: 4 of 14 real Drive runs stopped at 6 before finishing.
-# The repeat detector and Esc twice still stop a run that goes nowhere.
-DEFAULT_MAX_TURNS = 6
-DRIVE_MAX_TURNS = 10
+# No turn limit unless the user sets max_turns: a task runs until it is
+# done, the user says stop, or the repeat detector finds it going nowhere.
+# A cap of 6 stopped real tasks (search, compare, fill a form) half done.
+UNLIMITED_TURNS = sys.maxsize
+DEFAULT_MAX_TURNS = UNLIMITED_TURNS
+DRIVE_MAX_TURNS = UNLIMITED_TURNS
 
 
 @dataclass
@@ -192,9 +193,9 @@ class Config:
     exclude_bundle_ids: list[str] = field(default_factory=list)
 
     # brain
-    # 0: the mode's default, DRIVE_MAX_TURNS in Drive (and a live terminal
-    # run), DEFAULT_MAX_TURNS otherwise. Any other value, from the config
-    # file, FLICK_MAX_TURNS or --max-turns, is used in every mode.
+    # 0: the mode's default, which is no limit (DRIVE_MAX_TURNS in Drive and
+    # a live terminal run, DEFAULT_MAX_TURNS otherwise). Any other value, from
+    # the config file, FLICK_MAX_TURNS or --max-turns, is used in every mode.
     max_turns: int = 0
     max_seconds: float = 120.0
     max_tokens: int = 600
@@ -342,8 +343,7 @@ class Config:
 
     def turns_for(self, mode: str) -> int:
         """The turn limit for a run in `mode` (dry-run, background, drive,
-        guide). The user's own max_turns wins; otherwise Drive gets more
-        turns than the other modes."""
+        guide). The user's own max_turns wins; otherwise there is no limit."""
         if self.max_turns > 0:
             return self.max_turns
         return DRIVE_MAX_TURNS if mode == "drive" else DEFAULT_MAX_TURNS

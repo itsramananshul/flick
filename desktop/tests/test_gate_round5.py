@@ -80,7 +80,8 @@ def test_a_repeat_skipped_line_does_not_leave_its_planned_focus():
 # ------------------------------------------------ 3: Background lets go where it pressed
 def test_a_refused_shortcut_in_the_last_turn_does_not_block_the_let_go(monkeypatch):
     # The planner repeats its last reply: every turn after the first is a
-    # refused global shortcut, up to max turns.
+    # refused global shortcut, up to max turns (6 here: none by default).
+    monkeypatch.setattr("flick.config.DEFAULT_MAX_TURNS", 6)
     turns = ["move 10 72\nhold mouse\nmove 70 74\n", "press cmd+space\n"]
     ran, asked = run(monkeypatch, [REPORT, DELETE], turns, step_done=0.0)
     assert ran[:3] == ["move 10 72", "hold mouse", "move 70 74"]

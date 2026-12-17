@@ -158,4 +158,40 @@ import Testing
         h.record(seq: 4, ts: 2.5, changedRect: nil)  // unknown region still counts
         #expect(h.isStale(seq: 1, now: 3.0, point: (100, 100)))
     }
+
+    /// A 1280 x 800 frame's grid with the points inside `rect` (frame pixels) set to `value`.
+    func grid(_ rects: [(Int, Int, Int, Int)] = [], value: UInt8 = 200) -> [UInt8] {
+        var g = [UInt8](repeating: 20, count: 256 * 160)
+        for (x, y, w, h) in rects {
+            for r in (y * 160 / 800)..<((y + h) * 160 / 800) {
+                for c in (x * 256 / 1280)..<((x + w) * 256 / 1280) { g[r * 256 + c] = value }
+            }
+        }
+        return g
+    }
+
+    @Test func aCaretOrSpinnerNearTheTargetDoesNotMakeItStale() {
+        var h = FrameHistory(staleMs: 1500)
+        h.record(seq: 1, ts: 0.0, changedRect: [0, 0, 1280, 800], grid: grid(), width: 1280, height: 800)
+        // A caret beside the button and a spinner across the screen: the
+        // changed rect spans the target, but only a few points near it moved.
+        h.record(seq: 2, ts: 1.0, changedRect: [600, 5, 400, 700],
+                 grid: grid([(610, 690, 4, 20), (980, 5, 20, 20)]), width: 1280, height: 800)
+        #expect(!h.isStale(seq: 1, now: 3.0, point: (620, 700)))
+    }
+
+    @Test func aRealChangeUnderTheTargetIsStillStale() {
+        var h = FrameHistory(staleMs: 1500)
+        h.record(seq: 1, ts: 0.0, changedRect: [0, 0, 1280, 800], grid: grid(), width: 1280, height: 800)
+        // The page scrolled or a dialog moved: most of the area changed.
+        h.record(seq: 2, ts: 1.0, changedRect: [0, 0, 1280, 800],
+                 grid: grid([(500, 600, 300, 200)]), width: 1280, height: 800)
+        #expect(h.isStale(seq: 1, now: 3.0, point: (620, 700)))
+        // A heartbeat keeps the changed grid: still stale against frame 1.
+        h.record(seq: 3, ts: 2.0, changedRect: [])
+        #expect(h.isStale(seq: 1, now: 3.0, point: (620, 700)))
+        // Frames of another size: back to the changed rects.
+        h.record(seq: 4, ts: 2.5, changedRect: [0, 0, 10, 10], grid: grid(), width: 640, height: 400)
+        #expect(h.isStale(seq: 1, now: 3.0, point: (620, 700)))
+    }
 }

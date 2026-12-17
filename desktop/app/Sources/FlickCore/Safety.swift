@@ -207,9 +207,21 @@ public struct FrameHistory: Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+        /// The frame's change-detection luma grid (`gridCols` x `gridRows`,
+        /// FrameGate's), when the capturer had one.
+        public var grid: [UInt8]?
+        public var width = 0, height = 0
     }
 
     public var staleMs: Double
+    /// A command is stale when more than this share of the grid points
+    /// around its target differ between its frame and the newest one. A
+    /// blinking caret, a spinner or a line of typed text near a button moves
+    /// a few points; a scroll, a new page or a moved dialog moves most.
+    public var staleShare = 0.3
+    public var gridCols = 256, gridRows = 160
+    /// A grid point "differs" past this luma step (FrameGate's threshold).
+    public var gridThreshold = 6
     public var capacity: Int
     public private(set) var entries: [Entry] = []
 
@@ -218,8 +230,14 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, grid: [UInt8]? = nil,
+                                width: Int = 0, height: Int = 0) {
+        var grid = grid
+        // A heartbeat repeats the picture: it keeps the previous grid.
+        if grid == nil, changedRect?.isEmpty == true, let prev = entries.last { grid = prev.grid }
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, grid: grid,
+                             width: width > 0 ? width : entries.last?.width ?? 0,
+                             height: height > 0 ? height : entries.last?.height ?? 0))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
     }
 
@@ -234,6 +252,9 @@ public struct FrameHistory: Sendable {
         let later = entries.filter { $0.seq > seq }
         guard !later.isEmpty else { return false }
         guard let p = point else { return true }
+        if let share = changedShare(from: base, to: later.last!, around: p, radius: radius) {
+            return share > staleShare
+        }
         for e in later {
             guard let r = e.changedRect else { return true }  // unknown region: assume it changed
             if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
@@ -242,5 +263,24 @@ public struct FrameHistory: Sendable {
             if hit { return true }
         }
         return false
+    }
+
+    /// The share of grid points within `radius` of `p` (frame pixels) that
+    /// differ between two frames; nil when either has no grid or the frames
+    /// differ in size, so the caller falls back to the changed rects.
+    func changedShare(from a: Entry, to b: Entry, around p: (x: Int, y: Int), radius: Int) -> Double? {
+        let n = gridCols * gridRows
+        guard let ga = a.grid, let gb = b.grid, ga.count == n, gb.count == n,
+              a.width > 0, a.height > 0, a.width == b.width, a.height == b.height else { return nil }
+        func col(_ x: Int) -> Int { min(gridCols - 1, max(0, x * gridCols / a.width)) }
+        func row(_ y: Int) -> Int { min(gridRows - 1, max(0, y * gridRows / a.height)) }
+        var changed = 0, total = 0
+        for r in row(p.y - radius)...row(p.y + radius) {
+            for c in col(p.x - radius)...col(p.x + radius) {
+                total += 1
+                if abs(Int(ga[r * gridCols + c]) - Int(gb[r * gridCols + c])) > gridThreshold { changed += 1 }
+            }
+        }
+        return total == 0 ? nil : Double(changed) / Double(total)
     }
 }
