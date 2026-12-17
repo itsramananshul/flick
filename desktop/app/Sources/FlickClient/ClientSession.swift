@@ -108,6 +108,8 @@ public struct SessionEvents {
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
+    /// A new element table went to the brain: (table id, elements, ms the read took).
+    public var axElements: (String, Int, Double) -> Void = { _, _, _ in }
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
     public init() {}
@@ -675,7 +677,13 @@ public final class ClientSession {
 
     // MARK: element tables (ax.elements)
 
-    var tables = ElementTableStore<AXNode>()
+    /// Tables a command may still name. A turn writes up to 20 element lines
+    /// against one table, and every press that changes the screen (a
+    /// calculator key) publishes a new one: with 8 kept, the 13th key of a
+    /// sum named a table that was gone and failed as `stale_target`. Each
+    /// line is still checked against the live element before it acts.
+    public static let tablesKept = 64
+    var tables = ElementTableStore<AXNode>(capacity: ClientSession.tablesKept)
     /// The whole-screen table's reader (it keeps the menu bar and Dock between frames).
     let screenReader = ScreenElementReader()
     var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
@@ -723,7 +731,7 @@ public final class ClientSession {
                 self.readingElements = false
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
-                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
+                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated, ms: ms)
                 if let next = self.pendingElements {
                     self.pendingElements = nil
                     self.refreshElements(seq: next.seq, mapping: next.mapping)
@@ -732,7 +740,7 @@ public final class ClientSession {
         }
     }
 
-    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool) {
+    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool, ms: Double = 0) {
         guard connection.isOpen else { return }
         let size = [mapping.shotW, mapping.shotH]
         if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
@@ -741,6 +749,7 @@ public final class ClientSession {
         }
         let id = tables.add(entries)
         lastTable = (id, entries, size)
+        events.axElements(id, entries.count, ms)
         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
                                               truncated: truncated ? true : nil))
     }

@@ -67,7 +67,12 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 /// Frames whose mapping a command may still name: 16 s at 4 frames a
 /// second, longer than a slow model turn (a turn names the frame it saw).
 const KEEP_FRAMES: usize = 64;
-const KEEP_TABLES: usize = 8;
+/// Tables a command may still name. A turn writes up to 20 element lines
+/// against one table, and every press that changes the screen (a calculator
+/// key) publishes a new one: with 8 kept, the 13th key of a sum named a
+/// table that was gone and failed as `stale_target` (seen live on the Mac).
+/// Each line is still checked against the live element before it acts.
+const KEEP_TABLES: usize = 64;
 
 /// The element table is read again for a changed frame while the agent is
 /// acting (a command ran in the last TABLE_ACTIVE) and otherwise at most

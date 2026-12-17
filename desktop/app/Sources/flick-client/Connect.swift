@@ -30,6 +30,8 @@ enum Connect {
         cfg.captureEnabled = !args.flags.contains("no-capture")
         if let c = args.options["confirm"] { cfg.autoConfirm = (c == "yes") }
         cfg.flyToTargets = args.flags.contains("overlay")
+        // --screen-elements off: a whole-screen session sends no element table (screenshot only), to compare.
+        if let e = args.options["screen-elements"] { cfg.screenElements = (e != "off") }
         if let i = args.options["interrupt-on-input"] { cfg.interruptOnUserInput = (i == "yes") }
         if let t = args.options["pointer-tolerance"] {
             guard let tol = PointerTolerance(rawValue: t) else { fail("--pointer-tolerance takes sensitive, standard or assistive") }
@@ -83,6 +85,7 @@ enum Connect {
         s.events.liveState = { l in log("live \(l.on ? "on" : "off") \(l.provider ?? "")\(l.fps.map { " fps=\($0)" } ?? "")\(l.error.map { " error=\($0)" } ?? "")") }
         s.events.liveTranscript = { t in if t.final == true { log("\(t.role): \"\(t.text)\"") } }
         s.events.axQuery = { _, n, ms in log(String(format: "ax.query -> %d elements in %.0f ms", n, ms)) }
+        s.events.axElements = { id, n, ms in log(String(format: "ax.elements %@: %d elements in %.0f ms", id, n, ms)) }
         s.events.disconnected = { why in log("disconnected: \(why)"); exit(why.contains("1000") ? 0 : 3) }
         s.events.label = { l in log("label \(l.label)\(l.detail.map { " (\($0))" } ?? "")") }
         s.events.say = { text in

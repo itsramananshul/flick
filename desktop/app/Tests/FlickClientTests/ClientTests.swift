@@ -70,6 +70,16 @@ import Testing
         #expect(!out.ok && out.error?.hasPrefix("bad_command") == true)
     }
 
+    @Test func aTurnsWholeBatchKeepsTheTableItWasWrittenAgainst() {
+        // A turn writes up to 20 element lines against one table, and a press
+        // that changes the screen (a calculator key) publishes a new table,
+        // sometimes two. The first table must still be there for the last line.
+        var store = ElementTableStore<Int>(capacity: ClientSession.tablesKept)
+        let first = store.add([])
+        for _ in 0..<(2 * 20) { _ = store.add([]) }
+        #expect(store.order.contains(first))
+    }
+
     @Test func wholeScreenElementCommandsNeverTouchFlickItselfOrAnElementThatIsGone() {
         let own = ProcessInfo.processInfo.processIdentifier
         let e = Executor(mode: .dryRun)
