@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::backend::{AxAction, Backends};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
+use crate::owner;
 use crate::plan::{self, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
@@ -31,6 +32,12 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
+    /// false (Full access): ask the brain never to stop for a confirmation.
+    /// The brain honours it only with a valid owner proof.
+    pub confirmations: bool,
+    /// Set by the app that started the brain: prove it, and require the
+    /// brain to prove it back before anything is sent.
+    pub owner: Option<crate::owner::Owner>,
 }
 
 impl ClientConfig {
@@ -42,6 +49,8 @@ impl ClientConfig {
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
+            confirmations: true,
+            owner: None,
         }
     }
 }
@@ -108,6 +117,11 @@ pub struct Client<T: Transport> {
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    interactive_confirmations: bool,
+    pending_confirm: Option<String>,
+    pointer: Option<Box<dyn FnMut(i32, i32, String)>>,
+    /// Microphone chunks sent (their own sequence, as on macOS).
+    audio_seq: u32,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -139,6 +153,10 @@ impl<T: Transport> Client<T> {
             finished: Vec::new(),
             stopped: false,
             monitor: None,
+            interactive_confirmations: false,
+            pending_confirm: None,
+            pointer: None,
+            audio_seq: 0,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -201,11 +219,23 @@ impl<T: Transport> Client<T> {
             capabilities,
             drive_consent: (self.cfg.mode == Mode::Drive).then_some(self.cfg.drive_consent),
             platform: self.cfg.platform.clone(),
+            confirmations: (!self.cfg.confirmations).then_some(false),
+            owner_nonce: self.cfg.owner.as_ref().map(|o| o.nonce.clone()),
+            owner_proof: self.cfg.owner.as_ref().map(|o| owner::proof(&o.token, owner::APP_ROLE, &o.nonce)),
         };
         self.send(ev::SESSION_CREATE, &create)?;
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if let Some(BrainEvent::SessionCreated(c)) = self.pump(deadline - Instant::now())? {
+                // The brain this app started must prove it holds the token;
+                // anything else on its port gets no frame and no input.
+                if let Some(o) = &self.cfg.owner {
+                    let expected = owner::proof(&o.token, owner::BRAIN_ROLE, &o.nonce);
+                    if !c.owner_proof.as_deref().is_some_and(|p| owner::proofs_match(p, &expected)) {
+                        self.session = None;
+                        return Err("another program answered as the brain".into());
+                    }
+                }
                 return Ok(c);
             }
         }
@@ -214,6 +244,26 @@ impl<T: Transport> Client<T> {
 
     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+
+    /// One chunk of push-to-talk audio: PCM16 24 kHz mono, little endian.
+    /// Nothing is sent once the session stopped.
+    pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
+        if self.stopped || pcm.is_empty() {
+            return Ok(());
+        }
+        self.audio_seq += 1;
+        self.t.send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm))
+    }
+
+    /// Push to talk released. Carries the pointer at that moment (global
+    /// pixels), so a spoken "click here" lands where the user points.
+    pub fn end_audio(&mut self, pointer: Option<(i32, i32)>) -> Result<(), String> {
+        let data = match pointer {
+            Some((x, y)) => json!({ "pointer": { "x": x, "y": y } }),
+            None => json!({}),
+        };
+        self.send(ev::INPUT_AUDIO_END, &data)
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -353,6 +403,12 @@ impl<T: Transport> Client<T> {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
+            BrainEvent::ConfirmRequest(r) if self.interactive_confirmations && !self.stopped => {
+                if let Some(id) = self.pending_confirm.take() {
+                    self.confirm_reply(id, false)?;
+                }
+                self.pending_confirm = Some(r.confirm_id.clone());
+            }
             BrainEvent::ConfirmRequest(r) => {
                 let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
                 self.log.push(format!("confirm {:?}: {}", approved, r.summary));
@@ -426,8 +482,67 @@ impl<T: Transport> Client<T> {
         self.send(ev::COMMAND_RESULTS, &CommandResults { results })
     }
 
+    /// Only an interactive host can defer a decision. Headless sessions keep
+    /// the existing immediate policy. Keep polling the stop monitor throughout.
+    pub fn enable_interactive_confirmations(&mut self) {
+        self.interactive_confirmations = true;
+    }
+
+    pub fn answer_confirmation(&mut self, id: &str, approved: bool) -> Result<(), String> {
+        if self.pending_confirm.as_deref() != Some(id) {
+            return Err("Expired confirmation".into());
+        }
+        self.pending_confirm = None;
+        self.confirm_reply(id.into(), approved && !self.stopped)
+    }
+
+    fn confirm_reply(&mut self, confirm_id: String, approved: bool) -> Result<(), String> {
+        self.send(ev::CONFIRM_REPLY, &ConfirmReply { confirm_id, approved })
+    }
+
+    /// Visual feedback for completed commands only. Never feeds the OS input backend.
+    pub fn set_pointer_observer(&mut self, observer: impl FnMut(i32, i32, String) + 'static) {
+        self.pointer = Some(Box::new(observer));
+    }
+
+    fn pointer_position(&self, c: &WireCommand) -> Option<(i32, i32, String)> {
+        let line = lines::parse(&c.line).ok()?;
+        let (point, mut label) = match lines::guide_point(&c.line) {
+            Some(p) => p,
+            None if line.posts_input() => (line.point(), c.line.split_whitespace().next()?.to_string()),
+            None => return None,
+        };
+        let (x, y) = if let Some(p) = point {
+            p
+        } else {
+            let r = c.element.as_ref()?;
+            let (_, table) = self.tables.iter().find(|(id, _)| *id == r.table)?;
+            let el = table.iter().find(|e| e.n == Some(r.n))?;
+            if label.is_empty() {
+                label = el.title.clone().unwrap_or_else(|| el.role.clone());
+            }
+            (el.x + el.w / 2, el.y + el.h / 2)
+        };
+        let (_, mapping) = match c.frame_seq.or(c.seq) {
+            Some(seq) => self.frames.iter().find(|(id, _)| *id == seq)?,
+            None => self.frames.back()?,
+        };
+        let (x, y) = mapping.to_global(x, y).ok()?;
+        if label.is_empty() {
+            label = "Here".into();
+        }
+        Some((x.floor() as i32, y.floor() as i32, label))
+    }
+
     fn execute(&mut self, c: &WireCommand) -> CommandResult {
         let outcome = self.run(c);
+        if outcome.is_ok()
+            && self.pointer.is_some()
+            && let Some((x, y, label)) = self.pointer_position(c)
+            && let Some(observer) = &mut self.pointer
+        {
+            observer(x, y, label);
+        }
         let at = self.now();
         match outcome {
             Ok(observed) => CommandResult {

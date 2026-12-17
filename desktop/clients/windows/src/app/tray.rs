@@ -1,0 +1,130 @@
+//! The tray icon and its menu.
+
+use super::wnd::{self, WM_APP_TRAY};
+use flick_client_core::protocol::Mode;
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, POINT},
+        UI::{
+            Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW},
+            WindowsAndMessaging::*,
+        },
+    },
+    core::{HSTRING, PCWSTR, w},
+};
+
+pub const ASK: usize = 1;
+pub const GUIDE: usize = 2;
+pub const BACKGROUND: usize = 3;
+pub const DRIVE: usize = 4;
+pub const FULL_ACCESS: usize = 5;
+pub const SETTINGS: usize = 6;
+pub const QUIT: usize = 7;
+
+pub struct Tray {
+    hwnd: HWND,
+}
+
+fn icon() -> HICON {
+    // The brand icon next to the executable (the MSI puts it in bin\).
+    let path = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("flick.ico")));
+    // SAFETY: plain resource loads; failure falls back to the stock icon.
+    unsafe {
+        if let Some(p) = path.filter(|p| p.is_file()) {
+            let p = HSTRING::from(p.as_os_str());
+            if let Ok(h) = LoadImageW(None, &p, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE) {
+                return HICON(h.0);
+            }
+        }
+        LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
+    }
+}
+
+impl Tray {
+    pub fn new() -> Result<Self, String> {
+        // A hidden message window owns the icon.
+        let hwnd = wnd::create(
+            WINDOW_EX_STYLE(0),
+            WS_OVERLAPPED,
+            w!("Flick tray"),
+            windows::Win32::Foundation::RECT::default(),
+        )?;
+        let mut data = Self::data(hwnd);
+        data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        data.uCallbackMessage = WM_APP_TRAY;
+        data.hIcon = icon();
+        let tip: Vec<u16> = "Flick".encode_utf16().collect();
+        data.szTip[..tip.len()].copy_from_slice(&tip);
+        // SAFETY: a filled-in structure for our own window.
+        unsafe {
+            if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
+                return Err("Could not add the tray icon.".into());
+            }
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
+        }
+        Ok(Self { hwnd })
+    }
+
+    fn data(hwnd: HWND) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: 1, ..Default::default() }
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    /// With NOTIFYICON_VERSION_4 the event is the low word of LPARAM.
+    pub fn event(lparam: LPARAM) -> u32 {
+        (lparam.0 as u32) & 0xFFFF
+    }
+
+    /// Show the menu at the pointer and return the chosen item (0: none).
+    pub fn menu(&self, mode: Mode, full_access: bool) -> usize {
+        let item = |m: HMENU, id: usize, text: PCWSTR, checked: bool| {
+            let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
+            // SAFETY: a live menu of this thread.
+            let _ = unsafe { AppendMenuW(m, flags, id, text) };
+        };
+        // SAFETY: the menu is destroyed below; TrackPopupMenu needs this
+        // window in front so the menu closes on an outside click.
+        unsafe {
+            let Ok(m) = CreatePopupMenu() else { return 0 };
+            item(m, ASK, w!("Ask Flick\tCtrl+Alt+Space"), false);
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+            item(m, GUIDE, w!("Guide: point the way"), mode == Mode::Guide);
+            item(m, BACKGROUND, w!("Background: work in the app in front"), mode == Mode::Background);
+            item(m, DRIVE, w!("Drive: use the mouse and keyboard"), mode == Mode::Drive);
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+            item(m, FULL_ACCESS, w!("Full access (never ask first)"), full_access);
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+            item(m, SETTINGS, w!("Settings\u{2026}"), false);
+            item(m, QUIT, w!("Quit Flick"), false);
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetForegroundWindow(self.hwnd);
+            let chosen = TrackPopupMenu(
+                m,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                p.x,
+                p.y,
+                None,
+                self.hwnd,
+                None,
+            );
+            let _ = DestroyMenu(m);
+            chosen.0 as usize
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        let data = Self::data(self.hwnd);
+        // SAFETY: removes our own icon.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}

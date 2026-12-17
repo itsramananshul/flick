@@ -193,6 +193,16 @@ pub struct SessionCreate {
     /// macos, windows or linux; absent: the brain assumes its own OS.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub platform: Option<String>,
+    /// false: never ask before risky actions (Full access). Honoured only
+    /// for the app that started the brain (the owner proof below).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmations: Option<bool>,
+    /// The owner proof: a fresh nonce and hex HMAC-SHA256(token,
+    /// "flick owner app\n" + nonce); the token never crosses the socket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_nonce: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -324,6 +334,9 @@ pub struct SessionCreated {
     pub provider: Option<String>,
     #[serde(default)]
     pub decider: Option<String>,
+    /// The brain's half of the owner proof, for a session that sent one.
+    #[serde(default)]
+    pub owner_proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

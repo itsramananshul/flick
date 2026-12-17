@@ -539,7 +539,11 @@ name = "flick-windows"
 version = "0.2.0"
 dependencies = [
  "flick-client-core",
+ "serde",
+ "serde_json",
  "windows",
+ "windows-numerics",
+ "windows-sys",
 ]
 
 [[package]]

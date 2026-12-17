@@ -1042,3 +1042,103 @@ fn off_target_window_hints_stay_gated_to_exact_windows_background_post_failures(
     assert_eq!(r[0]["error"], "no_target_app");
     assert!(c.refusal_hints().next().is_none());
 }
+
+#[test]
+fn guide_feedback_uses_the_frame_and_table_without_acting() {
+    let (mut c, mut brain, h) = session(Mode::Guide, true);
+    h.tree.borrow_mut().push(button("Search", [600, 300, 80, 30], true));
+    assert!(c.capture_once().unwrap());
+    while !brain.idle() {}
+    let (tx, rx) = std::sync::mpsc::channel();
+    c.set_pointer_observer(move |x, y, text| tx.send((x, y, text)).unwrap());
+    command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id":"1", "line":"point 640 315 \"Here\"", "frame_seq":1},
+            {"cmd_id":"2", "line":"point #1 \"Search\"", "frame_seq":1, "element":{"n":1,"table":"t1"}},
+            {"cmd_id":"3", "line":"point -1 0", "frame_seq":1},
+            {"cmd_id":"4", "line":"click 640 315", "frame_seq":1, "mode":"guide"}
+        ]),
+    );
+    let points = rx.try_iter().collect::<Vec<_>>();
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0].2, "Here");
+    assert_eq!(points[1], (points[0].0, points[0].1, "Search".into()));
+}
+
+#[test]
+fn interactive_confirmation_is_bound_to_one_request_and_expires() {
+    let (mut c, mut brain, _) = session(Mode::Background, true);
+    c.enable_interactive_confirmations();
+    for yes in [false, true] {
+        brain.say("confirm.request", json!({"confirm_id":"active","summary":"Close tab","countdown_s":60}));
+        c.pump(T).unwrap();
+        assert!(brain.idle());
+        assert!(c.answer_confirmation("stale", true).is_err());
+        c.answer_confirmation("active", yes).unwrap();
+        assert_eq!(brain.expect("confirm.reply")["approved"], yes);
+        assert!(c.answer_confirmation("active", true).is_err());
+    }
+}
+
+#[test]
+fn push_to_talk_streams_audio_then_ends_with_the_pointer() {
+    let (mut c, mut brain, _) = session(Mode::Guide, false);
+    c.send_audio(&[1, 0, 2, 0]).unwrap();
+    c.send_audio(&[]).unwrap();
+    c.send_audio(&[3, 0]).unwrap();
+    for seq in [1, 2] {
+        let m = brain.expect("media");
+        assert_eq!((m["kind"].as_u64(), m["seq"].as_u64()), (Some(2), Some(seq)), "PCM16 frames in order");
+    }
+    c.end_audio(Some((640, -12))).unwrap();
+    assert_eq!(brain.expect("input.audio.end")["pointer"], json!({"x": 640, "y": -12}));
+    c.end_audio(None).unwrap();
+    assert_eq!(brain.expect("input.audio.end"), json!({}));
+    c.on_user_event(esc(0.0)).unwrap();
+    c.on_user_event(esc(0.1)).unwrap();
+    assert!(c.stopped());
+    while !brain.idle() {}
+    c.send_audio(&[4, 0]).unwrap();
+    assert!(brain.idle(), "nothing is streamed after a stop");
+}
+
+#[test]
+fn full_access_is_asked_with_the_owner_proof_and_the_brain_must_prove_it_back() {
+    use flick_client_core::owner::{self, Owner};
+    let token = "t".repeat(64);
+    let nonce = "N".repeat(32);
+    let start = |reply: Option<String>, confirmations: bool| {
+        let (client_end, brain_end) = mem_pair();
+        let (backends, _h) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("flick-windows/0.2");
+        cfg.confirmations = confirmations;
+        cfg.owner = Some(Owner { token: token.clone(), nonce: nonce.clone() });
+        let mut brain = Brain(brain_end);
+        let mut created = json!({"session": "s_1", "brain": "flick/0.2"});
+        if let Some(p) = reply {
+            created["owner_proof"] = json!(p);
+        }
+        brain.say("session.created", created);
+        let mut c = Client::new(cfg, client_end, backends);
+        let result = c.start(Duration::from_secs(1));
+        (result, brain.expect("session.create"))
+    };
+    // Full access: confirmations off, proven without sending the token.
+    let good = owner::proof(&token, owner::BRAIN_ROLE, &nonce);
+    let (result, create) = start(Some(good), false);
+    assert!(result.is_ok());
+    assert_eq!(create["confirmations"], json!(false));
+    assert_eq!(create["owner_nonce"], json!(nonce));
+    assert_eq!(create["owner_proof"], json!(owner::proof(&token, owner::APP_ROLE, &nonce)));
+    assert!(!create.to_string().contains(&token), "the token never crosses the socket");
+    // Auto: the brain's default, so nothing is said about confirmations.
+    let (_, create) = start(Some(owner::proof(&token, owner::BRAIN_ROLE, &nonce)), true);
+    assert!(create.get("confirmations").is_none());
+    // A listener that cannot prove the token is not the brain this app started.
+    for reply in [None, Some("0".repeat(64)), Some(owner::proof(&token, owner::APP_ROLE, &nonce))] {
+        let (result, _) = start(reply, false);
+        assert!(result.unwrap_err().contains("another program"));
+    }
+}

@@ -31,9 +31,7 @@ from flick.types import Frame
 STUB = Path(__file__).with_name("codex_stub.py")
 MSGS = [Message("system", "SYSTEM PROMPT"), Message("user", "Task: open a new Safari tab")]
 FRAME = Frame(b"\xff\xd8jpeg", 64, 40, 0.0)
-# Trusting a Codex rests on POSIX owners and mode bits; on Windows none is
-# trusted (test_doctor_without_posix_ownership_checks), and the stub runs by shebang.
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="uses POSIX modes or executable shebang stubs")
 
 
 @pytest.fixture(autouse=True)
@@ -119,7 +117,8 @@ def unexpected_status(_):
 
 
 def test_doctor_without_posix_ownership_checks(tmp_path, monkeypatch):
-    """Windows has no getuid. Neither discovery nor an explicit path can establish trust."""
+    """A platform without either native ACLs or getuid must refuse discovery."""
+    monkeypatch.setattr(chatgpt, "_WINDOWS_ACLS", False)
     exe = make_exe(tmp_path / "bin/codex")
     monkeypatch.delattr(os, "getuid", raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
@@ -808,3 +807,19 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"\nDONE CHECK: {len(cmds)} dry-run command(s) {[c['line'] for c in cmds]}, "
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_windows_cli_requires_an_exe_and_checks_parent_acl(tmp_path, monkeypatch):
+    from flick.providers import windows_cli
+
+    exe = tmp_path / "codex.exe"
+    exe.touch()
+    script = tmp_path / "codex.cmd"
+    script.touch()
+    assert chatgpt.trusted_executable(script) is None
+    monkeypatch.setattr(windows_cli, "trusted", lambda p: p == exe)
+    assert chatgpt.trusted_executable(exe) is None
+    monkeypatch.setattr(windows_cli, "trusted", lambda p: p in (exe, tmp_path))
+    assert chatgpt.trusted_executable(exe) == str(exe)
+    env = chatgpt.child_env(str(exe), {"SYSTEMROOT": "Windows", "OPENAI_API_KEY": "secret"})
+    assert "OPENAI_API_KEY" not in env and env["SYSTEMROOT"] == "Windows"

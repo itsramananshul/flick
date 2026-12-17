@@ -52,20 +52,38 @@ Write-Host "1/4 client (release)"
 # No build-machine paths in the binary: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
+$PreviousEncoded = $env:CARGO_ENCODED_RUSTFLAGS
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
-  $env:RUSTFLAGS = "--remap-path-prefix=$Root=flick --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p flick-windows --bin flick-windows
+  # Cargo splits RUSTFLAGS on spaces, including those inside checkout paths.
+  $Flags = @("--remap-path-prefix=$Root=flick", "--remap-path-prefix=$CargoHome=cargo")
+  $env:RUSTFLAGS = $Flags -join " "
+  $env:CARGO_ENCODED_RUSTFLAGS = $Flags -join [char]31
+  $Artifacts = cargo build -j 4 --locked --release --message-format=json-render-diagnostics --manifest-path (Join-Path $Root "clients\Cargo.toml") -p flick-windows --bin flick-windows --bin flick-windows-app
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
+  $env:CARGO_ENCODED_RUSTFLAGS = $PreviousEncoded
 }
-Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\flick-windows.exe") -Destination (Join-Path $Stage "bin")
+foreach ($Line in $Artifacts) {
+  $Artifact = ConvertFrom-Json -InputObject $Line
+  if ($Artifact.reason -eq "compiler-artifact" -and $Artifact.target.name -in @("flick-windows", "flick-windows-app") -and $Artifact.executable) {
+    Copy-Item -LiteralPath $Artifact.executable -Destination (Join-Path $Stage "bin")
+  }
+}
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
 $PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip"
 $Archive = Join-Path $Out "python-embed.zip"
-Invoke-WebRequest -Uri $PythonUrl -OutFile $Archive -UseBasicParsing
+if (-not (Test-Path -LiteralPath $Archive) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash -ne $PythonSha256) {
+  Invoke-WebRequest -Uri $PythonUrl -OutFile $Archive -UseBasicParsing
+}
+foreach ($Name in @("flick-windows.exe", "flick-windows-app.exe")) {
+  if (-not (Test-Path -LiteralPath (Join-Path $Stage "bin\$Name"))) { throw "Missing release binary $Name" }
+}
+foreach ($Name in @("flick.ico", "pointer.ico", "strip.ico")) {
+  Copy-Item -LiteralPath (Join-Path $Here $Name) -Destination (Join-Path $Stage "bin")
+}
 $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash
 if ($Actual -ne $PythonSha256.ToUpperInvariant()) { throw "Python archive SHA-256 is $Actual, expected $PythonSha256" }
 $PyDir = Join-Path $Stage "brain\python"
@@ -100,6 +118,7 @@ $PsfThumbprints = @(
 # signature for vcruntime140_1.dll instead. Either one is accepted.
 $MsSigners = @{
   "2650247AC56048BC7928663C02733D25898A1D6E" = "Microsoft Windows Software Compatibility Publisher"  # embedded
+  "667BBA1E1F478221AA65DE4F75187A751B03A453" = "Microsoft Windows"  # 2026 Windows catalog
   "AD714D3C4B2B794A95441375C954130E9109EF4C" = "Microsoft Windows"  # Windows system catalog
 }
 $MsFiles = @("vcruntime140.dll", "vcruntime140_1.dll")
@@ -203,7 +222,7 @@ foreach ($Pattern in @("setuptools", "setuptools-*.dist-info", "_distutils_hack"
     $Pruned += $Item.Name
   }
 }
-$Win32Keep = @("win32api.pyd", "win32job.pyd", "_win32sysloader.pyd")
+$Win32Keep = @("win32api.pyd", "win32job.pyd", "win32security.pyd", "_win32sysloader.pyd")
 $Win32Dir = Join-Path $SitePackages "win32"
 if (-not (Test-Path -LiteralPath (Join-Path $Win32Dir "win32api.pyd"))) { throw "pywin32's win32\win32api.pyd is missing: its layout changed" }
 foreach ($Item in @(Get-ChildItem -LiteralPath $Win32Dir -File | Where-Object $PeFilter | Where-Object { $Win32Keep -notcontains $_.Name }) +
@@ -220,14 +239,14 @@ foreach ($Scripts in @((Join-Path $SitePackages "bin"), (Join-Path $PyDir "Scrip
   if (Test-Path -LiteralPath $Scripts) { Remove-Item -LiteralPath $Scripts -Recurse -Force }
 }
 Get-ChildItem -LiteralPath $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
-& $Python -I -B -m compileall -f -q -j 0 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
+& $Python -I -B -m compileall -f -q -j 4 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
 if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 & $Python -I -B -c "import flick, sys; print('brain', flick.__name__, sys.version)"
 if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
-& $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
+& $Python -I -B -c "import win32security; import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The launchers: flick.cmd (the Start menu entry) starts the brain through
+# The launchers: flick.cmd (the legacy prompt) starts the brain through
 # flick-brain.cmd and asks for tasks; bin\flick-brain.cmd runs that one
 # from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
 # new program ships. Written with CRLF line ends: cmd can miss a `goto` label

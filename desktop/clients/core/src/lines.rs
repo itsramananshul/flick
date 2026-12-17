@@ -92,6 +92,27 @@ pub enum Line {
     },
 }
 
+/// Decode a Guide point for a visual observer only. It never posts input.
+pub fn guide_point(line: &str) -> Option<(Option<(i64, i64)>, String)> {
+    let (verb, args) = line.trim().split_once(char::is_whitespace)?;
+    if !verb.eq_ignore_ascii_case("point") {
+        return None;
+    }
+    let args = args.trim();
+    let (point, label) = if let Some(id) = args.strip_prefix('#') {
+        let (n, rest) = id.split_once(char::is_whitespace).unwrap_or((id, ""));
+        n.parse::<u32>().ok()?;
+        (None, rest)
+    } else {
+        let mut parts = args.splitn(3, char::is_whitespace);
+        (
+            Some((int(parts.next()).ok()?, int(parts.next()).ok()?)),
+            parts.next().unwrap_or(""),
+        )
+    };
+    Some((point, unquote(label).ok()?))
+}
+
 pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_WAIT_MS: u64 = 10_000;
 pub const MAX_OPEN_CHARS: usize = 200;

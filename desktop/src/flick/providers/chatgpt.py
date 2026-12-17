@@ -136,6 +136,12 @@ _SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 def _candidate_dirs(home: Path) -> list[str]:
     """Where `codex` usually lives. Searched before PATH, so an earlier PATH
     folder cannot shadow a normal install."""
+    if os.name == "nt":
+        return [str(home / folder) for folder in (
+            "AppData/Local/Programs/OpenAI/Codex/bin",
+            ".local/bin",
+            "AppData/Roaming/npm/node_modules/@anthropic-ai/claude-code/bin",
+        )]
     dirs = [
         str(home / ".local/bin"),
         "/opt/homebrew/bin",
@@ -149,9 +155,12 @@ def _candidate_dirs(home: Path) -> list[str]:
     return dirs
 
 
+_WINDOWS_ACLS = os.name == "nt"
+
+
 def ownership_issue() -> str | None:
     """Windows needs a native ownership check before we can trust a CLI."""
-    if not hasattr(os, "getuid"):
+    if not _WINDOWS_ACLS and not hasattr(os, "getuid"):
         return (
             "Flick could not find a trusted Codex CLI because file ownership checks "
             "are unavailable on this platform. Choose another provider."
@@ -163,6 +172,10 @@ def _safe_owner(path: Path) -> bool:
     """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
     if ownership_issue():
         return False
+    if os.name == "nt":
+        from .windows_cli import trusted
+
+        return trusted(path)
     try:
         st = path.stat()
     except OSError:
@@ -177,7 +190,7 @@ def trusted_executable(path: str | Path) -> str | None:
     nobody but root, admins or this user can replace: the file, its folder,
     and the file and folder a symlink points to. Else None."""
     p = Path(path)
-    if not p.is_absolute():
+    if not p.is_absolute() or (os.name == "nt" and p.suffix.lower() != ".exe"):
         return None
     try:
         real = p.resolve(strict=True)
@@ -225,7 +238,7 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
+        found = trusted_executable(os.path.join(folder, "codex.exe" if os.name == "nt" else "codex"))
         if found:
             return found
     return None
@@ -262,6 +275,12 @@ def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None =
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
     env = os.environ if env is None else env
     out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    if os.name == "nt":
+        for k in ("USERPROFILE", "SYSTEMROOT", "WINDIR", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "COMSPEC"):
+            if k in env:
+                out[k] = env[k]
+        out["PATH"] = os.pathsep.join([str(Path(codex).parent), str(Path(out.get("SYSTEMROOT", r"C:\Windows")) / "System32")])
+        return out
     folders = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
@@ -282,6 +301,7 @@ def _run(argv: list[str], timeout: float = 15) -> subprocess.CompletedProcess | 
     try:
         return subprocess.run(
             argv,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -452,6 +472,7 @@ class ProcessTransport(Transport):
                 *self.argv,
                 cwd=self.cwd,
                 env=self.env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

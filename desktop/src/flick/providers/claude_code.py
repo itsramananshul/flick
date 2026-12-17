@@ -11,6 +11,7 @@ import json
 import os
 import re
 import signal
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import AsyncIterator, Sequence
@@ -109,7 +110,8 @@ class ClaudeCodeProvider:
         args = [] if self.model == "default" else ["--model", self.model]
         with tempfile.TemporaryDirectory(prefix="flick-claude-") as cwd:
             proc = await asyncio.create_subprocess_exec(
-                exe, *FLAGS, *args, cwd=cwd, env=child, start_new_session=True,
+                exe, *FLAGS, *args, cwd=cwd, env=child, start_new_session=os.name != "nt",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 limit=MAX_OUTPUT,
             )
@@ -125,7 +127,10 @@ class ClaudeCodeProvider:
             finally:
                 if proc.returncode is None:
                     try:
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        if os.name == "nt":
+                            proc.kill()
+                        else:
+                            os.killpg(proc.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
                     await proc.communicate()

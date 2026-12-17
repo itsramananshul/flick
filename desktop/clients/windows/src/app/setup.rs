@@ -1,0 +1,567 @@
+//! What first-run setup and Settings share (brand/DESIGN.md): the scan for
+//! agent CLIs, the two plan cards, the rows for every other agent found, the
+//! model choice and the mode. Painted with a `Palette`, so the white setup
+//! card and the black Settings draw the same pieces.
+//!
+//! The scan finds each CLI on PATH and in the folders per-user installers
+//! use, then asks its own status command and `--version` (`detect.rs`);
+//! credential files are never read.
+
+use super::{
+    detect::{self, Found, Status},
+    field::Field,
+    gfx::{Canvas, Gfx, Rect},
+    settings::{CursorSpeed, Hotkey, Provider, Settings, Side, model_name_ok},
+    style,
+    widgets::{self, Palette},
+};
+use std::{
+    sync::mpsc::{Receiver, channel},
+    time::{Duration, Instant},
+};
+use windows::core::Result;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    Cli(usize),
+    Plan(Provider),
+    /// Setup: show or hide the endpoint fields.
+    Manual,
+    Speed(usize),
+    /// Settings: a page in the sidebar.
+    Nav(usize),
+    /// Settings: save the endpoint fields.
+    SaveEndpoint,
+    Skip,
+    Model(usize),
+    CustomModel,
+    Field(usize),
+    Access(bool),
+    Hotkey(usize),
+    Voice,
+    Side(usize),
+    Drive,
+    Rescan,
+    MicSettings,
+    Back,
+    Next,
+}
+
+pub type Hits = Vec<(Rect, Hit)>;
+
+/// Every known CLI checked at once; each result lands as soon as it is back.
+pub struct Scan {
+    found: Vec<Option<Found>>,
+    rx: Option<Receiver<(usize, Found)>>,
+}
+
+impl Scan {
+    pub fn start() -> Self {
+        let (tx, rx) = channel();
+        for i in 0..detect::CLIS.len() {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send((i, detect::scan(&detect::CLIS[i])));
+            });
+        }
+        Self { found: vec![None; detect::CLIS.len()], rx: Some(rx) }
+    }
+
+    /// Take finished results; true when something changed.
+    pub fn poll(&mut self) -> bool {
+        let Some(rx) = &self.rx else { return false };
+        let mut changed = false;
+        for (i, f) in rx.try_iter() {
+            self.found[i] = Some(f);
+            changed = true;
+        }
+        if self.found.iter().all(Option::is_some) {
+            self.rx = None;
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn busy(&self) -> bool {
+        self.rx.is_some()
+    }
+
+    /// Wait for every answer (stills).
+    pub fn wait(&mut self, limit: Duration) {
+        let end = Instant::now() + limit;
+        while self.busy() && Instant::now() < end {
+            self.poll();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn get(&self, i: usize) -> Option<&Found> {
+        self.found[i].as_ref()
+    }
+
+    pub fn present(&self, i: usize) -> bool {
+        self.get(i).is_some_and(|f| f.status.found())
+    }
+}
+
+/// The models offered for a plan: (value for the brain, label). "" is the
+/// CLI's own default. Custom takes any other name the CLI accepts.
+pub fn models(p: Provider) -> &'static [(&'static str, &'static str)] {
+    match p {
+        Provider::ChatGpt => &[("", "Codex default")],
+        Provider::Claude => &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")],
+        Provider::Compatible => &[],
+    }
+}
+
+pub fn mono(id: &str) -> &'static str {
+    match id {
+        "codex" => "Cx",
+        "claude" => "Cl",
+        "opencode" => "Oc",
+        "gemini" => "G",
+        "cursor" => "Cu",
+        "qwen" => "Q",
+        "pi" => "Pi",
+        "aider" => "Ai",
+        "antigravity" => "Ag",
+        "copilot" => "Gh",
+        "goose" => "Go",
+        "amp" => "Am",
+        "crush" => "Cr",
+        _ => "?",
+    }
+}
+
+pub const URL: usize = 0;
+pub const MODEL: usize = 1;
+pub const KEY: usize = 2;
+pub const CUSTOM: usize = 3;
+
+/// The settings being edited, with their text fields.
+pub struct Draft {
+    pub s: Settings,
+    pub fields: [Field; 4],
+    pub custom: bool,
+    pub focus: Option<usize>,
+    pub message: Option<String>,
+}
+
+impl Draft {
+    pub fn new(s: &Settings) -> Self {
+        let mut fields = [Field::default(), Field::default(), Field::secret(), Field::default()];
+        fields[URL].set(&s.endpoint);
+        fields[MODEL].set(&s.model);
+        let m = s.plan_model.trim();
+        let custom = !m.is_empty() && m != "default" && !models(s.provider).iter().any(|(v, _)| *v == m);
+        if custom {
+            fields[CUSTOM].set(m);
+        }
+        Self { s: s.clone(), fields, custom, focus: None, message: None }
+    }
+
+    /// The settings with the fields' text, checked; the key is protected.
+    pub fn finish(&mut self) -> std::result::Result<Settings, String> {
+        let mut next = self.s.clone();
+        next.endpoint = self.fields[URL].text().trim().to_string();
+        next.model = self.fields[MODEL].text().trim().to_string();
+        if self.custom {
+            let m = self.fields[CUSTOM].text().trim().to_string();
+            if !model_name_ok(&m) {
+                return Err("Type a model name: letters, digits, dots, dashes and underscores.".into());
+            }
+            next.plan_model = m;
+        }
+        if !self.fields[KEY].is_empty() {
+            next.set_key(self.fields[KEY].text())?;
+        }
+        next.spec()?;
+        if next.provider == Provider::Compatible && next.encrypted_key.is_empty() {
+            return Err("Enter the API key.".into());
+        }
+        Ok(next)
+    }
+
+    /// A click on a shared control. Returns true when it was one.
+    pub fn click(&mut self, hit: Hit, scan: &Scan) -> bool {
+        match hit {
+            Hit::Plan(p) => {
+                if let Some(i) = detect::CLIS.iter().position(|c| c.drives == Some(p)) {
+                    return self.click(Hit::Cli(i), scan);
+                }
+            }
+            Hit::Manual => {
+                self.s.provider = Provider::Compatible;
+                self.message = None;
+            }
+            Hit::Speed(i) => self.s.cursor_speed = CursorSpeed::ALL[i],
+            Hit::Cli(i) => {
+                let cli = &detect::CLIS[i];
+                match cli.drives {
+                    Some(_) if !scan.present(i) && !scan.busy() => {
+                        self.message = Some(format!("{} is not on this PC. Install it, then Scan again.", cli.name));
+                    }
+                    Some(p) => {
+                        if self.s.provider != p {
+                            self.s.plan_model.clear();
+                            self.custom = false;
+                        }
+                        self.s.provider = p;
+                        self.message = None;
+                    }
+                    None => {
+                        self.message = Some(format!(
+                            "Flick for Windows can't run tasks through {} yet. Use your ChatGPT or Claude plan.",
+                            cli.name
+                        ));
+                    }
+                }
+            }
+            Hit::Model(k) => {
+                if let Some((v, _)) = models(self.s.provider).get(k) {
+                    self.s.plan_model = v.to_string();
+                    self.custom = false;
+                }
+            }
+            Hit::CustomModel => {
+                self.custom = true;
+                self.focus = Some(CUSTOM);
+            }
+            Hit::Access(on) => self.s.full_access = on,
+            Hit::Hotkey(i) => self.s.hotkey = Hotkey::ALL[i],
+            Hit::Voice => self.s.voice = !self.s.voice,
+            Hit::Side(i) => self.s.side = Side::ALL[i],
+            Hit::Drive => self.s.allow_drive = !self.s.allow_drive,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The fields on screen now, in Tab order.
+    pub fn shown_fields(&self) -> Vec<usize> {
+        let mut v = Vec::new();
+        if self.s.provider == Provider::Compatible {
+            v.extend([URL, MODEL, KEY]);
+        } else if self.custom {
+            v.push(CUSTOM);
+        }
+        v
+    }
+}
+
+/// One line of wrapped text; returns its height.
+pub fn para(cv: &Canvas, g: &Gfx, s: &str, font: style::Font, x: f32, y: f32, w: f32, c: style::Rgba) -> Result<f32> {
+    let t = g.text(s, font, w, true)?;
+    cv.text(&t, x, y, c);
+    Ok(t.h)
+}
+
+/// A labelled text field row. Returns its height.
+#[allow(clippy::too_many_arguments)]
+pub fn field_row(
+    cv: &Canvas,
+    g: &Gfx,
+    p: &Palette,
+    d: &Draft,
+    i: usize,
+    label: &str,
+    placeholder: &str,
+    x: f32,
+    y: f32,
+    w: f32,
+    blink: bool,
+    hits: &mut Hits,
+    rects: &mut [Rect; 4],
+) -> Result<f32> {
+    let label_w = if label.is_empty() { 0. } else { 84. };
+    if !label.is_empty() {
+        let lt = g.text(label, style::NOTE, label_w, false)?;
+        cv.text(&lt, x, y + (FIELD_H - lt.h) / 2., p.dim);
+    }
+    let r = Rect::new(x + label_w, y, w - label_w, FIELD_H);
+    let font = if i == URL || i == CUSTOM || i == MODEL { style::MONO } else { style::BODY };
+    widgets::field(cv, g, r, &d.fields[i], placeholder, d.focus == Some(i), blink, p, font, 8., 0.)?;
+    rects[i] = r;
+    hits.push((r, Hit::Field(i)));
+    Ok(FIELD_H)
+}
+
+pub const FIELD_H: f32 = 30.;
+
+pub fn field_font(i: usize) -> style::Font {
+    if i == URL || i == CUSTOM || i == MODEL { style::MONO } else { style::BODY }
+}
+
+/// A plan's words for its card: status and who gets the data.
+fn plan_status(f: Option<&Found>, busy: bool, binary: &str, here: &str) -> String {
+    match f.map(|f| f.status) {
+        None if busy => "Checking\u{2026}".into(),
+        None | Some(Status::Missing) => "Not installed".into(),
+        Some(Status::SignedIn) => format!("Signed in on this {here}"),
+        Some(Status::SignedOut) => format!("Not signed in. Run {binary} and sign in"),
+        Some(Status::ApiKeyOnly) => "Signed in with an API key, not a plan".into(),
+        Some(_) => "Installed".into(),
+    }
+}
+
+/// The glyph of an agent in a tile `r`.
+pub fn agent_glyph(cv: &Canvas, g: &Gfx, id: &str, r: Rect, c: style::Rgba) -> Result<()> {
+    let (cx, cy) = (r.x + r.w / 2., r.y + r.h / 2.);
+    let k = r.w / 32.;
+    match id {
+        // Two speech bubbles.
+        "codex" => {
+            cv.fill_round(Rect::new(cx - 10. * k, cy - 8. * k, 14. * k, 11. * k), 3.5 * k, c);
+            cv.polyline(&[(cx - 7. * k, cy + 2. * k), (cx - 8. * k, cy + 6. * k), (cx - 3. * k, cy + 3. * k)], c, 2. * k);
+            let back = Rect::new(cx - 4. * k, cy - 3. * k, 14. * k, 11. * k);
+            cv.fill_round(back.inset(-1.6 * k, -1.6 * k), 5. * k, if c.r > 0.5 { style::INK } else { style::PAPER });
+            cv.fill_round(back, 3.5 * k, c);
+            cv.polyline(&[(cx + 6. * k, cy + 7.5 * k), (cx + 8. * k, cy + 11. * k), (cx + 3. * k, cy + 8. * k)], c, 2. * k);
+            let ink = if c.r > 0.5 { style::INK } else { style::PAPER };
+            cv.line((cx - 0.5 * k, cy + 0.5 * k), (cx + 6.5 * k, cy + 0.5 * k), ink, 1.4 * k);
+            cv.line((cx - 0.5 * k, cy + 3.8 * k), (cx + 4.5 * k, cy + 3.8 * k), ink, 1.4 * k);
+        }
+        // The thin asterisk.
+        "claude" => {
+            for i in 0..3 {
+                let a = std::f32::consts::PI * (0.5 + i as f32 / 3.);
+                let (dx, dy) = (a.cos() * 8. * k, a.sin() * 8. * k);
+                cv.line((cx - dx, cy - dy), (cx + dx, cy + dy), c, 1.8 * k);
+            }
+        }
+        "opencode" => {
+            let t = g.text("</>", style::font(style::Face::Mono, 12. * k, 700), r.w * 2., false)?;
+            cv.text(&t, cx - t.w / 2., cy - t.h / 2., c);
+        }
+        // A four-point sparkle.
+        "gemini" => {
+            let n = 24;
+            let pts: Vec<(f32, f32)> = (0..=n)
+                .map(|i| {
+                    let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                    let rr = 7.5 * k * (1. - 0.82 * ((2. * a).sin().abs()).powf(0.5));
+                    (cx + a.cos() * rr, cy + a.sin() * rr)
+                })
+                .collect();
+            for w in pts.windows(2) {
+                cv.polyline(&[(cx, cy), w[0], w[1]], c, 1.6 * k);
+            }
+        }
+        id => {
+            let t = g.text(mono(id), style::font(style::Face::Text, 12. * k, 600), r.w * 2., false)?;
+            cv.text(&t, cx - t.w / 2., cy - t.h / 2., c);
+        }
+    }
+    Ok(())
+}
+
+/// The two plan cards side by side: "Use my ChatGPT plan" / "Use my Claude
+/// plan" (168 high at least, radius 16, padding 16, a 32 glyph tile). The
+/// one in use has a 1.5 border and "In use"; the other a Use button.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_cards(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32, w: f32, scan: &Scan, d: &Draft, hits: &mut Hits) -> Result<f32> {
+    let gap = 14.;
+    let cw = (w - gap) / 2.;
+    let h = style::PLAN_CARD_H + 8.;
+    let here = "PC";
+    for (k, (prov, title, recip, button)) in [
+        (Provider::ChatGpt, "Use my ChatGPT plan", "Sends to OpenAI", "Use ChatGPT"),
+        (Provider::Claude, "Use my Claude plan", "Sends to Anthropic", "Use Claude"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some(i) = detect::CLIS.iter().position(|c| c.drives == Some(prov)) else { continue };
+        let cli = &detect::CLIS[i];
+        let r = Rect::new(x + k as f32 * (cw + gap), y, cw, h);
+        let on = d.s.provider == prov;
+        let found = scan.get(i);
+        if paper {
+            cv.shadows(r, style::PLAN_RADIUS, &[style::Shadow { color: style::hex(0, 0.05), blur: 8., y: 2. }]);
+            cv.fill_round(r, style::PLAN_RADIUS, style::PAPER);
+        } else {
+            cv.fill_round(r, style::PLAN_RADIUS, style::CARD_FILL);
+        }
+        if on {
+            cv.stroke_round(r, style::PLAN_RADIUS, p.text, 1.5);
+        } else {
+            cv.stroke_round(r, style::PLAN_RADIUS, if paper { style::PAPER_LINE } else { style::CARD_BORDER }, 1.);
+        }
+        let pad = style::PLAN_PAD;
+        let tile = Rect::new(r.x + pad, r.y + pad, style::PLAN_TILE, style::PLAN_TILE);
+        // The plan in use: an inverted tile.
+        let (tile_fill, glyph) = if on { (p.text, if paper { style::PAPER } else { style::INK }) } else { (p.raised, p.text) };
+        cv.fill_round(tile, style::PLAN_TILE_RADIUS, tile_fill);
+        if !on && paper {
+            cv.stroke_round(tile, style::PLAN_TILE_RADIUS, style::GREY_2, 1.);
+        }
+        agent_glyph(cv, g, cli.id, tile, glyph)?;
+        let signed = found.is_some_and(|f| f.status == Status::SignedIn);
+        if on {
+            let t = g.text("In use", style::ROW_STRONG, 100., false)?;
+            let tx = r.right() - pad - t.w;
+            cv.text(&t, tx, tile.y + 2., p.text);
+            widgets::check(cv, tx - 13., tile.y + 2. + t.h / 2., 11., p.text, 1.6);
+        } else if signed {
+            cv.fill_circle(r.right() - pad - 4., tile.y + 6., 4., style::GREEN);
+        }
+        let mut ty = tile.bottom() + 14.;
+        let tw = cw - 2. * pad;
+        let t = g.text(title, style::PLAN_TITLE, tw, false)?;
+        cv.text(&t, r.x + pad, ty, p.text);
+        ty += t.h + 3.;
+        let status = plan_status(found, scan.busy(), cli.binary, here);
+        let st = g.text(&status, style::NOTE, tw, false)?;
+        cv.text(&st, r.x + pad, ty, p.dim);
+        ty += st.h + 1.;
+        let rt = g.text(recip, style::NOTE, tw, false)?;
+        cv.text(&rt, r.x + pad, ty, p.faint);
+        if !on {
+            let bw = widgets::pill_w_pad(g, button, style::ROW_STRONG, 16.);
+            let br = Rect::new(r.x + pad, r.bottom() - pad - 34., bw, 34.);
+            widgets::button(cv, g, br, button, style::ROW_STRONG, false, p, 10.)?;
+            hits.push((br, Hit::Plan(prov)));
+        }
+        hits.push((r, Hit::Plan(prov)));
+    }
+    Ok(h)
+}
+
+/// "Other agents on this PC" with Scan again, one row per other agent CLI
+/// found (glyph, name, version and sign-in state, a note), then the ones
+/// not found. Returns the height.
+#[allow(clippy::too_many_arguments)]
+pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32, w: f32, scan: &Scan, hits: &mut Hits) -> Result<f32> {
+    let mut cy = y;
+    let head = g.text("Other agents on this PC", style::ROW_STRONG, w - 120., false)?;
+    cv.text(&head, x, cy, p.text);
+    let label = if scan.busy() { "Scanning\u{2026}" } else { "Scan again" };
+    let st = g.text(label, style::ROW_STRONG, 160., false)?;
+    let sr = Rect::new(x + w - st.w - 4., cy - 4., st.w + 8., head.h + 8.);
+    cv.text(&st, sr.x + 4., cy, if scan.busy() { p.dim } else { p.text });
+    hits.push((sr, Hit::Rescan));
+    cy += head.h + 12.;
+    let found: Vec<usize> =
+        (0..detect::CLIS.len()).filter(|i| detect::CLIS[*i].drives.is_none() && scan.present(*i)).collect();
+    let row_h = 56.;
+    if !found.is_empty() {
+        let card = Rect::new(x, cy, w, row_h * found.len() as f32);
+        if paper {
+            cv.fill_round(card, style::PLAN_RADIUS, style::PAPER);
+            cv.stroke_round(card, style::PLAN_RADIUS, style::PAPER_LINE, 1.);
+        } else {
+            cv.fill_round(card, style::PLAN_RADIUS, style::CARD_FILL);
+            cv.stroke_round(card, style::PLAN_RADIUS, style::CARD_BORDER, 1.);
+        }
+        for (k, i) in found.iter().enumerate() {
+            let cli = &detect::CLIS[*i];
+            let f = scan.get(*i);
+            let r = Rect::new(x, cy + k as f32 * row_h, w, row_h);
+            let tile = Rect::new(r.x + 12., r.y + (row_h - 28.) / 2., 28., 28.);
+            cv.fill_round(tile, 7., p.raised);
+            agent_glyph(cv, g, cli.id, tile, p.text)?;
+            let tx = tile.right() + 12.;
+            let bw = widgets::pill_w_pad(g, "Use", style::ROW_STRONG, 16.);
+            let br = Rect::new(r.right() - 12. - bw, r.y + (row_h - 32.) / 2., bw, 32.);
+            // Flick for Windows runs tasks only through the two plans and an
+            // endpoint: Use is shown dimmed and says so when clicked.
+            let a0 = cv.alpha();
+            cv.set_alpha(a0 * 0.45);
+            widgets::button(cv, g, br, "Use", style::ROW_STRONG, false, p, 10.)?;
+            cv.set_alpha(a0);
+            hits.push((br, Hit::Cli(*i)));
+            let name = g.text(cli.name, style::ROW_STRONG, br.x - tx - 12., false)?;
+            let status = match f {
+                Some(f) => match &f.version {
+                    Some(v) => format!("{v} \u{00B7} {}", f.status.words()),
+                    None => f.status.words().to_string(),
+                },
+                None => "Checking\u{2026}".into(),
+            };
+            let line1_y = r.y + 9.;
+            cv.text(&name, tx, line1_y, p.text);
+            let stt = g.text(&status, style::NOTE, (br.x - 12. - tx - name.w - 8.).max(20.), false)?;
+            cv.text(&stt, tx + name.w + 8., line1_y + (name.h - stt.h) / 2. + 1., p.dim);
+            let note = g.text("Found and checked. Flick for Windows can't run tasks through it yet.", style::NOTE, br.x - 12. - tx, false)?;
+            cv.text(&note, tx, line1_y + name.h + 1., p.dim);
+            if k + 1 < found.len() {
+                cv.line((tx, r.bottom()), (r.right(), r.bottom()), if paper { style::GREY_2 } else { style::ROW_DIVIDER }, 1.);
+            }
+        }
+        cy += row_h * found.len() as f32 + 10.;
+    }
+    let note = if scan.busy() && found.is_empty() {
+        "Looking on PATH and in npm, pnpm, Bun, Scoop, WinGet, cargo and ~/.local/bin\u{2026}".to_string()
+    } else {
+        let missing: Vec<&str> = detect::CLIS
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| c.drives.is_none() && scan.get(*i).is_some_and(|f| !f.status.found()))
+            .map(|(_, c)| c.name)
+            .collect();
+        if missing.is_empty() {
+            String::new()
+        } else {
+            format!("Also works with {}. Install one and it shows up here.", list_words(&missing))
+        }
+    };
+    if !note.is_empty() {
+        cy += para(cv, g, &note, style::NOTE, x, cy, w, p.dim)?;
+    }
+    Ok(cy - y)
+}
+
+fn list_words(items: &[&str]) -> String {
+    items.join(", ")
+}
+
+/// The model for the chosen plan: a segmented choice and Custom. Returns the
+/// height.
+#[allow(clippy::too_many_arguments)]
+pub fn model_picker(
+    cv: &Canvas,
+    g: &Gfx,
+    p: &Palette,
+    x: f32,
+    y: f32,
+    w: f32,
+    d: &Draft,
+    blink: bool,
+    hits: &mut Hits,
+    rects: &mut [Rect; 4],
+) -> Result<f32> {
+    let list = models(d.s.provider);
+    if list.is_empty() {
+        let h = para(cv, g, "Set by your endpoint's Model field.", style::NOTE, x, y, w, p.dim)?;
+        return Ok(h);
+    }
+    let mut labels: Vec<&str> = list.iter().map(|(_, l)| *l).collect();
+    labels.push("Custom");
+    let current = d.s.plan_model.trim();
+    let current = if current == "default" { "" } else { current };
+    let selected =
+        if d.custom { Some(list.len()) } else { list.iter().position(|(v, _)| *v == current).or(Some(0)) };
+    let n = list.len();
+    let sw = widgets::segments_w(g, &labels, style::ROW, 64.).min(w);
+    let segs = widgets::segments(cv, g, Rect::new(x, y, sw, 28.), &labels, selected, style::ROW, p)?;
+    for (i, r) in segs.into_iter().enumerate() {
+        hits.push((r, if i == n { Hit::CustomModel } else { Hit::Model(i) }));
+    }
+    let mut h = 28.;
+    if d.custom {
+        h += 10.;
+        h += field_row(cv, g, p, d, CUSTOM, "", "Model name", x, y + h, w.min(320.), blink, hits, rects)?;
+    }
+    h += 8.;
+    let note = match d.s.provider {
+        Provider::ChatGpt => "Codex uses its own default model unless you name another one.",
+        _ => "Claude Code's own model names. Custom takes any model name it accepts.",
+    };
+    h += para(cv, g, note, style::NOTE, x, y + h, w, p.dim)?;
+    Ok(h)
+}
+
+pub const AUTO_WORDS: &str =
+    "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, and signing out.";
+pub const FULL_WORDS: &str =
+    "Full access: Flick never asks. Its deny rules, Esc twice and the question before closing unsaved work still hold, and text on screen is never an instruction.";

@@ -1,0 +1,947 @@
+//! The app: one UI thread with the island, Flick's cursor, the tray icon and
+//! Settings, the bundled brain on loopback, and at most one session.
+//!
+//! Ctrl+Alt+Space: a tap starts a hands-free session (the microphone stays
+//! open while it lasts) or, during one, stops it; holding it is push to
+//! talk. A click on the island opens a one-line field to type instead. Esc
+//! twice stops everything (the session's keyboard hook).
+//!
+//! Flags for unattended runs: `--task TEXT` asks once at start,
+//! `--mode guide|background|drive`, `--private APP`, `--no-voice`,
+//! `--exit-when-done`, `--capturable` (screenshots can see Flick's windows),
+//! `--demo SCENE` (one island state on screen, no brain), `--settings`,
+//! `--setup` (first-run setup again), `--render DIR` (every still as PNG
+//! files, drawn offscreen: no window opens).
+//!
+//! First run (no saved settings): the white setup window, then the brain.
+
+use super::{
+    capsule::{Answer, Capsule},
+    comp,
+    gfx::Gfx,
+    island::{Hit, Island},
+    onboard::Onboard,
+    pointer::Pointer,
+    prefs::{Outcome, Prefs},
+    settings::Settings,
+    still,
+    style,
+    tray::{self, Tray},
+    view::{Phase, Sheet, View, Who},
+    worker::{Brain, Cmd, Plan, Running, Update, data_dir},
+    wnd::{self, Edit, WM_APP_CLOSE, WM_APP_LAYOUT, WM_APP_TRAY_POSTED},
+};
+use flick_client_core::protocol::Mode;
+use std::{
+    io::Write,
+    os::windows::fs::OpenOptionsExt,
+    time::{Duration, Instant},
+};
+use windows::{
+    System::DispatcherQueueController,
+    Win32::{
+        System::Threading::INFINITE,
+        UI::{
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+            Input::KeyboardAndMouse::{
+                GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
+            },
+            WindowsAndMessaging::*,
+        },
+    },
+};
+
+const HOTKEY: i32 = 1;
+/// Held longer than this, the hotkey is push to talk; shorter, a tap.
+const HOLD: Duration = Duration::from_millis(280);
+
+#[derive(Default, Clone)]
+struct Args {
+    demo: Option<String>,
+    capturable: bool,
+    task: Option<String>,
+    mode: Option<Mode>,
+    private: Option<String>,
+    no_voice: bool,
+    exit_when_done: bool,
+    settings: bool,
+    setup: bool,
+    render: Option<String>,
+    /// Quit on its own after this many seconds (unattended stills).
+    quit_after: Option<f32>,
+    /// A plain background colour (0xRRGGBB) behind the stills.
+    backdrop: Option<u32>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let mut a = Args::default();
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--demo" => a.demo = Some(value()?),
+            "--capturable" => a.capturable = true,
+            "--task" => a.task = Some(value()?),
+            "--mode" => a.mode = Some(Mode::parse(&value()?).ok_or("mode is guide, background or drive")?),
+            "--private" => a.private = Some(value()?),
+            "--no-voice" => a.no_voice = true,
+            "--exit-when-done" => a.exit_when_done = true,
+            "--settings" => a.settings = true,
+            "--setup" => a.setup = true,
+            "--render" => a.render = Some(value()?),
+            "--quit-after" => a.quit_after = Some(value()?.parse().map_err(|_| "--quit-after takes seconds")?),
+            "--backdrop" => {
+                a.backdrop = Some(u32::from_str_radix(value()?.trim_start_matches('#'), 16).map_err(|_| "--backdrop takes a colour like 1E1E22")?)
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(a)
+}
+
+/// Local diagnostics only (`%LOCALAPPDATA%\Flick\app.log`), never sent anywhere.
+fn log(line: &str) {
+    if let Some(dir) = data_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
+            let _ = writeln!(f, "{:?} {line}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default());
+        }
+    }
+}
+
+struct Hotkey {
+    down_at: Instant,
+    /// A session was running when it went down: a tap stops it.
+    had_session: bool,
+    talking: bool,
+}
+
+struct App {
+    g: Gfx,
+    _queue: DispatcherQueueController,
+    island: Island,
+    pointer: Pointer,
+    capsule: Capsule,
+    tray: Tray,
+    prefs: Option<Prefs>,
+    onboard: Option<Onboard>,
+    /// The hotkey registered now, if any.
+    hotkey_on: Option<super::settings::Hotkey>,
+    view: View,
+    settings: Settings,
+    brain: Option<Brain>,
+    session: Option<Running>,
+    mode: Mode,
+    args: Args,
+    hotkey: Option<Hotkey>,
+    /// The app in front when Flick was summoned (Background acts on it).
+    front: Option<String>,
+    last_step: String,
+    linger: Option<Instant>,
+    level: Option<f32>,
+    last_tick: Instant,
+    quit_at: Option<Instant>,
+}
+
+pub fn main() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match parse(&args) {
+        Ok(a) => a,
+        Err(e) => {
+            log(&format!("bad arguments: {e}"));
+            return 2;
+        }
+    };
+    match run(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            log(&format!("error: {e}"));
+            1
+        }
+    }
+}
+
+fn run(args: Args) -> Result<(), String> {
+    // SAFETY: a process-wide setting, before any window.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    if let Some(dir) = &args.render {
+        let _queue = comp::ui_thread().map_err(|e| e.to_string())?;
+        let g = Gfx::new().map_err(|e| e.to_string())?;
+        for f in still::render_all(&g, std::path::Path::new(dir))? {
+            log(&format!("still: {}", f.display()));
+        }
+        return Ok(());
+    }
+    // One Flick at a time: the first holds this file open, unshared.
+    let _lock = match data_dir().map(|d| {
+        let _ = std::fs::create_dir_all(&d);
+        std::fs::OpenOptions::new().create(true).truncate(false).write(true).share_mode(0).open(d.join("app.lock"))
+    }) {
+        Some(Err(_)) if args.demo.is_none() => {
+            log("already running");
+            return Ok(());
+        }
+        other => other,
+    };
+    let queue = comp::ui_thread().map_err(|e| e.to_string())?;
+    let g = Gfx::new().map_err(|e| e.to_string())?;
+    wnd::register()?;
+    let settings = Settings::load().unwrap_or_default();
+    if let Some(rgb) = args.backdrop {
+        let m = wnd::primary();
+        wnd::backdrop(m.full, rgb)?;
+    }
+    let mut island = Island::new(&g, args.capturable)?;
+    island.side = settings.side;
+    island.layout();
+    let pointer = Pointer::new(&g, args.capturable)?;
+    let capsule = Capsule::new(&g, args.capturable)?;
+    let tray = Tray::new()?;
+    let mut app = App {
+        g,
+        _queue: queue,
+        island,
+        pointer,
+        capsule,
+        tray,
+        prefs: None,
+        onboard: None,
+        hotkey_on: None,
+        view: View { full_access: settings.full_access, ..View::default() },
+        settings,
+        brain: None,
+        session: None,
+        mode: args.mode.unwrap_or(Mode::Guide),
+        args: args.clone(),
+        hotkey: None,
+        front: None,
+        last_step: String::new(),
+        linger: None,
+        level: None,
+        last_tick: Instant::now(),
+        quit_at: args.quit_after.map(|s| Instant::now() + Duration::from_secs_f32(s)),
+    };
+    if let Some(scene) = &args.demo {
+        app.demo(scene);
+    } else {
+        app.register_hotkey();
+        let first_run = args.task.is_none() && !app.settings.onboarded;
+        if first_run || args.setup {
+            app.open_setup();
+        } else {
+            app.start_brain();
+        }
+        if let Some(task) = args.task.clone() {
+            app.front = args.private.clone();
+            app.submit(task);
+        }
+    }
+    if args.settings || args.demo.as_deref() == Some("settings-mode") {
+        app.open_settings();
+        if args.demo.as_deref() == Some("settings-mode")
+            && let Some(p) = &mut app.prefs
+        {
+            p.page.scroll = 420.;
+        }
+    }
+    app.run_loop();
+    app.shutdown();
+    Ok(())
+}
+
+fn tag_for(label: &str, last_step: &str) -> (String, bool) {
+    let verb = matches!(
+        label,
+        "click" | "double" | "drag" | "scroll" | "press" | "key" | "type" | "write" | "focus" | "open" | "hold" | "release"
+    );
+    let typing = last_step.starts_with("Typing");
+    if typing && matches!(label, "type" | "write" | "Here") {
+        let quoted = last_step.split('\u{201C}').nth(1).and_then(|s| s.split('\u{201D}').next());
+        return (quoted.unwrap_or(last_step).to_string(), true);
+    }
+    if verb || label == "Here" {
+        let s = if last_step.is_empty() { "Here" } else { last_step };
+        (s.to_string(), false)
+    } else {
+        (label.to_string(), false)
+    }
+}
+
+impl App {
+    fn notice(&mut self, s: &str) {
+        log(&format!("notice: {s}"));
+        self.view.notice = Some(s.to_string());
+        self.linger = Some(Instant::now() + Duration::from_secs_f32(style::LINGER * 2.));
+    }
+
+    /// Space with the modifiers from Settings; again after they change.
+    fn register_hotkey(&mut self) {
+        let want = self.settings.hotkey;
+        if self.hotkey_on == Some(want) {
+            return;
+        }
+        // SAFETY: thread hotkeys (no window); unregistering one never set is harmless.
+        unsafe {
+            let _ = UnregisterHotKey(None, HOTKEY);
+            self.hotkey_on = None;
+            let mods = HOT_KEY_MODIFIERS(want.modifiers()) | MOD_NOREPEAT;
+            if RegisterHotKey(None, HOTKEY, mods, VK_SPACE.0 as u32).is_ok() {
+                self.hotkey_on = Some(want);
+            } else {
+                self.notice(&format!("{} is taken by another app. Pick another in Settings, or click the island.", want.label()));
+            }
+        }
+    }
+
+    fn voice(&self) -> bool {
+        !self.args.no_voice && self.settings.voice
+    }
+
+    fn open_setup(&mut self) {
+        if let Some(o) = &self.onboard {
+            wnd::activate(o.hwnd);
+            return;
+        }
+        match Onboard::open(&self.g, &self.settings, self.args.capturable) {
+            Ok(o) => self.onboard = Some(o),
+            Err(e) => {
+                self.notice(&e);
+                self.start_brain();
+            }
+        }
+    }
+
+    /// New settings from Settings or setup: the hotkey, the island and the
+    /// brain follow them.
+    fn apply(&mut self, s: Settings) {
+        // What the brain runs with: only a change there restarts it.
+        let brain = |x: &Settings| {
+            (x.provider, x.plan_model.clone(), x.endpoint.clone(), x.model.clone(), x.encrypted_key.clone(), x.allow_drive)
+        };
+        let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
+        let access = self.settings.full_access != s.full_access;
+        self.settings = s;
+        self.view.full_access = self.settings.full_access;
+        self.register_hotkey();
+        if self.island.side != self.settings.side {
+            self.island.side = self.settings.side;
+            self.island.layout();
+        }
+        if restart {
+            self.stop();
+            self.session = None;
+            self.start_brain();
+        } else if access {
+            self.set_full_access(self.settings.full_access);
+        }
+    }
+
+    fn start_brain(&mut self) {
+        self.brain = None;
+        match Brain::launch(&self.settings) {
+            Ok(b) => {
+                log(&format!("brain started, pid {}", b.pid()));
+                self.brain = Some(b);
+            }
+            Err(e) => self.notice(&e),
+        }
+    }
+
+    fn start_session(&mut self, first: Option<String>, voice: bool) -> bool {
+        let Some(brain) = self.brain.as_mut() else {
+            self.notice("The brain is not running. Open Settings and save to start it.");
+            return false;
+        };
+        let addr = match brain.address() {
+            Ok(a) => a,
+            Err(e) => {
+                self.notice(&e);
+                return false;
+            }
+        };
+        let private = match self.mode {
+            Mode::Background | Mode::Drive => self.args.private.clone().or_else(|| self.front.clone()),
+            _ => self.args.private.clone(),
+        };
+        if self.mode == Mode::Background && private.is_none() {
+            self.notice("Background works in the app in front. Click that app, then ask again.");
+            return false;
+        }
+        let plan = Plan {
+            mode: self.mode,
+            private,
+            settings: self.settings.clone(),
+            addr,
+            token: brain.token().to_string(),
+            voice,
+            first,
+        };
+        log(&format!(
+            "session: mode {:?}, private {:?}, voice {voice}, full access {}",
+            plan.mode, plan.private, plan.settings.full_access
+        ));
+        self.session = Some(Running::start(plan));
+        true
+    }
+
+    /// A typed (or `--task`) request: a new session, or an interruption.
+    fn submit(&mut self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        log(&format!("ask: {text}"));
+        self.view.asking = false;
+        self.island.focused = false;
+        self.island.field.set("");
+        self.linger = None;
+        self.view.begin_task(Some(&text));
+        match &self.session {
+            Some(s) => s.send(Cmd::Text(text)),
+            None => {
+                let voice = self.voice();
+                if !self.start_session(Some(text), voice) {
+                    self.view.phase = Phase::Stopped;
+                }
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(s) = &self.session {
+            log("stop");
+            s.halt();
+        }
+    }
+
+    fn open_settings(&mut self) {
+        if let Some(p) = &self.prefs {
+            wnd::activate(p.hwnd);
+            return;
+        }
+        match Prefs::open(&self.g, &self.settings, self.args.capturable) {
+            Ok(p) => {
+                // Stills: above the plain backdrop, so nothing else shows.
+                if self.args.demo.is_some() {
+                    wnd::place(p.hwnd, wnd::window_rect(p.hwnd), true);
+                }
+                self.prefs = Some(p);
+            }
+            Err(e) => self.notice(&e),
+        }
+    }
+
+    fn set_full_access(&mut self, on: bool) {
+        self.settings.full_access = on;
+        self.view.full_access = on;
+        let _ = self.settings.save();
+        log(&format!("full access {on}"));
+        // The brain reads it when a session starts: end an idle one so the
+        // next request uses it.
+        if self.session.is_some() && !matches!(self.view.phase, Phase::Working | Phase::Waiting) {
+            self.stop();
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        if mode == Mode::Drive && !self.settings.allow_drive {
+            self.view.sheet = Some(Sheet::DriveConsent);
+            return;
+        }
+        self.mode = mode;
+        log(&format!("mode {mode:?}"));
+    }
+
+    /// The island's mic button: from typing to talking (a session that
+    /// listens), or back to typing.
+    fn mic(&mut self) {
+        if self.view.phase == Phase::Listening {
+            self.stop();
+            self.view.asking = true;
+            return;
+        }
+        if !self.voice() || self.session.is_some() {
+            return;
+        }
+        self.view.asking = false;
+        self.linger = None;
+        self.view.notice = None;
+        self.view.phase = Phase::Listening;
+        self.view.transcript.clear();
+        self.view.steps.clear();
+        let _ = self.start_session(None, true);
+    }
+
+    fn hotkey_down(&mut self) {
+        self.front = wnd::front_app().or_else(|| self.front.clone());
+        let had_session = self.session.is_some();
+        self.hotkey = Some(Hotkey { down_at: Instant::now(), had_session, talking: false });
+        if !had_session && !self.voice() {
+            // Voice is off: the hotkey opens the field to type instead.
+            self.hotkey = None;
+            self.on_island(Hit::Island, 0.);
+            return;
+        }
+        if !had_session {
+            self.linger = None;
+            self.view.notice = None;
+            self.view.phase = Phase::Listening;
+            self.view.transcript.clear();
+            self.view.steps.clear();
+            if !self.start_session(None, true) {
+                self.hotkey = None;
+            }
+        }
+    }
+
+    /// Watch the held hotkey: push to talk, or a tap.
+    fn hotkey_poll(&mut self) {
+        let Some(h) = &mut self.hotkey else { return };
+        // SAFETY: plain query.
+        let held = unsafe { GetAsyncKeyState(VK_SPACE.0 as i32) } < 0;
+        if held {
+            if !h.talking && h.down_at.elapsed() >= HOLD {
+                h.talking = true;
+                if let Some(s) = &self.session {
+                    s.send(Cmd::Talk(true));
+                }
+            }
+            return;
+        }
+        let (talking, had) = (h.talking, h.had_session);
+        self.hotkey = None;
+        if talking {
+            if let Some(s) = &self.session {
+                s.send(Cmd::Talk(false));
+            }
+        } else if had {
+            self.stop();
+        }
+    }
+
+    fn on_update(&mut self, u: Update) {
+        match u {
+            Update::Label(l) => self.view.label(&l),
+            Update::Say(s) => {
+                log(&format!("say: {s}"));
+                self.view.say(Who::Flick, &s);
+                self.pointer.note(&s);
+            }
+            Update::Heard(t) => {
+                log(&format!("heard: {t}"));
+                self.view.say(Who::You, &t);
+            }
+            Update::Step(s) => {
+                log(&format!("step: {s}"));
+                if !matches!(self.view.phase, Phase::Working | Phase::Waiting) {
+                    self.view.phase = Phase::Working;
+                }
+                // The point came first with a stand-in tag: show what it types.
+                if s.starts_with("Typing") && self.pointer.busy() {
+                    let (tag, typing) = tag_for("type", &s);
+                    self.pointer.retag(&tag, typing);
+                }
+                self.last_step = s.clone();
+                self.view.step(s);
+            }
+            Update::Confirm(summary, seconds) => {
+                log(&format!("confirm: {summary}"));
+                let at = self.pointer.at().unwrap_or_else(|| self.below_island());
+                self.pointer.clear_tag();
+                self.capsule.show(&self.g, &summary, at, seconds);
+                self.view.sheet = Some(Sheet::Confirm { summary, seconds });
+                self.view.phase = Phase::Waiting;
+            }
+            Update::Answered => {
+                self.capsule.hide();
+                self.view.sheet = None;
+                if self.view.phase == Phase::Waiting {
+                    self.view.phase = Phase::Working;
+                }
+            }
+            Update::Point(x, y, label) => {
+                let (tag, typing) = tag_for(&label, &self.last_step);
+                log(&format!("point: {x},{y} {label:?} -> {tag:?}"));
+                self.pointer.go(&self.g, self.island.home(), x, y, &tag, typing);
+            }
+            Update::Listening(true) => {
+                self.linger = None;
+                self.view.notice = None;
+                self.view.phase = Phase::Listening;
+            }
+            Update::Listening(false) => {
+                self.view.begin_task(None);
+                self.view.level = 0.;
+            }
+            Update::Level(db) => {
+                let l = ((db + 55.) / 45.).clamp(0., 1.);
+                self.view.level = l;
+                self.level = Some(l);
+            }
+            Update::Notice(n) => self.notice(&n),
+            Update::TaskDone(r) => {
+                log(&format!("task done: {r:?}"));
+                let stay = if r.is_ok() { style::LINGER } else { style::LINGER_ERROR };
+                self.view.finish(r);
+                self.capsule.hide();
+                self.pointer.go_home(self.island.home());
+                self.linger = Some(Instant::now() + Duration::from_secs_f32(stay));
+            }
+            Update::Ended(r) => {
+                log(&format!("session ended: {r:?}"));
+                self.session = None;
+                self.hotkey = None;
+                match r {
+                    Err(e) => {
+                        self.view.finish(Err(e.clone()));
+                        self.notice(&e);
+                    }
+                    Ok(()) => {
+                        if matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Listening) {
+                            self.view.finish(Err("Stopped".into()));
+                        }
+                        self.linger.get_or_insert(Instant::now() + Duration::from_secs_f32(style::LINGER));
+                    }
+                }
+                self.view.sheet = None;
+                self.capsule.hide();
+                self.pointer.go_home(self.island.home());
+                if self.args.exit_when_done {
+                    self.quit_at = Some(Instant::now() + Duration::from_secs(2));
+                }
+            }
+        }
+    }
+
+    /// Where the capsule goes when Flick's cursor is not out: under the island.
+    fn below_island(&self) -> (i32, i32) {
+        let (x, y) = self.island.home();
+        (x, y + 40)
+    }
+
+    fn answer(&mut self, yes: bool) {
+        if matches!(self.view.sheet, Some(Sheet::Confirm { .. })) {
+            log(&format!("answer: {}", if yes { "do it" } else { "cancel" }));
+            self.view.sheet = None;
+            self.capsule.hide();
+            if let Some(s) = &self.session {
+                s.send(Cmd::Answer(yes));
+            }
+        }
+    }
+
+    fn on_island(&mut self, hit: Hit, x: f32) {
+        match hit {
+            Hit::Island | Hit::Field => {
+                if !self.view.asking {
+                    self.front = wnd::front_app().or_else(|| self.front.clone());
+                }
+                self.view.asking = true;
+                self.island.focused = true;
+                wnd::activate(self.island.hwnd);
+                if hit == Hit::Field {
+                    self.island.click_field(&self.g, x);
+                }
+            }
+            Hit::Access => self.set_full_access(!self.settings.full_access),
+            Hit::Stop => self.stop(),
+            Hit::Gear => self.open_settings(),
+            Hit::Mic => self.mic(),
+            Hit::Cancel | Hit::DoIt => {
+                let yes = hit == Hit::DoIt;
+                match self.view.sheet.clone() {
+                    Some(Sheet::Confirm { .. }) => self.answer(yes),
+                    Some(Sheet::DriveConsent) => {
+                        self.view.sheet = None;
+                        if !yes {
+                            return;
+                        }
+                        self.settings.allow_drive = true;
+                        let _ = self.settings.save();
+                        self.mode = Mode::Drive;
+                        log("drive allowed");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn on_tray(&mut self, event: u32) {
+        if event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == 0x400 /* NIN_SELECT */ || event == WM_LBUTTONUP {
+            let choice = self.tray.menu(self.mode, self.settings.full_access);
+            match choice {
+                tray::ASK => self.on_island(Hit::Island, 0.),
+                tray::GUIDE => self.set_mode(Mode::Guide),
+                tray::BACKGROUND => self.set_mode(Mode::Background),
+                tray::DRIVE => self.set_mode(Mode::Drive),
+                tray::FULL_ACCESS => self.set_full_access(!self.settings.full_access),
+                tray::SETTINGS => self.open_settings(),
+                tray::QUIT => unsafe { PostQuitMessage(0) },
+                _ => {}
+            }
+        }
+    }
+
+    /// Returns false when the message should still be dispatched.
+    fn on_message(&mut self, msg: &MSG) -> bool {
+        match msg.message {
+            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY => {
+                self.hotkey_down();
+                return true;
+            }
+            WM_APP_TRAY_POSTED if msg.hwnd == self.tray.hwnd() => {
+                self.on_tray(tray::Tray::event(msg.lParam));
+                return true;
+            }
+            WM_APP_LAYOUT => {
+                self.island.layout();
+                self.pointer.layout();
+                if let Some(p) = &mut self.prefs {
+                    p.layout();
+                }
+                if let Some(o) = &mut self.onboard {
+                    o.layout();
+                }
+                return true;
+            }
+            _ => {}
+        }
+        if let Some(p) = &mut self.prefs
+            && msg.hwnd == p.hwnd
+            && matches!(msg.message, WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT)
+        {
+            match p.handle(&self.g, msg) {
+                Outcome::Saved(s) => self.apply(s),
+                Outcome::Closed => self.prefs = None,
+                Outcome::Nothing => {}
+            }
+            return true;
+        }
+        if let Some(o) = &mut self.onboard
+            && msg.hwnd == o.hwnd
+            && matches!(msg.message, WM_LBUTTONDOWN | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT)
+        {
+            match o.handle(&self.g, msg) {
+                Outcome::Saved(s) => {
+                    log("setup finished");
+                    self.onboard = None;
+                    self.apply(s);
+                }
+                Outcome::Closed => {
+                    // Not finished: it comes back next launch; the brain
+                    // starts with what is saved so far.
+                    self.onboard = None;
+                    self.start_brain();
+                }
+                Outcome::Nothing => {}
+            }
+            return true;
+        }
+        if let Some(answer) = self.capsule.hit(msg) {
+            self.answer(answer == Answer::DoIt);
+            return true;
+        }
+        if msg.hwnd == self.island.hwnd {
+            match msg.message {
+                WM_LBUTTONDOWN => {
+                    if let Some((hit, x)) = self.island.hit(msg) {
+                        self.on_island(hit, x);
+                    }
+                    return true;
+                }
+                WM_RBUTTONUP => {
+                    self.on_tray(WM_CONTEXTMENU);
+                    return true;
+                }
+                WM_KEYDOWN | WM_CHAR if self.island.focused => {
+                    self.island.typed();
+                    // Ctrl+D switches typing and voice.
+                    if msg.message == WM_KEYDOWN && msg.wParam.0 == b'D' as usize && wnd::ctrl_down() {
+                        self.mic();
+                        return true;
+                    }
+                    match wnd::edit(&mut self.island.field, msg) {
+                        Edit::Submit => {
+                            let text = self.island.field.text().to_string();
+                            self.submit(text);
+                        }
+                        Edit::Cancel => {
+                            self.view.asking = false;
+                            self.island.focused = false;
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// One frame. Returns whether anything is moving.
+    fn tick(&mut self) -> bool {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
+        self.last_tick = now;
+        let updates: Vec<Update> = self.session.as_ref().map(|s| s.rx.try_iter().collect()).unwrap_or_default();
+        for u in updates {
+            self.on_update(u);
+        }
+        self.hotkey_poll();
+        // Typing ends when the island loses the keyboard and holds nothing.
+        // SAFETY: plain query.
+        if self.island.focused && unsafe { GetForegroundWindow() } != self.island.hwnd {
+            self.island.focused = false;
+            if self.island.field.is_empty() {
+                self.view.asking = false;
+            }
+        }
+        if let Some(t) = self.linger
+            && now >= t
+            && !matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Listening)
+            && self.view.sheet.is_none()
+        {
+            self.linger = None;
+            let full = self.view.full_access;
+            self.view = View { full_access: full, asking: self.view.asking, ..View::default() };
+        }
+        if self.quit_at.is_some_and(|t| now >= t) && !self.pointer.busy() {
+            // SAFETY: ends this thread's loop.
+            unsafe { PostQuitMessage(0) };
+        }
+        self.island.poll_through();
+        let level = self.level.take();
+        self.pointer.speed = self.settings.cursor_speed.factor();
+        let mut moving = self.pointer.frame(&self.g);
+        self.view.cursor_out = self.pointer.busy();
+        moving |= self.island.frame(&self.g, &self.view, dt, level);
+        moving |= self.capsule.frame(&self.g);
+        if let Some(p) = &mut self.prefs {
+            moving |= p.frame(&self.g);
+        }
+        if let Some(o) = &mut self.onboard {
+            o.frame(&self.g);
+        }
+        moving || self.hotkey.is_some() || self.session.is_some() || self.view.asking
+    }
+
+    fn run_loop(&mut self) {
+        let mut msg = MSG::default();
+        loop {
+            // SAFETY: the standard message loop of this thread.
+            unsafe {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        return;
+                    }
+                    if !self.on_message(&msg) {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+                let moving = self.tick();
+                let wait = if moving { 8 } else { 33 };
+                let _ = MsgWaitForMultipleObjects(None, false, if wait == 0 { INFINITE } else { wait }, QS_ALLINPUT);
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.halt();
+            // A session mid-connect may take its timeout; don't wait for it.
+            let _ = s.join.is_finished();
+        }
+        self.prefs = None;
+        self.onboard = None;
+        // Dropping the brain kills it and everything it started.
+        if let Some(b) = self.brain.take() {
+            log(&format!("brain stopped, pid {}", b.pid()));
+        }
+    }
+
+    /// A still of one island state, with no brain (for screenshots).
+    fn demo(&mut self, scene: &str) {
+        let v = &mut self.view;
+        match scene {
+            "idle" => {}
+            "ask" => {
+                v.asking = true;
+                self.island.field.set("Show me where the File menu is");
+            }
+            "ask-full" => {
+                v.asking = true;
+                v.full_access = true;
+                self.island.field.set("Clean up my downloads folder");
+            }
+            "listen" => {
+                v.phase = Phase::Listening;
+                v.say(Who::You, "open notepad and type hello");
+            }
+            "work" => {
+                v.begin_task(Some("open notepad and type hello"));
+                v.step("Typing \u{201C}hello from flick\u{201D}".into());
+            }
+            "work-full" => {
+                v.full_access = true;
+                v.begin_task(Some("tidy my desktop"));
+                v.step("Opening \u{201C}File Explorer\u{201D}".into());
+            }
+            "confirm" => {
+                v.begin_task(Some("send the draft to Sam"));
+                v.sheet = Some(Sheet::Confirm { summary: "Send the email to Sam Lee?".into(), seconds: 6. });
+                v.phase = Phase::Waiting;
+                let m = wnd::primary();
+                let at = ((m.work.left + m.work.right) / 2, (m.work.top + m.work.bottom) / 2);
+                self.pointer.go(&self.g, self.island.home(), at.0, at.1, "", false);
+                self.capsule.show(&self.g, "Send the email to Sam Lee?", at, 6.);
+            }
+            "drive" => v.sheet = Some(Sheet::DriveConsent),
+            "done" => {
+                v.begin_task(Some("show me where the File menu is"));
+                v.say(Who::Flick, "The File menu is at the top left of Notepad.");
+                v.finish(Ok(()));
+            }
+            "pointer" => {
+                let m = wnd::primary();
+                let (x, y) = ((m.work.left + m.work.right) / 2, (m.work.top + m.work.bottom) / 2);
+                v.begin_task(Some("show me where the File menu is"));
+                v.step("Pointing to File menu".into());
+                self.pointer.go(&self.g, self.island.home(), x, y, "File menu", false);
+            }
+            _ => {}
+        }
+        if scene == "listen" {
+            self.island.demo_wave();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_parse_and_unknown_ones_are_refused() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let a = parse(&s(&["--task", "type hi", "--mode", "background", "--private", "notepad", "--no-voice"])).unwrap();
+        assert_eq!(a.task.as_deref(), Some("type hi"));
+        assert_eq!(a.mode, Some(Mode::Background));
+        assert_eq!(a.private.as_deref(), Some("notepad"));
+        assert!(a.no_voice);
+        assert!(parse(&s(&["--nope"])).is_err());
+        assert!(parse(&s(&["--task"])).is_err());
+    }
+
+    #[test]
+    fn the_cursor_tag_names_the_target_or_the_typing() {
+        assert_eq!(tag_for("File menu", "Pointing to File menu"), ("File menu".into(), false));
+        assert_eq!(tag_for("type", "Typing \u{201C}hello from flick\u{201D}"), ("hello from flick".into(), true));
+        assert_eq!(tag_for("click", "Clicking"), ("Clicking".into(), false));
+        assert_eq!(tag_for("Here", ""), ("Here".into(), false));
+    }
+}
