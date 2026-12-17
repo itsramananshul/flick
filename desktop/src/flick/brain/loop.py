@@ -113,11 +113,24 @@ SHORTCUT_POLL_S = 0.03
 TYPED_QUIET_S = 0.45
 # and never longer than this after the text was sent.
 TYPED_SETTLE_MAX_S = 1.5
+# A Return or a click that changed the screen may be loading a page, which
+# repaints for a while: the next observation waits until the screen has been
+# still this long, and never longer than this (a playing video never stops).
+PAGE_QUIET_S = 0.3
+PAGE_SETTLE_MAX_S = 1.0
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
 # "field" and "combobox": the roles the Rust clients (Windows, Linux) report.
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
+
+
+def may_load_a_page(cmd: Command) -> bool:
+    """A click, a press on an element or Return: what opens a link or
+    submits a search."""
+    if cmd.verb in ("click", "double", "el_press"):
+        return True
+    return cmd.verb == "press" and "return" in cmd.args.get("keys", [])
 
 
 def moves_focus(cmd: Command) -> bool:
@@ -2347,6 +2360,8 @@ class Brain:
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
+            if (changed is not None or moved) and self._last_mutating_cmd is not None:
+                await self._settle_page(self._last_mutating_cmd)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
@@ -2364,6 +2379,25 @@ class Brain:
                     )
             self._last_mutating_cmd = None
         return no_change
+
+    async def _settle_page(self, cmd: Command) -> None:
+        """After a click or Return changed the screen: wait until it has been
+        still for PAGE_QUIET_S, at most PAGE_SETTLE_MAX_S, so the next
+        screenshot shows the page that opened rather than one half drawn (a
+        search's suggestions closing, the old page still there)."""
+        if self.cfg.dry_run or not may_load_a_page(cmd):
+            return
+        start = self.clock.now()
+        deadline = start + PAGE_SETTLE_MAX_S
+        changes = getattr(self.ring, "changes", None)
+        still_since = start
+        while self.clock.now() < deadline and not self._stopping():
+            now_changes = getattr(self.ring, "changes", None)
+            if now_changes != changes:
+                changes, still_since = now_changes, self.clock.now()
+            elif self.clock.now() - still_since >= PAGE_QUIET_S:
+                return
+            await asyncio.sleep(SHORTCUT_POLL_S)
 
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
