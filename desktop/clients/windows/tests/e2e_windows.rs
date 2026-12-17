@@ -409,6 +409,91 @@ fn full_screen_session_types_and_presses_by_element_number() {
 }
 
 #[test]
+fn full_screen_session_lists_an_open_classic_menu_first_and_picks_from_it() {
+    // A classic Win32 popup menu (#32768) is a top-level window of the app
+    // above the window in front: the table lists it first, as layer `menu`,
+    // and `press #N` picks its item with a real click.
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let mut fx = fixture();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let target = loop {
+        match win::find_target("flick-fixture") {
+            Ok(t) => break t,
+            Err(e) if Instant::now() > deadline => panic!("{e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    win::front::bring(target).unwrap();
+    {
+        use std::io::Write;
+        let stdin = fx._proc.0.stdin.as_mut().unwrap();
+        writeln!(stdin, "menu").unwrap();
+        stdin.flush().unwrap();
+    }
+    assert_eq!(fx.out.recv_timeout(Duration::from_secs(5)).unwrap(), "menu open");
+    std::thread::sleep(Duration::from_millis(300)); // the menu's fade-in
+
+    let (client_end, mut brain) = mem_pair();
+    let env = |kind: &str, data: serde_json::Value| {
+        serde_json::json!({"type": kind, "id": "evt_b", "session": "s_1", "ts": 1.0, "data": data}).to_string()
+    };
+    brain
+        .send_text(env(
+            "session.created",
+            serde_json::json!({"session": "s_1", "brain": "flick/0.2"}),
+        ))
+        .unwrap();
+    let next = |brain: &mut MemTransport, kind: &str| loop {
+        if let Incoming::Text(t) = brain
+            .recv(Duration::from_secs(5))
+            .unwrap()
+            .expect("the client sent nothing")
+        {
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            if v["type"] == kind {
+                break v["data"].clone();
+            }
+        }
+    };
+    let mut cfg = ClientConfig::new(CLIENT_NAME);
+    cfg.mode = Mode::Drive;
+    let mut c = Client::new(cfg, client_end, win::backends(None).unwrap());
+    c.start(Duration::from_secs(1)).unwrap();
+    assert!(c.capture_once().unwrap(), "first frame: {:?}", c.log);
+    let table = next(&mut brain, "ax.elements");
+    let elements = table["elements"].as_array().expect("a whole-screen table").clone();
+    let n_of = |title: &str| {
+        elements
+            .iter()
+            .find(|e| e["title"] == title)
+            .unwrap_or_else(|| panic!("{title} not in {elements:?}"))
+    };
+    let paste = n_of("Fixture paste");
+    assert_eq!(paste["layer"], "menu", "{paste}");
+    assert!(
+        paste["n"].as_u64() < n_of("Press me")["n"].as_u64(),
+        "the menu is listed before the window: {elements:?}"
+    );
+    brain
+        .send_text(env(
+            "computer.commands",
+            serde_json::json!({"cmds": [{"cmd_id": "c1", "line": format!("press #{}", paste["n"]), "frame_seq": 1,
+                "mode": "drive", "element": {"table": table["table"], "n": paste["n"]}}]}),
+        ))
+        .unwrap();
+    c.pump(Duration::from_secs(5)).unwrap();
+    let results = next(&mut brain, "computer.command.results")["results"].clone();
+    assert!(results.as_array().unwrap().iter().all(|r| r["ok"] == true), "{results}");
+    assert_eq!(
+        fx.out.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "chose Fixture paste"
+    );
+}
+
+#[test]
 fn full_screen_capture_sends_the_primary_display() {
     if !enabled() {
         return;

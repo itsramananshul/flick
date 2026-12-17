@@ -2,7 +2,8 @@
 //! (no title bar, so its accessibility tree holds only these controls) with
 //! a Name field, a Password field holding a known secret, and a button.
 //! It prints `ready pid=N` once shown, `pressed name=TEXT` on every press of
-//! the button, and exits by itself after two minutes.
+//! the button, and exits by itself after two minutes. The line `menu` on its
+//! input opens a classic popup menu (`menu open`, then `chose ITEM`).
 
 #[cfg(not(windows))]
 fn main() {
@@ -26,10 +27,12 @@ mod app {
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        BN_CLICKED, BS_PUSHBUTTON, CreateWindowExW, DefWindowProcW, DispatchMessageW, ES_AUTOHSCROLL, ES_PASSWORD,
-        GetDlgItem, GetMessageW, GetWindowTextW, HMENU, IDC_ARROW, KillTimer, LoadCursorW, MSG, PostQuitMessage,
-        RegisterClassW, SW_SHOW, SetTimer, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COMMAND,
-        WM_DESTROY, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+        AppendMenuW, BN_CLICKED, BS_PUSHBUTTON, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+        DispatchMessageW, ES_AUTOHSCROLL, ES_PASSWORD, GetDlgItem, GetMessageW, GetWindowTextW, HMENU, IDC_ARROW,
+        KillTimer, LoadCursorW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW,
+        SetForegroundWindow, SetTimer, ShowWindow, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_ENTERMENULOOP, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
+        WS_POPUP, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -39,6 +42,31 @@ mod app {
     /// The fixture's secret: the test checks it never leaves the client.
     pub const SECRET: &str = "fixture-secret-7f3a";
     const LIFETIME_MS: u32 = 120_000;
+    /// The popup menu's items, by command id.
+    pub const MENU: [(usize, &str); 2] = [(10, "Fixture copy"), (11, "Fixture paste")];
+
+    fn say(line: &str) {
+        println!("{line}");
+        let _ = std::io::stdout().flush();
+    }
+
+    /// A classic popup menu (`#32768`) under the button, until an item is chosen.
+    fn popup(hwnd: HWND) {
+        // SAFETY: our own window and a menu this function owns.
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            for (id, name) in MENU {
+                let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+                let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(wide.as_ptr()));
+            }
+            let _ = SetForegroundWindow(hwnd);
+            let id = TrackPopupMenu(menu, TPM_RETURNCMD, 220, 270, None, hwnd, None).0 as usize;
+            if let Some((_, name)) = MENU.iter().find(|(i, _)| *i == id) {
+                say(&format!("chose {name}"));
+            }
+            let _ = DestroyMenu(menu);
+        }
+    }
 
     fn text(hwnd: HWND, id: i32) -> String {
         // SAFETY: a child of our own window; the buffer outlives the call.
@@ -59,6 +87,14 @@ mod app {
             {
                 println!("pressed name={}", text(hwnd, NAME_ID));
                 let _ = std::io::stdout().flush();
+                LRESULT(0)
+            }
+            WM_APP => {
+                popup(hwnd);
+                LRESULT(0)
+            }
+            WM_ENTERMENULOOP => {
+                say("menu open");
                 LRESULT(0)
             }
             WM_TIMER => {
@@ -163,8 +199,16 @@ mod app {
             )?;
             let _ = ShowWindow(hwnd, SW_SHOW);
             SetTimer(Some(hwnd), 1, LIFETIME_MS, None);
-            println!("ready pid={}", std::process::id());
-            let _ = std::io::stdout().flush();
+            // `menu` on stdin opens the popup menu, on this window's thread.
+            let target = hwnd.0 as isize;
+            std::thread::spawn(move || {
+                for line in std::io::stdin().lines().map_while(Result::ok) {
+                    if line.trim() == "menu" {
+                        let _ = PostMessageW(Some(HWND(target as *mut _)), WM_APP, WPARAM(0), LPARAM(0));
+                    }
+                }
+            });
+            say(&format!("ready pid={}", std::process::id()));
             let mut msg = MSG::default();
             // 0 is WM_QUIT and -1 an error: both end the loop (never spin on -1).
             while flick_windows::hooks::pumped(GetMessageW(&mut msg, None, 0, 0).0)
