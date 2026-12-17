@@ -1,13 +1,13 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 
 /**
- * Where Swoop's AI lives. Any OpenAI-compatible chat endpoint that accepts
+ * Where Flick's AI lives. Any OpenAI-compatible chat endpoint that accepts
  * images works: a LiteLLM or OpenRouter proxy, OpenCode, Ollama, and so on.
- * Nothing has a default: until the user fills these in, Swoop says so
+ * Nothing has a default: until the user fills these in, Flick says so
  * instead of guessing an endpoint.
  */
 data class AiEndpointSettings(
@@ -26,10 +26,10 @@ data class AiEndpointSettings(
  * App-private SharedPreferences. They are excluded from backups in the
  * manifest's data extraction rules because they hold the API key.
  */
-class SwoopSettings(context: Context) {
+class FlickSettings(context: Context) {
 
     private val preferences = context.applicationContext
-        .getSharedPreferences("swoop_settings", Context.MODE_PRIVATE)
+        .getSharedPreferences("flick_settings", Context.MODE_PRIVATE)
 
     fun loadAiEndpointSettings(): AiEndpointSettings = AiEndpointSettings(
         chatCompletionsBaseUrl = preferences.getString(KEY_BASE_URL, "").orEmpty(),
@@ -45,7 +45,7 @@ class SwoopSettings(context: Context) {
         }
     }
 
-    /** Last bubble spot, so Swoop comes back where the user left it. */
+    /** Last bubble spot, so Flick comes back where the user left it. */
     var savedBubbleVerticalPositionFraction: Float
         get() = preferences.getFloat(KEY_BUBBLE_Y_FRACTION, 0.62f)
         set(value) = preferences.edit { putFloat(KEY_BUBBLE_Y_FRACTION, value) }
@@ -54,7 +54,7 @@ class SwoopSettings(context: Context) {
         get() = preferences.getBoolean(KEY_BUBBLE_ON_LEFT, false)
         set(value) = preferences.edit { putBoolean(KEY_BUBBLE_ON_LEFT, value) }
 
-    /** Listen the whole time Swoop is on, instead of only while the bubble is held. */
+    /** Listen the whole time Flick is on, instead of only while the bubble is held. */
     var isAlwaysListening: Boolean
         get() = preferences.getBoolean(KEY_ALWAYS_LISTENING, true)
         set(value) = preferences.edit { putBoolean(KEY_ALWAYS_LISTENING, value) }

@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -23,7 +23,7 @@ class AppLauncher(private val context: Context) {
         } ?: return null
         val launchIntent = context.packageManager.getLaunchIntentForPackage(matchedApp.packageName) ?: return null
         return try {
-            // Allowed from the background because Swoop may draw over other apps.
+            // Allowed from the background because Flick may draw over other apps.
             context.startActivity(launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             matchedApp
         } catch (activityNotFound: ActivityNotFoundException) {

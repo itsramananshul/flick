@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -28,9 +28,9 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Full-screen, touch-through layer that draws Swoop's blue triangle as it
+ * Full-screen, touch-through layer that draws Flick's blue triangle as it
  * flies out of the bubble and points at something in another app, plus the
- * label next to it and a caption of what Swoop is saying.
+ * label next to it and a caption of what Flick is saying.
  *
  * Ported from Clicky's Mac app's BlueCursorView: the same curved flight that
  * grows mid-air and turns to face where it is going. Every position passed
@@ -38,7 +38,7 @@ import kotlin.math.sqrt
  */
 class CursorOverlayView(context: Context) : View(context) {
 
-    private val cursorBlue = SwoopColors.CURSOR_BLUE
+    private val cursorBlue = FlickColors.CURSOR_BLUE
     private val triangleSideLength = dp(22f)
     private val triangleHeight = triangleSideLength * sqrt(3f) / 2f
     private val restingTriangleRotationDegrees = -35f
@@ -107,7 +107,7 @@ class CursorOverlayView(context: Context) : View(context) {
     /**
      * Flies the triangle to [targetScreenPoint] (from the bubble, or from
      * wherever it is already pointing) and shows [elementLabel] when it lands.
-     * [isQuick] is for when Swoop is about to tap the target itself.
+     * [isQuick] is for when Flick is about to tap the target itself.
      */
     fun flyCursorToTarget(
         bubbleCenterScreenPoint: PointF,
@@ -127,7 +127,7 @@ class CursorOverlayView(context: Context) : View(context) {
         pointingLabelScale = 0f
         targetRingAnimator?.cancel()
         targetRingProgress = 0f
-        // Keep the caption out of the way of whatever Swoop is pointing at.
+        // Keep the caption out of the way of whatever Flick is pointing at.
         captionPrefersTopOfScreen = targetScreenPoint.y > height / 2f
         animateCursorAlongArc(flightStartScreenPoint, targetScreenPoint, isQuick) {
             settleRotationAndPopLabel()
@@ -192,7 +192,7 @@ class CursorOverlayView(context: Context) : View(context) {
     ) {
         cursorMotionAnimator?.cancel()
         val flightDistance = hypot(endScreenPoint.x - startScreenPoint.x, endScreenPoint.y - startScreenPoint.y)
-        // Bow the path sideways by a quarter of its length so it swoops like Clicky's Mac buddy.
+        // Bow the path sideways by a quarter of its length so it flicks like Clicky's Mac buddy.
         val midpointX = (startScreenPoint.x + endScreenPoint.x) / 2f
         val midpointY = (startScreenPoint.y + endScreenPoint.y) / 2f
         val perpendicularX = if (flightDistance > 0f) -(endScreenPoint.y - startScreenPoint.y) / flightDistance else 0f

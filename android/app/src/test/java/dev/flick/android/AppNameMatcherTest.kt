@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

@@ -4,7 +4,7 @@
 
     <!-- Draw the bubble and the blue cursor over other apps. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Voice input: always listening while Swoop is on, or hold-to-talk. -->
+    <!-- Voice input: always listening while Flick is on, or hold-to-talk. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Talk to the AI endpoint the user configures. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -12,10 +12,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- Shows the "swoop is on" notification with its stop button. -->
+    <!-- Shows the "flick is on" notification with its stop button. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Android 11+ hides other apps unless declared: these let Swoop find
+    <!-- Android 11+ hides other apps unless declared: these let Flick find
          the system speech recognizer and text-to-speech engine. -->
     <queries>
         <intent>
@@ -24,7 +24,7 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
-        <!-- Lets Swoop open an app by name when the AI asks for it. -->
+        <!-- Lets Flick open an app by name when the AI asks for it. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -39,7 +39,7 @@
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Swoop"
+        android:theme="@style/Theme.Flick"
         tools:targetApi="36">
 
         <activity
@@ -54,13 +54,13 @@
         </activity>
 
         <service
-            android:name=".SwoopOverlayService"
+            android:name=".FlickOverlayService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection|microphone" />
 
-        <!-- "Tap for you": lets Swoop do the steps itself. The user switches it on in Android's accessibility settings. -->
+        <!-- "Tap for you": lets Flick do the steps itself. The user switches it on in Android's accessibility settings. -->
         <service
-            android:name=".SwoopAccessibilityService"
+            android:name=".FlickAccessibilityService"
             android:exported="false"
             android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -21,8 +21,8 @@ import android.widget.TextView
 import androidx.core.graphics.toColorInt
 
 /**
- * A small "ask swoop" box over the current app, for when talking out loud
- * isn't an option. It is the only Swoop window that takes keyboard focus,
+ * A small "ask flick" box over the current app, for when talking out loud
+ * isn't an option. It is the only Flick window that takes keyboard focus,
  * and only while it is open.
  */
 class TypeQuestionPanel(
@@ -41,7 +41,7 @@ class TypeQuestionPanel(
         val questionEditText = EditText(context).apply {
             setHint(R.string.type_panel_hint)
             setHintTextColor("#8A8A8E".toColorInt())
-            setTextColor(SwoopColors.PRIMARY_TEXT)
+            setTextColor(FlickColors.PRIMARY_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             background = null
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -76,16 +76,16 @@ class TypeQuestionPanel(
 
         val askPillButton = TextView(context).apply {
             setText(R.string.type_panel_ask)
-            setTextColor(SwoopColors.PILL_TEXT)
+            setTextColor(FlickColors.PILL_TEXT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
             setPadding(context.dp(18), context.dp(8), context.dp(18), context.dp(8))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(SwoopColors.PILL_TOP_BLUE, SwoopColors.PILL_MIDDLE_BLUE, SwoopColors.PILL_BOTTOM_BLUE),
+                intArrayOf(FlickColors.PILL_TOP, FlickColors.PILL_MIDDLE, FlickColors.PILL_BOTTOM),
             ).apply {
                 cornerRadius = context.dp(24).toFloat()
-                setStroke(context.dp(1), SwoopColors.PILL_BORDER)
+                setStroke(context.dp(1), FlickColors.PILL_BORDER)
             }
             setOnClickListener { submitTypedQuestion() }
         }
@@ -133,7 +133,7 @@ class TypeQuestionPanel(
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
             // Sit above the keyboard and the navigation bar.
             fitInsetsTypes = WindowInsets.Type.ime() or WindowInsets.Type.systemBars()
-            title = "Swoop question box"
+            title = "Flick question box"
         }
 
         windowManager.addView(newPanelRootView, panelLayoutParams)

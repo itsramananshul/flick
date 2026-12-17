@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.util.Base64
 import kotlinx.coroutines.CancellationException
@@ -26,7 +26,7 @@ class VisionChatException(message: String, val httpStatusCode: Int? = null) : IO
  *
  * Speed matters more than depth for "what do i tap next", so each request asks
  * the model to skip its long thinking (`reasoning_effort: none`). Endpoints
- * that don't know the setting reject it, and then Swoop stops sending it.
+ * that don't know the setting reject it, and then Flick stops sending it.
  */
 class VisionChatClient {
 
@@ -158,7 +158,7 @@ class VisionChatClient {
         val message = try {
             JSONObject(responseText).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
         } catch (jsonException: Exception) {
-            throw VisionChatException("AI endpoint sent a reply Swoop couldn't read: ${responseText.take(200)}")
+            throw VisionChatException("AI endpoint sent a reply Flick couldn't read: ${responseText.take(200)}")
         }
 
         // Most endpoints send content as a string; some send a list of text parts.

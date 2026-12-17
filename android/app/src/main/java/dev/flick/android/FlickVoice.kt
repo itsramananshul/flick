@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.content.Context
 import android.os.Handler
@@ -9,11 +9,11 @@ import android.util.Log
 import java.util.Locale
 
 /**
- * Speaks Swoop's replies with the phone's built-in text-to-speech engine.
+ * Speaks Flick's replies with the phone's built-in text-to-speech engine.
  * Every reply's finish callback runs exactly once, on the main thread, even
  * when the engine fails or the reply is cut off.
  */
-class SwoopVoice(context: Context) {
+class FlickVoice(context: Context) {
 
     private enum class EngineState { Starting, Ready, Failed }
 
@@ -62,7 +62,7 @@ class SwoopVoice(context: Context) {
             EngineState.Failed -> mainThreadHandler.post(onFinished)
             EngineState.Ready -> {
                 utteranceCounter += 1
-                val replyUtteranceId = "swoop-reply-$utteranceCounter"
+                val replyUtteranceId = "flick-reply-$utteranceCounter"
                 onCurrentReplyFinished = onFinished
                 currentReplyUtteranceId = replyUtteranceId
                 val speakResult = textToSpeech.speak(replyText, TextToSpeech.QUEUE_FLUSH, null, replyUtteranceId)
@@ -105,6 +105,6 @@ class SwoopVoice(context: Context) {
     }
 
     private companion object {
-        const val LOG_TAG = "SwoopVoice"
+        const val LOG_TAG = "FlickVoice"
     }
 }

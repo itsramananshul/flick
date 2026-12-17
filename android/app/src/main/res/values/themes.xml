@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Swoop" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.Flick" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowBackground">@color/swoop_page_background</item>
+        <item name="android:windowBackground">@color/flick_page_background</item>
     </style>
 </resources>

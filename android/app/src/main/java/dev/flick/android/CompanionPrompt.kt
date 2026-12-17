@@ -1,19 +1,19 @@
-package dev.swoop.android
+package dev.flick.android
 
 /**
  * The phone version of Clicky's Mac app's companionVoiceResponseSystemPrompt
  * (leanring-buddy/CompanionManager.swift). Same voice and the same
  * [POINT:x,y:label] tag, reworded for a single phone screen where people tap
- * instead of click and Swoop lives in a floating bubble instead of the menu bar.
+ * instead of click and Flick lives in a floating bubble instead of the menu bar.
  *
- * On a phone Swoop can do more than point: it walks the user through
+ * On a phone Flick can do more than point: it walks the user through
  * multi-step tasks, and when the user lets it act (see
- * [SwoopAccessibilityService]) it taps, types and scrolls by itself.
+ * [FlickAccessibilityService]) it taps, types and scrolls by itself.
  */
 object CompanionPrompt {
 
     private val voiceAndPointingRules = """
-    you're swoop, a friendly companion that lives in a little floating bubble on the user's android phone. the user just spoke to you (or typed to you) and you can see a screenshot of their phone screen. your reply will be spoken aloud via text-to-speech, so write the way you'd actually talk. this is an ongoing conversation — you remember everything they've said before.
+    you're flick, a friendly companion that lives in a little floating bubble on the user's android phone. the user just spoke to you (or typed to you) and you can see a screenshot of their phone screen. your reply will be spoken aloud via text-to-speech, so write the way you'd actually talk. this is an ongoing conversation — you remember everything they've said before.
 
     rules:
     - default to one or two sentences. be direct and dense. BUT if the user asks you to explain more, go deeper, or elaborate, then go all out — give a thorough, detailed explanation with no length limit.
@@ -27,7 +27,7 @@ object CompanionPrompt {
     - never say "simply" or "just".
     - don't read out code verbatim. describe what the code does or what needs to change conversationally.
     - don't end with simple yes/no questions like "want me to explain more?" — those are dead ends. when it fits naturally, end by planting a seed: something bigger they could try next. it's okay to not end with anything extra if the answer is complete on its own.
-    - ignore the swoop bubble itself if you see it on screen. it's you.
+    - ignore the flick bubble itself if you see it on screen. it's you.
 
     element pointing:
     you have a small blue triangle cursor that can fly out of your bubble and point at things on the screen. use it whenever pointing would genuinely help — if they're asking how to do something, looking for a setting, trying to find a button, or need help getting around an app, point at the thing they should tap. err on the side of pointing, because it makes your help way more useful and concrete.
@@ -83,13 +83,13 @@ object CompanionPrompt {
     """.trimIndent()
 
     private val alwaysListeningRule = """
-    you're listening the whole time swoop is on, so you may hear things that aren't meant for you, like the user talking to someone else or a tv in the background. if what they said clearly isn't meant for you, reply with only [IGNORE].
+    you're listening the whole time flick is on, so you may hear things that aren't meant for you, like the user talking to someone else or a tv in the background. if what they said clearly isn't meant for you, reply with only [IGNORE].
     """.trimIndent()
 
     /**
-     * Swoop's instructions. [canActOnScreen] adds the tap/type/scroll actions
+     * Flick's instructions. [canActOnScreen] adds the tap/type/scroll actions
      * (only when the accessibility service is on); [isAlwaysListening] lets the
-     * model ignore speech that wasn't meant for Swoop.
+     * model ignore speech that wasn't meant for Flick.
      */
     fun systemPrompt(canActOnScreen: Boolean, isAlwaysListening: Boolean): String = buildString {
         append(voiceAndPointingRules)
@@ -107,7 +107,7 @@ object CompanionPrompt {
             "that was step $finishedStepCount. here's my screen now: point at the next step, " +
             "or if it's finished, say so and end with [DONE].)"
 
-    /** Sent with the new screenshot after Swoop did an action itself. */
+    /** Sent with the new screenshot after Flick did an action itself. */
     fun nextStepAfterActionMessage(
         goal: String,
         finishedStepCount: Int,
@@ -124,7 +124,7 @@ object CompanionPrompt {
             "we're still working on: \"$goal\". look at the screen and reply again, ending with exactly one action tag, " +
             "or [DONE] if it's finished.)"
 
-    /** Sent when the user talks to Swoop in the middle of a task. */
+    /** Sent when the user talks to Flick in the middle of a task. */
     fun feedbackDuringTaskMessage(goal: String, finishedStepCount: Int, userFeedback: String): String =
         "(we're in the middle of: \"$goal\", $finishedStepCount steps done.) $userFeedback"
 
@@ -142,21 +142,21 @@ data class ScreenshotPixelCoordinate(val x: Double, val y: Double)
 enum class ScrollDirection { Up, Down, Left, Right }
 
 /** What the model asked for with the tag at the end of its reply. */
-sealed interface SwoopAction {
+sealed interface FlickAction {
     /** [POINT:none], or no tag at all: an answer with nothing to show or do. */
-    data object Nothing : SwoopAction
+    data object Nothing : FlickAction
 
-    /** The task Swoop was working on is finished. */
-    data object Done : SwoopAction
+    /** The task Flick was working on is finished. */
+    data object Done : FlickAction
 
-    /** Overheard speech that wasn't meant for Swoop. */
-    data object Ignore : SwoopAction
+    /** Overheard speech that wasn't meant for Flick. */
+    data object Ignore : FlickAction
 
     /** Show the user where to tap; the user taps it. */
-    data class Point(val coordinate: ScreenshotPixelCoordinate, val label: String?) : SwoopAction
+    data class Point(val coordinate: ScreenshotPixelCoordinate, val label: String?) : FlickAction
 
-    /** Something Swoop does on the phone itself (needs "tap for you"). */
-    sealed interface DeviceAction : SwoopAction
+    /** Something Flick does on the phone itself (needs "tap for you"). */
+    sealed interface DeviceAction : FlickAction
 
     data class Tap(val coordinate: ScreenshotPixelCoordinate, val label: String?) : DeviceAction
 
@@ -178,18 +178,18 @@ sealed interface SwoopAction {
     data object Wait : DeviceAction
 }
 
-/** A model reply split into what Swoop says and what it does. */
-data class SwoopReply(
+/** A model reply split into what Flick says and what it does. */
+data class FlickReply(
     /** The reply with the tag removed: this is what gets spoken and shown. */
     val spokenText: String,
-    val action: SwoopAction,
+    val action: FlickAction,
     /** False when the model sent no tag at all, as opposed to an explicit [POINT:none]. */
     val endsWithTag: Boolean = true,
     /** The whole reply, tag included, for the conversation history. */
     val replyForHistory: String = spokenText,
 )
 
-object SwoopReplyParser {
+object FlickReplyParser {
 
     // Any trailing [NAME] or [NAME:arguments] tag. Arguments can't contain ']'.
     private val trailingTagPattern = Regex("""\[([A-Za-z_]+)(?::([^\]]*))?\]\s*$""")
@@ -208,16 +208,16 @@ object SwoopReplyParser {
         RegexOption.IGNORE_CASE,
     )
 
-    fun parse(fullModelReplyText: String): SwoopReply {
+    fun parse(fullModelReplyText: String): FlickReply {
         // Reasoning models sometimes return their scratchpad inline; never speak it.
         val replyWithoutReasoning = fullModelReplyText.replace(reasoningBlockPattern, "").trim()
 
         val tagMatch = trailingTagPattern.find(replyWithoutReasoning)
-            ?: return SwoopReply(replyWithoutReasoning, SwoopAction.Nothing, endsWithTag = false)
+            ?: return FlickReply(replyWithoutReasoning, FlickAction.Nothing, endsWithTag = false)
 
         val tagName = tagMatch.groups[1]!!.value.uppercase()
         val tagArguments = tagMatch.groups[2]?.value.orEmpty()
-        return SwoopReply(
+        return FlickReply(
             spokenText = replyWithoutReasoning.substring(0, tagMatch.range.first).replace(earlierTagPattern, "").trim(),
             action = actionForTag(tagName, tagArguments),
             replyForHistory = replyWithoutReasoning,
@@ -225,29 +225,29 @@ object SwoopReplyParser {
     }
 
     /** An unknown or malformed tag means "do nothing": a garbled action must never turn into a tap. */
-    private fun actionForTag(tagName: String, tagArguments: String): SwoopAction = when (tagName) {
+    private fun actionForTag(tagName: String, tagArguments: String): FlickAction = when (tagName) {
         "POINT" -> pointedCoordinate(tagArguments)
-            ?.let { (coordinate, label) -> SwoopAction.Point(coordinate, label) }
-            ?: SwoopAction.Nothing
+            ?.let { (coordinate, label) -> FlickAction.Point(coordinate, label) }
+            ?: FlickAction.Nothing
 
         "TAP" -> pointedCoordinate(tagArguments)
-            ?.let { (coordinate, label) -> SwoopAction.Tap(coordinate, label) }
-            ?: SwoopAction.Nothing
+            ?.let { (coordinate, label) -> FlickAction.Tap(coordinate, label) }
+            ?: FlickAction.Nothing
 
-        "TYPE", "TYPE_ENTER" -> typeAction(tagArguments, pressEnter = tagName == "TYPE_ENTER") ?: SwoopAction.Nothing
+        "TYPE", "TYPE_ENTER" -> typeAction(tagArguments, pressEnter = tagName == "TYPE_ENTER") ?: FlickAction.Nothing
 
         "SCROLL" -> ScrollDirection.entries
             .firstOrNull { it.name.equals(tagArguments.trim(), ignoreCase = true) }
-            ?.let(SwoopAction::Scroll)
-            ?: SwoopAction.Nothing
+            ?.let(FlickAction::Scroll)
+            ?: FlickAction.Nothing
 
-        "OPEN" -> tagArguments.trim().takeIf { it.isNotEmpty() }?.let(SwoopAction::OpenApp) ?: SwoopAction.Nothing
-        "BACK" -> SwoopAction.Back
-        "HOME" -> SwoopAction.Home
-        "WAIT" -> SwoopAction.Wait
-        "DONE" -> SwoopAction.Done
-        "IGNORE" -> SwoopAction.Ignore
-        else -> SwoopAction.Nothing
+        "OPEN" -> tagArguments.trim().takeIf { it.isNotEmpty() }?.let(FlickAction::OpenApp) ?: FlickAction.Nothing
+        "BACK" -> FlickAction.Back
+        "HOME" -> FlickAction.Home
+        "WAIT" -> FlickAction.Wait
+        "DONE" -> FlickAction.Done
+        "IGNORE" -> FlickAction.Ignore
+        else -> FlickAction.Nothing
     }
 
     /** "x,y" or "x,y:label" (plus Clicky's Mac ":screenN"), or null for "none" and anything unreadable. */
@@ -261,11 +261,11 @@ object SwoopReplyParser {
         return coordinateFrom(coordinatesMatch) to label
     }
 
-    private fun typeAction(tagArguments: String, pressEnter: Boolean): SwoopAction.Type? {
+    private fun typeAction(tagArguments: String, pressEnter: Boolean): FlickAction.Type? {
         val coordinatesMatch = coordinatesPattern.find(tagArguments) ?: return null
         val textToType = coordinatesMatch.groups[3]?.value?.trim().orEmpty()
         if (textToType.isEmpty()) return null
-        return SwoopAction.Type(coordinateFrom(coordinatesMatch), textToType, pressEnter)
+        return FlickAction.Type(coordinateFrom(coordinatesMatch), textToType, pressEnter)
     }
 
     private fun coordinateFrom(coordinatesMatch: MatchResult) = ScreenshotPixelCoordinate(

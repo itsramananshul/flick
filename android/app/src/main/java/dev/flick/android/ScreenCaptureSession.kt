@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -31,7 +31,7 @@ class CapturedScreenFrame(
 )
 
 /**
- * Mirrors the whole display into a small ImageReader for as long as Swoop is
+ * Mirrors the whole display into a small ImageReader for as long as Flick is
  * on, and hands out a JPEG only when the user asks something.
  *
  * Why it stays open: Android allows one VirtualDisplay per screen-sharing
@@ -45,7 +45,7 @@ class ScreenCaptureSession(
     private val onScreenSharingStoppedBySystemOrUser: () -> Unit,
 ) {
     private val windowManager = context.getSystemService(WindowManager::class.java)
-    private val captureThread = HandlerThread("swoop-screen-capture").apply { start() }
+    private val captureThread = HandlerThread("flick-screen-capture").apply { start() }
     private val captureHandler = Handler(captureThread.looper)
 
     private val newestFrameLock = Any()
@@ -73,7 +73,7 @@ class ScreenCaptureSession(
         mirroredScreenshotWidth = screenshotWidth
         mirroredScreenshotHeight = screenshotHeight
         virtualDisplay = mediaProjection.createVirtualDisplay(
-            "swoop-screen-mirror",
+            "flick-screen-mirror",
             screenshotWidth,
             screenshotHeight,
             screenshotDensityDpi(screenshotWidth),
@@ -86,8 +86,8 @@ class ScreenCaptureSession(
 
     /**
      * Returns a frame that arrived after [notBeforeUptimeMillis] (the moment
-     * Swoop hid its own bubble), so the screenshot shows the app underneath
-     * and not Swoop.
+     * Flick hid its own bubble), so the screenshot shows the app underneath
+     * and not Flick.
      *
      * It also waits for the screen to stop changing, because a fixed delay
      * isn't enough: when a typed question is sent, the keyboard is still
@@ -214,7 +214,7 @@ class ScreenCaptureSession(
     }
 
     private companion object {
-        const val LOG_TAG = "SwoopScreen"
+        const val LOG_TAG = "FlickScreen"
         const val SCREENSHOT_LONGEST_SIDE_PIXELS = 1280
         const val JPEG_QUALITY = 80
         const val SCREEN_QUIET_MILLIS = 180L

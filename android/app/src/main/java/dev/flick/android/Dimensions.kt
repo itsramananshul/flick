@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.content.Context
 import android.util.TypedValue

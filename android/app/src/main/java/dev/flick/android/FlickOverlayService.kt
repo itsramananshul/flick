@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.Manifest
 import android.animation.ValueAnimator
@@ -45,30 +45,30 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Swoop's brain while it is switched on. It is the Android counterpart of
+ * Flick's brain while it is switched on. It is the Android counterpart of
  * Clicky's Mac app's CompanionManager: it owns the bubble, the cursor overlay,
  * screen sharing, voice in and out, and the conversation, and runs the
  * listen -> screenshot -> AI -> point or act + speak loop.
  *
  * Everything the user asks starts a task, and a task doesn't stop after one
- * step. When the AI points, Swoop waits for the user to tap, then looks
- * again. When the AI asks for an action and "tap for you" is on, Swoop does
+ * step. When the AI points, Flick waits for the user to tap, then looks
+ * again. When the AI asks for an action and "tap for you" is on, Flick does
  * it and looks again straight away. The task ends when the AI says [DONE] or
  * has nothing more to show, when the user taps the bubble or says "stop",
- * when the user grabs the phone while Swoop is acting, or when a guided task
+ * when the user grabs the phone while Flick is acting, or when a guided task
  * sits untouched for a while.
  *
  * It runs as a foreground service because Android only allows screen sharing
  * and background microphone use from one, with a visible notification.
  */
-class SwoopOverlayService : Service() {
+class FlickOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** A display-bound context for the overlay windows: a Service's own context isn't a visual one. */
     private lateinit var overlayContext: Context
     private lateinit var windowManager: WindowManager
-    private lateinit var swoopSettings: SwoopSettings
-    private lateinit var swoopVoice: SwoopVoice
+    private lateinit var flickSettings: FlickSettings
+    private lateinit var flickVoice: FlickVoice
     private lateinit var voiceInput: VoiceInput
     private lateinit var typeQuestionPanel: TypeQuestionPanel
     private lateinit var appLauncher: AppLauncher
@@ -86,8 +86,8 @@ class SwoopOverlayService : Service() {
     private var pendingCaptionHideJob: Job? = null
     private var taskIdleTimeoutJob: Job? = null
     private val conversationHistory = ArrayDeque<ConversationExchange>()
-    private var activeTask: SwoopTask? = null
-    /** Touches Swoop itself injects also reach the bubble as "outside" touches; this filters them out. */
+    private var activeTask: FlickTask? = null
+    /** Touches Flick itself injects also reach the bubble as "outside" touches; this filters them out. */
     private var ignoreOutsideTouchesUntilUptimeMillis = 0L
 
     private var buddyVoiceState: BuddyVoiceState = BuddyVoiceState.Idle
@@ -104,8 +104,8 @@ class SwoopOverlayService : Service() {
         overlayContext = createDisplayContext(defaultDisplay)
             .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
         windowManager = overlayContext.getSystemService(WindowManager::class.java)
-        swoopSettings = SwoopSettings(this)
-        swoopVoice = SwoopVoice(this)
+        flickSettings = FlickSettings(this)
+        flickVoice = FlickVoice(this)
         voiceInput = VoiceInput(
             context = this,
             onMicrophoneLevelChanged = { microphoneLevel -> buddyBubbleView?.updateMicrophoneLevel(microphoneLevel) },
@@ -117,11 +117,11 @@ class SwoopOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_START) startSwoop(intent) else stopSelf()
+        if (intent?.action == ACTION_START) startFlick(intent) else stopSelf()
         return START_NOT_STICKY
     }
 
-    private fun startSwoop(startIntent: Intent) {
+    private fun startFlick(startIntent: Intent) {
         val projectionResultCode = startIntent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, 0)
         // Android requires this first: before stopping again, and before using the screen-sharing token.
         startForegroundWithNotification()
@@ -137,13 +137,13 @@ class SwoopOverlayService : Service() {
         val mediaProjection = getSystemService(MediaProjectionManager::class.java)
             .getMediaProjection(projectionResultCode, projectionResultData)
         if (mediaProjection == null) {
-            // The consent was already used or was refused: Swoop can't see, so don't pretend to be on.
+            // The consent was already used or was refused: Flick can't see, so don't pretend to be on.
             Log.w(LOG_TAG, "Screen-sharing consent was not usable")
             stopSelf()
             return
         }
         screenCaptureSession = ScreenCaptureSession(overlayContext, mediaProjection) {
-            // The user stopped sharing from the status bar, or the system ended it: Swoop can't see, so turn off.
+            // The user stopped sharing from the status bar, or the system ended it: Flick can't see, so turn off.
             serviceScope.launch { stopSelf() }
         }.also { it.start() }
 
@@ -152,22 +152,22 @@ class SwoopOverlayService : Service() {
 
         voiceInput.setAlwaysListening(shouldAlwaysListen())
         if (stopObservingAlwaysListening == null) {
-            stopObservingAlwaysListening = swoopSettings.observeAlwaysListening {
+            stopObservingAlwaysListening = flickSettings.observeAlwaysListening {
                 voiceInput.setAlwaysListening(shouldAlwaysListen())
             }
         }
 
         // Greets like Clicky's Mac buddy, and says how to talk to it.
         val greeting = if (shouldAlwaysListen()) {
-            "hey! i'm swoop. just talk to me, or tap me to type."
+            "hey! i'm flick. just talk to me, or tap me to type."
         } else {
-            "hey! i'm swoop. hold me to talk, or tap me to type."
+            "hey! i'm flick. hold me to talk, or tap me to type."
         }
         showCaptionForAWhile(greeting, visibleMillis = 4_000)
     }
 
     private fun shouldAlwaysListen(): Boolean =
-        swoopSettings.isAlwaysListening && microphoneIsGranted() && voiceInput.isSpeechRecognitionAvailable
+        flickSettings.isAlwaysListening && microphoneIsGranted() && voiceInput.isSpeechRecognitionAvailable
 
     private fun microphoneIsGranted(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -193,9 +193,9 @@ class SwoopOverlayService : Service() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             // Android 12+ blocks touches under a full-screen overlay from another app
             // unless it is at most this see-through. Staying at the limit keeps every
-            // app underneath fully usable while Swoop draws on top.
+            // app underneath fully usable while Flick draws on top.
             alpha = maximumOverlayOpacityThatStillPassesTouches()
-            title = "Swoop cursor"
+            title = "Flick cursor"
         }
         windowManager.addView(newCursorOverlayView, newCursorOverlayLayoutParams)
         cursorOverlayView = newCursorOverlayView
@@ -217,7 +217,7 @@ class SwoopOverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                // Lets Swoop notice the user touching the phone: the next guided step, or taking over.
+                // Lets Flick notice the user touching the phone: the next guided step, or taking over.
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -226,7 +226,7 @@ class SwoopOverlayService : Service() {
             gravity = Gravity.TOP or Gravity.START
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = "Swoop bubble"
+            title = "Flick bubble"
             moveToSavedBubblePosition(this)
         }
         windowManager.addView(newBuddyBubbleView, newBuddyBubbleLayoutParams)
@@ -250,7 +250,7 @@ class SwoopOverlayService : Service() {
         cursorOverlayView = null
     }
 
-    /** While Swoop taps by itself, the bubble lets touches through so a tap can never land on it. */
+    /** While Flick taps by itself, the bubble lets touches through so a tap can never land on it. */
     private fun setBubbleTouchable(isTouchable: Boolean) {
         val bubbleView = buddyBubbleView ?: return
         val bubbleLayoutParams = buddyBubbleLayoutParams ?: return
@@ -278,8 +278,8 @@ class SwoopOverlayService : Service() {
     /** Puts the bubble on its saved edge, at its saved height on the current screen. */
     private fun moveToSavedBubblePosition(bubbleLayoutParams: WindowManager.LayoutParams) {
         val screenHeight = windowManager.maximumWindowMetrics.bounds.height()
-        bubbleLayoutParams.x = bubbleXForEdge(swoopSettings.savedBubbleIsOnLeftEdge, bubbleLayoutParams.width)
-        bubbleLayoutParams.y = (screenHeight * swoopSettings.savedBubbleVerticalPositionFraction).toInt()
+        bubbleLayoutParams.x = bubbleXForEdge(flickSettings.savedBubbleIsOnLeftEdge, bubbleLayoutParams.width)
+        bubbleLayoutParams.y = (screenHeight * flickSettings.savedBubbleVerticalPositionFraction).toInt()
             .coerceIn(0, screenHeight - bubbleLayoutParams.height)
     }
 
@@ -318,8 +318,8 @@ class SwoopOverlayService : Service() {
             }
             start()
         }
-        swoopSettings.savedBubbleIsOnLeftEdge = bubbleIsOnLeftHalf
-        swoopSettings.savedBubbleVerticalPositionFraction = bubbleLayoutParams.y.toFloat() / screenBounds.height()
+        flickSettings.savedBubbleIsOnLeftEdge = bubbleIsOnLeftHalf
+        flickSettings.savedBubbleVerticalPositionFraction = bubbleLayoutParams.y.toFloat() / screenBounds.height()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -352,7 +352,7 @@ class SwoopOverlayService : Service() {
 
         if (!microphoneIsGranted()) {
             endTask()
-            showCaptionForAWhile("i need microphone access to hear you. open the swoop app to turn it on, or tap me to type.")
+            showCaptionForAWhile("i need microphone access to hear you. open the flick app to turn it on, or tap me to type.")
             return
         }
         if (!voiceInput.isSpeechRecognitionAvailable) {
@@ -381,22 +381,22 @@ class SwoopOverlayService : Service() {
     }
 
     private fun handleBubbleQuickTap() {
-        val swoopIsBusy = buddyVoiceState != BuddyVoiceState.Idle
+        val flickIsBusy = buddyVoiceState != BuddyVoiceState.Idle
         val cursorIsOut = cursorOverlayView?.isPointing == true
         when {
-            // Tapping a talking, thinking, guiding or working Swoop means "stop".
-            swoopIsBusy || cursorIsOut || activeTask != null -> stopCurrentWork(endTask = true)
+            // Tapping a talking, thinking, guiding or working Flick means "stop".
+            flickIsBusy || cursorIsOut || activeTask != null -> stopCurrentWork(endTask = true)
             typeQuestionPanel.isShowing -> typeQuestionPanel.dismiss()
             else -> {
                 cursorOverlayView?.hideCaption()
-                typeQuestionPanel.show(::askSwoop)
+                typeQuestionPanel.show(::askFlick)
             }
         }
     }
 
     /**
      * The user touched somewhere else on the phone. In a guided task that
-     * means they did the step; while Swoop is acting it means they're taking
+     * means they did the step; while Flick is acting it means they're taking
      * over; otherwise a cursor that is still out flies home.
      */
     private fun handleTouchOutsideBubble() {
@@ -419,7 +419,7 @@ class SwoopOverlayService : Service() {
     }
 
     /**
-     * Always listening: show what Swoop is hearing while it's idle. "Stop" waits for the
+     * Always listening: show what Flick is hearing while it's idle. "Stop" waits for the
      * finished sentence, because a partial "stop" may still become "stop the timer".
      */
     private fun handlePartialTranscript(partialTranscript: String) {
@@ -428,28 +428,28 @@ class SwoopOverlayService : Service() {
         }
     }
 
-    /** Always listening: the user finished a sentence. No "hey swoop" needed, but it's fine to say it. */
+    /** Always listening: the user finished a sentence. No "hey flick" needed, but it's fine to say it. */
     private fun handleUtteranceHeard(heardSentence: String) {
         val request = HeardSpeech.withoutWakeWord(heardSentence)
         val task = activeTask
         when {
-            HeardSpeech.isStopRequest(heardSentence) -> if (swoopHasSomethingToStop()) stopBecauseUserSaidSo()
+            HeardSpeech.isStopRequest(heardSentence) -> if (flickHasSomethingToStop()) stopBecauseUserSaidSo()
             request.isBlank() -> if (HeardSpeech.startsWithWakeWord(heardSentence)) {
                 showCaptionForAWhile("i'm listening.", visibleMillis = 2_500)
             }
             // They're typing a question; whatever was said nearby isn't it.
             typeQuestionPanel.isShowing -> Unit
-            // Swoop is in the middle of a step: pass this along with the next one instead of dropping that step.
+            // Flick is in the middle of a step: pass this along with the next one instead of dropping that step.
             task != null && buddyVoiceState == BuddyVoiceState.Thinking -> {
                 task.feedbackDuringTask += request
                 task.feedbackNotYetSent += request
             }
 
-            else -> askSwoop(request)
+            else -> askFlick(request)
         }
     }
 
-    private fun swoopHasSomethingToStop(): Boolean =
+    private fun flickHasSomethingToStop(): Boolean =
         activeTask != null || buddyVoiceState != BuddyVoiceState.Idle || cursorOverlayView?.isPointing == true
 
     private fun stopBecauseUserSaidSo() {
@@ -462,14 +462,14 @@ class SwoopOverlayService : Service() {
     // region Tasks
 
     /** A typed or spoken request: starts a task, or is feedback on the one in progress. */
-    private fun askSwoop(userRequest: String) {
+    private fun askFlick(userRequest: String) {
         launchSteps { runSteps(firstStepFor(userRequest)) }
     }
 
     private fun firstStepFor(userRequest: String): StepRequest {
         val ongoingTask = activeTask
         if (ongoingTask == null) {
-            activeTask = SwoopTask(goal = userRequest)
+            activeTask = FlickTask(goal = userRequest)
             return StepRequest(messageForAi = userRequest, rememberedUserText = userRequest)
         }
         ongoingTask.feedbackDuringTask += userRequest
@@ -483,10 +483,10 @@ class SwoopOverlayService : Service() {
         )
     }
 
-    private fun lookAgainAfterUserTouch(task: SwoopTask) {
+    private fun lookAgainAfterUserTouch(task: FlickTask) {
         // Stop talking about the step they already did. stopSpeaking() runs its
         // finish callback right away, so the idle timeout it arms is cancelled after it.
-        swoopVoice.stopSpeaking()
+        flickVoice.stopSpeaking()
         taskIdleTimeoutJob?.cancel()
         pendingCaptionHideJob?.cancel()
         cursorOverlayView?.hideCaption()
@@ -514,15 +514,15 @@ class SwoopOverlayService : Service() {
         currentStepsJob = serviceScope.launch { steps() }
     }
 
-    /** Runs a step and every step that follows on its own, until Swoop waits for the user or the task ends. */
+    /** Runs a step and every step that follows on its own, until Flick waits for the user or the task ends. */
     private suspend fun runSteps(firstStep: StepRequest) {
         var nextStep: StepRequest? = firstStep
         while (nextStep != null) nextStep = runStep(nextStep)
     }
 
     /**
-     * Hide Swoop -> grab one screen frame -> ask the AI -> point, act or
-     * answer. Returns the next step when Swoop should keep going by itself.
+     * Hide Flick -> grab one screen frame -> ask the AI -> point, act or
+     * answer. Returns the next step when Flick should keep going by itself.
      */
     private suspend fun runStep(step: StepRequest): StepRequest? {
         buddyVoiceState = BuddyVoiceState.Thinking
@@ -538,16 +538,16 @@ class SwoopOverlayService : Service() {
         task.isWaitingForUserTouch = false
         task.feedbackNotYetSent.clear()
 
-        val aiEndpointSettings = swoopSettings.loadAiEndpointSettings()
+        val aiEndpointSettings = flickSettings.loadAiEndpointSettings()
         if (!aiEndpointSettings.isComplete) {
             endTask()
             buddyVoiceState = BuddyVoiceState.Idle
-            showCaptionForAWhile("i don't have an ai to think with yet. open the swoop app and add one under \"your ai\".")
+            showCaptionForAWhile("i don't have an ai to think with yet. open the flick app and add one under \"your ai\".")
             return null
         }
 
         return try {
-            val capturedScreenFrame = captureScreenWithoutSwoop(activeScreenCaptureSession, step.maximumScreenSettleWaitMillis)
+            val capturedScreenFrame = captureScreenWithoutFlick(activeScreenCaptureSession, step.maximumScreenSettleWaitMillis)
             Log.i(
                 LOG_TAG,
                 "Asking ${aiEndpointSettings.modelName} with a " +
@@ -556,7 +556,7 @@ class SwoopOverlayService : Service() {
             val fullModelReplyText = visionChatClient.askAboutScreenshot(
                 aiEndpointSettings = aiEndpointSettings,
                 systemPrompt = CompanionPrompt.systemPrompt(
-                    canActOnScreen = SwoopAccessibilityService.connectedService != null,
+                    canActOnScreen = FlickAccessibilityService.connectedService != null,
                     isAlwaysListening = shouldAlwaysListen(),
                 ),
                 conversationHistory = conversationHistory.toList(),
@@ -565,9 +565,9 @@ class SwoopOverlayService : Service() {
                 screenshotHeightInPixels = capturedScreenFrame.screenshotHeightInPixels,
                 userQuestion = step.messageForAi,
             )
-            val swoopReply = SwoopReplyParser.parse(fullModelReplyText)
-            Log.i(LOG_TAG, "Reply: ${swoopReply.action}")
-            respondTo(swoopReply, capturedScreenFrame, step, task, wasWaitingForUserTouch)
+            val flickReply = FlickReplyParser.parse(fullModelReplyText)
+            Log.i(LOG_TAG, "Reply: ${flickReply.action}")
+            respondTo(flickReply, capturedScreenFrame, step, task, wasWaitingForUserTouch)
         } catch (cancellationException: CancellationException) {
             throw cancellationException
         } catch (stepException: Exception) {
@@ -581,14 +581,14 @@ class SwoopOverlayService : Service() {
     }
 
     private suspend fun respondTo(
-        swoopReply: SwoopReply,
+        flickReply: FlickReply,
         capturedScreenFrame: CapturedScreenFrame,
         step: StepRequest,
-        task: SwoopTask,
+        task: FlickTask,
         wasWaitingForUserTouch: Boolean,
     ): StepRequest? {
-        val action = swoopReply.action
-        if (action == SwoopAction.Ignore) {
+        val action = flickReply.action
+        if (action == FlickAction.Ignore) {
             buddyVoiceState = BuddyVoiceState.Idle
             if (wasWaitingForUserTouch) {
                 // Overheard chatter in the middle of a guided task: keep waiting for the user's tap.
@@ -602,31 +602,31 @@ class SwoopOverlayService : Service() {
         }
 
         // Mid-task, a reply that describes an action but forgot its tag gets one more chance.
-        if (action == SwoopAction.Nothing && !swoopReply.endsWithTag && task.actionCount > 0 && !step.isMissingTagRetry) {
+        if (action == FlickAction.Nothing && !flickReply.endsWithTag && task.actionCount > 0 && !step.isMissingTagRetry) {
             Log.i(LOG_TAG, "Reply had no tag; asking again")
-            val retryMessage = CompanionPrompt.missingTagMessage(task.goal, swoopReply.spokenText)
+            val retryMessage = CompanionPrompt.missingTagMessage(task.goal, flickReply.spokenText)
             return StepRequest(retryMessage, retryMessage, STEP_SCREEN_SETTLE_MAXIMUM_MILLIS, isMissingTagRetry = true)
         }
 
-        val replyText = swoopReply.spokenText.ifBlank {
+        val replyText = flickReply.spokenText.ifBlank {
             when (action) {
-                is SwoopAction.Point -> action.label?.let { "right here, the $it." } ?: "right here."
-                SwoopAction.Done -> "all done."
-                SwoopAction.Nothing -> "hmm, i'm not sure."
+                is FlickAction.Point -> action.label?.let { "right here, the $it." } ?: "right here."
+                FlickAction.Done -> "all done."
+                FlickAction.Nothing -> "hmm, i'm not sure."
                 else -> "on it."
             }
         }
         // Text-only history of the last ten exchanges, like Clicky's Mac app, but with the tags kept:
         // models copy the format of their own earlier replies, and without tags they stop acting.
-        conversationHistory.addLast(ConversationExchange(step.rememberedUserText, swoopReply.replyForHistory.ifBlank { replyText }))
+        conversationHistory.addLast(ConversationExchange(step.rememberedUserText, flickReply.replyForHistory.ifBlank { replyText }))
         while (conversationHistory.size > MAXIMUM_REMEMBERED_EXCHANGES) conversationHistory.removeFirst()
 
-        if (action is SwoopAction.DeviceAction) return actAndPrepareNextStep(action, replyText, capturedScreenFrame, task)
+        if (action is FlickAction.DeviceAction) return actAndPrepareNextStep(action, replyText, capturedScreenFrame, task)
 
         // A point, an answer, or done. The user said something while this step was
         // being worked out: answer that before waiting or finishing.
         if (task.feedbackNotYetSent.isNotEmpty()) return feedbackStep(task)
-        if (action is SwoopAction.Point) {
+        if (action is FlickAction.Point) {
             pointAndWaitForUserTouch(action, replyText, capturedScreenFrame, task)
         } else {
             finishTask(replyText)
@@ -634,7 +634,7 @@ class SwoopOverlayService : Service() {
         return null
     }
 
-    private fun feedbackStep(task: SwoopTask): StepRequest {
+    private fun feedbackStep(task: FlickTask): StepRequest {
         val unsentFeedback = task.feedbackNotYetSent.joinToString("; ")
         task.feedbackNotYetSent.clear()
         return StepRequest(
@@ -644,10 +644,10 @@ class SwoopOverlayService : Service() {
     }
 
     private fun pointAndWaitForUserTouch(
-        point: SwoopAction.Point,
+        point: FlickAction.Point,
         replyText: String,
         capturedScreenFrame: CapturedScreenFrame,
-        task: SwoopTask,
+        task: FlickTask,
     ) {
         buddyBubbleView?.isCursorAwayPointing = true
         cursorOverlayView?.flyCursorToTarget(
@@ -670,14 +670,14 @@ class SwoopOverlayService : Service() {
 
     /** Does what the AI asked for, then returns the step that looks at the result. */
     private suspend fun actAndPrepareNextStep(
-        action: SwoopAction.DeviceAction,
+        action: FlickAction.DeviceAction,
         replyText: String,
         capturedScreenFrame: CapturedScreenFrame,
-        task: SwoopTask,
+        task: FlickTask,
     ): StepRequest? {
-        val accessibilityService = SwoopAccessibilityService.connectedService
+        val accessibilityService = FlickAccessibilityService.connectedService
         if (accessibilityService == null) {
-            finishTask("i can't tap for you yet. switch on \"tap for you\" in the swoop app and i'll do it myself.")
+            finishTask("i can't tap for you yet. switch on \"tap for you\" in the flick app and i'll do it myself.")
             return null
         }
         if (task.actionCount >= MAXIMUM_ACTIONS_PER_TASK) {
@@ -705,66 +705,66 @@ class SwoopOverlayService : Service() {
 
     /** Performs [action] and describes what happened, for the AI's next look at the screen. */
     private suspend fun carryOut(
-        action: SwoopAction.DeviceAction,
-        accessibilityService: SwoopAccessibilityService,
+        action: FlickAction.DeviceAction,
+        accessibilityService: FlickAccessibilityService,
         capturedScreenFrame: CapturedScreenFrame,
     ): String = when (action) {
-        is SwoopAction.Tap -> {
+        is FlickAction.Tap -> {
             val tapPoint = screenPointFor(action.coordinate, capturedScreenFrame)
             flyCursorQuicklyTo(tapPoint, action.label)
             val targetName = action.label?.let { "\"$it\"" } ?: "the spot you chose"
-            if (gestureAsSwoop { accessibilityService.tap(tapPoint) }) {
+            if (gestureAsFlick { accessibilityService.tap(tapPoint) }) {
                 "you tapped $targetName"
             } else {
                 "your tap on $targetName didn't go through"
             }
         }
 
-        is SwoopAction.Type -> {
+        is FlickAction.Type -> {
             val fieldPoint = screenPointFor(action.fieldCoordinate, capturedScreenFrame)
             flyCursorQuicklyTo(fieldPoint, "typing")
-            val typingResult = if (gestureAsSwoop { accessibilityService.tap(fieldPoint) }) {
+            val typingResult = if (gestureAsFlick { accessibilityService.tap(fieldPoint) }) {
                 accessibilityService.typeIntoFocusedField(action.text, action.pressEnter)
             } else {
-                SwoopAccessibilityService.TypingResult.NoTextField
+                FlickAccessibilityService.TypingResult.NoTextField
             }
             when (typingResult) {
-                SwoopAccessibilityService.TypingResult.NoTextField ->
+                FlickAccessibilityService.TypingResult.NoTextField ->
                     "you tried to type \"${action.text}\", but no text field took it"
-                SwoopAccessibilityService.TypingResult.PasswordField ->
+                FlickAccessibilityService.TypingResult.PasswordField ->
                     "that's a password field, so you didn't type into it. ask the user to type it themselves"
-                SwoopAccessibilityService.TypingResult.Typed ->
+                FlickAccessibilityService.TypingResult.Typed ->
                     if (action.pressEnter) "you typed \"${action.text}\" and pressed enter" else "you typed \"${action.text}\""
             }
         }
 
-        is SwoopAction.Scroll -> {
+        is FlickAction.Scroll -> {
             val directionName = action.direction.name.lowercase()
-            if (gestureAsSwoop { accessibilityService.scroll(action.direction) }) {
+            if (gestureAsFlick { accessibilityService.scroll(action.direction) }) {
                 "you scrolled $directionName"
             } else {
                 "your scroll $directionName didn't go through"
             }
         }
 
-        is SwoopAction.OpenApp -> appLauncher.open(action.appName)
+        is FlickAction.OpenApp -> appLauncher.open(action.appName)
             ?.let { openedApp -> "you opened ${openedApp.label}" }
             ?: "there's no app called \"${action.appName}\" on this phone"
 
-        SwoopAction.Back -> if (accessibilityService.goBack()) "you went back" else "going back didn't work"
-        SwoopAction.Home -> if (accessibilityService.goHome()) "you went to the home screen" else "going home didn't work"
-        SwoopAction.Wait -> {
+        FlickAction.Back -> if (accessibilityService.goBack()) "you went back" else "going back didn't work"
+        FlickAction.Home -> if (accessibilityService.goHome()) "you went to the home screen" else "going home didn't work"
+        FlickAction.Wait -> {
             delay(LOADING_SCREEN_WAIT_MILLIS)
             "you waited a moment for the screen to load"
         }
     }
 
     /**
-     * Runs one of Swoop's own touch gestures. The bubble steps aside so the
+     * Runs one of Flick's own touch gestures. The bubble steps aside so the
      * gesture can't land on it, and the touch isn't mistaken for the user
      * taking over.
      */
-    private suspend fun gestureAsSwoop(gesture: suspend () -> Boolean): Boolean {
+    private suspend fun gestureAsFlick(gesture: suspend () -> Boolean): Boolean {
         ignoreOutsideTouchesUntilUptimeMillis = Long.MAX_VALUE
         setBubbleTouchable(false)
         try {
@@ -805,10 +805,10 @@ class SwoopOverlayService : Service() {
     }
 
     /**
-     * Swoop's own windows would show up in the screenshot (and confuse the
+     * Flick's own windows would show up in the screenshot (and confuse the
      * AI), so they are hidden for the instant the frame is taken.
      */
-    private suspend fun captureScreenWithoutSwoop(
+    private suspend fun captureScreenWithoutFlick(
         activeScreenCaptureSession: ScreenCaptureSession,
         maximumScreenSettleWaitMillis: Long,
     ): CapturedScreenFrame {
@@ -816,10 +816,10 @@ class SwoopOverlayService : Service() {
         cursorOverlayView?.visibility = View.INVISIBLE
         // Let the hide reach the screen; captureFrame then waits for the screen to settle.
         delay(SCREEN_SETTLE_MILLIS)
-        val swoopHiddenSinceUptimeMillis = SystemClock.uptimeMillis()
+        val flickHiddenSinceUptimeMillis = SystemClock.uptimeMillis()
         try {
             return activeScreenCaptureSession.captureFrame(
-                notBeforeUptimeMillis = swoopHiddenSinceUptimeMillis,
+                notBeforeUptimeMillis = flickHiddenSinceUptimeMillis,
                 maximumWaitMillis = maximumScreenSettleWaitMillis,
             )
         } finally {
@@ -858,7 +858,7 @@ class SwoopOverlayService : Service() {
         currentStepsJob?.cancel()
         currentStepsJob = null
         voiceInput.cancelHoldToTalk()
-        swoopVoice.stopSpeaking()
+        flickVoice.stopSpeaking()
         pendingCaptionHideJob?.cancel()
         taskIdleTimeoutJob?.cancel()
         setBubbleTouchable(true)
@@ -872,13 +872,13 @@ class SwoopOverlayService : Service() {
 
     // region Speech, caption and cursor
 
-    /** Speaks and captions [replyText]. Listening pauses meanwhile so Swoop doesn't hear itself. */
+    /** Speaks and captions [replyText]. Listening pauses meanwhile so Flick doesn't hear itself. */
     private fun speak(replyText: String, onFinished: () -> Unit) {
         buddyVoiceState = BuddyVoiceState.Speaking
         cursorOverlayView?.showCaption(replyText)
-        voiceInput.pauseWhileSwoopSpeaks()
-        swoopVoice.speak(replyText) {
-            voiceInput.resumeAfterSwoopSpoke()
+        voiceInput.pauseWhileFlickSpeaks()
+        flickVoice.speak(replyText) {
+            voiceInput.resumeAfterFlickSpoke()
             buddyVoiceState = BuddyVoiceState.Idle
             onFinished()
         }
@@ -925,10 +925,10 @@ class SwoopOverlayService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val stopSwoopPendingIntent = PendingIntent.getService(
+        val stopFlickPendingIntent = PendingIntent.getService(
             this,
             1,
-            Intent(this, SwoopOverlayService::class.java).setAction(ACTION_STOP),
+            Intent(this, FlickOverlayService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
         val notificationText = getString(
@@ -941,7 +941,7 @@ class SwoopOverlayService : Service() {
             .setContentIntent(openAppPendingIntent)
             .setOngoing(true)
             .addAction(
-                Notification.Action.Builder(null, getString(R.string.notification_stop), stopSwoopPendingIntent).build(),
+                Notification.Action.Builder(null, getString(R.string.notification_stop), stopFlickPendingIntent).build(),
             )
             .build()
 
@@ -958,7 +958,7 @@ class SwoopOverlayService : Service() {
         serviceScope.cancel()
         stopObservingAlwaysListening?.invoke()
         voiceInput.destroy()
-        swoopVoice.shutdown()
+        flickVoice.shutdown()
         removeOverlayWindows()
         screenCaptureSession?.stop()
         screenCaptureSession = null
@@ -966,11 +966,11 @@ class SwoopOverlayService : Service() {
     }
 
     /** Something the user asked for, followed step by step until it's done. */
-    private class SwoopTask(val goal: String) {
+    private class FlickTask(val goal: String) {
         var finishedStepCount = 0
-        /** Actions Swoop did itself (taps, typing, ...), as opposed to steps the user tapped. */
+        /** Actions Flick did itself (taps, typing, ...), as opposed to steps the user tapped. */
         var actionCount = 0
-        /** True while Swoop points and waits for the user to tap; false while it works. */
+        /** True while Flick points and waits for the user to tap; false while it works. */
         var isWaitingForUserTouch = false
         val feedbackDuringTask = mutableListOf<String>()
         /** Said while a step was already on its way to the AI. */
@@ -986,12 +986,12 @@ class SwoopOverlayService : Service() {
     )
 
     companion object {
-        private const val LOG_TAG = "Swoop"
-        private const val ACTION_START = "dev.swoop.android.action.START"
-        private const val ACTION_STOP = "dev.swoop.android.action.STOP"
+        private const val LOG_TAG = "Flick"
+        private const val ACTION_START = "dev.flick.android.action.START"
+        private const val ACTION_STOP = "dev.flick.android.action.STOP"
         private const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
         private const val EXTRA_PROJECTION_RESULT_DATA = "projection_result_data"
-        private const val NOTIFICATION_CHANNEL_ID = "swoop_running"
+        private const val NOTIFICATION_CHANNEL_ID = "flick_running"
         private const val NOTIFICATION_ID = 1
         private const val MAXIMUM_REMEMBERED_EXCHANGES = 10
         private const val SCREEN_SETTLE_MILLIS = 60L
@@ -1010,12 +1010,12 @@ class SwoopOverlayService : Service() {
 
         private val mutableIsRunning = MutableStateFlow(false)
 
-        /** Whether Swoop is currently on, for the setup screen's start/stop button. */
+        /** Whether Flick is currently on, for the setup screen's start/stop button. */
         val isRunning: StateFlow<Boolean> = mutableIsRunning.asStateFlow()
 
-        /** Starts Swoop with the screen-sharing consent the user just gave. */
+        /** Starts Flick with the screen-sharing consent the user just gave. */
         fun start(context: Context, projectionResultCode: Int, projectionResultData: Intent) {
-            val startIntent = Intent(context, SwoopOverlayService::class.java)
+            val startIntent = Intent(context, FlickOverlayService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PROJECTION_RESULT_CODE, projectionResultCode)
                 .putExtra(EXTRA_PROJECTION_RESULT_DATA, projectionResultData)
@@ -1023,7 +1023,7 @@ class SwoopOverlayService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, SwoopOverlayService::class.java).setAction(ACTION_STOP))
+            context.startService(Intent(context, FlickOverlayService::class.java).setAction(ACTION_STOP))
         }
     }
 }

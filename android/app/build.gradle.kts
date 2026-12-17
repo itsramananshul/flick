@@ -12,7 +12,7 @@ val releaseKeystoreProperties = rootProject.file("keystore.properties")
     ?.let { propertiesFile -> Properties().apply { propertiesFile.inputStream().use(::load) } }
 
 android {
-    namespace = "dev.swoop.android"
+    namespace = "dev.flick.android"
     // AndroidX core and Compose now require the Android 17 (API 37.2) SDK to compile against.
     compileSdk {
         version = release(37) {
@@ -21,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.swoop.android"
+        applicationId = "dev.flick.android"
         // Android 11+: WindowMetrics for real screen bounds and the
         // RecognitionService package-visibility rules this app relies on.
         minSdk = 30

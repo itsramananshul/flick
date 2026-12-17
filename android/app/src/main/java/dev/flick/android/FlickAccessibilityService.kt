@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -24,14 +24,14 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
- * Swoop's hands. When the user switches on "tap for you", Android lets this
- * service tap, swipe and type into other apps, which is how Swoop does a task
+ * Flick's hands. When the user switches on "tap for you", Android lets this
+ * service tap, swipe and type into other apps, which is how Flick does a task
  * itself instead of only pointing at it. Nothing happens here on its own: it
- * only acts when [SwoopOverlayService] runs an action the AI asked for.
+ * only acts when [FlickOverlayService] runs an action the AI asked for.
  *
  * Called from the main thread; node lookups that block move to an IO thread.
  */
-class SwoopAccessibilityService : AccessibilityService() {
+class FlickAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -48,7 +48,7 @@ class SwoopAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    // Swoop looks at the screen through its screenshot, not through accessibility events.
+    // Flick looks at the screen through its screenshot, not through accessibility events.
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() = Unit
@@ -190,7 +190,7 @@ class SwoopAccessibilityService : AccessibilityService() {
         private const val FOCUS_POLL_MILLIS = 100L
 
         /** The running service, or null while "tap for you" is off. Main thread only. */
-        var connectedService: SwoopAccessibilityService? = null
+        var connectedService: FlickAccessibilityService? = null
             private set
 
         /** Whether the user has switched the service on in Android's accessibility settings. */
@@ -200,7 +200,7 @@ class SwoopAccessibilityService : AccessibilityService() {
                 .any { enabledService ->
                     val serviceInfo = enabledService.resolveInfo.serviceInfo
                     serviceInfo.packageName == context.packageName &&
-                        serviceInfo.name == SwoopAccessibilityService::class.java.name
+                        serviceInfo.name == FlickAccessibilityService::class.java.name
                 }
     }
 }

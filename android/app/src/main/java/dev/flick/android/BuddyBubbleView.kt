@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.animation.TimeAnimator
 import android.annotation.SuppressLint
@@ -17,18 +17,18 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** What Swoop is doing, shown inside the bubble. Mirrors Clicky's Mac app's voice states. */
+/** What Flick is doing, shown inside the bubble. Mirrors Clicky's Mac app's voice states. */
 enum class BuddyVoiceState { Idle, Listening, Thinking, Speaking }
 
 /**
- * The floating bubble Swoop lives in: the phone's stand-in for "the buddy
+ * The floating bubble Flick lives in: the phone's stand-in for "the buddy
  * next to your cursor". It shows the blue triangle when idle, a waveform while
  * listening and a spinner while thinking.
  *
  * Gestures:
  * - press and hold to talk, release to send (push-to-talk);
  * - drag to move it;
- * - quick tap to type a question, or to stop Swoop while it is talking.
+ * - quick tap to type a question, or to stop Flick while it is talking.
  */
 @SuppressLint("ViewConstructor")
 class BuddyBubbleView(
@@ -41,7 +41,7 @@ class BuddyBubbleView(
     private val onTouchOutsideBubble: () -> Unit,
 ) : View(context) {
 
-    private val cursorBlue = SwoopColors.CURSOR_BLUE
+    private val cursorBlue = FlickColors.CURSOR_BLUE
     private val bubbleRadius = dp(26f)
 
     private val bubbleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

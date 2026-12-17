@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.Manifest
 import android.app.Activity
@@ -76,8 +76,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
- * Setup screen: grant the permissions, point Swoop at an AI, and turn it on.
- * Once on, Swoop lives in its floating bubble and this screen steps out of the way.
+ * Setup screen: grant the permissions, point Flick at an AI, and turn it on.
+ * Once on, Flick lives in its floating bubble and this screen steps out of the way.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,36 +88,36 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
         )
-        setContent { SwoopSetupScreen(onSwoopStarted = { moveTaskToBack(true) }) }
+        setContent { FlickSetupScreen(onFlickStarted = { moveTaskToBack(true) }) }
     }
 }
 
-private object SwoopPalette {
-    val pageBackground = Color(0xFFF3F6FC)
-    val cardBackground = Color(0xFFE8EDF7)
-    val cardBorder = Color(0xFFD3DCEC)
-    val primaryText = Color(SwoopColors.PRIMARY_TEXT)
+private object FlickPalette {
+    val pageBackground = Color(0xFFF5F5F5)
+    val cardBackground = Color(0xFFEBEBED)
+    val cardBorder = Color(0xFFD6D6D9)
+    val primaryText = Color(FlickColors.PRIMARY_TEXT)
     val secondaryText = Color(0xFF7A7A7E)
-    val cursorBlue = Color(SwoopColors.CURSOR_BLUE)
-    val pillTopBlue = Color(SwoopColors.PILL_TOP_BLUE)
-    val pillMiddleBlue = Color(SwoopColors.PILL_MIDDLE_BLUE)
-    val pillBottomBlue = Color(SwoopColors.PILL_BOTTOM_BLUE)
-    val pillBorder = Color(SwoopColors.PILL_BORDER)
-    val pillText = Color(SwoopColors.PILL_TEXT)
+    val cursorBlue = Color(FlickColors.CURSOR_BLUE)
+    val pillTop = Color(FlickColors.PILL_TOP)
+    val pillMiddle = Color(FlickColors.PILL_MIDDLE)
+    val pillBottom = Color(FlickColors.PILL_BOTTOM)
+    val pillBorder = Color(FlickColors.PILL_BORDER)
+    val pillText = Color(FlickColors.PILL_TEXT)
     val doneGreen = Color(0xFF2E9E5B)
 }
 
 @Composable
-private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
+private fun FlickSetupScreen(onFlickStarted: () -> Unit) {
     val context = LocalContext.current
-    val swoopSettings = remember { SwoopSettings(context) }
-    val swoopIsRunning by SwoopOverlayService.isRunning.collectAsState()
+    val flickSettings = remember { FlickSettings(context) }
+    val flickIsRunning by FlickOverlayService.isRunning.collectAsState()
 
     var canDrawOverApps by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var microphoneIsGranted by remember { mutableStateOf(isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)) }
     var notificationsAreGranted by remember { mutableStateOf(notificationsGranted(context)) }
-    var canTapForUser by remember { mutableStateOf(SwoopAccessibilityService.isEnabledInSettings(context)) }
-    var isAlwaysListening by remember { mutableStateOf(swoopSettings.isAlwaysListening) }
+    var canTapForUser by remember { mutableStateOf(FlickAccessibilityService.isEnabledInSettings(context)) }
+    var isAlwaysListening by remember { mutableStateOf(flickSettings.isAlwaysListening) }
 
     // Permissions can change in system Settings while this screen is away; re-check on return.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -127,19 +127,19 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
                 canDrawOverApps = Settings.canDrawOverlays(context)
                 microphoneIsGranted = isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
                 notificationsAreGranted = notificationsGranted(context)
-                canTapForUser = SwoopAccessibilityService.isEnabledInSettings(context)
+                canTapForUser = FlickAccessibilityService.isEnabledInSettings(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(resumeObserver)
         onDispose { lifecycleOwner.lifecycle.removeObserver(resumeObserver) }
     }
 
-    val savedAiEndpointSettings = remember { swoopSettings.loadAiEndpointSettings() }
+    val savedAiEndpointSettings = remember { flickSettings.loadAiEndpointSettings() }
     val aiBaseUrlFieldState = rememberTextFieldState(savedAiEndpointSettings.chatCompletionsBaseUrl)
     val aiApiKeyFieldState = rememberTextFieldState(savedAiEndpointSettings.apiKey)
     val aiModelNameFieldState = rememberTextFieldState(savedAiEndpointSettings.modelName)
 
-    // Save as the user types, so Swoop (running in its own service) always reads the latest values.
+    // Save as the user types, so Flick (running in its own service) always reads the latest values.
     LaunchedEffect(Unit) {
         snapshotFlow {
             AiEndpointSettings(
@@ -147,7 +147,7 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
                 apiKey = aiApiKeyFieldState.text.toString(),
                 modelName = aiModelNameFieldState.text.toString(),
             )
-        }.collect(swoopSettings::saveAiEndpointSettings)
+        }.collect(flickSettings::saveAiEndpointSettings)
     }
 
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
@@ -161,8 +161,8 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
     ) { consentResult ->
         val consentData = consentResult.data
         if (consentResult.resultCode == Activity.RESULT_OK && consentData != null) {
-            SwoopOverlayService.start(context, consentResult.resultCode, consentData)
-            onSwoopStarted()
+            FlickOverlayService.start(context, consentResult.resultCode, consentData)
+            onFlickStarted()
         }
     }
 
@@ -171,22 +171,22 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SwoopPalette.pageBackground)
+            .background(FlickPalette.pageBackground)
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Text("swoop", fontSize = 38.sp, fontWeight = FontWeight.Medium, color = SwoopPalette.primaryText)
+        Text("flick", fontSize = 38.sp, fontWeight = FontWeight.Medium, color = FlickPalette.primaryText)
         Text(
             "an ai buddy that lives on your phone. it sees your screen when you ask, talks back, " +
                 "points at exactly what to tap, and can tap it for you.",
             fontSize = 16.sp,
             lineHeight = 22.sp,
-            color = SwoopPalette.secondaryText,
+            color = FlickPalette.secondaryText,
         )
 
-        SetupCard(title = "let swoop in") {
+        SetupCard(title = "let flick in") {
             PermissionRow(
                 title = "float over your apps",
                 explanation = "so the bubble and the blue cursor can sit on top of anything.",
@@ -200,18 +200,18 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
             DottedDivider()
             PermissionRow(
                 title = "hear you",
-                explanation = "so you can talk to it. it only listens while swoop is on.",
+                explanation = "so you can talk to it. it only listens while flick is on.",
                 isDone = microphoneIsGranted,
                 onAllow = { microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
             )
             DottedDivider()
             PermissionRow(
                 title = "tap for you",
-                explanation = "lets swoop tap, type and scroll when you ask it to do something. optional." +
+                explanation = "lets flick tap, type and scroll when you ask it to do something. optional." +
                     if (canTapForUser) {
                         ""
                     } else {
-                        " if android says it's restricted, open swoop's app info, tap ⋮ and allow restricted settings."
+                        " if android says it's restricted, open flick's app info, tap ⋮ and allow restricted settings."
                     },
                 isDone = canTapForUser,
                 onAllow = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
@@ -230,12 +230,12 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
         SetupCard(title = "talking") {
             ToggleRow(
                 title = "just talk",
-                explanation = "swoop listens the whole time it's on, so you never have to touch it. " +
+                explanation = "flick listens the whole time it's on, so you never have to touch it. " +
                     "turn off to talk only while you hold the bubble.",
                 isOn = isAlwaysListening,
                 onToggle = { turnedOn ->
                     isAlwaysListening = turnedOn
-                    swoopSettings.isAlwaysListening = turnedOn
+                    flickSettings.isAlwaysListening = turnedOn
                 },
             )
         }
@@ -245,7 +245,7 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
                 "any openai-compatible endpoint with a model that can see images: litellm, openrouter, opencode, ollama…",
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
-                color = SwoopPalette.secondaryText,
+                color = FlickPalette.secondaryText,
             )
             SettingsTextField(
                 label = "endpoint",
@@ -268,15 +268,15 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
 
         Spacer(Modifier.height(4.dp))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (swoopIsRunning) {
-                GlossyPillButton(text = "stop swoop", onClick = { SwoopOverlayService.stop(context) })
+            if (flickIsRunning) {
+                GlossyPillButton(text = "stop flick", onClick = { FlickOverlayService.stop(context) })
             } else {
                 GlossyPillButton(
-                    text = "start swoop",
+                    text = "start flick",
                     isEnabled = everythingIsReady,
                     onClick = {
                         val mediaProjectionManager = context.getSystemService(MediaProjectionManager::class.java)
-                        // Ask for the whole screen: Swoop has to see whichever app the user is in.
+                        // Ask for the whole screen: Flick has to see whichever app the user is in.
                         val consentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                             mediaProjectionManager.createScreenCaptureIntent(
                                 MediaProjectionConfig.createConfigForDefaultDisplay(),
@@ -290,19 +290,19 @@ private fun SwoopSetupScreen(onSwoopStarted: () -> Unit) {
             }
         }
         Text(
-            if (swoopIsRunning && isAlwaysListening && microphoneIsGranted) {
-                "swoop is on. talk to it any time, tap the bubble to type, drag it anywhere."
-            } else if (swoopIsRunning) {
-                "swoop is on. hold the bubble to talk, tap it to type, drag it anywhere."
+            if (flickIsRunning && isAlwaysListening && microphoneIsGranted) {
+                "flick is on. talk to it any time, tap the bubble to type, drag it anywhere."
+            } else if (flickIsRunning) {
+                "flick is on. hold the bubble to talk, tap it to type, drag it anywhere."
             } else if (!everythingIsReady) {
-                "let swoop float over apps and hear you first."
+                "let flick float over apps and hear you first."
             } else {
-                "android will ask to share your screen. swoop only looks at it when you ask something."
+                "android will ask to share your screen. flick only looks at it when you ask something."
             },
             modifier = Modifier.fillMaxWidth(),
             fontSize = 14.sp,
             lineHeight = 19.sp,
-            color = SwoopPalette.secondaryText,
+            color = FlickPalette.secondaryText,
             textAlign = TextAlign.Center,
         )
     }
@@ -314,12 +314,12 @@ private fun SetupCard(title: String, content: @Composable () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(SwoopPalette.cardBackground)
-            .border(1.dp, SwoopPalette.cardBorder, RoundedCornerShape(14.dp))
+            .background(FlickPalette.cardBackground)
+            .border(1.dp, FlickPalette.cardBorder, RoundedCornerShape(14.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, fontSize = 20.sp, color = SwoopPalette.primaryText)
+        Text(title, fontSize = 20.sp, color = FlickPalette.primaryText)
         content()
     }
 }
@@ -328,12 +328,12 @@ private fun SetupCard(title: String, content: @Composable () -> Unit) {
 private fun PermissionRow(title: String, explanation: String, isDone: Boolean, onAllow: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 17.sp, color = SwoopPalette.primaryText)
-            Text(explanation, fontSize = 14.sp, lineHeight = 19.sp, color = SwoopPalette.secondaryText)
+            Text(title, fontSize = 17.sp, color = FlickPalette.primaryText)
+            Text(explanation, fontSize = 14.sp, lineHeight = 19.sp, color = FlickPalette.secondaryText)
         }
         Spacer(Modifier.width(12.dp))
         if (isDone) {
-            Text("✓ on", fontSize = 15.sp, color = SwoopPalette.doneGreen, fontWeight = FontWeight.Medium)
+            Text("✓ on", fontSize = 15.sp, color = FlickPalette.doneGreen, fontWeight = FontWeight.Medium)
         } else {
             GlossyPillButton(text = "allow", isCompact = true, onClick = onAllow)
         }
@@ -344,19 +344,19 @@ private fun PermissionRow(title: String, explanation: String, isDone: Boolean, o
 private fun ToggleRow(title: String, explanation: String, isOn: Boolean, onToggle: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 17.sp, color = SwoopPalette.primaryText)
-            Text(explanation, fontSize = 14.sp, lineHeight = 19.sp, color = SwoopPalette.secondaryText)
+            Text(title, fontSize = 17.sp, color = FlickPalette.primaryText)
+            Text(explanation, fontSize = 14.sp, lineHeight = 19.sp, color = FlickPalette.secondaryText)
         }
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = isOn,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
-                checkedTrackColor = SwoopPalette.cursorBlue,
+                checkedTrackColor = FlickPalette.primaryText,
                 checkedThumbColor = Color.White,
-                uncheckedTrackColor = SwoopPalette.cardBorder,
+                uncheckedTrackColor = FlickPalette.cardBorder,
                 uncheckedThumbColor = Color.White,
-                uncheckedBorderColor = SwoopPalette.cardBorder,
+                uncheckedBorderColor = FlickPalette.cardBorder,
             ),
         )
     }
@@ -369,7 +369,7 @@ private fun DottedDivider() {
             Box(
                 Modifier
                     .size(width = 2.dp, height = 1.dp)
-                    .background(SwoopPalette.cardBorder),
+                    .background(FlickPalette.cardBorder),
             )
         }
     }
@@ -384,18 +384,18 @@ private fun SettingsTextField(
     isSecret: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, fontSize = 13.sp, color = SwoopPalette.secondaryText)
+        Text(label, fontSize = 13.sp, color = FlickPalette.secondaryText)
         Box(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color.White)
-                .border(1.dp, SwoopPalette.cardBorder, RoundedCornerShape(10.dp))
+                .border(1.dp, FlickPalette.cardBorder, RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 11.dp),
         ) {
             if (textFieldState.text.isEmpty()) Text(placeholder, fontSize = 15.sp, color = Color(0xFFAAAAAE))
-            val fieldTextStyle = TextStyle(fontSize = 15.sp, color = SwoopPalette.primaryText)
-            val fieldCursorBrush = SolidColor(SwoopPalette.cursorBlue)
+            val fieldTextStyle = TextStyle(fontSize = 15.sp, color = FlickPalette.primaryText)
+            val fieldCursorBrush = SolidColor(FlickPalette.cursorBlue)
             if (isSecret) {
                 BasicSecureTextField(
                     state = textFieldState,
@@ -417,7 +417,7 @@ private fun SettingsTextField(
     }
 }
 
-/** Swoop's sky-gradient pill button. */
+/** Flick's black pill button. */
 @Composable
 private fun GlossyPillButton(
     text: String,
@@ -429,14 +429,14 @@ private fun GlossyPillButton(
     Box(
         modifier = Modifier
             .alpha(if (isEnabled) 1f else 0.45f)
-            .shadow(if (isEnabled) 8.dp else 0.dp, pillShape, ambientColor = SwoopPalette.cursorBlue)
+            .shadow(if (isEnabled) 8.dp else 0.dp, pillShape, ambientColor = FlickPalette.primaryText)
             .clip(pillShape)
             .background(
                 Brush.verticalGradient(
-                    listOf(SwoopPalette.pillTopBlue, SwoopPalette.pillMiddleBlue, SwoopPalette.pillBottomBlue),
+                    listOf(FlickPalette.pillTop, FlickPalette.pillMiddle, FlickPalette.pillBottom),
                 ),
             )
-            .border(1.dp, SwoopPalette.pillBorder, pillShape)
+            .border(1.dp, FlickPalette.pillBorder, pillShape)
             .clickable(enabled = isEnabled, onClick = onClick)
             .padding(
                 horizontal = if (isCompact) 18.dp else 34.dp,
@@ -444,7 +444,7 @@ private fun GlossyPillButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = if (isCompact) 15.sp else 18.sp, color = SwoopPalette.pillText, fontWeight = FontWeight.Medium)
+        Text(text, fontSize = if (isCompact) 15.sp else 18.sp, color = FlickPalette.pillText, fontWeight = FontWeight.Medium)
     }
 }
 

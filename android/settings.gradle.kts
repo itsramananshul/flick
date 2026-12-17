@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "swoop"
+rootProject.name = "flick"
 include(":app")

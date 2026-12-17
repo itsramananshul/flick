@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Swoop sees the screen through screen sharing. It needs gestures to tap and
+<!-- Flick sees the screen through screen sharing. It needs gestures to tap and
      swipe, the keyboard connection to type (Android 13 and up), and window
      content to find the focused text field when it types on older versions.
      Window changes are its only events: they keep Android's cache of window

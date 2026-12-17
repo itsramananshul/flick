@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Swoop's mark, white for the status bar. -->
+<!-- Flick's mark, white for the status bar. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M2.00,7.38 L2.24,8.11 L2.49,8.81 L2.74,9.48 L3.01,10.12 L3.28,10.73 L3.57,11.31 L3.86,11.85 L4.16,12.37 L4.47,12.86 L4.79,13.32 L5.12,13.75 L5.46,14.16 L5.80,14.53 L6.16,14.88 L6.52,15.20 L6.89,15.50 L7.27,15.76 L7.66,16.00 L8.06,16.22 L8.47,16.40 L8.88,16.56 L9.30,16.69 L9.72,16.80 L10.16,16.87 L10.59,16.92 L11.03,16.95 L11.48,16.94 L11.93,16.91 L12.38,16.85 L12.83,16.77 L13.28,16.66 L13.73,16.53 L14.18,16.37 L14.63,16.19 L15.08,15.99 L15.53,15.76 L15.97,15.51 L16.41,15.23 L16.85,14.94 L17.29,14.62 L17.72,14.28 L18.14,13.92 L18.56,13.55 L18.98,13.15 L19.39,12.73 L19.79,12.29 L20.19,11.84 L20.58,11.36 L18.38,9.79 L18.09,10.25 L17.79,10.69 L17.48,11.11 L17.17,11.52 L16.85,11.91 L16.53,12.28 L16.21,12.63 L15.87,12.97 L15.54,13.29 L15.20,13.59 L14.86,13.87 L14.52,14.13 L14.17,14.37 L13.82,14.59 L13.47,14.79 L13.12,14.97 L12.76,15.13 L12.41,15.27 L12.05,15.39 L11.70,15.48 L11.34,15.56 L10.98,15.61 L10.62,15.64 L10.26,15.65 L9.90,15.63 L9.54,15.59 L9.17,15.53 L8.81,15.44 L8.45,15.32 L8.09,15.18 L7.72,15.00 L7.36,14.80 L7.00,14.57 L6.65,14.31 L6.29,14.02 L5.94,13.70 L5.60,13.34 L5.26,12.96 L4.92,12.54 L4.60,12.09 L4.28,11.61 L3.96,11.09 L3.66,10.54 L3.37,9.96 L3.09,9.34 L2.82,8.69 L2.56,8.00 L2.31,7.28 Z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="0.68"
-        android:strokeLineJoin="round"
-        android:pathData="M22.00,7.05 L21.32,12.89 L16.70,9.58 Z" />
+    <group
+        android:scaleX="0.2625"
+        android:scaleY="0.2625"
+        android:translateX="-1.913"
+        android:translateY="-1.388">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="6"
+            android:strokeLineJoin="round"
+            android:pathData="M24,14 C50,26 70,40 82,56 C70,56 62,58 56,62 C52,70 48,78 44,88 C36,64 30,40 24,14 Z" />
+    </group>
 </vector>

@@ -1,4 +1,4 @@
-package dev.swoop.android
+package dev.flick.android
 
 import android.content.Context
 import android.content.Intent
@@ -14,11 +14,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Swoop's ears, on top of Android's built-in speech recognizer. It listens
+ * Flick's ears, on top of Android's built-in speech recognizer. It listens
  * in one of two ways:
  *
- * - Always listening: while Swoop is on, every sentence the user finishes is
- *   handed to [onUtteranceHeard], so they can talk to Swoop without touching it.
+ * - Always listening: while Flick is on, every sentence the user finishes is
+ *   handed to [onUtteranceHeard], so they can talk to Flick without touching it.
  * - Hold to talk: while the bubble is held, everything said is collected and
  *   returned when the bubble is let go.
  *
@@ -46,8 +46,8 @@ class VoiceInput(
     private var consecutiveRecognizerFailures = 0
 
     private var isAlwaysListeningEnabled = false
-    /** Swoop is talking: listening pauses so it doesn't hear itself. */
-    private var isPausedWhileSwoopSpeaks = false
+    /** Flick is talking: listening pauses so it doesn't hear itself. */
+    private var isPausedWhileFlickSpeaks = false
 
     private val finishedHoldToTalkSegments = mutableListOf<String>()
     private var newestPartialTranscript = ""
@@ -61,13 +61,13 @@ class VoiceInput(
         if (listeningMode != ListeningMode.HoldToTalk) startOrStopAlwaysListening()
     }
 
-    fun pauseWhileSwoopSpeaks() {
-        isPausedWhileSwoopSpeaks = true
+    fun pauseWhileFlickSpeaks() {
+        isPausedWhileFlickSpeaks = true
         if (listeningMode == ListeningMode.AlwaysListening) startOrStopAlwaysListening()
     }
 
-    fun resumeAfterSwoopSpoke() {
-        isPausedWhileSwoopSpeaks = false
+    fun resumeAfterFlickSpoke() {
+        isPausedWhileFlickSpeaks = false
         if (listeningMode != ListeningMode.HoldToTalk) startOrStopAlwaysListening()
     }
 
@@ -119,7 +119,7 @@ class VoiceInput(
     }
 
     private fun startOrStopAlwaysListening() {
-        val shouldListen = isAlwaysListeningEnabled && !isPausedWhileSwoopSpeaks
+        val shouldListen = isAlwaysListeningEnabled && !isPausedWhileFlickSpeaks
         when {
             shouldListen && listeningMode == ListeningMode.Off -> {
                 listeningMode = ListeningMode.AlwaysListening
@@ -284,6 +284,6 @@ class VoiceInput(
     }
 
     private companion object {
-        const val LOG_TAG = "SwoopVoiceInput"
+        const val LOG_TAG = "FlickVoiceInput"
     }
 }
