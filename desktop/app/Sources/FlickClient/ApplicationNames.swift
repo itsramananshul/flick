@@ -18,7 +18,19 @@ enum ApplicationNames {
         if equal(bundle.bundleIdentifier) { return .identity }
         let keys = ["CFBundleDisplayName", "CFBundleName"]
         if keys.contains(where: { equal(bundle.infoDictionary?[$0] as? String) }) { return .identity }
-        for key in keys {
+        if translatedNames(of: url, bundle: bundle).contains(where: equal) { return .localized }
+        return nil
+    }
+
+    /// Every translated display name in the app's InfoPlist.strings. Reading
+    /// them for each app took most of a second per "open" (a name that is no
+    /// app's own, like "Chrome"), so they are kept per app until it changes.
+    static func translatedNames(of url: URL, bundle: Bundle? = nil) -> [String] {
+        let stamp = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        if let hit = translated.get(url.path), hit.stamp == stamp { return hit.names }
+        guard let bundle = bundle ?? Bundle(url: url) else { return [] }
+        var names: [String] = []
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
             for tag in bundle.localizations {
                 let value: String?
                 if #available(macOS 15.4, *), tag != "Base" {
@@ -28,10 +40,28 @@ enum ApplicationNames {
                     value = bundle.url(forResource: tag, withExtension: "lproj")
                         .flatMap { Bundle(url: $0) }?.localizedString(forKey: key, value: nil, table: "InfoPlist")
                 }
-                if value != key, equal(value) { return .localized }
+                if let value, value != key, !names.contains(value) { names.append(value) }
             }
         }
-        return nil
+        translated.set(url.path, (stamp, names))
+        return names
+    }
+
+    /// Reads every installed app's translated names ahead of the first
+    /// "open", off the main thread.
+    static func warm() { _ = warming }
+
+    private static let warming: Void = DispatchQueue.global(qos: .utility).async {
+        for url in appBundles() { _ = translatedNames(of: url) }
+    }
+
+    private static let translated = TranslatedNames()
+
+    private final class TranslatedNames: @unchecked Sendable {
+        private let lock = NSLock()
+        private var byPath: [String: (stamp: Date?, names: [String])] = [:]
+        func get(_ path: String) -> (stamp: Date?, names: [String])? { lock.withLock { byPath[path] } }
+        func set(_ path: String, _ value: (stamp: Date?, names: [String])) { lock.withLock { byPath[path] = value } }
     }
 
     static func matches(_ query: String, url: URL) -> Bool { match(query, url: url) != nil }
