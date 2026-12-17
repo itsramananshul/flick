@@ -1182,6 +1182,11 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
+            if intent is not None and intent.kind == "open" and not self.opens_here(intent.text):
+                # A session bound to one app cannot open another one or a
+                # link: "open wikipedia" in a shared browser is the planner's
+                # job (ctrl+l, the address, return), not a refusal.
+                intent = None
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
@@ -1208,6 +1213,18 @@ class Session:
         self.job = asyncio.create_task(self.plan(b, t, routine))
         self.planning_next = (self.job, b)
         return self.describe(t)
+
+    def opens_here(self, name: str) -> bool:
+        """May an instant `open` of `name` run in this session? Always
+        without a target app; with one, only that app itself (the client
+        refuses every other name as off_target_app)."""
+        if not self.target_app:
+            return True
+
+        def key(n: str) -> str:
+            return n.strip().lower().removesuffix(".exe")
+
+        return key(name) == key(self.target_app)
 
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds

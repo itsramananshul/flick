@@ -544,3 +544,51 @@ def test_open_refusals_stay_instant_and_never_call_planner(
 
     asyncio.run(run())
     assert net.calls == []
+
+
+@pytest.mark.parametrize(
+    "request_text, instant_line",
+    [
+        ("open wikipedia", None),
+        ("open example.com", None),
+        ("open Notepad", None),
+        ("open chrome", 'open "chrome"'),
+        ("open Chrome.exe", 'open "Chrome.exe"'),
+    ],
+)
+def test_a_session_bound_to_one_app_plans_opening_anything_else(monkeypatch, request_text, instant_line):
+    """With a target app (Private mode, e.g. a shared browser), `open` of
+    another name or a link can only be refused by the client: it goes to the
+    planner instead, which opens a site in the browser (ctrl+l, the address,
+    return). Opening the target app itself stays instant."""
+    as_brain_host(monkeypatch, "windows")
+    built = []
+
+    class Planner:
+        name = "fake:test"
+        timing = None
+
+        async def stream(self, *a, **kw):
+            yield 'done "ok"\n'
+
+    def provider(*args, **kwargs):
+        built.append(args[0])
+        return Planner()
+
+    monkeypatch.setattr("flick.server.session.get_provider", provider)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("dry-run", decider="fake") as (ws, s):
+            s.target_app = "chrome"
+            await send(ws, "input.text.append", text=request_text)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            if instant_line is None:
+                assert c["line"] == 'done "ok"', c
+            else:
+                assert c["line"] == instant_line
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 3)
+
+    asyncio.run(run())
+    assert bool(built) is (instant_line is None)
