@@ -666,3 +666,18 @@ def test_a_request_to_type_keeps_its_words():
 def test_words_that_are_not_filler_here_stay(text):
     assert instant.plain(text) in (text, "this post", "how are you")
     assert instant.plain("right click") == "right click" and instant.plain("scroll right") == "scroll right"
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("bro open Safari", "Opening Safari"),
+        ("can you like search for 23 wallets", "Searching for 23 wallets"),
+        ("open calculator and type 8 plus 7", "Opening calculator"),
+        ("close Safari", "Closing Safari"),
+        ("hi how are you", None),
+        ("send an email to Bob", None),
+    ],
+)
+def test_what_is_said_at_once(text, line):
+    assert instant.acknowledgement(text) == line

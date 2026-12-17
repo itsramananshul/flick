@@ -255,7 +255,9 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisp
         assert c.of("task.updated")[0]["origin"] == "user"
         assert planner.calls[0]["messages"][1].content.startswith(f"Task: {RECORDED[f'{lang}_open_type']}")
         assert c.lines == [FIRST, 'type "hello"', 'say "I typed hello"', 'done "typed hello"']
-        assert [s["text"] for s in c.of("say")] == ["I typed hello"]
+        # Said at once while the model plans, then the model's own reply.
+        ack = ["Opening the notes fixture"] if lang == "en" else []  # English verbs only
+        assert [s["text"] for s in c.of("say")] == ack + ["I typed hello"]
         assert c.of("error") == []
 
     wire(local(lang), body, monkeypatch)
@@ -302,7 +304,8 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
         await c.settle()
         assert c.lines == [FIRST]
         assert c.of("task.updated")[-1]["state"] == "stopped"
-        assert c.of("say") == [] and c.of("error") == []
+        # Only the word said at once when it started: nothing after the stop.
+        assert [s["text"] for s in c.of("say")] in ([], ["Opening the notes fixture"]) and c.of("error") == []
 
     wire(local(lang), body, monkeypatch)
     assert offline == []

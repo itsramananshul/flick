@@ -398,6 +398,7 @@ class Session:
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.scroll_job = None  # the job of a running "keep scrolling"
         self.instant_job = None  # the job of the running instant command
+        self._acks = set()  # "Opening Safari" lines on their way out
         self.instant_retry = False  # it may still run once more after a user-input interrupt
         self.input_nacked_at = None  # monotonic time of the last user-input nack it took
         self.handoff = None  # an instant open handing its words to the model (_to_model_after)
@@ -1338,6 +1339,8 @@ class Session:
                 site = instant.known_site(intent.text)
                 intent = replace(intent, text=site) if site and self.opens_here(site) else None
             if intent is not None:
+                if user and intent.kind == "open":
+                    self.acknowledge(text)
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -1362,7 +1365,19 @@ class Session:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
         self.planning_next = (self.job, b)
+        if user and not key and not routine:
+            self.acknowledge(text)
         return self.describe(t)
+
+    def acknowledge(self, text):
+        """Say at once what is being done ("Opening Safari", "Searching for
+        23 wallets") while the work runs: the model's first line takes a few
+        seconds. Nothing for a greeting or a question (instant.acknowledgement)."""
+        line = instant.acknowledgement(text)
+        if line and self.mode != "guide":
+            job = asyncio.get_running_loop().create_task(self.emit("say", text=line))
+            self._acks.add(job)
+            job.add_done_callback(self._acks.discard)
 
     def opens_here(self, name: str) -> bool:
         """May an instant `open` of `name` run in this session? Always

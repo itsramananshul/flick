@@ -94,6 +94,34 @@ _SWEARING = re.compile(r"\b(?:the\s+fuck|fucking|fuckin'?|freaking|frickin'?|eff
 _VERBATIM = re.compile(r"^(?:type|write|enter|dictate|say)\b", re.I)
 
 
+# What Flick says at once while it starts a request ("Opening Safari"), by
+# the request's first verb. Verbs whose outcome needs a confirmation (send,
+# delete, buy) get no early word: they may not happen.
+_GERUNDS = {
+    "open": "Opening", "launch": "Opening", "visit": "Opening", "close": "Closing", "quit": "Quitting",
+    "search": "Searching", "find": "Finding", "look": "Looking", "play": "Playing", "type": "Typing",
+    "write": "Writing", "go": "Going", "navigate": "Going", "start": "Starting", "show": "Showing",
+    "turn": "Turning", "set": "Setting", "create": "Creating", "make": "Making", "check": "Checking",
+    "scroll": "Scrolling", "switch": "Switching", "mute": "Muting", "unmute": "Unmuting", "pause": "Pausing",
+}
+_ACK_MAX = 48
+
+
+def acknowledgement(text: str) -> str | None:
+    """A short line to say at once for a request ("Searching for 23
+    wallets"), or None when its first word is no known verb (a greeting, a
+    question): the model answers those itself."""
+    s = plain(text).rstrip(" .!?")
+    words = s.split()
+    if not words or words[0].lower() not in _GERUNDS:
+        return None
+    rest = re.split(r"\s+(?:and|then)\s+|,", " ".join(words[1:]), maxsplit=1, flags=re.I)[0].strip()
+    line = f"{_GERUNDS[words[0].lower()]} {rest}".strip()
+    if len(line) > _ACK_MAX:
+        line = line[:_ACK_MAX].rsplit(" ", 1)[0]
+    return line
+
+
 def verbatim(text: str) -> bool:
     """A request whose words are text to type or say ("type I'm in notes"): never corrected."""
     s = text or ""

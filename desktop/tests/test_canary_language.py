@@ -22,6 +22,9 @@ def runtime(monkeypatch):
     wave.__len__.return_value = len(PCM) // 2
     asr = MagicMock()
     asr.load_model.return_value.recognize.return_value = "test"
+    # A model without timestamped results; the wave goes in as recorded.
+    asr.load_model.return_value.with_timestamps.side_effect = AttributeError
+    monkeypatch.setenv("FLICK_STT_PREP", "0")
     monkeypatch.setitem(sys.modules, "numpy", numpy)
     monkeypatch.setitem(sys.modules, "onnx_asr", asr)
     monkeypatch.setitem(sys.modules, "onnxruntime", MagicMock())
