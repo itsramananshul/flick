@@ -266,6 +266,9 @@ class WireSink(Executor):
         # last await before a line is posted.
         self.stopping = lambda: False
         self.releasing = lambda: False
+        # Set for an instant command: its lines read no pixels, so a frame
+        # hold (a field that may be a password) does not make them stale.
+        self.frame_free = False
 
     async def execute(self, cmd, frame):
         s = self.s
@@ -319,7 +322,7 @@ class WireSink(Executor):
         if self.stopping():
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
-        if cmd.verb != "release" and not self.releasing() and s.frame_hold(frame) is not None:
+        if cmd.verb != "release" and not self.releasing() and not self.frame_free and s.frame_hold(frame) is not None:
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())

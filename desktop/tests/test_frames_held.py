@@ -2,6 +2,7 @@
 field, or has no Accessibility access) it says so in client.state. The brain
 then starts no turn and Live acts on nothing, since the newest frame may be
 stale; once frames flow again only a frame newer than the hold is planned on.
+Instant commands read no pixels and go ahead; "keep scrolling" waits.
 If the hold lasts, the run stops and names the cause."""
 
 import asyncio
@@ -143,17 +144,14 @@ def test_a_done_check_that_times_out_while_held_names_the_hold():
     assert HELD in result.error and "not checked" in result.error
 
 
-def test_an_instant_command_waits_for_a_frame_from_after_the_hold():
+def test_an_instant_command_goes_ahead_during_a_hold():
+    # It reads no pixels, only the screen's size: a focused field that may be
+    # a password must not leave "next tab" waiting (it used to, for 30 s).
     async def run():
         async with client("drive") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=1.0)
             await send(ws, "input.text.append", text="next tab")
-            await asyncio.sleep(0.3)
-            assert not s.job.done() and not s.acted  # nothing planned on the old frame
-            await state(ws)
-            await ws.send(frame(seq=18))
-            await send(ws, "media.frame.meta", seq=18, display=7)
-            c = (await until(ws, "computer.commands"))["cmds"][0]
+            c = (await asyncio.wait_for(until(ws, "computer.commands"), 1))["cmds"][0]
             assert c["line"] == "press control+tab"
             await ack(ws, c)
             await asyncio.wait_for(s.job, 2)
@@ -161,7 +159,25 @@ def test_an_instant_command_waits_for_a_frame_from_after_the_hold():
     asyncio.run(run())
 
 
-def test_an_instant_command_does_nothing_and_names_a_hold_that_lasts():
+def test_keep_scrolling_waits_for_a_frame_from_after_the_hold():
+    # It watches the page move, so it waits like a model turn.
+    async def run():
+        async with client("drive") as (ws, s):
+            await state(ws, frames_held=HELD, frames_held_since=1.0)
+            await send(ws, "input.text.append", text="keep scrolling")
+            await asyncio.sleep(0.3)
+            assert not s.job.done() and not s.acted  # nothing done on the old frame
+            await state(ws)
+            await ws.send(frame(seq=18))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"].startswith("scroll")
+            await s.stop()
+
+    asyncio.run(run())
+
+
+def test_keep_scrolling_does_nothing_and_names_a_hold_that_lasts():
     async def run():
         async with client("drive") as (ws, s):
             await state(ws, frames_held=NO_ACCESS, frames_held_since=1.0)
@@ -173,7 +189,7 @@ def test_an_instant_command_does_nothing_and_names_a_hold_that_lasts():
                 return b
 
             s.brain = brain
-            await send(ws, "input.text.append", text="next tab")
+            await send(ws, "input.text.append", text="keep scrolling")
             err = await until(ws, "error", code="instant")
             assert "stopped sending the screen" in err["message"] and "Accessibility is off" in err["message"]
             await asyncio.wait_for(s.job, 2)

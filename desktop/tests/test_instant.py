@@ -601,6 +601,8 @@ def test_a_session_bound_to_one_app_plans_opening_anything_else(monkeypatch, req
         ("Let's open YouTube", 'open "https://www.youtube.com"'),
         ("open Notes", None),
         ("open Google Chrome", 'open "Google Chrome"'),
+        # The shared app by its everyday name.
+        ("open Chrome", 'open "Chrome"'),
     ],
 )
 def test_on_the_mac_a_shared_browser_opens_a_web_address_at_once(monkeypatch, request_text, instant_line):

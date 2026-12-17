@@ -1407,7 +1407,8 @@ class Session:
         def key(n: str) -> str:
             return n.strip().lower().removesuffix(".exe")
 
-        return key(name) == key(self.target_app)
+        # "Chrome" is the shared "Google Chrome": the name without its maker.
+        return key(name) == key(self.target_app) or key(self.target_app).endswith(" " + key(name))
 
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds
@@ -1624,7 +1625,14 @@ class Session:
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel())
                 # Frames held by the app: the newest is from before the hold.
-                if (why := await b._wait_frames()) is not None:
+                # An instant command reads no pixels, only the screen's size,
+                # which a hold (a field that may be a password) leaves as it
+                # was: it goes ahead. "Keep scrolling" watches the page move,
+                # so it waits for frames like a model turn.
+                b.executor.frame_free = intent.kind != "scroll_on"
+                if (intent.kind == "scroll_on" or self.ring.newest() is None) and (
+                    why := await b._wait_frames()
+                ) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
@@ -1640,12 +1648,14 @@ class Session:
                         # Once more, after the user has been still a moment.
                         await asyncio.sleep(max(0.0, self.input_nacked_at + INPUT_STILL_S - time.monotonic()))
                         b = self.brain(decider=decider, model=NoModel())
+                        b.executor.frame_free = True
                         await b.raw(lines)
                 if intent.kind == "open" and not instant.instant_link(intent.text) and self._not_found(b):
                     # "open YouTube": no app by that name. A well-known site
                     # opens at its address; any other name goes to the model.
                     if site := instant.known_site(intent.text):
                         b = self.brain(decider=decider, model=NoModel())
+                        b.executor.frame_free = True
                         lines = ["open " + quote(site)]
                         await b.raw(lines)
                     else:
