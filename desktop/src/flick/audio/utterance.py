@@ -272,6 +272,18 @@ def is_fragment(text: str) -> bool:
     return len(s.replace(" ", "")) <= 1 or s in _FILLER_SOUNDS
 
 
+def is_stray_word(text: str) -> bool:
+    """One word on its own ("Click.", "Okay", "Safari"), not a stop word or a
+    yes or no. Said while a task runs it is noise far more often than an
+    instruction: the recognizer turns a click, a cough or a word from the
+    speakers into one word, and folded into the task it made the model ask
+    "What would you like me to click?". Polite lead words do not count."""
+    s = _LEAD_FILLER.sub("", _norm(clean_transcript(text)) + " ").strip()
+    if len(s.split()) != 1:
+        return False
+    return not is_stop(s) and confirm_answer(s) is None
+
+
 _CLOSE_VERBS = {"close", "quit", "exit", "shut"}
 
 

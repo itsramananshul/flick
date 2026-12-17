@@ -28,6 +28,7 @@ from ..audio.utterance import (
     is_fragment,
     is_new_instruction,
     is_stop,
+    is_stray_word,
 )
 from ..brain import BrainConfig
 from ..commands import PIXELS
@@ -654,6 +655,11 @@ class Session:
         if is_fragment(text):
             return
         if self.answer_confirm(text):
+            return
+        if not self.sentence and self.turn_busy() and is_stray_word(text):
+            # A lone word over a running task: noise, not an instruction.
+            if self.telemetry:
+                self.telemetry.event("stray_word", task_id=self.current)
             return
         if not self.sentence and self.fold(text):
             return

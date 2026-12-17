@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from flick.audio.utterance import is_fragment, is_new_instruction
+from flick.audio.utterance import is_fragment, is_new_instruction, is_stray_word
 from flick.server.session import failure_message
 from test_hands_free_listening import errors, make_session, settle, utterance
 
@@ -165,6 +165,55 @@ def test_a_replaced_task_halts_the_client_before_the_new_one_starts(monkeypatch)
             held, labels = seen[0]
             assert held == set(), "the brain forgets what the old task held"
             assert labels and labels[-1] == "Listening", "the client is told to let go and drop its queue"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+@pytest.mark.parametrize("text", ["Click.", "Safari", "please click", "Hey, down.", "dude"])
+def test_stray_words(text):
+    assert is_stray_word(text)
+
+
+@pytest.mark.parametrize("text", ["stop", "yes", "okay", "no", "close Safari", "and the next one"])
+def test_not_stray_words(text):
+    assert not is_stray_word(text)
+
+
+def test_a_stray_word_over_a_running_task_is_dropped(monkeypatch):
+    # Live: "Click." heard twice while Safari opened was folded into the task,
+    # and the model asked "What would you like me to click?".
+    async def run():
+        session, events = make_session(monkeypatch, ["Click."])
+        started = []
+        session.start = lambda text, **kw: started.append(text) or asyncio.sleep(0)
+        _, folded = _running(session, "Open Safari")
+        try:
+            await utterance(session)
+            await settle(session)
+            assert folded == [] and not started
+            assert not session.job.done()
+        finally:
+            session.job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_a_lone_word_with_nothing_running_still_starts_a_task(monkeypatch):
+    async def run():
+        session, events = make_session(monkeypatch, ["Click."])
+        started = []
+
+        async def start(text, **kw):
+            started.append(text)
+
+        session.start = start
+        try:
+            await utterance(session)
+            await settle(session)
+            assert started == ["Click."]
         finally:
             await session.close()
 
