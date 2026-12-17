@@ -241,6 +241,10 @@ SCROLL_ON_SETTLE_S = 1.2
 SCROLL_ON_STILL_STEPS = 2
 
 
+class _Handed(Exception):
+    """run_instant: the instant command handed its words to the model."""
+
+
 # take_over: input that ended this long ago is a finished sentence (HeldSpeech.ready).
 HOLD_DONE_S = 60.0
 
@@ -376,6 +380,7 @@ class Session:
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.scroll_job = None  # the job of a running "keep scrolling"
+        self.handoff = None  # an instant open handing its words to the model (_to_model_after)
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
@@ -1226,10 +1231,11 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0])
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
+    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, planned=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
-        remember them. Live delegation, MCP clients and model-added tasks are not."""
+        remember them. Live delegation, MCP clients and model-added tasks are not.
+        planned=True: never an instant command (one already tried these words)."""
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -1248,7 +1254,7 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
-        if routine is None and key is None and provider is None:
+        if routine is None and key is None and provider is None and not planned:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
@@ -1506,6 +1512,7 @@ class Session:
         client acknowledgements as a model's lines; no model is called."""
         b = None
         status = "stopped"
+        to_model = False
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
@@ -1522,6 +1529,20 @@ class Session:
                     lines = await self.scroll_on(b, intent)
                 else:
                     await b.raw(lines)
+                if intent.kind == "open" and not instant.instant_link(intent.text) and self._not_found(b):
+                    # "open YouTube": no app by that name. A well-known site
+                    # opens at its address; any other name goes to the model.
+                    if site := instant.known_site(intent.text):
+                        b = self.brain(decider=decider, model=NoModel())
+                        lines = ["open " + quote(site)]
+                        await b.raw(lines)
+                    else:
+                        to_model = True
+            if to_model:
+                self.tasks.note("instant: no app by that name; the model takes it", t.id)
+                self._to_model_after(asyncio.current_task(), t.title, t.id in self.user_tasks)
+                status = "handed"
+                raise _Handed
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):
@@ -1541,6 +1562,8 @@ class Session:
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"
+        except _Handed:
+            pass
         except AgentActing as exc:
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)
@@ -1568,6 +1591,28 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+
+    @staticmethod
+    def _not_found(b):
+        """The instant open failed because no app or folder has that name."""
+        return any(str(m.extra.get("error") or "").startswith("open_not_found") for m in b.timings)
+
+    def _to_model_after(self, job, text, user):
+        """Start `text` as a model task once `job` (the instant command) has ended."""
+
+        async def later():
+            await asyncio.wait({job})
+            if self.turn_busy() or self.guard_tripped():
+                return  # something else took the turn: that wins
+            try:
+                await self.start(text, user=user, planned=True)
+            except MissingKey as exc:
+                self.last_error = str(exc)
+                await self.emit("error", code="missing_key", message=str(exc))
+            except Exception as exc:
+                await self.emit("error", code="task", message=f"“{text[:80]}” did not start: {exc}"[:300])
+
+        self.handoff = asyncio.create_task(later())
 
     async def scroll_on(self, b, intent):
         """ "keep scrolling": one page at a time until two steps in a row change
@@ -1815,7 +1860,7 @@ class Session:
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job, self.sentence_job):
+            for job in (self.transcription, self.job, self.sentence_job, self.handoff):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)

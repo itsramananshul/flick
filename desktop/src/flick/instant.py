@@ -445,6 +445,38 @@ def _scaled(v: int, k: float) -> int:
     return int(math.copysign(max(40, round(abs(v) * k)), v))
 
 
+# Well-known sites by the name people say ("open YouTube"). The client looks
+# for an app of that name first; only when there is none does the name open
+# as this address. Any other name that is no app goes to the model.
+KNOWN_SITES = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "google maps": "https://maps.google.com",
+    "google drive": "https://drive.google.com",
+    "google docs": "https://docs.google.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "github": "https://github.com",
+    "reddit": "https://www.reddit.com",
+    "amazon": "https://www.amazon.com",
+    "netflix": "https://www.netflix.com",
+    "facebook": "https://www.facebook.com",
+    "instagram": "https://www.instagram.com",
+    "linkedin": "https://www.linkedin.com",
+    "twitter": "https://x.com",
+    "twitch": "https://www.twitch.tv",
+    "chatgpt": "https://chatgpt.com",
+    "outlook": "https://outlook.live.com",
+    "duckduckgo": "https://duckduckgo.com",
+    "bing": "https://www.bing.com",
+}
+
+
+def known_site(name: str) -> str | None:
+    """The address of a well-known site said by name, else None."""
+    return KNOWN_SITES.get(" ".join(name.lower().replace(".", " ").split()))
+
+
 def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | None = None) -> list[str]:
     """Command lines for `intent` on a frame of `width` x `height` pixels.
 

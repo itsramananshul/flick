@@ -451,9 +451,9 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
             assert "pointer" in (await until(ws, "error", code="instant"))["message"]
             await asyncio.wait_for(s.job, 1)
             # A client refusal ends the instant task with its reason.
-            await send(ws, "input.text.append", text="open Nonexistent App")
+            await send(ws, "input.text.append", text="open example.com")
             c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["line"] == 'open "Nonexistent"'
+            assert c["line"] == 'open "https://example.com"'
             await ack(ws, c, ok=False, error="open_not_found")
             assert "no app or folder" in (await until(ws, "error", code="instant"))["message"]
 
@@ -514,11 +514,9 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
 @pytest.mark.parametrize(
     "request_text, expected_line, refusal, expected_err",
     [
-        ("open Nonexistent App", 'open "Nonexistent"', "open_not_found", "no app or folder"),
         ("open example.com", 'open "https://example.com"', "open_not_found", "no app or folder"),
-        # Public #923 with the lead's rule: an app name with a spoken full
-        # stop stays an app, and a host keeps its https link.
-        ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
+        # Public #923 with the lead's rule: a host keeps its https link. (A
+        # bare name that is no app goes to the model: test_instant_open_falls_back.)
         ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
         ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
     ],
