@@ -61,4 +61,46 @@ enum ApplicationNames {
         guard hits.count == 1, let url = hits.first else { return nil }
         return .app(path: url.path)
     }
+
+    /// The installed app whose name `query` is almost ("Sofari" for Safari,
+    /// "Spotfy" for Spotify): spoken names are often a letter off. Only a
+    /// clear winner counts: at least 80% alike, and 8 points ahead of the
+    /// next name. Names under 5 letters never match fuzzily.
+    static func closest(_ query: String, among urls: [URL]) -> OpenTarget? {
+        func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let q = key(query)
+        guard q.count >= 5, q.count <= 40 else { return nil }
+        let scored = urls.map { (similarity(q, key($0.deletingPathExtension().lastPathComponent)), $0) }
+            .sorted { $0.0 > $1.0 }
+        guard let best = scored.first, best.0 >= 0.8, best.0 - (scored.dropFirst().first?.0 ?? 0) >= 0.08 else { return nil }
+        return .app(path: best.1.path)
+    }
+
+    /// 1 - edit distance / the longer length.
+    static func similarity(_ a: String, _ b: String) -> Double {
+        let a = Array(a), b = Array(b)
+        if a == b { return 1 }
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        var row = Array(0...b.count)
+        for i in 1...a.count {
+            var prev = row[0]
+            row[0] = i
+            for j in 1...b.count {
+                let cur = row[j]
+                row[j] = min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] == b[j - 1] ? 0 : 1))
+                prev = cur
+            }
+        }
+        return 1 - Double(row[b.count]) / Double(max(a.count, b.count))
+    }
+
+    /// Every .app in the usual folders (not their contents' names: fast).
+    static func appBundles(directories: [String] = OpenTarget.appDirectories(
+        home: FileManager.default.homeDirectoryForCurrentUser.path
+    )) -> [URL] {
+        directories.flatMap { dir in
+            ((try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: dir), includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension.lowercased() == "app" }
+        }
+    }
 }

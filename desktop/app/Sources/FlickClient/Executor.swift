@@ -596,12 +596,17 @@ public final class Executor {
             return t
         }
         if !name.hasPrefix("/"), !name.hasPrefix("~"), let url = Apps.find(name)?.bundleURL { return .app(path: url.path) }
-        return ApplicationNames.installed(name)
+        if let exact = ApplicationNames.installed(name) { return exact }
+        guard !name.contains("/"), !name.hasPrefix("~") else { return nil }
+        return ApplicationNames.closest(name, among: ApplicationNames.appBundles())
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
     /// bring it forward (drive).
     /// Returns an error string or nil. Replaceable in tests.
+    /// How long an open waits for macOS to confirm it before it reports success.
+    public static let openAckWait: TimeInterval = 0.25
+
     public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
         let ws = NSWorkspace.shared
         let cfg = NSWorkspace.OpenConfiguration()
@@ -634,7 +639,11 @@ public final class Executor {
                 done.signal()
             }
         }
-        if done.wait(timeout: .now() + 5) == .timedOut { return "open_timeout" }
+        // An app that is starting up takes most of a second to finish
+        // launching, and the brain waited for all of it before the next step
+        // (Live: 654 ms for "open Safari"). A refused open fails at once, so
+        // after a short wait the open counts as under way.
+        if done.wait(timeout: .now() + Executor.openAckWait) == .timedOut { return nil }
         return failed ? "open_failed" : nil
     }
 
