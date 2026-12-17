@@ -94,6 +94,16 @@ _SWEARING = re.compile(r"\b(?:the\s+fuck|fucking|fuckin'?|freaking|frickin'?|eff
 _VERBATIM = re.compile(r"^(?:type|write|enter|dictate|say)\b", re.I)
 
 
+def verbatim(text: str) -> bool:
+    """A request whose words are text to type or say ("type I'm in notes"): never corrected."""
+    s = text or ""
+    previous = None
+    while s != previous:
+        previous = s
+        s = _LEAD_FILL.sub("", s).strip()
+    return bool(_VERBATIM.match(s))
+
+
 def plain(text: str) -> str:
     """`text` without spoken filler: lead-ins ("bro", "can you like"), tags
     at the end ("dude", "for me", "please") and swearing. A request to type

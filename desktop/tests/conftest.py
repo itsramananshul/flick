@@ -91,6 +91,15 @@ def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch:
 
 
 @pytest.fixture(autouse=True)
+def _heard_log_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """heard.log (audio/heard.py) goes to a folder of the test's own, never ~/.flick/logs."""
+    from flick.audio import heard
+
+    folder = tmp_path_factory.mktemp("heard")
+    monkeypatch.setattr(heard, "path", lambda data_dir: folder / "heard.log")
+
+
+@pytest.fixture(autouse=True)
 def _tests_do_not_depend_on_the_host(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
     import brain_host
 

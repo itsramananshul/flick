@@ -17,6 +17,9 @@ from PIL import Image
 
 from .. import draw, instant
 from ..app_notes import AppNotes
+from ..audio import heard as heard_log
+from ..audio import local_speech
+from ..audio.correct import correct as correct_names
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
@@ -825,18 +828,35 @@ class Session:
         try:
             failure = None
             text = None
+            t0 = time.monotonic()
             if early is not None:
                 # Started in the pause before release; None when they spoke
                 # again after it, or it failed: then transcribe it all.
                 text = await early.take()
                 if text is not None and self.telemetry:
                     self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
+            used_early = text is not None
             if text is None:
                 # Silence is never transcribed (nor sent to a cloud speech service).
                 text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
+            heard = text
             text = clean_transcript(text)
+            if text and not instant.verbatim(text):
+                # A misheard app or site name ("open sofari") becomes the name meant.
+                text = correct_names(text, self.app_names())
+            heard_log.write(
+                self.cfg.data_dir,
+                heard=heard,
+                request=text,
+                confidence=local_speech.last_confidence if is_local(self.cfg.stt) else None,
+                early=used_early,
+                audio_s=round(len(pcm) / 48000, 2),
+                stt_ms=round((time.monotonic() - t0) * 1000),
+                hands_free=hands_free,
+                busy=self.turn_busy(),
+            )
             if not text:
                 if not hands_free:  # a cough or a click between utterances is not news
                     await self.emit("error", code="audio", message="No speech heard")
@@ -1659,6 +1679,11 @@ class Session:
     def _user_interrupted(b):
         """A line of the instant command failed because the user's own mouse or keys interrupted it."""
         return any(m.extra.get("error") == "user_input" for m in b.timings)
+
+    def app_names(self):
+        """App names the client reports (front, target): the names a misheard one is matched with."""
+        front = self.state.get("frontmost_app")
+        return [n for n in (front, self.target_app) if isinstance(n, str) and n]
 
     def instant_running(self):
         return self.instant_job is not None and self.instant_job is self.job and not self.job.done()
