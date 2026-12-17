@@ -758,6 +758,7 @@ class Session:
         if self.telemetry:
             self.telemetry.event("task_replaced", task_id=self.current)
         await self.stop(notify=False)
+        await self.halt_client()
         if self.guard_tripped():
             return
         try:
@@ -767,6 +768,15 @@ class Session:
             await self.emit("error", code="missing_key", message=str(exc))
         except Exception as exc:
             await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
+
+    async def halt_client(self):
+        """The client lets go of held keys and buttons and drops the commands
+        it has queued: both clients do so on a Paused or Listening label. A
+        replaced task stopped without one, so a shift held by the old task,
+        or its queued lines, could reach the new one."""
+        self.held.clear()
+        self.status = "Listening"
+        await self.emit("computer.label.updated", label="Listening")
 
     def follow_up_late(self, b, result):
         """What the user said after the finished task's last turn was planned:

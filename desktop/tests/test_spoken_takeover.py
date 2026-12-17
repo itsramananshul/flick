@@ -144,3 +144,28 @@ def test_polite_commands_replace_the_task_like_plain_ones(text):
 @pytest.mark.parametrize("text", ["can you", "let's", "could you please"])
 def test_polite_words_alone_are_not_a_new_command(text):
     assert not is_new_instruction(text)
+
+
+def test_a_replaced_task_halts_the_client_before_the_new_one_starts(monkeypatch):
+    # Review: replace_task stopped without telling the client, so keys the old
+    # task held and lines it had queued could reach the new task.
+    async def run():
+        session, events = make_session(monkeypatch, ["Close Safari."])
+        seen = []
+
+        async def start(text, **kw):
+            seen.append((set(session.held), [e["data"].get("label") for e in events if e["type"] == "computer.label.updated"]))
+
+        session.start = start
+        _running(session, "Scroll down and keep scrolling")
+        session.held = {"shift"}
+        try:
+            await utterance(session)
+            await settle(session)
+            held, labels = seen[0]
+            assert held == set(), "the brain forgets what the old task held"
+            assert labels and labels[-1] == "Listening", "the client is told to let go and drop its queue"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
