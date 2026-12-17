@@ -152,7 +152,7 @@ def settle_page(brain, text, *tasks):
     return asyncio.run(both())
 
 
-def test_after_return_or_a_click_the_next_look_waits_for_the_page_to_stop_repainting():
+def test_after_return_a_click_or_a_scroll_the_next_look_waits_for_the_screen_to_stop():
     from flick.brain.loop import PAGE_QUIET_S
 
     ring, clock = SimpleNamespace(changes=1), Clock()
@@ -162,14 +162,14 @@ def test_after_return_or_a_click_the_next_look_waits_for_the_page_to_stop_repain
             await asyncio.sleep(0.15)
             ring.changes += 1
 
-    for text in ("press return", "click 10 10", "double 10 10"):
+    for text in ("press return", "click 10 10", "double 10 10", "scroll 10 10 0 100"):
         waited = settle_page(brain_after_click(ring, clock), text, page_loads())
         assert 0.45 + PAGE_QUIET_S - 0.05 <= waited < 1.1, text
     # Already still: one quiet period.
     assert PAGE_QUIET_S - 0.05 <= settle_page(brain_after_click(ring, clock), "press return") < PAGE_QUIET_S + 0.2
 
 
-def test_the_page_wait_is_bounded_and_only_after_what_may_load_a_page():
+def test_the_page_wait_is_bounded_and_only_after_what_keeps_moving():
     from flick.brain.loop import PAGE_SETTLE_MAX_S
 
     ring, clock = SimpleNamespace(changes=1), Clock()
@@ -181,6 +181,6 @@ def test_the_page_wait_is_bounded_and_only_after_what_may_load_a_page():
 
     waited = settle_page(brain_after_click(ring, clock), "click 10 10", video_plays())
     assert PAGE_SETTLE_MAX_S - 0.05 <= waited < 1.6
-    for text in ('type "x"', "press tab", "scroll 10 10 0 100"):
+    for text in ('type "x"', "press tab", "move 10 10"):
         assert settle_page(brain_after_click(ring, clock), text) < 0.05, text
     assert settle_page(brain_after_click(ring, clock, dry_run=True), "press return") < 0.05

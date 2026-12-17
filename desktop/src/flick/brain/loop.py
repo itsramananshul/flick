@@ -113,9 +113,10 @@ SHORTCUT_POLL_S = 0.03
 TYPED_QUIET_S = 0.45
 # and never longer than this after the text was sent.
 TYPED_SETTLE_MAX_S = 1.5
-# A Return or a click that changed the screen may be loading a page, which
-# repaints for a while: the next observation waits until the screen has been
-# still this long, and never longer than this (a playing video never stops).
+# A Return or a click that changed the screen may be loading a page, and a
+# scroll glides on for a moment: the next observation waits until the screen
+# has been still this long, and never longer than this (a playing video never
+# stops).
 PAGE_QUIET_S = 0.3
 PAGE_SETTLE_MAX_S = 1.0
 
@@ -125,10 +126,10 @@ PAGE_SETTLE_MAX_S = 1.0
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 
 
-def may_load_a_page(cmd: Command) -> bool:
-    """A click, a press on an element or Return: what opens a link or
-    submits a search."""
-    if cmd.verb in ("click", "double", "el_press"):
+def keeps_moving(cmd: Command) -> bool:
+    """A click, a press on an element or Return (what opens a link or submits
+    a search), or a scroll (which the app animates after the wheel stops)."""
+    if cmd.verb in ("click", "double", "el_press", "scroll"):
         return True
     return cmd.verb == "press" and "return" in cmd.args.get("keys", [])
 
@@ -2381,11 +2382,13 @@ class Brain:
         return no_change
 
     async def _settle_page(self, cmd: Command) -> None:
-        """After a click or Return changed the screen: wait until it has been
-        still for PAGE_QUIET_S, at most PAGE_SETTLE_MAX_S, so the next
-        screenshot shows the page that opened rather than one half drawn (a
-        search's suggestions closing, the old page still there)."""
-        if self.cfg.dry_run or not may_load_a_page(cmd):
+        """After a click, Return or scroll changed the screen: wait until it
+        has been still for PAGE_QUIET_S, at most PAGE_SETTLE_MAX_S, so the
+        next screenshot shows the page that opened, or where the scroll
+        stopped, rather than a frame in between. A frame taken mid-glide makes
+        the next scroll's point look changed, and the line is refused as
+        stale."""
+        if self.cfg.dry_run or not keeps_moving(cmd):
             return
         start = self.clock.now()
         deadline = start + PAGE_SETTLE_MAX_S
