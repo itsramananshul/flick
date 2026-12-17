@@ -36,7 +36,6 @@ pub const WHEEL_RANGE: i64 = 32767;
 pub const MODIFIER_VKS: [u16; 8] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
 
 const NAMED: &[(&str, u16)] = &[
-    ("delete", 0x08),
     ("backspace", 0x08),
     ("tab", 0x09),
     ("return", 0x0D),
@@ -120,6 +119,9 @@ const ALIASES: &[(&str, &str)] = &[
     ("\u{21a9}", "return"),
     ("bksp", "backspace"),
     ("del", "forwarddelete"),
+    // On Windows the key labelled Delete deletes forward, as the brain reads
+    // it here (normalize_key); Backspace is "backspace".
+    ("delete", "forwarddelete"),
     ("pgup", "pageup"),
     ("pgdn", "pagedown"),
     ("page_up", "pageup"),
@@ -718,11 +720,17 @@ mod tests {
             ("opt", "option"),
             ("del", "forwarddelete"),
             ("bksp", "backspace"),
+            ("delete", "forwarddelete"),
         ] {
             assert_eq!(virtual_key(alias).unwrap(), virtual_key(key).unwrap(), "{alias}");
             assert_eq!(is_extended(alias), is_extended(key), "{alias}");
         }
         assert!(is_extended("arrowdown"));
+        // Delete is VK_DELETE (extended), never Backspace.
+        assert_eq!(virtual_key("delete").unwrap(), Vk::Code(0x2E));
+        assert!(is_extended("delete"));
+        assert_eq!(virtual_key("backspace").unwrap(), Vk::Code(0x08));
+        assert!(!is_extended("backspace"));
         assert_eq!(virtual_key("minus").unwrap(), Vk::NeedsLayout('-'));
         assert_eq!(virtual_key("plus").unwrap(), Vk::NeedsLayout('+'));
         // A key planned from `press arrowdown` goes out as the extended Down key.
