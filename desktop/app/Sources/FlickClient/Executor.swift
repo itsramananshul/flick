@@ -129,6 +129,10 @@ public final class Executor {
             let owner = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
             if owner == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
             let name = w[kCGWindowOwnerName as String] as? String
+            // The pointer itself: recent macOS draws it as a Window Server
+            // window on the top layer. It never takes a click, but where the
+            // last action left the pointer it covered the next one.
+            if name == "Window Server", (w[kCGWindowName as String] as? String) == "Cursor" { continue }
             if name == "Dock", owner != pid, let dock {
                 let row = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
                 for r in dock {

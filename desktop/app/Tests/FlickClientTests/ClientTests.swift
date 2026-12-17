@@ -471,6 +471,24 @@ import Testing
         #expect(hidden == [CGRect(x: 0, y: 952, width: 1470, height: 4)])
     }
 
+    /// Live: "keep scrolling" scrolled once, then the next scroll at the same
+    /// point was refused as "Blocked by Window Server": the pointer, which the
+    /// first scroll had left there, is a Window Server window named "Cursor".
+    @Test func thePointerNeverBlocksItsOwnNextAction() {
+        let target: Int32 = 500, server: Int32 = 614
+        var cursor = row(server, layer: 2_147_483_630, 715, 465, 28, 40, name: "Window Server")
+        cursor[kCGWindowName as String] = "Cursor"
+        let info = [cursor, row(target, layer: 0, 80, 60, 1280, 820)]
+        let stack = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], ownTakingClicks: [])
+        #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 720, y: 473)], stack: stack, pointer: (0, 0)) == nil)
+        // Other Window Server windows, such as the menu bar, still block.
+        var bar = row(server, layer: 24, 0, 0, 1470, 33, name: "Window Server")
+        bar[kCGWindowName as String] = "Menubar"
+        let barStack = Executor.clickStack([bar, row(target, layer: 0, 0, 0, 1470, 900)], target: target, own: 700,
+                                           ownClickThrough: [], ownTakingClicks: [])
+        #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 300, y: 10)], stack: barStack, pointer: (0, 0)) != nil)
+    }
+
     /// Every layer counts: a floating panel, banner, Dock or menu from
     /// another app over the target takes the click, so the point is refused.
     @Test func clickStackCountsWindowsOnEveryLayer() {
