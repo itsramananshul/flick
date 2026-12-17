@@ -14,7 +14,7 @@ use flick_client_core::protocol::Mode;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS,
-    KEYBDINPUT, MOUSE_EVENT_FLAGS, MOUSEINPUT, SendInput, VIRTUAL_KEY, VkKeyScanExW,
+    KEYBDINPUT, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS, MOUSEINPUT, MapVirtualKeyExW, SendInput, VIRTUAL_KEY, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
@@ -101,8 +101,16 @@ fn input(r: &Record) -> Option<INPUT> {
     })
 }
 
-/// One SendInput call; returns how many records Windows accepted.
+/// One SendInput call; returns how many records Windows accepted. Each key
+/// goes with its scan code in the foreground window's layout, as from a
+/// keyboard (`keys::with_scan_codes`).
 fn send(records: &[Record]) -> usize {
+    let (_, layout) = screen_and_layout();
+    let mut records = records.to_vec();
+    // SAFETY: MapVirtualKeyExW is a pure lookup in the layout.
+    keys::with_scan_codes(&mut records, |vk| unsafe {
+        MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, Some(layout)) as u16
+    });
     let inputs: Vec<INPUT> = records.iter().filter_map(input).collect();
     if inputs.is_empty() {
         return records.len();

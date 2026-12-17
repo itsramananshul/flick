@@ -311,6 +311,23 @@ pub enum Record {
     Sleep { ms: u64 },
 }
 
+/// Give each key its scan code, as a real keyboard does. Browsers build
+/// `KeyboardEvent.code` from it: with scan 0 a page sees ArrowLeft with an
+/// empty `code`, and pages that read `code` (2048, many games, shortcuts)
+/// ignore the key. `scan` answers the target layout's scan code for a
+/// virtual key (MapVirtualKeyExW); Unicode units and set codes are kept.
+pub fn with_scan_codes(records: &mut [Record], scan: impl Fn(u16) -> u16) {
+    for r in records {
+        if let Record::Key { vk, scan: s, flags } = r
+            && *vk != 0
+            && *s == 0
+            && *flags & KEYEVENTF_UNICODE == 0
+        {
+            *s = scan(*vk) & 0xFF;
+        }
+    }
+}
+
 /// The virtual desktop: `[x, y, width, height]` in physical pixels.
 pub type VirtualScreen = [i32; 4];
 
@@ -635,6 +652,56 @@ mod tests {
             };
             assert!(EXTENDED_VKS.contains(&vk), "{k} {vk:#x}");
         }
+    }
+
+    #[test]
+    fn every_key_carries_its_scan_code_and_typed_text_keeps_its_units() {
+        // Set 1 scan codes of the US layout, as MapVirtualKeyExW gives them.
+        let us = |vk: u16| match vk {
+            0x25 => 0x4B,
+            0x28 => 0x50,
+            0x0D => 0x1C,
+            0x41 => 0x1E,
+            0xA2 => 0x1D,
+            _ => 0,
+        };
+        let screen = [0, 0, 1920, 1080];
+        let mut r = records(
+            &[
+                PlannedEvent::KeyDown {
+                    key: "arrowleft".into(),
+                },
+                PlannedEvent::KeyUp { key: "down".into() },
+                PlannedEvent::KeyDown { key: "control".into() },
+                PlannedEvent::KeyDown { key: "a".into() },
+                PlannedEvent::Unicode { text: "é\n".into() },
+            ],
+            screen,
+        )
+        .unwrap();
+        with_scan_codes(&mut r, us);
+        let scans: Vec<(u16, u16)> = r
+            .iter()
+            .filter_map(|r| match r {
+                Record::Key { vk, scan, .. } => Some((*vk, *scan)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            scans,
+            vec![
+                (0x25, 0x4B),
+                (0x28, 0x50),
+                (0xA2, 0x1D),
+                (0x41, 0x1E),
+                (0, 0xE9), // é: a UTF-16 unit, not a key
+                (0, 0xE9),
+                (0x0D, 0x1C), // the line break goes as Return
+                (0x0D, 0x1C),
+            ]
+        );
+        // The extended flag stays: the left arrow, not keypad 4.
+        assert!(matches!(r[0], Record::Key { flags, .. } if flags & KEYEVENTF_EXTENDEDKEY != 0));
     }
 
     #[test]
