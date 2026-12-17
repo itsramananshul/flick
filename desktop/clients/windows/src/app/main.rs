@@ -37,6 +37,8 @@ mod settings;
 #[cfg(windows)]
 mod setup;
 #[cfg(windows)]
+mod speech;
+#[cfg(windows)]
 mod still;
 #[cfg(windows)]
 mod style;

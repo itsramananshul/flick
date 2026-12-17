@@ -24,6 +24,7 @@ use super::{
     onboard::Onboard,
     pointer::Pointer,
     prefs::{Outcome, Prefs},
+    speech::{self, Speech},
     updates::{self, State, Updates},
     settings::Settings,
     still,
@@ -132,6 +133,9 @@ struct App {
     tray: Tray,
     prefs: Option<Prefs>,
     updates: Updates,
+    speech: Speech,
+    /// The brain runs with on-device speech (`--stt parakeet:v3`).
+    brain_stt: bool,
     onboard: Option<Onboard>,
     /// The hotkey registered now, if any.
     hotkey_on: Option<super::settings::Hotkey>,
@@ -216,6 +220,8 @@ fn run(args: Args) -> Result<(), String> {
         capsule,
         tray,
         prefs: None,
+        speech: Speech::new(),
+        brain_stt: false,
         updates: if args.demo.is_none() && args.task.is_none() { Updates::start() } else { Updates::fixed(State::NotChecked, None) },
         onboard: None,
         hotkey_on: None,
@@ -350,6 +356,7 @@ impl App {
 
     fn start_brain(&mut self) {
         self.brain = None;
+        self.brain_stt = speech::installed();
         match Brain::launch(&self.settings) {
             Ok(b) => {
                 log(&format!("brain started, pid {}", b.pid()));
@@ -427,7 +434,7 @@ impl App {
             wnd::activate(p.hwnd);
             return;
         }
-        match Prefs::open(&self.g, &self.settings, &self.updates, self.args.capturable) {
+        match Prefs::open(&self.g, &self.settings, &self.updates, &self.speech, self.args.capturable) {
             Ok(p) => {
                 // Stills: above the plain backdrop, so nothing else shows.
                 if self.args.demo.is_some() {
@@ -797,6 +804,16 @@ impl App {
             self.linger = None;
             let full = self.view.full_access;
             self.view = View { full_access: full, asking: self.view.asking, ..View::default() };
+        }
+        // The speech model just finished downloading: the brain starts again
+        // with it, between sessions.
+        if !self.brain_stt
+            && self.brain.is_some()
+            && self.session.is_none()
+            && self.speech.state() == speech::State::Ready
+        {
+            log("speech model ready; restarting the brain with it");
+            self.start_brain();
         }
         if self.updates.take_quit() {
             log("quitting for the update");

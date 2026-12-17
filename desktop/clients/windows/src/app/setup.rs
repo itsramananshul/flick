@@ -44,6 +44,8 @@ pub enum Hit {
     MicSettings,
     /// Settings > Updates.
     CheckUpdates,
+    /// Settings > Voice: download the on-device speech model.
+    DownloadSpeech,
     InstallUpdate,
     Back,
     Next,

@@ -12,6 +12,7 @@ use super::{
     onboard::mic_allowed,
     settings::{CursorSpeed, Hotkey, Provider, Settings, Side},
     setup::{self, Draft, Hit, Hits, Scan},
+    speech::{self, Speech},
     updates::{self, State, Updates},
     style::{self, Rgba},
     widgets::{self, ON_INK},
@@ -62,6 +63,8 @@ pub struct Page {
     mic: Option<bool>,
     pub updates: Updates,
     seen: u64,
+    pub speech: Speech,
+    seen_speech: u64,
 }
 
 /// A row's control, on the right.
@@ -138,6 +141,8 @@ impl Page {
             mic: mic_allowed(),
             updates: Updates::fixed(State::NotChecked, None),
             seen: 0,
+            speech: Speech::new(),
+            seen_speech: 0,
         }
     }
 
@@ -410,6 +415,19 @@ impl Page {
                     row("Switch typing and voice", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
                     row("Microphone", mic, if self.mic == Some(false) { Ctl::Button("Open settings", Hit::MicSettings) } else { Ctl::None }),
                 ], hits)?;
+                let (note, ctl) = match self.speech.state() {
+                    speech::State::Ready => ("Parakeet v3 runs on this PC. Nothing you say leaves it.".to_string(), Ctl::Value("On this PC".into())),
+                    speech::State::Missing => (
+                        format!("Parakeet v3 runs on this PC, so nothing you say leaves it. Download it once ({}).", speech::SIZE),
+                        Ctl::Button("Download", Hit::DownloadSpeech),
+                    ),
+                    speech::State::Downloading(p) => (
+                        "Downloading and checking each file. Flick uses it as soon as it is done.".to_string(),
+                        Ctl::Value(format!("{:.0}%", p * 100.)),
+                    ),
+                    speech::State::Failed(why) => (format!("The download failed: {why}"), Ctl::Button("Try again", Hit::DownloadSpeech)),
+                };
+                y = self.group(cv, g, gx, y, gw, Some("Speech recognition"), &[row("Parakeet v3", note, ctl)], hits)?;
             }
             3 => {
                 let words = if d.s.full_access { setup::FULL_WORDS } else { setup::AUTO_WORDS };
@@ -533,6 +551,10 @@ impl Page {
                 self.d.s.provider = Provider::Compatible;
                 return self.save();
             }
+            Hit::DownloadSpeech => {
+                self.speech.download();
+                return None;
+            }
             Hit::CheckUpdates => {
                 self.updates.check_now();
                 return None;
@@ -617,7 +639,7 @@ pub struct Prefs {
 }
 
 impl Prefs {
-    pub fn open(g: &Gfx, settings: &Settings, updates: &Updates, capturable: bool) -> Result<Self, String> {
+    pub fn open(g: &Gfx, settings: &Settings, updates: &Updates, speech: &Speech, capturable: bool) -> Result<Self, String> {
         let e = |e: windows::core::Error| e.to_string();
         let hwnd = centred_window(w!("Flick Settings"), style::PREFS_W, style::PREFS_H)?;
         wnd::exclude_from_capture(hwnd, capturable);
@@ -632,6 +654,7 @@ impl Prefs {
         wnd::activate(hwnd);
         let mut page = Page::new(settings);
         page.updates = updates.clone();
+        page.speech = speech.clone();
         Ok(Self { hwnd, _host: host, panel, scale: wnd::scale_of(hwnd), page, dirty: true })
     }
 
@@ -657,6 +680,11 @@ impl Prefs {
         let seq = self.page.updates.seq();
         if seq != self.page.seen {
             self.page.seen = seq;
+            self.dirty = true;
+        }
+        let seq = self.page.speech.seq();
+        if seq != self.page.seen_speech {
+            self.page.seen_speech = seq;
             self.dirty = true;
         }
         let blink = self.page.d.focus.is_some();

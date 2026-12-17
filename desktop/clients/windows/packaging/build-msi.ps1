@@ -56,7 +56,7 @@ if (-not $Version) {
   $VersionFile = Join-Path $Root "..\VERSION"
   $Version = if (Test-Path -LiteralPath $VersionFile) { (Get-Content -Raw -LiteralPath $VersionFile).Trim() } else { "0.2.0" }
 }
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$Version' is not MAJOR.MINOR.PATCH" }
+if (-not [regex]::IsMatch($Version, '^\d+\.\d+\.\d+$')) { throw "Version '$Version' is not MAJOR.MINOR.PATCH" }
 
 if (Test-Path -LiteralPath $Stage) { Remove-Item -LiteralPath $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "brain") | Out-Null
@@ -260,6 +260,9 @@ if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 & $Python -I -B -c "import flick, sys; print('brain', flick.__name__, sys.version)"
 if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
+# On-device speech (the local-stt extra): Parakeet v3 runs in the brain.
+& $Python -I -B -c "import onnxruntime, onnx_asr, numpy; print('local speech ok', onnxruntime.__version__)"
+if ($LASTEXITCODE -ne 0) { throw "the bundled brain cannot load on-device speech (onnxruntime, onnx_asr, numpy)" }
 & $Python -I -B -c "import win32security; import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
 # The launchers: flick.cmd (the legacy prompt) starts the brain through

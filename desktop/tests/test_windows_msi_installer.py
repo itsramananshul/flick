@@ -149,11 +149,12 @@ def test_the_build_pins_the_ui_extension_and_passes_the_license():
 
 
 def test_no_new_program_ships_for_the_start_menu():
-    # The only programs the build copies in are the two client binaries cargo
-    # just built (the console client and the app); cmd.exe runs the launchers.
+    # The only programs the build copies in are the client binaries cargo just
+    # built (the console client, the app and its updater); cmd.exe runs the
+    # launchers.
     assert re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT) == []
     assert re.findall(r"Copy-Item -LiteralPath (\$\w+(?:\.\w+)*) ", SCRIPT).count("$Artifact.executable") == 1
-    assert '$Artifact.target.name -in @("flick-windows", "flick-windows-app")' in SCRIPT
+    assert '$Artifact.target.name -in @("flick-windows", "flick-windows-app", "flick-updater")' in SCRIPT
     assert 'foreach ($Launcher in @("flick.cmd", "flick-brain.cmd", "bin\\flick-brain.cmd"))' in SCRIPT
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
 
