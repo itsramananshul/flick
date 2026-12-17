@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.server.session import Session
-from freefall.types import Frame
+from flick.config import Config
+from flick.providers.fake import FakeProvider
+from flick.server.session import Session
+from flick.types import Frame
 from test_brain import _clicks, _live, _screen_moves_after_each_action
 
 

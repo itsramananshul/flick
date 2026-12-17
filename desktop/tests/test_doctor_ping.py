@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall import cli
-from freefall.config import Config
-from freefall.providers import gemini
-from freefall.providers.base import ProviderError
+from flick import cli
+from flick.config import Config
+from flick.providers import gemini
+from flick.providers.base import ProviderError
 
 
 @pytest.fixture
@@ -19,10 +19,11 @@ def doctor(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_local_servers", AsyncMock(return_value=[]))
     monkeypatch.setattr(cli, "_port_open", lambda *args: True)
     monkeypatch.setattr(cli, "app_selection", lambda: (None, None))
+    monkeypatch.setattr("flick.accounts.detect", lambda: {})
     for check in ("pointer_check", "voice_check", "chatgpt_plan_check"):
         monkeypatch.setattr(cli, check, lambda cfg: ("ok", None))
 
-    from freefall.capture import displays
+    from flick.capture import displays
 
     monkeypatch.setattr(displays, "list_displays", lambda: [])
     monkeypatch.setattr(displays, "cursor_position", lambda: (0, 0))
@@ -84,3 +85,12 @@ def test_only_selected_adapter_replaces_its_default(monkeypatch):
     assert cli._ping_specs(cfg) == ["claude:chosen", cli.DEFAULT_PING_MODELS["gemini"]]
     monkeypatch.delenv("TEST_A")
     assert cli._ping_specs(cfg) == [cli.DEFAULT_PING_MODELS["gemini"]]
+
+
+def test_selected_claude_code_requires_cli_login_even_with_other_api_keys(doctor, monkeypatch):
+    _, output = doctor(provider="claude-code:default")
+    assert "Check claude auth status" in output and "All good" not in output
+
+    monkeypatch.setattr("flick.accounts.detect", lambda: {"claude": "signed-in"})
+    _, output = doctor(provider="claude-code:default")
+    assert "All good" in output

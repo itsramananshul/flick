@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flick
+Comment=Open-source computer-use agent: full screen by default, Private mode for one app
+Exec=flick
+Icon=flick
+Terminal=true
+Categories=Utility;

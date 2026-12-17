@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall import elements
+from flick import elements
 
 
 @pytest.mark.parametrize(

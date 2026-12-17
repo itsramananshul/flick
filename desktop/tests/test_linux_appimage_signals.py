@@ -46,8 +46,8 @@ def appdir(tmp_path):
     (tmp_path / "child.py").write_text(CHILD)
     command = f"exec {shlex.quote(sys.executable)} {shlex.quote(str(tmp_path / 'child.py'))}"
     for name, script in (
-        ("python/bin/python3", f'case "$*" in *freefall.cli*) {command} brain ;; *) {command} probe ;; esac'),
-        ("usr/bin/freefall-linux", f'{command} client "$@"'),
+        ("python/bin/python3", f'case "$*" in *flick.cli*) {command} brain ;; *) {command} probe ;; esac'),
+        ("usr/bin/flick-linux", f'{command} client "$@"'),
     ):
         path = tmp_path / name
         path.parent.mkdir(parents=True)

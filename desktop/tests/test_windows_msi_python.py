@@ -17,10 +17,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / "clients/windows/packaging/build-msi.ps1").read_text(encoding="utf-8")
-LAUNCHER = (ROOT / "clients/windows/packaging/freefall-brain.cmd").read_text(encoding="utf-8")
-WORKFLOWS = {
-    name: (ROOT / ".github/workflows" / name).read_text(encoding="utf-8") for name in ("ci.yml", "release.yml")
-}
+LAUNCHER = (ROOT / "clients/windows/packaging/flick-brain.cmd").read_text(encoding="utf-8")
 
 
 def default(param: str) -> str:
@@ -104,13 +101,16 @@ def test_site_packages_is_on_the_embeddable_path_and_pip_runs_on_a_matching_host
 
 
 def test_the_brain_starts_isolated():
-    assert '"%~dp0brain\\python\\python.exe" -I -B -m freefall.cli serve %*' in LAUNCHER
+    assert '"%~dp0brain\\python\\python.exe" -I -B -m flick.cli serve %*' in LAUNCHER
 
 
 def test_ci_and_release_build_the_msi_with_a_host_python_of_the_same_minor():
+    if not (ROOT / ".github/workflows").is_dir():
+        pytest.skip("Standalone desktop source does not include the upstream GitHub workflows")
     minor = ".".join(default("PythonVersion").split(".")[:2])
-    for name, text in WORKFLOWS.items():
-        assert "FREEFALL_PY_URL" not in text and "FREEFALL_PY_SHA256" not in text, name
+    for name in ("ci.yml", "release.yml"):
+        text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+        assert "FLICK_PY_URL" not in text and "FLICK_PY_SHA256" not in text, name
         job = msi_job(text)
         assert "actions/setup-python@" in job, name
         assert f'python-version: "{minor}"' in job, name

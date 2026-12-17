@@ -2,7 +2,7 @@
 //! (`fake:demo`), over a loopback WebSocket. Fake OS backends: nothing on
 //! this machine is captured or touched.
 //!
-//! Runs when FREEFALL_PYTHON points at a Python with the brain installed
+//! Runs when FLICK_PYTHON points at a Python with the brain installed
 //! (`make test-clients` sets it); skipped otherwise.
 
 use std::io::{BufRead, BufReader};
@@ -10,12 +10,12 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use freefall_client_core::fakes;
-use freefall_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
-use freefall_client_core::protocol::{BrainEvent, Mode};
-use freefall_client_core::safety::ConfirmPolicy;
-use freefall_client_core::transport::WsTransport;
-use freefall_client_core::{Client, ClientConfig};
+use flick_client_core::fakes;
+use flick_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+use flick_client_core::protocol::{BrainEvent, Mode};
+use flick_client_core::safety::ConfirmPolicy;
+use flick_client_core::transport::WsTransport;
+use flick_client_core::{Client, ClientConfig};
 
 const APP: TargetBinding = TargetBinding {
     pid: 4242,
@@ -48,8 +48,8 @@ fn repo() -> PathBuf {
 }
 
 fn brain() -> Option<FakeBrain> {
-    let Ok(python) = std::env::var("FREEFALL_PYTHON") else {
-        eprintln!("skipped: set FREEFALL_PYTHON to a Python with the brain installed");
+    let Ok(python) = std::env::var("FLICK_PYTHON") else {
+        eprintln!("skipped: set FLICK_PYTHON to a Python with the brain installed");
         return None;
     };
     let root = repo();
@@ -107,9 +107,9 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
     let Some(b) = brain() else { return };
     let (backends, h) = fakes::backends(None);
     let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
-    let mut c = Client::new(ClientConfig::new("freefall-test/0.1"), t, backends);
+    let mut c = Client::new(ClientConfig::new("flick-test/0.1"), t, backends);
     let created = c.start(Duration::from_secs(5)).unwrap();
-    assert_eq!(created.brain, "freefall/0.2");
+    assert_eq!(created.brain, "flick/0.2");
     run_demo(&mut c);
     let lines: Vec<&str> = c.results.iter().map(|r| r.cmd_id.as_str()).collect();
     assert!(c.results.len() >= 4, "{lines:?}");
@@ -126,11 +126,11 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
 
 #[test]
 fn runner_distinguishes_a_connection_check_from_an_unfinished_request() {
-    use freefall_client_core::runner::{Args, parse_args, run};
+    use flick_client_core::runner::{Args, parse_args, run};
 
     let Some(b) = brain() else { return };
     let mut args = parse_args(&["--fake".into(), "--brain".into(), b.url.clone()]).unwrap();
-    let request = |args: &Args| run("freefall-test/0.1", args, fakes::backends(None).0);
+    let request = |args: &Args| run("flick-test/0.1", args, fakes::backends(None).0);
     args.seconds = 0;
     assert!(request(&args).is_ok());
     args.text = Some("show me a dry run".into());
@@ -147,8 +147,8 @@ fn a_bare_run_says_it_was_a_connection_check() {
     // No --text used to print only the session line and exit 0 (#793).
     let Some(b) = brain() else { return };
     let args: Vec<String> = ["--fake", "--brain", &b.url].iter().map(|s| s.to_string()).collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let a = flick_client_core::runner::parse_args(&args).unwrap();
+    let out = flick_client_core::runner::run("flick-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out.iter().any(|l| l == "no --text: connection check only"), "{out:?}");
     // The fake app's window was there, so the first frame went out.
     assert!(!out.iter().any(|l| l == "first capture sent no frame"), "{out:?}");
@@ -163,9 +163,9 @@ fn a_refused_first_capture_leaves_a_line() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
+    let a = flick_client_core::runner::parse_args(&args).unwrap();
     // backends(None): the bound app has no window, so the plan refuses.
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let out = flick_client_core::runner::run("flick-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out.iter().any(|l| l == "first capture sent no frame"), "{out:?}");
     assert!(out.iter().any(|l| l == "capture: no frame: NoTargetWindow"), "{out:?}");
 }
@@ -178,9 +178,9 @@ fn runner_takes_the_largest_seconds_without_overflowing() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let mut a = freefall_client_core::runner::parse_args(&args).unwrap();
+    let mut a = flick_client_core::runner::parse_args(&args).unwrap();
     a.seconds = u64::MAX;
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let out = flick_client_core::runner::run("flick-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
 }
 
@@ -199,8 +199,8 @@ fn the_binaries_runner_finishes_the_demo() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
-    let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
+    let a = flick_client_core::runner::parse_args(&args).unwrap();
+    let out = flick_client_core::runner::run("flick-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out[0].starts_with("session s_"), "{out:?}");
     assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
     assert!(
@@ -224,22 +224,22 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    let a = freefall_client_core::runner::parse_args(&args).unwrap();
+    let a = flick_client_core::runner::parse_args(&args).unwrap();
     // The user presses Esc twice on the monitor's second poll.
     let mut polls = 0;
-    let esc = |t| freefall_client_core::safety::UserEvent {
-        kind: freefall_client_core::safety::UserEventKind::KeyDown { escape: true },
+    let esc = |t| flick_client_core::safety::UserEvent {
+        kind: flick_client_core::safety::UserEventKind::KeyDown { escape: true },
         tag: 0,
         t,
     };
-    let hooks = freefall_client_core::runner::RunHooks {
-        target: freefall_client_core::runner::FAKE_TARGET,
+    let hooks = flick_client_core::runner::RunHooks {
+        target: flick_client_core::runner::FAKE_TARGET,
         user_events: Box::new(move || {
             polls += 1;
             if polls == 2 { vec![esc(1.0), esc(1.3)] } else { vec![] }
         }),
     };
-    let out = freefall_client_core::runner::run_with("freefall-test/0.1", &a, fakes::backends(None).0, hooks).unwrap();
+    let out = flick_client_core::runner::run_with("flick-test/0.1", &a, fakes::backends(None).0, hooks).unwrap();
     assert!(out.iter().any(|l| l == "stopped: Esc pressed twice"), "{out:?}");
     assert!(!out.iter().any(|l| l.contains("timed out")), "{out:?}");
 }
@@ -265,7 +265,7 @@ fn private_background_demo_with_the_real_brain_stays_on_the_target() {
         rect: [540, 340, 200, 40],
         ..Default::default()
     });
-    let mut cfg = ClientConfig::new("freefall-test/0.1");
+    let mut cfg = ClientConfig::new("flick-test/0.1");
     cfg.mode = Mode::Background;
     cfg.scope = CaptureScope::Private {
         display: 1,

@@ -12,10 +12,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from freefall import audio
-from freefall.audio.stt import make_stt, missing_key
-from freefall.cli import _voice_start
-from freefall.config import Config
+from flick import audio
+from flick.audio.stt import make_stt, missing_key
+from flick.cli import _voice_start
+from flick.config import Config
 
 KEY_ENVS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY")
 

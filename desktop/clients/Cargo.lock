@@ -477,40 +477,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
-name = "freefall-client-core"
+name = "flick-client-core"
 version = "0.2.0"
 dependencies = [
- "freefall-protocol",
+ "flick-protocol",
  "serde",
  "serde_json",
  "tungstenite",
 ]
 
 [[package]]
-name = "freefall-gate"
+name = "flick-gate"
 version = "0.2.0"
 dependencies = [
  "fancy-regex",
- "freefall-lines",
- "freefall-pycompat",
+ "flick-lines",
+ "flick-pycompat",
  "regex",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "freefall-lines"
+name = "flick-lines"
 version = "0.2.0"
 dependencies = [
- "freefall-pycompat",
+ "flick-pycompat",
  "serde_json",
 ]
 
 [[package]]
-name = "freefall-linux"
+name = "flick-linux"
 version = "0.2.0"
 dependencies = [
- "freefall-client-core",
+ "flick-client-core",
  "jpeg-encoder",
  "pipewire",
  "serde",
@@ -520,7 +520,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-protocol"
+name = "flick-protocol"
 version = "0.2.0"
 dependencies = [
  "serde",
@@ -528,17 +528,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "freefall-pycompat"
+name = "flick-pycompat"
 version = "0.2.0"
 dependencies = [
  "fancy-regex",
 ]
 
 [[package]]
-name = "freefall-windows"
+name = "flick-windows"
 version = "0.2.0"
 dependencies = [
- "freefall-client-core",
+ "flick-client-core",
  "windows",
 ]
 

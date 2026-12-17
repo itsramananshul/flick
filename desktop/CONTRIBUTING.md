@@ -22,11 +22,9 @@ py -3.12 -m venv .venv
 
 Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
 
-## The merge gate: `make ci`
+## Checks in `make ci`
 
-Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux; Windows runs the same pytest and
-cargo commands). It stops at the first problem:
+Work from the `desktop/` directory. The table lists the available checks. This checkout omits the upstream GitHub workflows, so workflow checks require separate CI setup. Run `make test-python` and `make test-swift` separately on a Mac after installing the development dependencies with `make venv`.
 
 | Part | Target | What it checks |
 | --- | --- | --- |
@@ -68,7 +66,7 @@ issue, never the whole job.
 
 ## Adding a provider
 
-1. Add `src/freefall/providers/<vendor>.py` with `create(model, config) -> Provider`.
+1. Add `src/flick/providers/<vendor>.py` with `create(model, config) -> Provider`.
 2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
 3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
 4. Add a mocked streaming test in `tests/test_providers.py`.
@@ -81,7 +79,7 @@ Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `crea
 
 The Windows and Linux clients are Rust, in `clients/` (shared core plus one
 crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/freefall-protocol.v1.json`;
+`make test-clients`. The wire protocol is `protocol/flick-protocol.v1.json`;
 change it first, then the brain and the clients (`make test-protocol`). Layout,
 technology choice and the first tasks per OS: `clients/MONOREPO.md`.
 

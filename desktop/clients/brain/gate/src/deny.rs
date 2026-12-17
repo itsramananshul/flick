@@ -1,10 +1,10 @@
 //! Hard deny rules on typed text: dangerous shell text (all platforms) and
 //! Windows shell commands (a Windows client). Port of
 //! `normalize_for_deny`, `DENY_TEXT` and `WINDOWS_DENY_TEXT` in
-//! `freefall/safety/gate.py`.
+//! `flick/safety/gate.py`.
 //!
 //! The patterns are Python's own (`pypatterns.rs`), translated by
-//! `freefall_pycompat::pattern`
+//! `flick_pycompat::pattern`
 //! and run on fancy-regex, which backtracks like Python's `re`. fancy-regex
 //! stops after a backtrack limit; a search that hits it, or any other engine
 //! error, denies (fails closed).
@@ -15,9 +15,9 @@ use std::sync::OnceLock;
 use fancy_regex::{Regex as Fancy, RegexBuilder};
 use regex::{Captures, Regex};
 
-use freefall_pycompat::pattern::{Flags, translate};
-use freefall_pycompat::pyclass::{SPACE, WORD};
-use freefall_pycompat::text::is_space;
+use flick_pycompat::pattern::{Flags, translate};
+use flick_pycompat::pyclass::{SPACE, WORD};
+use flick_pycompat::text::is_space;
 
 use crate::pypatterns;
 use crate::rules::LINE_BREAKS;

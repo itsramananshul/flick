@@ -9,7 +9,7 @@ same check on the Rust gate.
 import json
 from pathlib import Path
 
-from freefall.safety.gate import DENY_TEXT, normalize_for_deny, normalize_for_deny_v1
+from flick.safety.gate import DENY_TEXT, normalize_for_deny, normalize_for_deny_v1
 
 FIXTURE = Path(__file__).resolve().parents[1] / "clients/brain/gate/tests/fixtures/gate_cases.json"
 

@@ -19,10 +19,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall import cli
-from freefall.commands import parse_line
-from freefall.safety import terminal, terminal_confirm
-from freefall.safety.gate import Verdict
+from flick import cli
+from flick.commands import parse_line
+from flick.safety import terminal, terminal_confirm
+from flick.safety.gate import Verdict
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="pseudo-terminals are POSIX")
 

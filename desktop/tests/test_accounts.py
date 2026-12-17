@@ -12,8 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from freefall import accounts
-from freefall.cli import agent_accounts_check
+from flick import accounts
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="shell-script fakes and POSIX ownership checks")
 
@@ -62,14 +61,16 @@ def test_every_status_command(home, monkeypatch):
     fake(
         home,
         "claude",
-        '[ "$1 $2" = "auth status" ] || exit 9; echo \'note\'; echo \'{"loggedIn": true, "subscriptionType": "max"}\'',
+        '[ "$1 $2" = "auth status" ] || exit 9; echo \'note\'; echo \'{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}\'',
     )
     fake(home, "agy", '[ "$1 $2" = "login --status" ] && exit 0; exit 1')
+    fake(home, "opencode", '[ "$*" = "auth list --standalone --format json" ] && echo "[{}]"')
     found = detect(home)
-    assert found == {"codex": accounts.API_KEY_ONLY, "claude": accounts.SIGNED_IN, "antigravity": accounts.SIGNED_IN}
+    assert found == {"codex": accounts.API_KEY_ONLY, "claude": accounts.SIGNED_IN, "antigravity": accounts.SIGNED_IN, "opencode": accounts.CONFIGURED}
     lines = accounts.summary(found)
     assert not any("max" in line or "sk-" in line for line in lines)  # only categories
-    assert "Anthropic API key" in lines[1]
+    assert "provider claude-code:" in lines[1]
+    assert "sign-in unverified" in lines[3]
 
 
 def test_a_hanging_cli_times_out_without_holding_up_the_others(home, monkeypatch):
@@ -84,13 +85,13 @@ def test_a_hanging_cli_times_out_without_holding_up_the_others(home, monkeypatch
     start = time.monotonic()
     found = detect(home, timeout=timeout)
     took = time.monotonic() - start
-    assert found == {"codex": accounts.TIMED_OUT, "claude": accounts.TIMED_OUT, "antigravity": accounts.SIGNED_IN}
+    assert found == {"codex": accounts.TIMED_OUT, "claude": accounts.TIMED_OUT, "antigravity": accounts.SIGNED_IN, "opencode": accounts.MISSING}
     # In turn, the two hanging probes alone would take 2 x timeout.
     assert took < 2 * timeout - 1, f"probes ran in turn or waited past the deadline: {took:.1f}s"
 
 
 def test_the_child_gets_no_keys(home):
-    fake(home, "claude", '[ -z "$ANTHROPIC_API_KEY$OPENAI_API_KEY" ] || exit 3; echo \'{"loggedIn": true}\'')
+    fake(home, "claude", '[ -z "$ANTHROPIC_API_KEY$OPENAI_API_KEY" ] || exit 3; echo \'{"loggedIn": true, "authMethod": "claude.ai"}\'')
     found = detect(home, only("claude"), ANTHROPIC_API_KEY="sk-test", OPENAI_API_KEY="sk-test")
     assert found == {"claude": accounts.SIGNED_IN}
 
@@ -113,16 +114,16 @@ def test_an_untrusted_cli_is_never_run(home, monkeypatch):
 
 def test_classify_keeps_a_category_only():
     claude = by_id("claude").classify
-    assert claude(0, '{"loggedIn": true}') == accounts.SIGNED_IN
+    assert claude(0, '{"loggedIn": true, "authMethod": "claude.ai"}') == accounts.SIGNED_IN
     assert claude(0, "not json") == accounts.UNKNOWN
     assert claude(0, '{"loggedIn": "yes"}') == accounts.UNKNOWN
-    assert claude(1, '{"loggedIn": true}') == accounts.SIGNED_OUT
+    assert claude(1, '{"loggedIn": true, "authMethod": "claude.ai"}') == accounts.SIGNED_OUT
     assert by_id("codex").classify(1, "Not logged in") == accounts.SIGNED_OUT
     assert by_id("antigravity").classify(2, "") == accounts.SIGNED_OUT
 
 
 def test_doctor_lines_come_from_detect_only():
-    lines = agent_accounts_check(lambda: {"codex": accounts.SIGNED_IN, "claude": accounts.MISSING})
+    lines = accounts.summary({"codex": accounts.SIGNED_IN, "claude": accounts.MISSING})
     assert lines[0] == "ChatGPT (codex): signed in; use provider chatgpt: (no API key)"
     assert lines[1] == "Claude (claude): not found"
     assert lines[2] == "Antigravity (agy): not found"

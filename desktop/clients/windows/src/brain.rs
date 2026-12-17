@@ -25,27 +25,27 @@ pub const START_WAIT: Duration = Duration::from_secs(60);
 const KEEP_LINES: usize = 200;
 
 /// The bundled brain's Python for the client at `exe`:
-/// `<install>\bin\freefall-windows.exe` -> `<install>\brain\python\python.exe`.
+/// `<install>\bin\flick-windows.exe` -> `<install>\brain\python\python.exe`.
 /// None outside an install (a cargo build, a copied binary).
 pub fn bundled_python(exe: &Path) -> Option<PathBuf> {
     let python = exe.parent()?.parent()?.join("brain").join("python").join("python.exe");
     python.is_file().then_some(python)
 }
 
-/// The brain command `freefall-brain.cmd` runs, on `addr`.
+/// The brain command `flick-brain.cmd` runs, on `addr`.
 pub fn command(python: &Path, addr: SocketAddr) -> Command {
     let mut cmd = Command::new(python);
     // -I: isolated, so user site-packages, PYTHONPATH and PYTHONUSERBASE
-    // cannot load code into the brain (as freefall-brain.cmd).
-    cmd.args(["-I", "-B", "-m", "freefall.cli", "serve", "--host"])
+    // cannot load code into the brain (as flick-brain.cmd).
+    cmd.args(["-I", "-B", "-m", "flick.cli", "serve", "--host"])
         .arg(addr.ip().to_string())
         .arg("--port")
         .arg(addr.port().to_string())
         // The brain exits when its stdin closes: when this client exits,
         // even if it crashes, so no brain outlives the run.
-        .env("FREEFALL_EXIT_WITH_APP", "1")
+        .env("FLICK_EXIT_WITH_APP", "1")
         // A brain given an owner token serves only the app holding it.
-        .env_remove("FREEFALL_OWNER_TOKEN");
+        .env_remove("FLICK_OWNER_TOKEN");
     cmd
 }
 
@@ -186,7 +186,7 @@ fn describe(status: ExitStatus) -> String {
 /// else) already listens, or there is no bundled brain: the run then
 /// connects, or says it cannot reach the brain, as before.
 pub fn ensure(url: &str, exe: &Path, wait: Duration) -> Result<Option<StartedBrain>, String> {
-    let addr = freefall_client_core::transport::loopback_addr(url)?;
+    let addr = flick_client_core::transport::loopback_addr(url)?;
     if listening(addr) {
         return Ok(None);
     }
@@ -199,9 +199,9 @@ pub fn ensure(url: &str, exe: &Path, wait: Duration) -> Result<Option<StartedBra
 
 /// The hint added to "cannot reach the brain" when this client did not
 /// start one (no bundled brain next to it, or a brain that stopped).
-pub const START_HINT: &str = "Start the brain first: run freefall-brain.cmd in another terminal and leave it open, \
-     or start Freefall from the Start menu. If you pass --brain with another port, give the brain the same port \
-     (freefall-brain.cmd --port N).";
+pub const START_HINT: &str = "Start the brain first: run flick-brain.cmd in another terminal and leave it open, \
+     or start Flick from the Start menu. If you pass --brain with another port, give the brain the same port \
+     (flick-brain.cmd --port N).";
 
 #[cfg(test)]
 mod tests {
@@ -214,20 +214,20 @@ mod tests {
 
     #[test]
     fn the_bundled_python_is_one_folder_above_bin() {
-        let root = std::env::temp_dir().join(format!("freefall-brain-layout-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("flick-brain-layout-{}", std::process::id()));
         let python = root.join("brain").join("python");
         std::fs::create_dir_all(&python).unwrap();
         std::fs::create_dir_all(root.join("bin")).unwrap();
-        let exe = root.join("bin").join("freefall-windows.exe");
+        let exe = root.join("bin").join("flick-windows.exe");
         assert_eq!(bundled_python(&exe), None, "no python.exe yet");
         std::fs::write(python.join("python.exe"), b"").unwrap();
         assert_eq!(bundled_python(&exe), Some(python.join("python.exe")));
-        assert_eq!(bundled_python(Path::new("freefall-windows.exe")), None);
+        assert_eq!(bundled_python(Path::new("flick-windows.exe")), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
-    fn the_command_is_freefall_brain_cmd_on_the_clients_port() {
+    fn the_command_is_flick_brain_cmd_on_the_clients_port() {
         let addr: SocketAddr = "127.0.0.1:8799".parse().unwrap();
         let cmd = command(Path::new("python.exe"), addr);
         let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
@@ -237,7 +237,7 @@ mod tests {
                 "-I",
                 "-B",
                 "-m",
-                "freefall.cli",
+                "flick.cli",
                 "serve",
                 "--host",
                 "127.0.0.1",
@@ -246,13 +246,13 @@ mod tests {
             ]
         );
         let envs: Vec<_> = cmd.get_envs().collect();
-        assert!(envs.contains(&("FREEFALL_EXIT_WITH_APP".as_ref(), Some("1".as_ref()))));
-        assert!(envs.contains(&("FREEFALL_OWNER_TOKEN".as_ref(), None)));
+        assert!(envs.contains(&("FLICK_EXIT_WITH_APP".as_ref(), Some("1".as_ref()))));
+        assert!(envs.contains(&("FLICK_OWNER_TOKEN".as_ref(), None)));
     }
 
     #[test]
     fn nothing_starts_outside_an_install_or_when_a_brain_listens() {
-        let exe = Path::new("freefall-windows.exe");
+        let exe = Path::new("flick-windows.exe");
         let addr = free_addr();
         assert!(
             ensure(&format!("ws://{addr}/v1/session"), exe, START_WAIT)
@@ -267,11 +267,11 @@ mod tests {
 
     #[test]
     fn a_missing_brain_program_says_so() {
-        let err = StartedBrain::start(Command::new("freefall-no-such-python"), free_addr(), START_WAIT)
+        let err = StartedBrain::start(Command::new("flick-no-such-python"), free_addr(), START_WAIT)
             .err()
             .unwrap();
         assert!(
-            err.starts_with("cannot start the bundled brain (freefall-no-such-python):"),
+            err.starts_with("cannot start the bundled brain (flick-no-such-python):"),
             "{err}"
         );
     }
@@ -286,7 +286,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_brain_that_exits_at_once_reports_its_own_output() {
-        let cmd = sh("echo 'brain python: test'; echo 'ModuleNotFoundError: No module named freefall' >&2; exit 3");
+        let cmd = sh("echo 'brain python: test'; echo 'ModuleNotFoundError: No module named flick' >&2; exit 3");
         let addr = free_addr();
         let err = StartedBrain::start(cmd, addr, START_WAIT).err().unwrap();
         assert!(
@@ -294,7 +294,7 @@ mod tests {
             "{err}"
         );
         assert!(
-            err.contains("\nbrain: ModuleNotFoundError: No module named freefall"),
+            err.contains("\nbrain: ModuleNotFoundError: No module named flick"),
             "{err}"
         );
         assert!(err.contains("\nbrain: brain python: test"), "{err}");

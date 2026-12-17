@@ -1,0 +1,8 @@
+{
+  "about": "Models that passed the Flick benchmark (item 395). flick models marks them 'tested with Flick'. Add an id only after it passes the benchmark.",
+  "updated": "2026-12-15",
+  "models": {
+    "openrouter": [],
+    "vercel": []
+  }
+}

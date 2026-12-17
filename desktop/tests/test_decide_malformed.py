@@ -11,8 +11,8 @@ import asyncio
 
 import pytest
 
-from freefall.decide.base import Question
-from freefall.decide.structured import StructuredDecider, answers
+from flick.decide.base import Question
+from flick.decide.structured import StructuredDecider, answers
 
 Q = Question("done", "predicate", "Is it done?")
 
