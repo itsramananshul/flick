@@ -39,11 +39,11 @@ word, a credential, payment, identity or recovery stem in any language of
 the lists, digits, or a script it does not cover). The name floor must be
 empty too. Everything else takes the normal path.
 
-`confirmations=False` (the user turned confirmations off) turns every
-`confirm` into `allow`, except quitting an app or closing a window or tab,
-which still asks: the shortcuts (CLOSE_COMBOS) and pressing or clicking a
-Close, Quit or Exit button or menu item (`closes_element`); deny rules still
-apply.
+`confirmations=False` (Full access) turns every `confirm` into `allow`,
+quitting an app and closing a window or tab included; deny rules still
+apply. In Auto those ask: the shortcuts (CLOSE_COMBOS), quit "App" and
+pressing or clicking a Close, Quit or Exit button or menu item
+(`closes_element`).
 
 `platform` is the client's OS (session.create; None: the brain's own OS).
 On Windows and Linux, Shift+Delete confirms and ctrl navigation combos skip
@@ -1760,10 +1760,9 @@ class SafetyGate:
                 "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
             )
         if v.action == "confirm" and not self.confirmations:
-            closes = self.closes(cmd) or (v.reason if v.reason.startswith(f"{CLOSE_REASON}: ") else None)
-            if closes:
-                # Quit and close shortcuts ask even with confirmations off.
-                return Verdict("confirm", closes, v.risk, v.decision_ms, v.backend)
+            # Full access never asks, closing and quitting included (deny
+            # rules still apply). A task ends after a successful close or
+            # quit, so one close never runs on into the user's other windows.
             return Verdict("allow", v.reason + " (confirmations off)", v.risk, v.decision_ms, v.backend)
         return v
 
