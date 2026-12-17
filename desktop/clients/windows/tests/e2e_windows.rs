@@ -24,7 +24,7 @@ use flick_client_core::owner::Owner;
 use flick_client_core::privacy::{self, AxNode, CapturePlan, CaptureScope, TargetBinding, WindowInfo};
 use flick_client_core::protocol::{AxElement, BrainEvent, DisplayInfo, Mode};
 use flick_client_core::safety::{Decision, InputArbiter};
-use flick_client_core::transport::WsTransport;
+use flick_client_core::transport::{Incoming, MemTransport, Transport, WsTransport, mem_pair};
 use flick_client_core::{Client, ClientConfig};
 use flick_windows::{CLIENT_NAME, win};
 
@@ -315,6 +315,97 @@ fn private_drive_session_types_and_presses_through_ui_automation() {
     );
     assert!(reads.borrow().iter().all(|r| *r == target));
     assert!(frames.borrow().iter().all(|(o, _, _)| *o == Some(target)));
+}
+
+#[test]
+fn full_screen_session_types_and_presses_by_element_number() {
+    // Element first, whole screen: the client numbers what the screen shows
+    // (the window in front, the taskbar), and `type #N` / `press #N` act with
+    // real input at the element's centre. The brain is played in memory: a
+    // scripted model may not drive a whole screen (scripted_ok).
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let fx = fixture();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let target = loop {
+        match win::find_target("flick-fixture") {
+            Ok(t) => break t,
+            Err(e) if Instant::now() > deadline => panic!("{e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    win::front::bring(target).unwrap();
+
+    let (client_end, mut brain) = mem_pair();
+    let say = |brain: &mut MemTransport, kind: &str, data: serde_json::Value| {
+        let env = serde_json::json!({"type": kind, "id": "evt_b", "session": "s_1", "ts": 1.0, "data": data});
+        brain.send_text(env.to_string()).unwrap();
+    };
+    let next = |brain: &mut MemTransport, kind: &str| loop {
+        match brain
+            .recv(Duration::from_secs(5))
+            .unwrap()
+            .expect("the client sent nothing")
+        {
+            Incoming::Text(t) => {
+                let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                if v["type"] == kind {
+                    break v["data"].clone();
+                }
+            }
+            Incoming::Binary(_) => {}
+            Incoming::Closed => panic!("closed"),
+        }
+    };
+    say(
+        &mut brain,
+        "session.created",
+        serde_json::json!({"session": "s_1", "brain": "flick/0.2"}),
+    );
+    let mut cfg = ClientConfig::new(CLIENT_NAME);
+    cfg.mode = Mode::Drive;
+    let mut c = Client::new(cfg, client_end, win::backends(None).unwrap());
+    c.start(Duration::from_secs(1)).unwrap();
+    let read = Instant::now();
+    assert!(c.capture_once().unwrap(), "first frame: {:?}", c.log);
+    eprintln!("screen e2e: first frame and table in {:?}", read.elapsed());
+    let table = next(&mut brain, "ax.elements");
+    let elements = table["elements"].as_array().expect("a whole-screen table").clone();
+    let find = |f: &dyn Fn(&serde_json::Value) -> bool| {
+        elements
+            .iter()
+            .find(|e| f(e))
+            .unwrap_or_else(|| panic!("not in {elements:?}"))["n"]
+            .clone()
+    };
+    let field = find(&|e| e["role"] == "field");
+    let button = find(&|e| e["title"] == "Press me");
+    assert!(
+        elements.iter().any(|e| e["layer"] == "taskbar"),
+        "the taskbar is listed: {elements:?}"
+    );
+    assert!(!table.to_string().contains(SECRET), "the password field was read");
+    let el = |n: &serde_json::Value| serde_json::json!({"table": table["table"], "n": n});
+    say(
+        &mut brain,
+        "computer.commands",
+        serde_json::json!({"cmds": [
+            {"cmd_id": "c1", "line": format!("type #{field} \"hello from flick\""), "frame_seq": 1, "mode": "drive", "element": el(&field)},
+            {"cmd_id": "c2", "line": format!("press #{button}"), "frame_seq": 1, "mode": "drive", "element": el(&button)},
+        ]}),
+    );
+    let acted = Instant::now();
+    c.pump(Duration::from_secs(5)).unwrap();
+    let results = next(&mut brain, "computer.command.results")["results"].clone();
+    eprintln!("screen e2e: type and press in {:?}: {results}", acted.elapsed());
+    assert!(results.as_array().unwrap().iter().all(|r| r["ok"] == true), "{results}");
+    let pressed = fx
+        .out
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the fixture saw no press");
+    assert_eq!(pressed, "pressed name=hello from flick");
 }
 
 #[test]
