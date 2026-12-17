@@ -258,6 +258,9 @@ class _Handed(Exception):
 
 # take_over: input that ended this long ago is a finished sentence (HeldSpeech.ready).
 HOLD_DONE_S = 60.0
+# An instant command the user's own mouse or key interrupted runs once more
+# after this long (the client nacks a retry the user interrupts again).
+INPUT_STILL_S = 0.4
 
 
 class Session:
@@ -391,6 +394,9 @@ class Session:
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.scroll_job = None  # the job of a running "keep scrolling"
+        self.instant_job = None  # the job of the running instant command
+        self.instant_retry = False  # it may still run once more after a user-input interrupt
+        self.input_nacked_at = None  # monotonic time of the last user-input nack it took
         self.handoff = None  # an instant open handing its words to the model (_to_model_after)
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
@@ -1019,7 +1025,23 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
+                if d.get("scope") == "user-input" and self.instant_retry and self.instant_running():
+                    # The user's mouse or keys interrupted an instant command
+                    # (a hand still on the trackpad after speaking): not a
+                    # takeover yet. Its line fails as user_input and runs once
+                    # more when the user is still (run_instant).
+                    self.instant_retry = False
+                    self.input_nacked_at = time.monotonic()
+                    for cmd_id in d.get("cmd_ids") or []:
+                        self.resolve(cmd_id, {"ok": False, "error": "user_input"})
+                    await self.halt_client()  # the client takes commands again
+                    return
+                instant_interrupted = self.instant_running() and d.get("scope") == "user-input"
                 await self.stop()
+                if instant_interrupted:
+                    await self.emit(
+                        "error", code="instant", message="Stopped: you moved the pointer or pressed a key while it ran."
+                    )
                 if d.get("scope") == "escape":
                     link.user_stopped()  # and the user's tasks on paired devices
                     await self.live_stop()  # Esc twice ends the live session too
@@ -1519,6 +1541,8 @@ class Session:
         self.stopped.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
+        self.instant_job = self.job
+        self.instant_retry = intent.kind != "scroll_on"
         self.scroll_job = self.job if intent.kind == "scroll_on" else None
         return self.describe(t)
 
@@ -1563,6 +1587,11 @@ class Session:
                     lines = await self.scroll_on(b, intent)
                 else:
                     await b.raw(lines)
+                    if self._user_interrupted(b):
+                        # Once more, after the user has been still a moment.
+                        await asyncio.sleep(max(0.0, self.input_nacked_at + INPUT_STILL_S - time.monotonic()))
+                        b = self.brain(decider=decider, model=NoModel())
+                        await b.raw(lines)
                 if intent.kind == "open" and not instant.instant_link(intent.text) and self._not_found(b):
                     # "open YouTube": no app by that name. A well-known site
                     # opens at its address; any other name goes to the model.
@@ -1625,6 +1654,14 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+
+    @staticmethod
+    def _user_interrupted(b):
+        """A line of the instant command failed because the user's own mouse or keys interrupted it."""
+        return any(m.extra.get("error") == "user_input" for m in b.timings)
+
+    def instant_running(self):
+        return self.instant_job is not None and self.instant_job is self.job and not self.job.done()
 
     @staticmethod
     def _not_found(b):
