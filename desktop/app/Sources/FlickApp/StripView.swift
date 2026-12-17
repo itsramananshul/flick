@@ -765,7 +765,7 @@ struct StripView: View {
         VStack(spacing: 0) {
             Rectangle().fill(Theme.Strip.line).frame(height: 0.75)
             HStack(spacing: 10) {
-                InkModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
+                InkModeSegments(mode: $state.mode)
                 Spacer(minLength: 4)
                 LiveSwitch(on: Binding(get: { state.live }, set: { state.setLive($0) }))
             }
@@ -1005,25 +1005,23 @@ struct Notice: View {
     }
 }
 
-/// Guide | Background | Drive | Dry run, small, on ink.
+/// Guide | Drive | Dry run, small, on ink.
 struct InkModeSegments: View {
     @Binding var mode: InputMode
-    var driveAllowed: Bool
     var body: some View {
         HStack(spacing: 1) {
             ForEach(InputMode.flickOrder, id: \.self) { m in
-                let disabled = m == .drive && !driveAllowed
-                Button { if !disabled { mode = m } } label: {
+                Button { mode = m } label: {
                     Text(m.title)
                         .font(.system(size: 11.5, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? Theme.Strip.text3.opacity(0.6) : (mode == m ? Theme.Strip.onPrimary : Theme.Strip.text2))
+                        .foregroundStyle(mode == m ? Theme.Strip.onPrimary : Theme.Strip.text2)
                         .padding(.horizontal, 9)
                         .frame(height: 24)
                         .background { if mode == m { Capsule(style: .continuous).fill(Theme.Strip.primary) } }
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive in Settings first" : m.note)
+                .help(m.note)
                 .accessibilityLabel(m.title)
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }

@@ -66,7 +66,7 @@ def test_calibration_uses_target_crop_only_for_scripts(monkeypatch, tmp_path):
     scripts = asyncio.run(bench.calibrate())
     # The preparatory local operation still uses display pixels.
     assert [call for call in calls if call[0] == "act"] == [
-        ("act", "--mode", "background", "--app", "FixtureApp", "click 1000 565", 'type "Jev"', "press enter")
+        ("act", "--mode", "drive", "--app", "FixtureApp", "click 1000 565", 'type "Jev"', "press enter")
     ]
     assert all(call[1:3] == ("--app", "FixtureApp") for call in calls if call[0] == "locate")
     commands = [parse_all(script, width=436, height=356) for script in scripts]

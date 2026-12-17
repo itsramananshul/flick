@@ -354,13 +354,13 @@ def test_guide_refuses_open_lines_from_act():
 
 
 def test_confirmations_off_cannot_let_guide_act():
-    """A Background-default session switched to Guide, with confirmations
+    """A Drive-default session switched to Guide, with confirmations
     off and whole-screen capture: acting lines are still refused before the
     safety gate, and nothing reaches the client."""
 
     async def run():
-        async with client(mode="background", target=None, modes=["dry-run", "background", "drive", "guide"]) as (ws, s):
-            assert s.mode == "background" and s.capture_mode == "screen"
+        async with client(mode="drive", target=None, modes=["dry-run", "drive", "guide"]) as (ws, s):
+            assert s.mode == "drive" and s.capture_mode == "screen"
             s.confirmations = False
             await s.call("set_mode", mode="guide")
             for line in ("click 10 10", "press cmd+delete", 'type "hi"'):
@@ -373,9 +373,9 @@ def test_confirmations_off_cannot_let_guide_act():
 
 def test_guide_needs_the_client_to_offer_it():
     async def run():
-        async with client(mode="dry-run", modes=["dry-run", "background", "drive"]) as (ws, s):
+        async with client(mode="dry-run", modes=["dry-run", "drive"]) as (ws, s):
             with pytest.raises(ValueError):
-                s.validate_mode("guide")  # the client listed only dry-run, background and drive
+                s.validate_mode("guide")  # the client listed only dry-run and drive
 
     asyncio.run(run())
 

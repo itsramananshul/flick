@@ -301,7 +301,7 @@ async def client(mode="guide", capabilities=("ax.query", "ax.elements", "draw", 
             # A Mac client: drawing is not in the Windows and Linux clients yet.
             create = dict(
                 mode=mode,
-                modes=["dry-run", "background", mode],
+                modes=["dry-run", "drive", mode],
                 capabilities=list(capabilities),
                 platform="macos",
             )

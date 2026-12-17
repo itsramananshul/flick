@@ -71,8 +71,8 @@ final class FakeSink: PCMSink {
             #expect(ex.open("Safari").error == Executor.guideRefusal)  // the open path refuses on its own too
             #expect(opened == 0 && resolved == 0 && ex.postedCount == 0)
         }
-        // The same executor in Background does reach performOpen (the stubs are live).
-        let bg = Executor(mode: .background, poster: RecordingPoster())
+        // The same executor in Drive does reach performOpen (the stubs are live).
+        let bg = Executor(mode: .drive, poster: RecordingPoster())
         var opened = 0
         bg.resolveOpen = { _ in .app(path: "/Applications/Safari.app") }
         bg.performOpen = { _, _ in opened += 1; return nil }
@@ -112,7 +112,7 @@ final class FakeSink: PCMSink {
                                     label: "Search")])
         #expect(s.executor.postedCount == 0)
         // A line for another mode is not run by a Guide session.
-        s.queue = [WireCommand(cmdID: "c3", line: "click 1 1", mode: "background")]
+        s.queue = [WireCommand(cmdID: "c3", line: "click 1 1", mode: "drive")]
         s.pump()
         #expect(done.last?.1.error == "mode_unavailable")
         #expect(!cfg.interruptsOnInput)  // the user's own clicks never stop a Guide answer
@@ -181,8 +181,8 @@ final class FakeSink: PCMSink {
 
     func sayEnvelope(_ text: String) -> Envelope { Envelope(type: EventType.say, ts: 0, data: ["text": .string(text)]) }
 
-    @MainActor @Test func sayLinesAreSpokenInDryRunAndBackgroundWithoutACloudKey() {
-        for mode: InputMode in [.dryRun, .background, .guide] {
+    @MainActor @Test func sayLinesAreSpokenInEveryModeWithoutACloudKey() {
+        for mode: InputMode in [.dryRun, .drive, .guide] {
             var cfg = SessionConfig()
             cfg.mode = mode
             cfg.speech = SpeechSettings(enabled: true, engine: .openai)  // the cloud voice picked, but there is no key
@@ -219,7 +219,7 @@ final class FakeSink: PCMSink {
     /// request stays quiet, and a user who turned replies off hears nothing.
     @MainActor @Test func repliesToSpokenRequestsAreSpokenUntilTheUserChooses() {
         var cfg = SessionConfig()
-        cfg.mode = .background
+        cfg.mode = .drive
         cfg.speech = SpeechSettings(enabled: false, engine: .openai, spokenRequests: true)
         cfg.speechKey = { "k" }
         let s = ClientSession(config: cfg)

@@ -4,15 +4,8 @@ import Testing
 @testable import FlickClient
 @testable import FlickCore
 
-/// Background input on macOS 27: clicks addressed to a window, quit by name.
-struct BackgroundPortTests {
-    @Test func windowEventsCarryTheLocationAppKitReadsBack() {
-        // A process that gets the event by pid rebuilds locationInWindow from
-        // the primary screen's height: (x, 1440 - y) reads back as (x, y) from the top.
-        let p = CGEventPoster.windowEventLocation(local: CGPoint(x: 120, y: 40), primaryHeight: 1440)
-        #expect(p == CGPoint(x: 120, y: 1400))
-    }
-
+/// Quit by name: which instance, and never an input event.
+struct QuitCommandTests {
     @Test func quitPicksTheInstanceWithADockIconAndAWindow() {
         let helper = InstanceCandidate(pid: 10, regular: false, hasWindow: false)
         let hidden = InstanceCandidate(pid: 11, regular: true, hasWindow: false, hidden: true)

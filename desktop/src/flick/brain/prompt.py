@@ -130,8 +130,9 @@ SYSTEM_PROMPT = _platform_prompt()
 # With the Flick app as the client, `open "Name"` opens and switches apps in
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
-_MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: system-wide shortcuts do not reach the app you are working in.
-- To quit an app, write quit "Name" (quit "Safari"), never cmd+q: it works in the background and never force-quits.
+_MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write open "Name" (open "Safari", open "TextEdit", open "Downloads"). Never use Spotlight (cmd+space) or cmd+tab for that: open is faster.
+- To quit an app, write quit "Name" (quit "Safari"), never cmd+q: it quits the app like its Quit menu and never force-quits.
+- To go to a web page, or to search a site, open its full address directly instead of clicking and typing in the page: open "https://www.youtube.com/results?search_query=lofi+music", open "https://en.wikipedia.org/wiki/Cincinnati". The page opens in the browser the user is in.
 - When the user asks to close or quit something, close exactly that one thing once, then done. Never close another window, tab or app, and never answer "don't save" for the user.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
 OPEN_COMMAND_LINE = (
@@ -142,30 +143,12 @@ OPEN_COMMAND_LINE = (
 )
 
 # The Windows app client opens an app by its Start-menu name (no URLs or
-# folders: its launcher takes app names only), and its Background mode posts
-# no shortcut with ctrl, alt, shift or win (the client refuses them).
+# folders: its launcher takes app names only).
 _WINDOWS_START_LINE = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
 _WINDOWS_OPEN_LINES = """- To open an app or switch to it, write open "Name" with the name the Start menu shows (open "Notepad", open "Calculator"). Never use Start (win) or alt+tab for that.
 - Inside an app, ctrl+l focuses a browser address bar, ctrl+t opens a new tab, ctrl+n a new window or document."""
 WINDOWS_OPEN_COMMAND_LINE = (
     'open "Name"               (open an app by its Start menu name, or find it open: open "Notepad")\n'
-)
-WINDOWS_BACKGROUND_HINT = (
-    "Mode: background. You act inside one app's windows while the user keeps their own pointer and keyboard. "
-    'Shortcuts with ctrl, alt, shift or win are refused here: open apps with open "Name", press buttons and '
-    "menu items with press #N or a click, and type text with type. If something can only be done by a "
-    "shortcut, say so with say and ask the user to switch to Drive mode."
-)
-
-# Background mode acts inside one app at a time without the user's focus or
-# pointer. Said every turn, because a model's habit is Spotlight first.
-BACKGROUND_HINT = (
-    "Mode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. "
-    "Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, "
-    'Mission Control) do nothing: open or switch apps with open "Name", and click inside a window before '
-    "typing or pressing keys there. The app you work in usually stays behind the user's own, so "
-    "frontmost_app in the client state is the user's app, not where your keys went: when you report what "
-    "you did, name the app you opened or clicked in, as the screenshot shows it."
 )
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"

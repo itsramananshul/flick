@@ -65,7 +65,7 @@ async def brain(tmp_path):
     hub = Hub(config, owner_token=APP_OWNER_TOKEN)
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
-            await send(ws, "session.create", mode="dry-run", modes=["dry-run", "background", "drive"],
+            await send(ws, "session.create", mode="dry-run", modes=["dry-run", "drive"],
                        drive_consent=True, **owner_fields(),
                        displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])])
             await until(ws, "computer.label.updated", label="Listening")

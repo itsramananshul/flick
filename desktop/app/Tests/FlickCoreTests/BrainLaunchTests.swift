@@ -81,18 +81,15 @@ import Testing
         // Demo picked with Drive allowed: the scripted click and typing must stay a dry run
         // (or Guide, which never acts and refuses those lines in the executor).
         for requested in InputMode.allCases {
-            for consent in [false, true] {
-                #expect(BrainLaunch.effectiveMode(requested: requested, provider: "Demo", driveConsent: consent)
-                        == (requested == .guide ? .guide : .dryRun))
-            }
+            #expect(BrainLaunch.effectiveMode(requested: requested, provider: "Demo")
+                    == (requested == .guide ? .guide : .dryRun))
         }
         #expect(BrainLaunch.provider(named: "Demo").scripted)
         #expect(BrainLaunch.providers.filter(\.scripted).map(\.name) == ["Demo"])
-        // Real models keep the requested mode; Drive still needs consent.
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: true) == .drive)
-        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI", driveConsent: false) == .background)
-        #expect(BrainLaunch.effectiveMode(requested: .background, provider: "Local", driveConsent: false) == .background)
-        #expect(BrainLaunch.effectiveMode(requested: .dryRun, provider: "Gemini", driveConsent: true) == .dryRun)
+        // Real models keep the requested mode: Drive needs no extra step.
+        #expect(BrainLaunch.effectiveMode(requested: .drive, provider: "OpenAI") == .drive)
+        #expect(BrainLaunch.effectiveMode(requested: .guide, provider: "Local") == .guide)
+        #expect(BrainLaunch.effectiveMode(requested: .dryRun, provider: "Gemini") == .dryRun)
     }
 
     @Test func onlyLocalURLsAreStarted() {

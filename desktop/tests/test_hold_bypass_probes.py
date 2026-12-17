@@ -117,7 +117,7 @@ def wire_check(reported, lines, confirmations=True, platform="macos"):
     async def go():
         s = Session(Config(decider="fake", confirmations=confirmations))
         try:
-            s.mode = "background"
+            s.mode = "drive"
             s.platform = platform
             s.cmd_id = "c_test"
             s.state["held"] = reported

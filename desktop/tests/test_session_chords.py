@@ -1,6 +1,6 @@
 """macOS lock, log out, Force Quit and power chords: loginwindow handles them
-even when the keys are posted to one process, so Private Drive and Background
-refuse them with the rest of their turn, like the other system shortcuts."""
+even when the keys are posted to one process, so Private Drive
+refuses them with the rest of their turn, like the other system shortcuts."""
 
 import asyncio
 
@@ -56,7 +56,7 @@ def test_session_chords_are_macos_only():
         assert not global_shortcut(press(keys), "linux"), keys
 
 
-@pytest.mark.parametrize("mode", ["private_drive", "background"])
+@pytest.mark.parametrize("mode", ["private_drive"])
 def test_a_lock_chord_is_refused_with_the_rest_of_its_turn(monkeypatch, mode):
     as_brain_host(monkeypatch, "macos")
     brain, provider, backend, _ = make(

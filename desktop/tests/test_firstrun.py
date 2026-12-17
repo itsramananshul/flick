@@ -287,7 +287,7 @@ async def _session(cfg, mode):
                 ws,
                 "session.create",
                 mode=mode,
-                modes=["dry-run", "background", "drive"],
+                modes=["dry-run", "drive"],
                 drive_consent=True,
                 **owner_fields(),
             )
@@ -298,7 +298,7 @@ async def _session(cfg, mode):
             yield ws, next(iter(hub.sessions))
 
 
-@pytest.mark.parametrize("mode", ["background", "drive"])
+@pytest.mark.parametrize("mode", ["drive"])
 def test_scripted_model_never_acts_outside_dry_run(mode):
     """Demo picked, Drive allowed: the scripted click and typing must not reach a real app."""
 
@@ -323,7 +323,7 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
 
 def test_per_task_scripted_provider_refused_outside_dry_run():
     async def run():
-        async with _session(Config(provider="openrouter:some/model", decider="local"), "background") as (_, s):
+        async with _session(Config(provider="openrouter:some/model", decider="local"), "drive") as (_, s):
             with pytest.raises(DryRunOnly):
                 await s.call("run_task", text="hi", provider="fake:demo")
             assert s.job is None
@@ -334,7 +334,7 @@ def test_per_task_scripted_provider_refused_outside_dry_run():
 def test_scripted_sink_refuses_each_line_outside_dry_run():
     """Defence in depth: even if the mode changed mid-task, scripted lines stay unsent."""
     s = Session(Config())
-    s.mode = "background"
+    s.mode = "drive"
     res = asyncio.run(WireSink(s, scripted=True).execute(parse_line("click 640 360"), None))
     assert res.error == "dry_run_only"
     s.tasks.close()

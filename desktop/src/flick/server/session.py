@@ -22,10 +22,9 @@ from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import HeldSpeech, clean_transcript, heard_speech, is_fragment, is_new_instruction, is_stop
 from ..brain import BrainConfig
-from ..brain.prompt import BACKGROUND_HINT, WINDOWS_BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import split_spec
-from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
+from ..platforms import PLATFORMS  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
@@ -46,7 +45,7 @@ from ..link import runtime as link
 HEADER = struct.Struct(">BdI")
 OVERLAY_CHARS = 40  # the app's overlay label (CompanionNotice.limit)
 ACTION_TIMES_KEPT = 200
-MODES = {"dry-run", "background", "drive", "guide"}
+MODES = {"dry-run", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
@@ -427,11 +426,13 @@ class Session:
 
     def scripted_ok(self, mode):
         """May a scripted model (fake:) send input in `mode`? Dry-run and
-        Guide always (Guide never sends input). Otherwise only background
-        mode for a client that limits capture and input to one declared app
-        (`target_app`, e.g. FixtureApp in tests and benches): events then go
-        to that app's pid and nowhere else."""
-        return mode in ("dry-run", "guide") or (mode == "background" and bool(self.target_app) and not self.local)
+        Guide always (Guide never sends input). Otherwise only Private Drive
+        for a client that limits capture and input to one declared app
+        (`target_app`, e.g. FixtureApp in tests and benches): its clicks land
+        only in that app and its keys go only to it."""
+        return mode in ("dry-run", "guide") or (
+            mode == "drive" and bool(self.target_app) and self.private_capture and not self.local
+        )
 
     async def create(self, data):
         modes = data.get("modes", [])
@@ -1092,7 +1093,6 @@ class Session:
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,
-                background=self.mode == "background",
                 private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
                 # Drawing is a client feature: only a client that says it
                 # draws (capability `draw`) gets shapes, cards and ink.
@@ -1100,10 +1100,6 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )
-        if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
-            b.hints.append(BACKGROUND_HINT)
-        elif planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "windows":
-            b.hints.append(WINDOWS_BACKGROUND_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
@@ -1412,7 +1408,7 @@ class Session:
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
         "mode_unavailable": "that mode is not available",
-        "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
+        "guide_mode": "Guide mode never acts; switch to Drive to run it",
     }
 
     def start_instant(self, text, intent, mode=None, decider=None, user=False):
@@ -1708,10 +1704,9 @@ class Session:
             raise ValueError("invalid answer")
         self.idle()
         self.validate_mode(self.mode)
-        # Private mode: Insert types only into the shared app. Background
-        # types into its process alone; Drive types into the frontmost app,
-        # so the client's last state must say the shared app is frontmost
-        # (the client checks again right before typing).
+        # Private mode: Insert types only into the shared app. Drive types
+        # into the frontmost app, so the client's last state must say the
+        # shared app is frontmost (the client checks again right before typing).
         if self.target_app and self.mode == "drive" and self.state.get("frontmost_app") != self.target_app:
             await self.emit(
                 "error", code="insert", message="Private mode inserts only into the shared app; switch to it first"

@@ -8,7 +8,8 @@ import FlickCore
 public enum PostTarget: Hashable, Sendable {
     /// The HID event stream (drive mode): moves the real pointer.
     case system
-    /// One process (background mode): the real pointer does not move.
+    /// One process: keys for the shared app in Private Drive, after a check
+    /// that it is in front.
     case process(pid_t)
 }
 
@@ -49,90 +50,6 @@ public final class CGEventPoster: EventPoster {
     }
 
     public static var canPost: Bool { CGPreflightPostEventAccess() }
-
-    /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
-    static let windowUnderPointer = CGEventField(rawValue: 91)!
-    static let windowThatCanHandle = CGEventField(rawValue: 92)!
-
-    /// The target app's on-screen window under `p`, else its frontmost normal window.
-    public static func windowID(pid: pid_t, at p: CGPoint) -> CGWindowID? { window(pid: pid, at: p)?.id }
-
-    /// Like windowID, with the window's bounds (global points, top-left origin).
-    public static func window(pid: pid_t, at p: CGPoint) -> (id: CGWindowID, bounds: CGRect)? {
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return nil
-        }
-        var fallback: (id: CGWindowID, bounds: CGRect)?
-        for w in info {
-            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
-                let id = w[kCGWindowNumber as String] as? CGWindowID,
-                let b = w[kCGWindowBounds as String] as? [String: CGFloat]
-            else { continue }
-            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if r.contains(p) { return (id, r) }
-            if fallback == nil { fallback = (id, r) }
-        }
-        return fallback
-    }
-
-    /// The NSEvent location that a process receiving the event by pid reads
-    /// as `locationInWindow == (local.x, windowHeight - local.y)`: AppKit
-    /// rebuilds it from the primary screen's height, not the window's.
-    public static func windowEventLocation(local: CGPoint, primaryHeight: CGFloat) -> CGPoint {
-        CGPoint(x: local.x, y: primaryHeight - local.y)
-    }
-
-    static func nsType(_ t: CGEventType) -> NSEvent.EventType? {
-        switch t {
-        case .mouseMoved: return .mouseMoved
-        case .leftMouseDown: return .leftMouseDown
-        case .leftMouseUp: return .leftMouseUp
-        case .leftMouseDragged: return .leftMouseDragged
-        case .rightMouseDown: return .rightMouseDown
-        case .rightMouseUp: return .rightMouseUp
-        case .rightMouseDragged: return .rightMouseDragged
-        case .otherMouseDown: return .otherMouseDown
-        case .otherMouseUp: return .otherMouseUp
-        case .otherMouseDragged: return .otherMouseDragged
-        default: return nil
-        }
-    }
-
-    private var eventNumber = 1000
-
-    /// A mouse event for a background app, addressed to its window: built
-    /// as an NSEvent with the window number (field 51) and fields 91/92, the
-    /// way AppKit's own events arrive. On macOS 27 a pid-posted CGEvent with
-    /// only fields 91/92 often never reaches the control. nil: no window of
-    /// that app, or AppKit would not build the event (the caller falls back).
-    func windowMouseEvent(_ type: CGEventType, pid: pid_t, at point: CGPoint, clickState: Int) -> CGEvent? {
-        guard let nsType = Self.nsType(type), let win = Self.window(pid: pid, at: point) else { return nil }
-        let local = CGPoint(x: point.x - win.bounds.minX, y: point.y - win.bounds.minY)
-        let primary = CGDisplayBounds(CGMainDisplayID()).height
-        if type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown { eventNumber += 1 }
-        let pressed = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
-            || type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged
-        guard let ns = NSEvent.mouseEvent(
-            with: nsType, location: Self.windowEventLocation(local: local, primaryHeight: primary > 0 ? primary : 1440),
-            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(win.id),
-            context: nil, eventNumber: type == .mouseMoved ? 0 : eventNumber, clickCount: clickState,
-            pressure: pressed ? 1 : 0),
-            let ev = ns.cgEvent
-        else { return nil }
-        ev.setIntegerValueField(.eventTargetUnixProcessID, value: Int64(pid))
-        ev.setIntegerValueField(Self.windowUnderPointer, value: Int64(win.id))
-        ev.setIntegerValueField(Self.windowThatCanHandle, value: Int64(win.id))
-        return ev
-    }
-
-    /// Events posted to a process skip the window server's hit test; without
-    /// a window number AppKit cannot route a click or a wheel event to the
-    /// window under `point`. The real pointer is not involved.
-    func route(_ ev: CGEvent, to target: PostTarget, at point: CGPoint) {
-        guard case .process(let pid) = target, let wid = Self.windowID(pid: pid, at: point) else { return }
-        ev.setIntegerValueField(Self.windowUnderPointer, value: Int64(wid))
-        ev.setIntegerValueField(Self.windowThatCanHandle, value: Int64(wid))
-    }
 
     func tag(_ ev: CGEvent, flags: UInt64) {
         ev.setIntegerValueField(.eventSourceUserData, value: Flick.eventTag)
@@ -175,25 +92,27 @@ public final class CGEventPoster: EventPoster {
             case .mouseUp: type = t.up
             default: type = t.drag
             }
-            if case .process(let pid) = target,
-               let ev = windowMouseEvent(type, pid: pid, at: point, clickState: e.kind == .mouseMove ? 0 : e.clickState)
-            {
-                tag(ev, flags: e.flags)
-                deliver(ev, target)
-                lastPoint[target] = point
-                return
-            }
             guard let ev = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: t.cg) else {
                 throw PostError.createFailed(e.kind.rawValue)
             }
             if e.kind == .mouseDown || e.kind == .mouseUp {
                 ev.setIntegerValueField(.mouseEventClickState, value: Int64(e.clickState))
             }
-            route(ev, to: target, at: point)
             tag(ev, flags: e.flags)
             deliver(ev, target)
             lastPoint[target] = point
         case .keyDown, .keyUp:
+            if let key = e.key, let media = MediaKey(key) {
+                // The volume keys are not keyboard events: a key code 72/73
+                // event changes nothing. They are system-defined events, the
+                // ones the keyboard's own volume keys send, and they act on
+                // the whole Mac whatever app is in front, so they go to the
+                // system in both modes and never move the pointer.
+                guard let ev = media.event(down: e.kind == .keyDown) else { throw PostError.createFailed("media key") }
+                ev.setIntegerValueField(.eventSourceUserData, value: Flick.eventTag)
+                ev.post(tap: .cghidEventTap)
+                return
+            }
             // Character keys follow the user's layout (AZERTY code 0 is "q").
             guard let key = e.key, let stroke = downStrokes[key] ?? KeyboardLayout.shared.resolveStroke(key),
                 let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.code), keyDown: e.kind == .keyDown)
@@ -216,12 +135,35 @@ public final class CGEventPoster: EventPoster {
                 throw PostError.createFailed("scroll")
             }
             ev.location = point
-            // Like a click: without the window number a background app
-            // (Safari, any WebKit view) drops the wheel event, and the page
-            // never moves although the post "succeeded".
-            route(ev, to: target, at: point)
             tag(ev, flags: e.flags)
             deliver(ev, target)
         }
+    }
+}
+
+/// A media key (volume, mute) as the keyboard sends it: an NSEvent of type
+/// system-defined, subtype 8, with the key type and its down or up state in data1.
+public struct MediaKey: Equatable {
+    /// NX_KEYTYPE_SOUND_UP, NX_KEYTYPE_SOUND_DOWN, NX_KEYTYPE_MUTE.
+    public let keyType: Int
+
+    public init?(_ key: String) {
+        switch key {
+        case "volumeup": keyType = 0
+        case "volumedown": keyType = 1
+        case "mute": keyType = 7
+        default: return nil
+        }
+    }
+
+    /// data1: key type in the high 16 bits, 0xA (down) or 0xB (up) in bits 8-15.
+    public func data1(down: Bool) -> Int { (keyType << 16) | ((down ? 0xA : 0xB) << 8) }
+
+    public func event(down: Bool) -> CGEvent? {
+        NSEvent.otherEvent(
+            with: .systemDefined, location: .zero,
+            modifierFlags: NSEvent.ModifierFlags(rawValue: down ? 0xA00 : 0xB00),
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+            subtype: 8, data1: data1(down: down), data2: -1)?.cgEvent
     }
 }

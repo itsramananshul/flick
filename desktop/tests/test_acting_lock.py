@@ -123,7 +123,7 @@ def test_insert_says_another_agent_is_acting():
     from test_server import client, send, until
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             with acting.acting():
                 await send(ws, "answer.insert", text="hello")
                 assert "acting on this computer" in (await until(ws, "error", code="agent_acting"))["message"]

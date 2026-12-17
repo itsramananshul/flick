@@ -502,7 +502,7 @@ struct OnboardingView: View {
             }
             HStack(spacing: 12) {
                 Text("Mode").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-                OBSegments(label: "Mode", options: [(InputMode.background, "Background: acts for you"),
+                OBSegments(label: "Mode", options: [(InputMode.drive, "Drive: acts for you"),
                                                     (.guide, "Guide: points, you click")],
                            selection: $state.mode)
             }
@@ -610,7 +610,7 @@ struct AnyButtonStyle: ButtonStyle {
 
 // MARK: - The practice run
 
-/// The scripted first try: Background mode on a practice directory drawn in
+/// The scripted first try: a practice directory drawn in
 /// the window. No model, no capture, no event is posted.
 enum GuidePhase: Int, CaseIterable {
     case idle, asked, clickField, typing, pressSearch, done

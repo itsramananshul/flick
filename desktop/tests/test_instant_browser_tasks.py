@@ -123,7 +123,7 @@ def test_keep_scrolling_stops_where_the_page_stops_moving(monkeypatch):
     monkeypatch.setattr(session_mod, "SCROLL_ON_PAUSE_S", 0.01)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             # Two pages move the screen, then two steps change nothing: the end.
             monkeypatch.setattr(s.ring, "wait_change_after", _scrolled([True, True, False, False]))
             await send(ws, "input.text.append", text="keep scrolling")
@@ -131,7 +131,7 @@ def test_keep_scrolling_stops_where_the_page_stops_moving(monkeypatch):
             for _ in range(4):
                 c = (await until(ws, "computer.commands"))["cmds"][0]
                 lines.append(c["line"])
-                assert c["mode"] == "background"
+                assert c["mode"] == "drive"
                 await ack(ws, c)
             done = await until(ws, "task.updated", state="done")
             assert done["title"] == "keep scrolling"
@@ -148,7 +148,7 @@ def test_keep_scrolling_stops_on_a_refused_step(monkeypatch):
     monkeypatch.setattr(session_mod, "SCROLL_ON_PAUSE_S", 0.01)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             monkeypatch.setattr(s.ring, "wait_change_after", _scrolled([True] * 50))
             await send(ws, "input.text.append", text="scroll down continuously")
             c = (await until(ws, "computer.commands"))["cmds"][0]
@@ -206,7 +206,7 @@ def test_lower_the_volume_runs_two_presses_through_the_gate_without_asking(monke
     NoNetwork(monkeypatch)
 
     async def run():
-        async with client("background") as (ws, s):  # Auto: confirmations on
+        async with client("drive") as (ws, s):  # Auto: confirmations on
             await send(ws, "input.text.append", text="lower the volume")
             for _ in range(2):
                 assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"

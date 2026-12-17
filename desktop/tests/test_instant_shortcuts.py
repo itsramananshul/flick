@@ -117,14 +117,14 @@ def test_spoken_find_runs_with_no_model_and_through_the_gate(monkeypatch):
     net = NoNetwork(monkeypatch)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "client.state", held=[], frontmost_app="Safari")
             await send(ws, "input.text.append", text="Open the find bar.")
             started = await until(ws, "computer.safety.started")
             finished = await until(ws, "computer.safety.finished", cmd_id=started["cmd_id"])
             assert finished["outcome"] == "allow"
             c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["line"] == "press cmd+f" and c["mode"] == "background"
+            assert c["line"] == "press cmd+f" and c["mode"] == "drive"
             await ack(ws, c)
             assert (await until(ws, "task.updated", state="done"))["title"] == "Open the find bar."
             await asyncio.wait_for(s.job, 1)
@@ -143,7 +143,7 @@ def test_a_denied_shortcut_posts_nothing(monkeypatch):
     monkeypatch.setattr(SafetyGate, "assess", deny)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "input.text.append", text="undo")
             assert (await until(ws, "computer.safety.finished"))["outcome"] == "block"
             err = await until(ws, "error", code="instant")

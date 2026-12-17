@@ -5,7 +5,7 @@ streamed as the app streams the microphone: PCM16 at 24 kHz, then
 input.audio.end. The fake Whisper server on 127.0.0.1 answers with what the
 real whisper.cpp base model wrote for each file (RECORDED, measured with
 scripts/voice_e2e.py), so no model is needed. The client stands in for the
-app bound to FixtureApp in background mode: it acknowledges commands and
+app bound to FixtureApp in Private Drive: it acknowledges commands and
 records them. Networking to anything but loopback is blocked throughout.
 """
 
@@ -208,6 +208,8 @@ def wire(cfg, body, monkeypatch):
     buf = io.BytesIO()
     Image.new("RGB", (320, 200), "white").save(buf, "JPEG")
 
+    cfg.drive_allowed = True  # the app's session: Drive with its consent
+
     async def run():
         async with serve(Hub(cfg).websocket, "127.0.0.1", 0, origins=[None], max_size=8 << 20) as server:
             port = server.sockets[0].getsockname()[1]
@@ -215,11 +217,12 @@ def wire(cfg, body, monkeypatch):
                 c = Client(ws)
                 await c.send(
                     "session.create",
-                    mode="background",
-                    modes=["dry-run", "background"],
+                    mode="drive",
+                    modes=["dry-run", "drive"],
                     target_app="FixtureApp",
                     capture="app",
                     platform="macos",
+                    drive_consent=True,
                 )
                 await ws.send(HEADER.pack(1, 0.5, 1) + buf.getvalue())
                 created = await c.wait(lambda e: e["type"] == "session.created")

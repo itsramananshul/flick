@@ -197,6 +197,53 @@ public enum EventPlanner {
         }
     }
 
+    /// How Drive moves like a hand: the pointer glides to a click in a few
+    /// hops (about 150 ms) instead of jumping, so hover menus and pages that
+    /// watch the pointer see it arrive, and a long scroll goes out as a run of
+    /// pixel wheel events a frame apart instead of one jump. `from` is where
+    /// the pointer is now. Keys and typing are unchanged: a burst.
+    public static let glideHops: [Double] = [0.55, 0.88]
+    public static let glideStepMs = 45
+    public static let glideSettleMs = 30
+    public static let glideMinDistance = 12.0
+    public static let scrollStepPoints = 200
+    public static let scrollStepMs = 12
+
+    public static func driven(_ evs: [OSEvent], from p: (x: Double, y: Double)?) -> [OSEvent] {
+        var out: [OSEvent] = []
+        out.reserveCapacity(evs.count + 8)
+        for (i, e) in evs.enumerated() {
+            if i == 0, e.kind == .mouseMove, let x = e.x, let y = e.y, let p,
+               hypot(x - p.x, y - p.y) >= glideMinDistance {
+                for t in glideHops {
+                    out.append(OSEvent(.mouseMove, x: p.x + (x - p.x) * t, y: p.y + (y - p.y) * t, flags: e.flags))
+                    out.append(OSEvent(.sleep, ms: glideStepMs))
+                }
+                out.append(e)
+                if evs.count > 1 { out.append(OSEvent(.sleep, ms: glideSettleMs)) }
+                continue
+            }
+            if e.kind == .scroll, max(abs(e.dx), abs(e.dy)) > scrollStepPoints {
+                let n = Int((Double(max(abs(e.dx), abs(e.dy))) / Double(scrollStepPoints)).rounded(.up))
+                var sentX = 0, sentY = 0
+                for k in 1...n {
+                    let wantX = Int((Double(e.dx) * Double(k) / Double(n)).rounded())
+                    let wantY = Int((Double(e.dy) * Double(k) / Double(n)).rounded())
+                    var step = e
+                    step.dx = wantX - sentX
+                    step.dy = wantY - sentY
+                    sentX = wantX
+                    sentY = wantY
+                    out.append(step)
+                    if k < n { out.append(OSEvent(.sleep, ms: scrollStepMs)) }
+                }
+                continue
+            }
+            out.append(e)
+        }
+        return out
+    }
+
     /// Release everything held: mouse button first, then keys in reverse press order.
     /// `at` (global points) is where the button went down: the button is
     /// dragged back there and let go there, since a button fires where it is

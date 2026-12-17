@@ -274,9 +274,10 @@ def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
         await client_says(s, "client.state", sent, held=[], frontmost_app=None, pointer={"x": 10, "y": 10})
         await client_says(s, "input.text.append", sent, text="show me a dry run")
         await drive(s, ws, sent, lambda ev: ev["type"] == "task.updated" and ev["data"]["state"] in ("done", "stopped"))
-        # A gated action in background mode for a target-bound client: confirm.request, then denial.
+        # A gated action in Private Drive for a target-bound client: confirm.request, then denial.
         # (Deleting asks; holding keys no longer does.)
-        s.mode, s.modes, s.target_app = "background", {"dry-run", "background"}, "FixtureApp"
+        s.mode, s.modes, s.target_app, s.consent = "drive", {"dry-run", "drive"}, "FixtureApp", True
+        s.capture_mode = "app"
         used.append(confirmed_combo(s))
         work = asyncio.create_task(s.call("act", lines=[used[-1]]))
         await drive(s, ws, sent, lambda ev: ev["type"] == "confirm.request")

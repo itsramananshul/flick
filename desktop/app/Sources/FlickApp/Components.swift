@@ -23,18 +23,16 @@ struct Keycap: View {
     }
 }
 
-/// Guide | Background | Drive | Dry run, as a capsule track (windows).
+/// Guide | Drive | Dry run, as a capsule track (windows).
 struct ModeSegments: View {
     @Binding var mode: InputMode
-    var driveAllowed: Bool
     var body: some View {
         HStack(spacing: 2) {
             ForEach(InputMode.flickOrder, id: \.self) { m in
-                let disabled = m == .drive && !driveAllowed
-                Button { if !disabled { mode = m } } label: {
+                Button { mode = m } label: {
                     Text(m.title)
                         .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : (mode == m ? P.ink : P.ink2))
+                        .foregroundStyle(mode == m ? P.ink : P.ink2)
                         .frame(maxWidth: .infinity)
                         .frame(height: 26)
                         .background {
@@ -47,7 +45,7 @@ struct ModeSegments: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(disabled ? "Turn on Allow Drive in Settings first" : m.note)
+                .help(m.note)
                 .accessibilityLabel(m.title)
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
@@ -61,12 +59,11 @@ struct ModeSegments: View {
 
 extension InputMode {
     /// The order people meet them in: safest first.
-    static let flickOrder: [InputMode] = [.guide, .background, .drive, .dryRun]
+    static let flickOrder: [InputMode] = [.guide, .drive, .dryRun]
 
     var title: String {
         switch self {
         case .dryRun: return "Dry run"
-        case .background: return "Background"
         case .drive: return "Drive"
         case .guide: return "Guide"
         }
@@ -74,7 +71,6 @@ extension InputMode {
     var note: String {
         switch self {
         case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Acts in your apps while you keep working. Your pointer stays put."
         case .drive: return "Uses your real mouse and keyboard. Move to take over."
         case .guide: return "Explains, points and draws. You do the clicking; it never acts."
         }
@@ -82,7 +78,6 @@ extension InputMode {
     var symbol: String {
         switch self {
         case .dryRun: return "eye"
-        case .background: return "square.stack.3d.up"
         case .drive: return "cursorarrow.motionlines"
         case .guide: return "hand.point.up.left"
         }

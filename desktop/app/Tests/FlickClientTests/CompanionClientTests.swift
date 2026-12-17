@@ -40,8 +40,7 @@ final class FakeInputs: AudioInputListing {
     @Test func privateModeInsertRule() {
         // Whole screen: no restriction.
         #expect(ClientSession.insertRefusal(mode: .drive, targetApp: nil, targetFrontmost: false) == nil)
-        // Private mode: Background types into the shared app's process; Dry run types nothing.
-        #expect(ClientSession.insertRefusal(mode: .background, targetApp: "Notes", targetFrontmost: false) == nil)
+        // Private mode: Dry run types nothing.
         #expect(ClientSession.insertRefusal(mode: .dryRun, targetApp: "Notes", targetFrontmost: false) == nil)
         // Drive types into the frontmost app: only when that is the shared app.
         #expect(ClientSession.insertRefusal(mode: .drive, targetApp: "Notes", targetFrontmost: true) == nil)

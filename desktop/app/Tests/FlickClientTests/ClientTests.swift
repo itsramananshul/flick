@@ -38,13 +38,13 @@ import Testing
     @Test func wireModeCannotUpgradeInput() {
         var config = SessionConfig()
         config.mode = .drive
+        config.driveConsent = false  // Drive without its consent never runs, whatever the wire says
         let s = ClientSession(config: config)
         func backend(_ mode: String?) -> InputMode? {
             s.backend(for: WireCommand(cmdID: "c", line: "press a", frameSeq: nil, mode: mode))?.mode
         }
         #expect(backend("dry-run") == .dryRun)
         #expect(backend("drive") == nil)
-        #expect(backend("background") == nil)
         #expect(backend(nil) == nil)
         s.userStop()
         #expect(backend("dry-run") == nil)
@@ -59,7 +59,7 @@ import Testing
             #expect(!out.ok && out.error == (mode == .guide ? Executor.guideRefusal : "no_target_app") && out.planned.isEmpty)
         }
         // The element belongs to another process than the target: refused before any AX read or action.
-        let finder = Executor(mode: .background, targetApp: "com.apple.finder")
+        let finder = Executor(mode: .drive, targetApp: "com.apple.finder")
         if Apps.find("com.apple.finder") != nil {
             let out = finder.executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
             #expect(!out.ok && out.error == "off_target_element" && finder.postedCount == 0)
@@ -172,7 +172,7 @@ import Testing
                       "press rightcmd+ctrl+q", "press command+control+Q", "press cmd+opt+esc", "press fn+ctrl+cmd+q",
                       "press cmd+option+shift+escape"])
     func sessionChordsAreNeverPosted(text: String) {
-        for (mode, appOnly) in [(InputMode.drive, true), (.drive, false), (.background, true)] {
+        for (mode, appOnly) in [(InputMode.drive, true), (.drive, false)] {
             let (e, poster) = executor(mode)
             e.restrictClicksToTarget = appOnly
             let out = e.execute(line(text), mapping: nil)
@@ -189,7 +189,7 @@ import Testing
                       "press ctrl+shift+cmd+5", "press cmd+option+d", "press cmd+f5", "press option+cmd+f5",
                       "press ctrl+f2", "press ctrl+f3", "press ctrl+f8", "press fn+ctrl+f2", "press rightcmd+space"])
     func systemShortcutsStayOutOfTheSharedApp(text: String) {
-        for mode in [InputMode.drive, .background] {
+        for mode in [InputMode.drive] {
             let (e, poster) = executor(mode)
             let out = e.execute(line(text), mapping: nil)
             #expect(!out.ok && out.error == Executor.appOnlyChordRefused, "\(mode) \(text)")
@@ -217,8 +217,6 @@ import Testing
     /// Text typed while cmd or control is held goes out with their flags, so
     /// `type "q"` after `hold control` and `hold cmd` would lock the Mac.
     @Test func textIsNotTypedWhileCmdOrControlIsHeld() {
-        // (Background holds keys only in a running target app: its posting
-        // path is covered by aTypedChunkWithShortcutFlagsIsNeverPosted.)
         for (mode, appOnly) in [(InputMode.drive, true), (.drive, false)] {
             for mods in [["control", "cmd"], ["cmd"], ["rightcontrol"]] {
                 let (e, poster) = executor(mode)
@@ -237,7 +235,7 @@ import Testing
     }
 
     @Test func aTypedChunkWithShortcutFlagsIsNeverPosted() throws {
-        for mode in [InputMode.drive, .background] {
+        for mode in [InputMode.drive] {
             let (e, poster) = executor(mode)
             for mods in [["control", "cmd"], ["cmd"], ["control"]] {
                 #expect(throws: Executor.RefusedKeys.self) {
@@ -303,7 +301,7 @@ import Testing
     @Test func fastPathLineNeverFallsBackToAClickAtTheCentre() {
         // `ax_only` (the brain's fast safety path): a field that refuses AX
         // focus is refused, with nothing clicked or typed, in every mode.
-        for mode in [InputMode.background, .drive] {
+        for mode in [InputMode.drive] {
             let poster = RecordingPoster()
             let e = Executor(mode: mode, targetApp: "FixtureApp", poster: poster)
             e.frontmostPID = { 42 }
@@ -321,25 +319,14 @@ import Testing
         #expect(!out.ok && out.error == "ax_focus_failed" && poster.log.isEmpty)
         // Without the flag (the normal path) the click fallback is unchanged.
         var clicks = 0
-        let normal = Executor(mode: .background, targetApp: "FixtureApp", poster: RecordingPoster())
+        let normal = Executor(mode: .drive, targetApp: "FixtureApp", poster: RecordingPoster())
+        normal.frontmostPID = { 42 }
         _ = normal.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, axInsert: { nil },
                                    clickCenter: { clicks += 1; return ExecOutcome(ok: false, error: "stub", via: "none") })
         #expect(clicks == 1)
         // The wire field decodes.
         let wire = try? JSONDecoder().decode(WireCommand.self, from: Data(#"{"cmd_id":"c","line":"press #1","ax_only":true}"#.utf8))
         #expect(wire?.ax_only == true)
-    }
-
-    @Test func backgroundTypeIntoElementKeepsItsKeyFallback() {
-        // Background mode posts keys to the target's pid, so frontmost does not matter.
-        let poster = RecordingPoster()
-        let e = Executor(mode: .background, targetApp: "FixtureApp", poster: poster)
-        e.frontmostPID = { 999 }
-        let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
-                                    clickCenter: { Issue.record("no click in background"); return ExecOutcome(ok: true, via: "x") })
-        // Not refused for frontmost; whatever it posts goes to one process, never the system stream.
-        #expect(out.error != "off_target_element")
-        #expect(poster.log.allSatisfy { $0.1 != .system })
     }
 
     @Test func dryRunSessionChecksElementsAgainstItsTarget() {
@@ -364,11 +351,11 @@ import Testing
         #expect(ex.held.isEmpty)
     }
 
-    /// New defaults: Background (acting), the whole screen, confirmations on.
-    @Test func sessionDefaultsAreBackgroundScreenAndConfirm() {
+    /// New defaults: Drive (acting), the whole screen, confirmations on.
+    @Test func sessionDefaultsAreDriveScreenAndConfirm() {
         let c = SessionConfig()
-        #expect(c.mode == .background && c.captureMode == .screen && c.confirmations)
-        #expect(!c.isPrivate && !c.interruptsOnInput)  // your own input does not stop Background
+        #expect(c.mode == .drive && c.driveConsent && c.captureMode == .screen && c.confirmations)
+        #expect(!c.isPrivate && c.interruptsOnInput)  // your own input stops Drive
         var priv = SessionConfig()
         priv.targetApp = "FixtureApp"
         #expect(!priv.isPrivate)  // a target app alone is not Private mode
@@ -411,6 +398,7 @@ import Testing
         ex.windowStack = { [StackedWindow(x: 100, y: 100, w: 200, h: 100, isTarget: true),
                             StackedWindow(x: 400, y: 100, w: 100, h: 100, isTarget: true)] }
         ex.pointerLocation = { (350, 150) }
+        ex.glide = false  // the events of the click itself (DriveGlideTests covers the glide)
         let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
 
         let gap = ex.execute(.click(x: 350, y: 150, button: .left, count: 1), mapping: m)
@@ -1026,7 +1014,7 @@ import Testing
         // `kAXSelectedTextAttribute` asynchronously across renderer IPC.
         // Without settling, `axType` saw stale `"\n"`, called `kAXValueAttribute`,
         // returned nil, and fell back to `pid-events`, inserting the text twice.
-        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
         ex.axTypeSettleTimeout = 0.05
         var sleeps = 0
         ex.axTypeSleep = { _ in sleeps += 1 }
@@ -1060,7 +1048,7 @@ import Testing
         // sentinel `"\n"`, drop the sentinel instead of writing `"\n" + text`,
         // and accept normalized `text + "\n"` after settling instead of falling
         // through to `pid-events` and duplicating the text.
-        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
         ex.axTypeSettleTimeout = 0.05
         ex.axTypeSleep = { _ in }
 
@@ -1099,7 +1087,7 @@ import Testing
     }
 
     @Test func axTypeAcceptsNBSPNormalizationAndSecureFieldsWithoutFallback() {
-        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
         ex.axTypeSettleTimeout = 0.03
         ex.axTypeSleep = { _ in }
 
@@ -1138,7 +1126,7 @@ import Testing
     }
 
     @Test func axTypeRequiresCountIncreaseWhenAppendingDuplicateTextViaAXValue() {
-        let ex = Executor(mode: .background, poster: RecordingPoster())
+        let ex = Executor(mode: .drive, poster: RecordingPoster())
         ex.axTypeSettleTimeout = 0.02
         ex.axTypeSleep = { _ in }
 

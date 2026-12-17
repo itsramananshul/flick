@@ -129,8 +129,8 @@ class WireGate(SafetyGate):
             confirm=self.ask,
             threshold=cfg.risk_threshold,
             timeout_s=cfg.risk_timeout_s,
-            # risk_check = "off" only applies to dry runs. In background and
-            # drive mode, sends, deletes, purchases, payments and credentials
+            # risk_check = "off" only applies to dry runs. In drive mode,
+            # sends, deletes, purchases, payments and credentials
             # are always risk-checked, whatever the config file says; they ask
             # first unless the user turned confirmations off in the app.
             mode=cfg.risk_check if not live else "mutating",
@@ -211,7 +211,7 @@ class DryRunOnly(ValueError):
 
     MESSAGE = (
         "The Demo model is scripted and runs in dry-run only. "
-        "Switch to Dry-run, or pick a real model for Background or Drive."
+        "Switch to Dry-run, or pick a real model for Drive."
     )
 
     def __init__(self, message: str = MESSAGE):
@@ -375,14 +375,6 @@ RECOVERY_HINTS = {
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
-    "background_focus": "focusing that element would bring its app to the front, which Background mode never "
-    "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
-    "and ask the user to switch to Drive mode.",
-    # Windows Background mode posts no ctrl, alt, shift or win shortcut (a
-    # live run stopped on `press ctrl+n` in "Open Notepad and type ...").
-    "background_shortcut": "Background mode on Windows cannot press shortcuts with ctrl, alt, shift or win. Do it "
-    'another way: open an app with open "Name", press a button or menu item with press #N or a click, or type '
-    "the text. If only the shortcut can do it, say so with say and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
@@ -398,7 +390,7 @@ def _cmd_serial(cmd_id) -> int:
 
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    if not isinstance(error, str) or mode not in ("drive", "dry-run"):
         return None
     return RECOVERY_HINTS.get(error.split(":")[0].strip())
 
@@ -437,25 +429,21 @@ class SessionBrain(Brain):
         return self.executor.s.target_app or self.frontmost_app()
 
     def keys_keep_app(self):
-        """Background mode: the Mac client posts keys to one app's process
-        (the target, else the app last pointed at), and only a pointer line
-        changes which, so a plain key never moves them."""
-        s = self.executor.s
-        return s.mode == "background" and resolve_platform(s.platform) == "macos"
+        """Keys follow the app in front, and a key may bring another app forward."""
+        return False
 
     def clicks_keep_app(self):
-        """Keys go to the target's process whatever a click hits: Background
-        mode with a target app, or Private capture (Drive posts keys to the
-        target's pid there). In Drive with Screen capture, or without a
-        target, keys follow the app in front or the app last pointed at, and a
+        """Keys go to the target's process whatever a click hits in Private
+        capture (Drive posts keys to the target's pid there). With Screen
+        capture, or without a target, keys follow the app in front, and a
         click on a covered part of a window moves them."""
         s = self.executor.s
-        return bool(s.target_app) and (s.mode == "background" or bool(s.private_capture))
+        return bool(s.target_app) and bool(s.private_capture)
 
     async def front_bundle(self):
         """The bundle id the client reports for the app input goes to
         (client.state `frontmost_bundle`: in Private mode the target's, only
-        while it is in front; in Background mode the app keys go to). Trusted
+        while it is in front). Trusted
         only from a report whose focus was read after the last command this
         session sent finished (`after_cmd` is that command): an older one may
         name Notes while a scroll since sent keys to Slack (a move or scroll

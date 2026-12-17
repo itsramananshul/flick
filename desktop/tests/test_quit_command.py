@@ -76,7 +76,7 @@ def test_a_quit_a_dialog_blocks_is_reported_to_the_model_not_retried():
 
 # ------------------------------------------------- through the app's session
 def _server_planner(monkeypatch, turns, seen):
-    from test_background_recovery import planner
+    from test_refusal_recovery import planner
 
     planner(monkeypatch, turns, seen)
 
@@ -85,7 +85,7 @@ def test_on_the_wire_a_blocked_quit_is_reported_and_the_task_goes_on(monkeypatch
     """Live: the client's quit_blocked came back as a rejected line and the
     task stopped ("command failed or denied") instead of telling the user."""
     from brain_host import as_brain_host
-    from test_background_recovery import refuse
+    from test_refusal_recovery import refuse
     from test_server import ack, client, send, until
 
     as_brain_host(monkeypatch, "macos")
@@ -93,7 +93,7 @@ def test_on_the_wire_a_blocked_quit_is_reported_and_the_task_goes_on(monkeypatch
     _server_planner(monkeypatch, [['quit "TextEdit"'], ['say "TextEdit asked to save, so I left it open"', 'done "left open"']], seen)
 
     async def run():
-        async with client("background", platform="macos") as (ws, s):
+        async with client("drive", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.confirmations = False  # Full access
             await send(ws, "input.text.append", text="quit TextEdit")
@@ -121,7 +121,7 @@ def test_on_the_wire_a_finished_quit_ends_the_task(monkeypatch):
     _server_planner(monkeypatch, [['quit "Calculator"', 'quit "Chess"'], ['quit "Notes"']], seen)
 
     async def run():
-        async with client("background", platform="macos") as (ws, s):
+        async with client("drive", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.confirmations = False  # Full access
             await send(ws, "input.text.append", text="quit Calculator")

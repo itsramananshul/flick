@@ -235,15 +235,17 @@ def test_risk_question_marks_element_text_as_untrusted():
 # ----------------------------------------------------------------- server
 @asynccontextmanager
 async def client(
-    mode="background", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None, platform=None
+    mode="drive", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None, platform=None
 ):
     """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS)."""
-    hub = Hub(Config(provider="fake", decider=decider, stt="fake:search"))
+    # The app's sessions: Drive with its consent, the shared app captured alone.
+    hub = Hub(Config(provider="fake", decider=decider, stt="fake:search", drive_allowed=True))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
-            create = dict(mode=mode, modes=modes or ["dry-run", "background", "drive", mode])
+            create = dict(mode=mode, modes=modes or ["dry-run", "drive", mode], drive_consent=True)
             if target:
                 create["target_app"] = target
+                create["capture"] = "app"
             if platform:
                 create["platform"] = platform
             await send(ws, "session.create", **create)
@@ -264,7 +266,7 @@ def test_element_command_reaches_the_client_with_its_table():
             work = asyncio.create_task(s.call("act", lines=['type #1 "Jev"', "press #2"]))
             for want in ('type #1 "Jev"', "press #2"):
                 c = (await until(ws, "computer.commands"))["cmds"][0]
-                assert c["line"] == want and c["element"]["table"] == "t1" and c["mode"] == "background"
+                assert c["line"] == want and c["element"]["table"] == "t1" and c["mode"] == "drive"
                 await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             assert all("ok" in line for line in await work)
 

@@ -746,20 +746,21 @@ def test_scripted_models_need_dry_run_or_a_declared_target_app():
     async def run():
         s, _ = local_session()
         s.local = False
-        s.modes = {"dry-run", "background", "drive"}
-        s.mode = "background"
-        out = {"dry": s.scripted_ok("dry-run"), "bg_no_target": s.scripted_ok("background")}
+        s.modes = {"dry-run", "drive"}
+        s.mode = "drive"
+        s.consent = True
+        out = {"dry": s.scripted_ok("dry-run"), "no_target": s.scripted_ok("drive")}
         await s.live_start()
         out["live_act_no_target"] = await s.live_act(["press enter"])
         s.target_app = "FixtureApp"
-        out["bg_target"] = s.scripted_ok("background")
-        s.consent = True
-        out["drive_target"] = s.scripted_ok("drive")
+        out["screen_target"] = s.scripted_ok("drive")  # the whole screen is captured: no
+        s.capture_mode = "app"
+        out["private_target"] = s.scripted_ok("drive")
         await s.live_stop()
         return out
 
     out = asyncio.run(run())
-    assert out["dry"] and not out["bg_no_target"] and out["bg_target"] and not out["drive_target"]
+    assert out["dry"] and not out["no_target"] and not out["screen_target"] and out["private_target"]
     assert out["live_act_no_target"][0].startswith("denied")
 
 
@@ -973,7 +974,7 @@ def test_live_batch_holds_the_turn_between_lines():
 
 
 def live_confirm_session(monkeypatch):
-    """A Background session bound to FixtureApp whose gate asks about every
+    """A Private Drive session bound to FixtureApp whose gate asks about every
     line, with a fake client that records what it is sent."""
     from flick.safety.gate import SafetyGate, Verdict
     from flick.server import dispatch
@@ -985,7 +986,7 @@ def live_confirm_session(monkeypatch):
     monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set())
     s, _ = local_session()
     s.local, s.target_app, s.capture_mode = False, "FixtureApp", "app"
-    s.modes, s.mode = {"dry-run", "background"}, "background"
+    s.modes, s.mode, s.consent = {"dry-run", "drive"}, "drive", True
     sent = asyncio.Queue()
 
     async def emit(kind, **data):

@@ -26,7 +26,7 @@ def press(label):
 @pytest.mark.parametrize("label", RISKY_BUTTONS)
 def test_every_replay_of_a_risky_press_asks_again(tmp_path, monkeypatch, label):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as client:
+        async with app(tmp_path, monkeypatch, mode="drive") as client:
             client.frame(dict(BUTTON, n=4, title=label))
             await client.register(press(label))
             client.approve = True
@@ -46,7 +46,7 @@ def test_every_replay_of_a_risky_press_asks_again(tmp_path, monkeypatch, label):
 
 def test_a_yes_given_while_recording_is_not_saved_and_replay_asks_again(tmp_path, monkeypatch):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as first:
+        async with app(tmp_path, monkeypatch, mode="drive") as first:
             planner = FakeProvider(script=['press #3\ndone "sent"\n'])
             monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
             first.approve = True
@@ -59,7 +59,7 @@ def test_a_yes_given_while_recording_is_not_saved_and_replay_asks_again(tmp_path
             text = json.dumps(saved).lower()
             assert "approv" not in text and "confirm" not in text and "verdict" not in text and "#" not in text
 
-        async with app(tmp_path, monkeypatch, mode="background") as second:
+        async with app(tmp_path, monkeypatch, mode="drive") as second:
             await second.register(saved)
             second.approve = False
             assert (await second.ask())["state"] == "stopped"
@@ -97,7 +97,7 @@ def test_a_search_field_that_became_secure_is_not_typed_into(tmp_path, monkeypat
 
 def test_esc_twice_during_a_replay_stops_before_the_next_step(tmp_path, monkeypatch):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as client:
+        async with app(tmp_path, monkeypatch, mode="drive") as client:
             await client.register()  # type into Search, then press Search
             client.reply = None  # hold the first step's acknowledgement
             await client.receive("input.text.append", text="run weekly report")

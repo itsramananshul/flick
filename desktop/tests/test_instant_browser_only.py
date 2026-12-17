@@ -97,7 +97,7 @@ def test_reload_with_xcode_mail_or_an_editor_in_front_presses_nothing(monkeypatc
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "client.state", held=[], frontmost_app=front)
             await send(ws, "input.text.append", text="reload")
             await until(ws, "error")
@@ -112,7 +112,7 @@ def test_reload_with_a_browser_in_front_runs_locally(monkeypatch):
     net = NoNetwork(monkeypatch)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "client.state", held=[], frontmost_app="Safari")
             await send(ws, "input.text.append", text="reload")
             c = (await until(ws, "computer.commands"))["cmds"][0]

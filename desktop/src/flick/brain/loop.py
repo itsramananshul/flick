@@ -164,15 +164,12 @@ def keeps_app(
     key (no Cmd, Control or Option) while the planned focus (`focus`) is a
     text input. Anything else may send keys elsewhere: open, a click on a
     button or link or on no known element, a shortcut, a held key or button,
-    and a move or scroll over no known element. In Background mode the Mac
-    client sends keys to the app last pointed at (`Executor.targetPID`), so a
-    scroll over Slack makes that Slack even while Notes stays in front. In
-    Drive with Screen capture a click is system-wide: on a part of the text
-    area another window covers, it lands on that window and brings it
-    forward, and keys follow the app in front. `keys_keep_app`: keys go to
-    one app's process whatever they press (the Mac app's Background mode),
-    so a plain key (no Cmd, Control or Option) keeps them there: "press 1"
-    in Calculator, then Return, still goes to Calculator."""
+    and a move or scroll over no known element. In Drive with Screen capture
+    a click is system-wide: on a part of the text area another window covers,
+    it lands on that window and brings it forward, and keys follow the app
+    in front. `keys_keep_app`: keys go to one app's process whatever they
+    press, so a plain key (no Cmd, Control or Option) keeps them there:
+    "press 1" in Calculator, then Return, still goes to Calculator."""
     v, a = cmd.verb, cmd.args
     if held & CHORD_MODIFIERS:
         return False
@@ -258,11 +255,6 @@ class BrainConfig:
     draw_visible: bool = False
     # The Flick app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
-    # Background mode: input goes to one app's pid, so global shortcuts
-    # (Spotlight, Start, the app switcher) never reach the system. They are
-    # refused here with feedback, and the rest of that turn is skipped: its
-    # typing would land in the target app instead.
-    background: bool = False
     # The longest a run waits while the client holds screen frames (it
     # cannot hide a password field, or Accessibility is off) before it stops
     # and names the cause.
@@ -270,14 +262,15 @@ class BrainConfig:
     # Drive in Private mode (one shared app): keys go to that app's pid, so
     # system shortcuts and screenshot chords would do nothing or, posted to
     # the system, reach another app or copy the whole screen. Refused here
-    # like Background's, with the rest of that turn.
+    # with feedback, and the rest of that turn is skipped: its typing would
+    # land in the shared app instead.
     private_drive: bool = False
 
 
 # macOS chords loginwindow handles even when posted to one app's process
 # (verified: control+cmd+q sent to a single pid locks the screen): lock,
-# log out, Force Quit, sleep, restart and shut down. Never sent in Background
-# or Private Drive; the client refuses them in every acting mode too.
+# log out, Force Quit, sleep, restart and shut down. Never sent in Private
+# Drive; the client refuses them in every acting mode too.
 SESSION_COMBOS_MACOS = [
     {"control", "cmd", "q"},
     {"cmd", "shift", "q"},
@@ -584,7 +577,7 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
-        self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
+        self._refused_turn = False  # private drive: a system shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
         # line went past a limit (the rest of the turn is skipped).
@@ -778,14 +771,8 @@ class Brain:
     # ---------------------------------------------------------------- dispatch
     def refuses(self, cmd: Command) -> bool:
         """Guide mode never acts: True for every line it does not allow.
-        Background mode: True for global shortcuts and the rest of their turn,
+        Private Drive: True for system shortcuts and the rest of their turn,
         but never for the move back and release that let go of the mouse."""
-        if (
-            self.cfg.background
-            and not self._releasing
-            and (self._refused_turn or global_shortcut(cmd, self.cfg.platform))
-        ):
-            return True
         if (
             self.cfg.private_drive
             and not self._releasing
@@ -807,41 +794,24 @@ class Brain:
         timing.dispatched_t = self.clock.now()
         timing.extra["verdict"] = "deny"
         if not self.cfg.guide:
-            # Background: never a `done` from a turn whose plan could not run.
+            # Private Drive: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
                 self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
             else:
                 self._refused_turn = True
-                if self.cfg.private_drive:
-                    self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
-                    if resolve_platform(self.cfg.platform) == "macos":
-                        why = (
-                            "in Private mode keys go only to the shared app, so system shortcuts (app search, "
-                            "the app switcher) and screenshots do nothing"
-                        )
-                    else:
-                        why = "in Private mode system shortcuts and screenshots are not sent"
-                    self.feedback.append(
-                        f"{cmd.as_written} refused: {why}. Work inside the shared app. "
-                        "The rest of that turn was skipped."
+                self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
+                if resolve_platform(self.cfg.platform) == "macos":
+                    why = (
+                        "in Private mode keys go only to the shared app, so system shortcuts (app search, "
+                        "the app switcher) and screenshots do nothing"
                     )
-                    self.print(f"  REFUSED {cmd.raw}: private mode")
-                    self._log("private_refused", line=cmd.raw)
-                    self._finish_timing(timing)
-                    return
-                self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
-                can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
-                how = (
-                    'To launch or switch to an app write open "App Name".'
-                    if can_open
-                    else "Work inside the app you are given, or click inside one of its windows."
-                )
+                else:
+                    why = "in Private mode system shortcuts and screenshots are not sent"
                 self.feedback.append(
-                    f"{cmd.as_written} refused: in Background mode keys reach only the app in front, so system "
-                    f"shortcuts (app search, the app switcher) do nothing. {how} The rest of that turn was skipped."
+                    f"{cmd.as_written} refused: {why}. Work inside the shared app. The rest of that turn was skipped."
                 )
-                self.print(f"  REFUSED {cmd.raw}: background mode")
-                self._log("background_refused", line=cmd.raw)
+                self.print(f"  REFUSED {cmd.raw}: private mode")
+                self._log("private_refused", line=cmd.raw)
             self._finish_timing(timing)
             return
         self.confirmed.append(f"{cmd.as_written} (refused: guide mode never acts)")
@@ -2369,7 +2339,7 @@ class Brain:
                     no_change = True
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
-                        "In web browsers or background mode, Return may not submit the form: "
+                        "In web browsers, Return may not submit the form: "
                         "try clicking the Search or Submit button or focusing the field first."
                     )
                 elif cmd.verb in ("click", "double", "el_press"):
@@ -2477,9 +2447,8 @@ class Brain:
     def _app_check(self) -> str | None:
         """After `open "X"`: why the screen does not show X in front, or None.
         Unknown (no report, dry run) is None: step_done still judges the frame.
-        Only where `open` activates the app (Drive). Background opens it
-        without bringing it forward, so another app in front is normal there."""
-        if self._opened is None or self.cfg.dry_run or self.cfg.background:
+        Only where `open` activates the app (Drive)."""
+        if self._opened is None or self.cfg.dry_run:
             return None
         front = self.frontmost_app()
         if not front or same_app(self._opened, front):

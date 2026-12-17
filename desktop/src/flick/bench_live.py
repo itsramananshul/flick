@@ -1,7 +1,8 @@
 """`flick bench live`: Live mode vs the planner loop on FixtureApp.
 
-Each run: fresh FixtureApp (opened in the background, never activated), the
-headless `flick` client in background mode limited to FixtureApp, an
+Each run: fresh FixtureApp, the headless `flick` client in Private Drive
+limited to FixtureApp (it moves the real pointer and brings FixtureApp
+forward), an
 in-process brain, and a scripted spoken request from a WAV generated with
 macOS `say` (no microphone). The WAV goes through the same binary audio path a
 client mic uses. Completion is verified independently by reading FixtureApp's
@@ -180,7 +181,7 @@ class Bench:
     async def calibrate(self) -> list[str]:
         """Scripts for the offline planner (`fake:fixture`): the fake model
         cannot see, so its two turns use FixtureApp's real AX positions,
-        measured once by searching locally (flick act, background mode)."""
+        measured once by searching locally (flick act, drive mode)."""
 
         async def locate(ident: str, *, in_app_frame: bool = False) -> str:
             args = [str(self.flick), "locate", "--app", "FixtureApp", "--id", ident]
@@ -204,7 +205,7 @@ class Bench:
             str(self.flick),
             "act",
             "--mode",
-            "background",
+            "drive",
             "--app",
             "FixtureApp",
             f"click {display_field}",
@@ -249,7 +250,8 @@ class Bench:
             "--brain",
             f"ws://127.0.0.1:{self.port}",
             "--mode",
-            "background",
+            "drive",
+            "--drive-consent",
             "--target-app",
             "FixtureApp",
             "--capture",

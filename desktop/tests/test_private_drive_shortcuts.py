@@ -90,7 +90,7 @@ def test_the_session_sets_private_drive_only_for_drive_with_a_shared_app():
             assert s.brain().cfg.private_drive
         async with client("drive", drive_consent=True, capture="screen") as (_, s):
             assert not s.brain().cfg.private_drive
-        async with client("background", target_app="FixtureApp", capture="app") as (_, s):
+        async with client("dry-run", target_app="FixtureApp", capture="app") as (_, s):
             assert not s.brain().cfg.private_drive
 
     asyncio.run(run())

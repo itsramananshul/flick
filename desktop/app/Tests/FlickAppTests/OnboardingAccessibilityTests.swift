@@ -87,7 +87,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "together and just talk", "Speech to text", "Download Parakeet v3",
              "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
              "Play a test reply", "Skip", "Continue"],
-    .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
+    .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Drive",
                 "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open Flick from any app",
                 "Open Flick at login", "Remember my recent tasks", "Back", "Done"],
 ]

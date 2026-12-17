@@ -97,7 +97,6 @@ public struct DisplayInfo: Codable, Equatable, Sendable {
 
 public enum InputMode: String, Codable, CaseIterable, Sendable {
     case dryRun = "dry-run"
-    case background
     case drive
     /// Explain, point and draw; never act. The executor refuses every acting
     /// command in this mode (Command.isGuideSafe) and posts no OS event.

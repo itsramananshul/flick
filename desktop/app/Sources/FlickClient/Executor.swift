@@ -44,18 +44,18 @@ public struct ExecOutcome: Sendable {
     }
 }
 
-/// Runs parsed commands in one of three modes.
+/// Runs parsed commands. Drive is the one acting mode.
 ///
-/// * dry-run: plans OS events, posts nothing.
-/// * background: AX first (press, focus, insert text, confirm), else
-///   `CGEventPostToPid` to the target app; the real pointer never moves.
-/// * drive: real `CGEventPost` to the HID stream (moves the pointer).
+/// * dry-run and guide: plan OS events, post nothing.
+/// * drive: real `CGEventPost` to the HID stream: the pointer moves, the app
+///   comes forward, keys go to the app in front. Element lines (`press #N`,
+///   `type #N`) use accessibility where it is reliable.
 ///
 /// Tracks held keys and buttons and releases them on stop, NACK or crash.
 /// Every posted event carries `Flick.eventTag`.
 public final class Executor {
     public var mode: InputMode
-    /// App name or bundle id to aim background input at; nil = the app under the point.
+    /// App name or bundle id of the shared app (Private mode); nil = any app.
     public var targetApp: String?
     public let poster: EventPoster
     public let clock: SessionClock
@@ -67,16 +67,10 @@ public final class Executor {
     public private(set) var pressedAt: CGPoint?
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
-    /// Where the last pid-targeted command went (keyboard follows the last click).
-    public private(set) var lastPID: pid_t?
-    /// Background mode tries AX before events. Off = always CGEventPostToPid.
-    public var preferAX = true
     /// OS events actually posted (not planned), for proofs and tests.
     public private(set) var postedCount = 0
-    /// Element focused by the last background click, used by `type`.
+    /// Element focused by the last element line, used by `type`.
     var lastFocused: AXNode?
-    /// Only the next command can use a verified background Cmd+A.
-    private(set) var selectedAll: SelectedAll?
     /// Drive mode with a target app refuses clicks that would land on another
     /// app's window. Sessions set this from the capture mode: on in Private
     /// mode, off when the whole screen is shared (the agent may act on any window).
@@ -130,6 +124,8 @@ public final class Executor {
         return ("off_target_window: blocked by another app's window", name.map { "Blocked by \($0)" } ?? "Blocked by another window")
     }
 
+    /// Drive glides the pointer to a click (EventPlanner.driven). Off: it jumps.
+    public var glide = true
     /// The real pointer (Quartz points), where a press without a point lands.
     public var pointerLocation: () -> (x: Double, y: Double) = {
         let p = CGEvent(source: nil)?.location ?? .zero
@@ -165,7 +161,7 @@ public final class Executor {
         ["cmd", "option", "escape"], ["cmd", "option", "shift", "escape"],
     ]
     /// System shortcuts refused where keys go only to the shared app (Private
-    /// Drive, Background), whether or not posting to a process reaches the
+    /// Drive), whether or not posting to a process reaches the
     /// system: app search, the app switcher, screenshots, the Dock, VoiceOver
     /// and the keyboard focus keys (menu bar, Dock, status menus).
     static let appOnlyChords: [Set<String>] = [
@@ -189,8 +185,8 @@ public final class Executor {
         return appOnly && appOnlyChords.contains(set) ? appOnlyChordRefused : nil
     }
     static func isSessionChord(_ keys: [String]) -> Bool { sessionChords.contains(chordKeys(keys)) }
-    /// Keys go only to the shared app: Private Drive and Background.
-    var keysStayInApp: Bool { mode == .background || (mode == .drive && targetApp != nil && restrictClicksToTarget) }
+    /// Keys go only to the shared app: Private Drive.
+    var keysStayInApp: Bool { mode == .drive && targetApp != nil && restrictClicksToTarget }
     /// cmd or control is down, so typed text would run shortcuts.
     var shortcutModifierHeld: Bool { !Self.chordKeys(held.keys).isDisjoint(with: ["cmd", "control"]) }
     static let shortcutFlags = (Keys.modifierFlags["cmd"] ?? 0) | (Keys.modifierFlags["control"] ?? 0)
@@ -218,7 +214,6 @@ public final class Executor {
     public var inputBackend: String {
         switch mode {
         case .dryRun, .guide: return "none"
-        case .background: return "ax+pid"
         case .drive: return "cgevent"
         }
     }
@@ -233,7 +228,6 @@ public final class Executor {
             return Apps.find(name)?.processIdentifier
         }
         if let p = point, let pid = Apps.pidAt(p, excluding: [ownPID]) { return pid }
-        if let last = lastPID { return last }
         if let f = Apps.frontmost?.processIdentifier, f != ownPID { return f }
         return nil
     }
@@ -247,8 +241,6 @@ public final class Executor {
     public func execute(_ cmd: Command, mapping: Mapping?) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
-        let selection = selectedAll
-        selectedAll = nil
         // Guide never acts: refused before planning, so nothing is posted or held.
         if mode == .guide && !cmd.isGuideSafe {
             return ExecOutcome(ok: false, error: Self.guideRefusal, via: "none")
@@ -270,6 +262,7 @@ public final class Executor {
         }
         if case .open(let name) = cmd { return open(name) }
         if case .quit(let name) = cmd { return quit(name) }
+        if let out = mediaKey(cmd) { return out }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -341,7 +334,8 @@ public final class Executor {
             }
             let t = clock.now()
             do {
-                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                try postAll(EventPlanner.driven(planned, from: glide ? pointerLocation() : nil), to: .system,
+                            keysTo: keysTo, beforeKey: keyGuard)
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
                 return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
@@ -355,8 +349,6 @@ public final class Executor {
             let via = planned.isEmpty ? "noop"
                 : keysTo != nil && planned.allSatisfy({ Self.isKey($0) || $0.kind == .sleep }) ? "pid-events" : "hid-events"
             return ExecOutcome(ok: true, via: via, postedAt: t, planned: planned, cursor: cursor)
-        case .background:
-            return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor, selection: selection)
         }
     }
 
@@ -402,116 +394,6 @@ public final class Executor {
         }
     }
 
-    func background(_ cmd: Command, planned: [OSEvent], planHeld: HeldState, cursor: CGPoint?, selection: SelectedAll?) -> ExecOutcome {
-        func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none", planned: planned, cursor: cursor) }
-
-        switch cmd {
-        case .say, .done, .note, .taskAdd, .taskActivate, .taskDone:
-            return ExecOutcome(ok: true, via: "noop", postedAt: clock.now(), planned: planned)
-        case .wait(let ms):
-            usleep(useconds_t(max(0, ms)) * 1000)
-            return ExecOutcome(ok: true, via: "noop", postedAt: clock.now(), planned: planned)
-        case .inspect:
-            guard let p = cursor, let pid = targetPID(at: p) else { return fail("no_target_app") }
-            let node = AXNode.application(pid: pid).element(at: p)
-            return ExecOutcome(ok: true, via: "ax-read", postedAt: clock.now(), observed: node?.summary ?? [:], planned: planned, cursor: cursor)
-        default:
-            break
-        }
-
-        guard let pid = targetPID(at: cursor) else { return fail("no_target_app") }
-        if !held.isEmpty && lastPID != pid {
-            releaseAll()
-            return fail("target_changed")
-        }
-        lastPID = pid
-        if let selection, case .type(let text) = cmd {
-            return replaceSelection(selection, text: text, pid: pid, requested: nil, planned: planned)
-        }
-        let app = AXNode.application(pid: pid)
-
-        // AX first.
-        switch preferAX ? cmd : .wait(ms: 0) {
-        case .click(_, _, let button, let count) where button == .left && count == 1:
-            if let p = cursor, let hit = app.elementOrDeepest(at: p) {
-                if let out = axClick(hit, planned: planned, cursor: p) { return out }
-            }
-        case .type(let text):
-            if let out = axType(text, app: app, planned: planned) { return out }
-        case .press(let keys) where Self.isSelectAll(keys, held: planHeld):
-            if let node = app.focused, node.pid == pid, node.isText, !node.isSecure {
-                guard let process = ProcessIdentity.of(pid) else { return fail("stale_target") }
-                return selectAll(field: AXTextField(node), pid: pid, planned: planned) { requested in
-                    guard ProcessIdentity.stillBound(process, current: ProcessIdentity.of(pid)),
-                          let focused = app.focused, focused.pid == pid, CFEqual(focused.element, node.element),
-                          focused.isText, !focused.isSecure, focused.enabled else { return false }
-                    return requested.map { CFEqual($0.element, focused.element) } ?? true
-                }
-            }
-        case .press(let keys) where keys.count == 1:
-            if let out = axPress(keys[0], app: app, planned: planned) { return out }
-        case .scroll:
-            // Wheel events posted to a process are dropped (macOS 27): scroll
-            // the scroll area under the point through accessibility.
-            if let p = cursor, let wheel = planned.first(where: { $0.kind == .scroll }),
-               let observed = AXScroll.scroll(pid: pid, at: p, dx: wheel.dx, dy: wheel.dy) {
-                return ExecOutcome(ok: true, via: "ax-scroll", postedAt: clock.now(), observed: observed, planned: planned, cursor: cursor)
-            }
-            // A page that does not show its content to accessibility (a
-            // Chromium browser): Page Down / Page Up keys to the app scroll
-            // it, unless a text field has focus (there they move the caret).
-            if let wheel = planned.first(where: { $0.kind == .scroll }), wheel.dy != 0, wheel.dx == 0,
-               let f = app.focused, !f.isText, !f.isSecure {
-                let key = wheel.dy < 0 ? "pagedown" : "pageup"
-                let n = ScrollPick.pages(points: Double(wheel.dy), extent: 600)
-                let keys = (0..<n).flatMap { _ in [OSEvent(.keyDown, key: key), OSEvent(.keyUp, key: key)] }
-                let t = clock.now()
-                if (try? postAll(keys, to: .process(pid))) != nil {
-                    return ExecOutcome(ok: true, via: "pid-pagekeys", postedAt: t,
-                                       observed: ["pid": String(pid), "keys": "\(key) x\(n)"], planned: keys, cursor: cursor)
-                }
-            }
-        default:
-            break
-        }
-
-        // Fallback: events to the process; the real pointer stays put.
-        let t = clock.now()
-        do {
-            try postAll(planned, to: .process(pid))
-        } catch let refused as RefusedKeys {
-            return fail(refused.message)
-        } catch {
-            return fail("\(error)")
-        }
-        var observed: [String: String] = ["pid": String(pid)]
-        if let f = app.focused { observed.merge(f.summary.mapValues { $0 }, uniquingKeysWith: { a, _ in a }) }
-        return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
-    }
-
-    /// Press a button-like element, or focus a text element.
-    func axClick(_ hit: AXNode, planned: [OSEvent], cursor: CGPoint) -> ExecOutcome? {
-        var node: AXNode? = hit
-        for _ in 0..<4 {
-            guard let n = node else { break }
-            if n.isText {
-                let t = clock.now()
-                guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
-                lastFocused = n
-                var obs = n.summary
-                obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
-                return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: obs, planned: planned, cursor: cursor)
-            }
-            if AXNode.pressRoles.contains(n.role), n.actions.contains(kAXPressAction) {
-                let t = clock.now()
-                guard n.perform(kAXPressAction) else { return nil }
-                return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
-            }
-            node = n.parent
-        }
-        return nil
-    }
-
     /// Testable seam for `axType`: wraps the AX attributes of one focused text field.
     struct AXTextField {
         var isSecure: Bool
@@ -550,54 +432,6 @@ public final class Executor {
             self.set = set
             self.summary = summary
         }
-    }
-
-    struct SelectedAll {
-        let pid: pid_t
-        let field: AXTextField
-        let matchesFocus: (AXNode?) -> Bool
-        let range: NSRange
-        let valueHash: Int  // detect edits without retaining the field's text
-    }
-
-    static func isSelectAll(_ keys: [String], held: HeldState) -> Bool {
-        held.isEmpty && keys.count == 2 && keys.contains("a") && (keys.contains("cmd") || keys.contains("rightcmd"))
-    }
-
-    /// A background app can ignore posted shortcuts. Verify the selection
-    /// in the field before acknowledging Cmd+A.
-    func selectAll(field: AXTextField, pid: pid_t, planned: [OSEvent], matchesFocus: @escaping (AXNode?) -> Bool) -> ExecOutcome {
-        selectedAll = nil
-        let t = clock.now()
-        guard !field.isSecure, matchesFocus(nil), let value = field.readValue() else {
-            return ExecOutcome(ok: false, error: "stale_target", via: "none")
-        }
-        let range = NSRange(location: 0, length: value.utf16.count)
-        guard field.isSettable(kAXSelectedTextRangeAttribute), field.setRange(range), field.readRange() == range else {
-            return ExecOutcome(ok: false, error: "selection_unverified", via: "none")
-        }
-        selectedAll = SelectedAll(pid: pid, field: field, matchesFocus: matchesFocus, range: range, valueHash: value.hashValue)
-        return ExecOutcome(ok: true, via: "ax-select-all", postedAt: t, planned: planned)
-    }
-
-    /// Refocusing can collapse the selection. Replace in place and check the
-    /// whole result, even when the original text already matched.
-    func replaceSelection(_ selection: SelectedAll, text: String, pid: pid_t, requested: AXNode?, planned: [OSEvent]) -> ExecOutcome {
-        let field = selection.field
-        guard mode == .background, preferAX, held.isEmpty, selection.pid == pid, selection.matchesFocus(requested),
-              let value = field.readValue(), value.utf16.count == selection.range.length,
-              value.hashValue == selection.valueHash, field.readRange() == selection.range else {
-            return ExecOutcome(ok: false, error: "stale_target", via: "none")
-        }
-        let t = clock.now()
-        let expected = Self.normalizeAXText(text)
-        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable),
-              field.set(attribute, text), waitForAXValue(field, matching: { Self.normalizeAXText($0) == expected }) != nil else {
-            // An ambiguous write must never be retried as an append.
-            return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
-        }
-        return ExecOutcome(ok: true, via: attribute == kAXSelectedTextAttribute ? "ax-insert" : "ax-value",
-                           postedAt: t, observed: field.summary(), planned: planned)
     }
 
     static func normalizeAXText(_ s: String) -> String {
@@ -685,19 +519,27 @@ public final class Executor {
         return nil
     }
 
-    /// Return confirms and Escape cancels the focused element when it supports it.
-    func axPress(_ key: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
-        guard let f = app.focused else { return nil }
-        let action: String
-        switch key {
-        case "return": action = kAXConfirmAction
-        case "escape": action = kAXCancelAction
-        default: return nil
+    /// `press volumeup|volumedown|mute`: the system's volume, in any acting
+    /// mode and with no app receiving input. It is no input to an app (the
+    /// keyboard's own volume keys), so it needs no target and moves nothing.
+    func mediaKey(_ cmd: Command) -> ExecOutcome? {
+        guard case .press(let keys) = cmd, keys.count == 1, held.isEmpty,
+              let name = Keys.normalize(keys[0]), MediaKey(name) != nil else { return nil }
+        let planned = [OSEvent(.keyDown, key: name), OSEvent(.keyUp, key: name)]
+        switch mode {
+        case .dryRun:
+            return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), planned: planned)
+        case .guide:
+            return nil
+        case .drive:
+            let t = clock.now()
+            do {
+                for e in planned { try poster.post(e, to: .system) }
+            } catch {
+                return ExecOutcome(ok: false, error: "\(error)", via: "none", planned: planned)
+            }
+            return ExecOutcome(ok: true, via: "media-key", postedAt: t, observed: ["key": name], planned: planned)
         }
-        guard f.actions.contains(action) else { return nil }
-        let t = clock.now()
-        guard f.perform(action) else { return nil }
-        return ExecOutcome(ok: true, via: "ax-confirm", postedAt: t, observed: f.summary, planned: planned)
     }
 
     // MARK: - open "name"
@@ -719,7 +561,7 @@ public final class Executor {
     }
 
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
-    /// bring it forward (drive); background opens without taking focus.
+    /// bring it forward (drive).
     /// Returns an error string or nil. Replaceable in tests.
     public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
         let ws = NSWorkspace.shared
@@ -759,6 +601,19 @@ public final class Executor {
 
     /// Set by the session. Missing capture identity must never select a default browser.
     public var targetBrowser: () -> URL? = { nil }
+
+    /// With no target app, a web link opens in the browser the user is
+    /// working in (the app input goes to), not the default browser: "open
+    /// youtube.com" said in Chrome opens a Chrome tab. nil: that app is no
+    /// browser (Mail, Notes), so the link goes to the default browser.
+    public lazy var activeBrowser: () -> URL? = { [weak self] in
+        guard let self, let pid = Apps.frontmost?.processIdentifier, pid != self.ownPID,
+              let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL?.standardizedFileURL,
+              let sample = URL(string: "https://example.com")
+        else { return nil }
+        return NSWorkspace.shared.urlsForApplications(toOpen: sample)
+            .contains(where: { $0.standardizedFileURL == bundle }) ? bundle : nil
+    }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
 
     /// With a target app, `open` may only bring that app forward.
@@ -770,9 +625,13 @@ public final class Executor {
         return Bundle(url: url)?.bundleIdentifier?.lowercased() == t
     }
 
-    /// `open "name"`: no input events. Dry-run resolves and reports only.
-    /// Background opens without bringing anything forward; drive brings it
-    /// forward. A session with a target app opens only that app. Drive
+    /// Brings an opened app in front (drive). Replaceable in tests.
+    public var bringForward: (NSRunningApplication) -> Void = { app in
+        _ = app.activate(options: [.activateAllWindows])
+    }
+
+    /// `open "name"`: no input events. Dry-run resolves and reports only;
+    /// drive brings the app forward. A session with a target app opens only that app. Drive
     /// reports only the opened app's display name for verification.
     func open(_ name: String) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
@@ -787,6 +646,8 @@ public final class Executor {
                         return fail("off_target_app")
                     }
                     browser = app
+                } else if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    browser = activeBrowser()
                 }
                 target = .link(url: url, browser: browser)
             } else {
@@ -814,25 +675,13 @@ public final class Executor {
         }
         let t = clock.now()
         if let err = performOpen(target, mode == .drive) { return fail(err) }
-        // Background opens without bringing the app forward, so nothing says
-        // where the next keys go: a `press cmd+l` straight after `open
-        // "Safari"` came back as no_target_app, or went to the app used before.
-        // The app just opened is now the one that receives pointless commands
-        // (keys, typing) until a click names another.
-        if mode == .background, held.isEmpty {
-            switch target {
-            case .app(let path):
-                if let pid = runningPID(path) { lastPID = pid }
-            case .link(let url, let browser):
-                // A following key must not go to the app used before the link.
-                lastPID = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
-            case .folder: break
-            }
-        }
         var observed = ["open": kind]
         if mode == .drive, case .app(let path) = target, let pid = runningPID(path),
            let app = NSRunningApplication(processIdentifier: pid), app.bundleURL?.path == path {
             observed["opened_app"] = app.localizedName
+            // An app that was already running may stay behind: macOS only
+            // honours the open's activation from the app in front.
+            if !app.isActive { bringForward(app) }
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
     }
@@ -895,8 +744,6 @@ public final class Executor {
                                axOnly: Bool = false) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
-        let selection = selectedAll
-        selectedAll = nil
         func fail(_ why: String, _ detail: String? = nil) -> ExecOutcome {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
@@ -917,11 +764,10 @@ public final class Executor {
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: node.summary, cursor: center)
         }
-        if !held.isEmpty && lastPID != pid {
+        if !held.isEmpty, let k = keyPID, k != pid {
             releaseAll()
             return fail("target_changed")
         }
-        lastPID = pid
         let app = AXNode.application(pid: pid)
         let t = clock.now()
 
@@ -954,11 +800,6 @@ public final class Executor {
             if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .typeElement(_, let text):
-            if let selection {
-                var out = replaceSelection(selection, text: text, pid: pid, requested: node, planned: [])
-                if out.ok { out.cursor = center }
-                return out
-            }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
                                       axInsert: { self.axType(text, app: app, planned: []) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
@@ -975,8 +816,7 @@ public final class Executor {
     /// target forward, so the fallback runs only while the target is
     /// frontmost: if it is not, the element's centre is clicked (the pixel
     /// path, with its window checks) and the target must then be frontmost,
-    /// otherwise nothing is typed (`off_target_element`). Background mode
-    /// posts keys to the target's pid, so it needs no such check.
+    /// otherwise nothing is typed (`off_target_element`).
     /// `axOnly`: no click at the centre; a field that refuses AX focus, or a
     /// drive-mode target that is not frontmost, refuses with `ax_focus_failed`.
     static let axFocusFailed = ExecOutcome(ok: false, error: "ax_focus_failed", via: "none",
@@ -1003,9 +843,6 @@ public final class Executor {
                                    observed: ["detail": "target app is not frontmost; keys would reach another app"])
             }
         }
-        let prevPreferAX = preferAX
-        preferAX = false
-        defer { preferAX = prevPreferAX }
         return execute(.type(text: text), mapping: mapping)  // keys to the focused field
     }
 
@@ -1024,7 +861,6 @@ public final class Executor {
     /// (for `computer.input.nack.released`).
     @discardableResult
     public func releaseAll() -> [String] {
-        selectedAll = nil
         let names = held.names
         guard !names.isEmpty else { return [] }
         // Esc twice, a takeover, a closed connection or a crash: the button
@@ -1037,8 +873,6 @@ public final class Executor {
             // Private Drive posted keys to the shared app: release them there.
             let keys: PostTarget = keyPID.map { .process($0) } ?? .system
             for e in evs { try? poster.post(e, to: Self.isKey(e) ? keys : .system) }
-        case .background:
-            if let pid = lastPID { for e in evs { try? poster.post(e, to: .process(pid)) } }
         }
         return names
     }

@@ -59,7 +59,7 @@ import Testing
     }
 
     @Test func drawLinesRunInEveryModeAndPostNothing() async {
-        for mode in [InputMode.dryRun, .background] {
+        for mode in [InputMode.dryRun, .drive] {
             let (s, done, _) = session(mode: mode)
             await run(s, done, [#"box 10 10 50 50 "Next""#], mode: mode.rawValue)
             #expect(done.value.first?.1.ok == true, "\(mode)")

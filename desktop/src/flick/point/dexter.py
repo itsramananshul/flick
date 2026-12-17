@@ -12,7 +12,7 @@ pointer outside Private mode (whole-screen capture). An optional guard box refus
 outside it before it leaves the brain.
 
 The cursor Dexter sees is virtual: the last point this lane commanded. In
-background mode the real pointer never moves, so a small arrow is drawn at the
+Drive mode the pointer may sit elsewhere after the user moves it, so a small arrow is drawn at the
 virtual point on each frame sent, like the cursor Dexter was trained to see.
 """
 

@@ -498,8 +498,9 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
             "session.create",
             client="bench-speed",
             displays=[],
-            modes=["dry-run", "background"],
-            mode="background",
+            modes=["dry-run", "drive"],
+            mode="drive",
+            drive_consent=True,
             input_backend="sim",
             target_app="FixtureSim",
         )
@@ -628,6 +629,7 @@ async def _run_all(args) -> dict:
         overrides.update(provider="chatgpt:", codex_bin=str(exe), data_dir=str(scratch / "codex-stub" / "data"))
     cfg = load_config(None, overrides)
     cfg.log_sessions = True
+    cfg.drive_allowed = True  # the bench's own client stands in for the app
     hub = Hub(cfg)
     names = [args.scenario] if args.scenario != "all" else list(SCENARIOS)
     out: dict = {}

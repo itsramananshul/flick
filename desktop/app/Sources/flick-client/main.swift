@@ -4,8 +4,8 @@ import FlickCore
 
 // flick-client: headless Flick client. Same stack as the app, no menu-bar UI.
 //
-//   flick-client connect [--brain URL] [--mode background|dry-run|drive|guide] [--target-app NAME] [--capture screen|app]
-//               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--drive-consent] [--once SECONDS]
+//   flick-client connect [--brain URL] [--mode drive|dry-run|guide] [--target-app NAME] [--capture screen|app]
+//               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--once SECONDS]
 //               [--tts system|openai|off]
 //               [--live [--live-provider gemini-live:gemini-4-live] [--speak]]
 //   flick-client act [--mode ...] [--target-app NAME] LINE...      run lines locally (no brain)
@@ -24,7 +24,7 @@ struct Args {
 
     init(_ argv: [String]) {
         var i = 0
-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"]
+        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"]
         while i < argv.count {
             let a = argv[i]
             if a.hasPrefix("--") {
@@ -48,7 +48,7 @@ struct Args {
 
     func mode(default d: InputMode = .dryRun) -> InputMode {
         guard let m = options["mode"] else { return d }
-        guard let mode = InputMode(rawValue: m) else { fail("unknown mode '\(m)' (dry-run|background|drive|guide)") }
+        guard let mode = InputMode(rawValue: m) else { fail("unknown mode '\(m)' (drive|dry-run|guide)") }
         return mode
     }
 
@@ -97,7 +97,7 @@ case "act":
     if args.positional.isEmpty { fail("act needs at least one command line") }
     let mode = args.mode()
     if mode == .drive { fail("act refuses drive mode; use the app with explicit consent") }
-    Probe.act(lines: args.positional, mode: mode, app: args.app, preferAX: !args.flags.contains("no-ax"))
+    Probe.act(lines: args.positional, mode: mode, app: args.app)
 case "hit":
     // flick-client hit --app NAME X Y (frame pixels): what AX sees at a point.
     guard let app = args.app, args.positional.count == 2, let x = Double(args.positional[0]), let y = Double(args.positional[1]) else {
@@ -112,7 +112,7 @@ case "hit":
         print("refined:  \(n.description) actions=\(n.actions) focusSettable=\(n.isSettable(kAXFocusedAttribute))")
     }
 case "elements":
-    // flick-client elements --app NAME [--mode dry-run|background] ['press #2' ...]
+    // flick-client elements --app NAME [--mode dry-run] ['press #2' ...]
     guard let app = args.app else { fail("elements needs --app") }
     let mode = args.mode()
     if mode == .drive { fail("elements refuses drive mode") }

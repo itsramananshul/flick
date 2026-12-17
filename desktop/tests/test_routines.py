@@ -33,6 +33,7 @@ class App:
                 log_sessions=True,
                 runs_dir=str(tmp_path / "logs"),
                 stt="fake:Run weekly report.",
+                drive_allowed=True,
             ),
             self,
         )
@@ -94,7 +95,14 @@ async def app(tmp_path, monkeypatch, *, mode="dry-run", enabled=True):
     client = App(tmp_path)
     try:
         await client.session.create(
-            dict(mode=mode, modes=[mode], target_app="FixtureApp", capabilities=["routines"] if enabled else [])
+            dict(
+                mode=mode,
+                modes=[mode],
+                target_app="FixtureApp",
+                capture="app",
+                drive_consent=mode == "drive",  # the app's consent comes with Drive only
+                capabilities=["routines"] if enabled else [],
+            )
         )
         client.frame(FIELD, BUTTON, SEND)
         yield client
@@ -159,7 +167,7 @@ def send_plan():
 @pytest.mark.parametrize("approved", [True, False])
 def test_confirm_each_send_and_never_replan_denial(tmp_path, monkeypatch, approved):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as client:
+        async with app(tmp_path, monkeypatch, mode="drive") as client:
             await client.register(send_plan())
             client.approve = approved
             done = await client.ask()
@@ -168,7 +176,7 @@ def test_confirm_each_send_and_never_replan_denial(tmp_path, monkeypatch, approv
             assert done["state"] == ("done" if approved else "stopped")
             assert client.lines == (["press #3"] if approved else [])
             if approved:
-                assert client.commands[0]["mode"] == "background"
+                assert client.commands[0]["mode"] == "drive"
 
     asyncio.run(run())
 
@@ -176,7 +184,7 @@ def test_confirm_each_send_and_never_replan_denial(tmp_path, monkeypatch, approv
 @pytest.mark.parametrize("waiting", ["confirmation", "ack"])
 def test_escape_and_busy_during_replay(tmp_path, monkeypatch, waiting):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as client:
+        async with app(tmp_path, monkeypatch, mode="drive") as client:
             if waiting == "confirmation":
                 client.approve = None
             else:
@@ -315,7 +323,7 @@ def test_privacy_stop_does_not_dispatch_or_replan(tmp_path, monkeypatch):
 
 def test_blocked_or_sensitive_tasks_do_not_offer_save(tmp_path, monkeypatch):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as client:
+        async with app(tmp_path, monkeypatch, mode="drive") as client:
             planner = FakeProvider(script=['press #3\ndone "sent"', 'type #1 "Jev"\ndone "entered"'])
             monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
             client.approve = False
@@ -349,7 +357,7 @@ def test_explicit_run_never_plans_a_deleted_name_or_a_history_title(tmp_path, mo
 
 def test_private_app_fixture_search_and_result_after_a_clean_approved_run(tmp_path, monkeypatch):
     async def run():
-        async with app(tmp_path, monkeypatch, mode="background") as client:
+        async with app(tmp_path, monkeypatch, mode="drive") as client:
             await client.register()
             result = []
 

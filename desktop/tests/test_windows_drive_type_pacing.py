@@ -50,7 +50,7 @@ def test_1000_characters_pass_and_1001_are_refused():
 
 def test_only_windows_drive_type_lines_are_capped():
     long = _type(MAX_TYPE_CHARS)
-    for mode in ("dry-run", "guide", "background"):
+    for mode in ("dry-run", "guide"):
         assert type_too_long(long, mode, "windows") is None
     for platform in ("macos", "linux"):
         assert type_too_long(long, "drive", platform) is None
@@ -73,7 +73,7 @@ def _session(monkeypatch, platform="windows", mode="drive"):
     s = Session(Config(provider="fake", decider="fake"))
     s.local = False
     s.platform = platform
-    s.mode, s.consent, s.modes = mode, True, {"dry-run", "background", "drive"}
+    s.mode, s.consent, s.modes = mode, True, {"dry-run", "drive"}
     s.ring.push(Frame(b"test", 80, 60, 0))
     return s
 
@@ -127,11 +127,10 @@ def test_a_1000_character_line_is_sent_whole(monkeypatch):
     assert not any("refused" in c for c in brain.confirmed)
 
 
-@pytest.mark.parametrize("platform, mode", [("macos", "drive"), ("linux", "drive"), ("windows", "background")])
+@pytest.mark.parametrize("platform, mode", [("macos", "drive"), ("linux", "drive"), ("windows", "dry-run")])
 def test_other_platforms_and_modes_send_the_long_line(monkeypatch, platform, mode):
     line = "a" * 1_001
     s = _session(monkeypatch, platform, mode)
-    s.target_app = "Notepad" if mode == "background" else None
     result, brain, sent = _run(s, [f'type "{line}"\ndone "typed"\n'])
     assert sent == [f'type "{line}"']
 

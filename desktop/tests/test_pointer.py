@@ -399,9 +399,9 @@ def test_pointer_lines_cannot_nest_a_point():
     assert backend.posted == [] and len(pointer.calls) == 1
 
 
-def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
-    """A point line in background mode: each pointer line gets a cmd id, the
-    gate and a computer.commands round trip in background mode; nothing else."""
+def test_drive_point_goes_through_session_brain_and_wire_sink(monkeypatch):
+    """A point line in Private Drive: each pointer line gets a cmd id, the
+    gate and a computer.commands round trip in drive mode; nothing else."""
     from flick.server import Hub
     from flick.server.session import HEADER
 
@@ -412,11 +412,17 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
         await ws.send(json.dumps(dict(type=kind, data=data)))
 
     async def run():
-        hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
+        hub = Hub(Config(provider="fake", decider="fake", stt="fake:search", drive_allowed=True))
         with socket_dir() as tmp:
             async with ws_connection(hub.websocket, tmp + "/ws") as ws:
                 await send(
-                    ws, "session.create", mode="background", modes=["dry-run", "background"], target_app="FixtureApp"
+                    ws,
+                    "session.create",
+                    mode="drive",
+                    modes=["dry-run", "drive"],
+                    target_app="FixtureApp",
+                    capture="app",
+                    drive_consent=True,
                 )
                 async with asyncio.timeout(3):
                     while json.loads(await ws.recv())["type"] != "session.created":
@@ -424,7 +430,7 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
                 await ws.send(HEADER.pack(1, 0.5, 17) + masked_jpeg())
                 s = next(iter(hub.sessions))
                 await s.ring.wait_first()
-                assert s.target_app == "FixtureApp" and s.mode == "background"
+                assert s.target_app == "FixtureApp" and s.mode == "drive"
                 work = asyncio.create_task(s.call("act", lines=['point "Click the Search button"']))
                 sent, safety = [], 0
                 async with asyncio.timeout(5):
@@ -449,7 +455,7 @@ def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
                 return await work, sent, safety
 
     confirmed, sent, safety = asyncio.run(run())
-    assert [(line, mode) for line, mode, _ in sent] == [("move 150 100", "background"), ("click 200 150", "background")]
+    assert [(line, mode) for line, mode, _ in sent] == [("move 150 100", "drive"), ("click 200 150", "drive")]
     assert sent[1][2]["x"] == 200 and sent[1][2]["y"] == 150  # pixels, never a grid rewrite
     assert safety == 2  # one gate per pointer line; the point line itself is never sent
     assert pointer.calls == [("Click the Search button", False)]  # live mode: no stop after press

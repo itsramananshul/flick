@@ -99,7 +99,7 @@ def test_insert_types_through_the_gate_in_dry_run():
 def test_insert_dangerous_text_is_blocked_by_the_gate():
     # `until` fails if any computer.commands arrives: nothing reaches the client.
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "answer.insert", text="sudo rm -rf ~/Documents")
             data = await until(ws, "computer.safety.finished")
             assert data["outcome"] == "block"
@@ -120,7 +120,7 @@ def test_insert_waits_for_the_user_when_the_gate_asks(monkeypatch):
     monkeypatch.setattr(SafetyGate, "assess", risky)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "answer.insert", text="Pay the invoice now")
             assert (await until(ws, "computer.safety.finished"))["outcome"] == "confirm"
             q = await until(ws, "confirm.request")
@@ -226,7 +226,7 @@ def test_insert_is_validated_and_waits_for_a_running_task():
 def test_private_mode_insert_types_only_into_the_shared_app():
     # Fake client over a socket: nothing reaches a real app.
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             # Private mode in Drive (as session.create with target_app and consent would set).
             s.target_app, s.mode, s.modes, s.consent = "Notes", "drive", s.modes | {"drive"}, True
             # Another app is frontmost (the client reports null then): refused,
@@ -244,19 +244,6 @@ def test_private_mode_insert_types_only_into_the_shared_app():
             assert c["mode"] == "drive" and c["line"] == 'type "Meet at 3 pm."'
             await ack(ws, c)
             assert await s.job == [c["line"] + " (ok)"]
-            # Background: the client types into the shared app's process alone,
-            # so no frontmost check is needed. Typing may have moved focus, so
-            # the next focus report counts only once read after that command
-            # (after_cmd) and arrived 1.2 s after it ran.
-            s.mode = "background"
-            await asyncio.sleep(1.25)
-            focus = dict(FIELD_FOCUS["ax_focus"], after_cmd=c["cmd_id"])
-            await send(ws, "client.state", **dict(FIELD_FOCUS, ax_focus=focus))
-            await send(ws, "answer.insert", text="Meet at 4 pm.")
-            c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["mode"] == "background"
-            await ack(ws, c)
-            await s.job
 
     asyncio.run(run())
 

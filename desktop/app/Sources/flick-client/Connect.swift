@@ -17,9 +17,7 @@ enum Connect {
             guard let u = URL(string: s) else { fail("bad --brain URL") }
             cfg.brainURL = u
         }
-        cfg.mode = args.mode(default: .background)
-        cfg.driveConsent = args.flags.contains("drive-consent")
-        if cfg.mode == .drive && !cfg.driveConsent { fail("drive mode needs --drive-consent (it moves your real pointer)") }
+        cfg.mode = args.mode(default: .drive)
         cfg.targetApp = args.app
         guard let capture = CaptureMode.resolve(args.options["capture"], targetApp: args.app) else {
             fail("unknown capture '\(args.options["capture"] ?? "")' (screen|app)")

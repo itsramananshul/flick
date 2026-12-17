@@ -54,6 +54,8 @@ async def client(mode="dry-run", **create):
     token); owner_token=None: any client of a brain started by hand (no
     owner token), which serves every local client."""
     token = create.pop("owner_token", APP_OWNER_TOKEN)
+    if mode == "drive":
+        create.setdefault("drive_consent", True)  # the app always gives it: Drive is its only acting mode
     hub = Hub(
         Config(provider="fake", decider="fake", stt="fake:search"),
         owner_token=None if token is None else APP_OWNER_TOKEN,
@@ -66,7 +68,7 @@ async def client(mode="dry-run", **create):
                 ws,
                 "session.create",
                 mode=mode,
-                modes=["dry-run", "background", "drive"],
+                modes=["dry-run", "drive"],
                 **create,
             )
             await until(ws, "session.created", brain="flick/0.2")
@@ -141,7 +143,7 @@ def test_held_modifier_runs_without_confirmation_but_delete_asks(monkeypatch):
     as_brain_host(monkeypatch, "macos")
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             # Holding keys is not irreversible: no prompt (a prompt would
             # stall here until the 3 s timeout).
             lines = ["hold cmd", "press t", "release cmd"]  # cmd+t: cmd+q would ask (it quits)
@@ -163,7 +165,7 @@ def test_held_modifier_runs_without_confirmation_but_delete_asks(monkeypatch):
 
 def test_confirmations_off_never_asks():
     async def run():
-        async with client("background", confirmations=False) as (ws, s):
+        async with client("drive", confirmations=False) as (ws, s):
             assert s.confirmations is False and s.capture_mode == "screen"
             work = asyncio.create_task(s.call("act", lines=[DELETE]))
             command = (await until(ws, "computer.commands"))["cmds"][0]
@@ -244,7 +246,7 @@ def test_wire_gate_honors_risk_check_off_in_dry_run_only():
         s.tasks.close()
 
 
-@pytest.mark.parametrize("mode", ["background", "drive"])
+@pytest.mark.parametrize("mode", ["drive"])
 def test_wire_gate_still_asks_in_live_modes_with_risk_check_off(mode):
     # A config file must not turn off the send/delete/pay confirmation when input is real.
     decider = FakeDecider({"risk": 4})
@@ -441,7 +443,7 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
         try:
             assert (await bridge.call("observe"))["mode"] == "dry-run"
             assert "simulated" in (await bridge.call("act", lines=["click 2 3"]))[0]
-            for mode in ("background", "drive"):
+            for mode in ("background", "drive"):  # an unknown mode, and Drive without the app
                 with pytest.raises(ValueError):
                     await bridge.call("set_mode", mode=mode)
         finally:
@@ -460,13 +462,13 @@ def test_confirmation_approval_and_task_events(monkeypatch):
     )  # stand-in planner: no real key, but a task's start checks that one is set (missing_key)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             work = asyncio.create_task(s.call("act", lines=[DELETE]))
             q = await until(ws, "confirm.request")
             await send(ws, "confirm.reply", confirm_id=q["confirm_id"], approved=True)
             c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["mode"] == "background" and c["frame_seq"] == 17
+            assert c["mode"] == "drive" and c["frame_seq"] == 17
             await ack(ws, c)
             assert (await work) == [f"{DELETE} (ok)"]
             task = s.tasks.add("one")

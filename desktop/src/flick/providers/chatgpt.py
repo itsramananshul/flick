@@ -24,7 +24,7 @@ What Flick does and does not do here:
   empty folder. The model gets exactly one tool, `flick_commands`, which
   hands Flick command lines back.
 - Lines from that tool are yielded as plain text, so they go through the same
-  LineParser, safety gate and mode (dry-run, background, drive) as every other
+  LineParser, safety gate and mode (dry-run, drive) as every other
   provider. If Codex starts any other tool, the turn is interrupted and the
   step fails closed.
 

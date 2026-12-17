@@ -549,14 +549,11 @@ class Stub:
 @pytest.mark.parametrize(
     "target, mode, private, keeps",
     [
-        ("Notes", "background", False, True),  # Background with a target: keys go to its pid
-        ("Notes", "background", True, True),
         ("Notes", "drive", True, True),  # Private Drive: keys go to the target's pid
         ("Notes", "drive", False, False),  # Drive with Screen capture: a click can bring another app forward
-        (None, "background", False, False),  # no target: keys go to the app last pointed at
         (None, "drive", False, False),
     ],
-    ids=["background", "background-private", "private-drive", "drive-screen", "no-target", "drive-no-target"],
+    ids=["private-drive", "drive-screen", "drive-no-target"],
 )
 def test_clicks_keep_the_app_only_where_keys_go_to_the_targets_process(target, mode, private, keeps):
     s = Stub(target_app=target, mode=mode, private_capture=private)
@@ -627,7 +624,7 @@ def test_question_post_write_and_input_boxes_ask_in_editors(monkeypatch, name, a
     ],
 )
 def test_keeps_app(line, hit, focus, held, keeps):
-    # A Background session with a target: clicks cannot move the keys there.
+    # A Private Drive session: clicks cannot move the keys there.
     assert keeps_app(parse_line(line), hit, focus, frozenset(held), clicks_keep_app=True) is keeps
 
 
@@ -706,9 +703,9 @@ def test_keys_keep_the_app_where_they_go_to_one_process(line, focus, held, keeps
 
 @pytest.mark.parametrize(
     "mode, platform, keeps",
-    [("background", "macos", True), ("background", "windows", False), ("drive", "macos", False)],
+    [("drive", "macos", False), ("drive", "windows", False), ("dry-run", "macos", False)],
 )
-def test_only_mac_background_keys_keep_the_app(mode, platform, keeps):
+def test_keys_never_keep_the_app_where_a_key_may_bring_another_forward(mode, platform, keeps):
     brain = Stub(executor=Stub(s=Stub(mode=mode, platform=platform)))
     assert SessionBrain.keys_keep_app(brain) is keeps
     assert Brain.keys_keep_app(Brain.__new__(Brain)) is False

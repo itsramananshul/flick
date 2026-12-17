@@ -90,7 +90,7 @@ def frame_wait(monkeypatch, s):
 @pytest.mark.parametrize("entry", ["live", "mcp", "planner"])
 def test_a_hold_before_the_first_ack_stops_the_remaining_commands(entry):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             lines = ["click 10 10", "click 20 20"]
             if entry == "planner":
                 b = s.brain(planning=True, model=FakeProvider(script='click 10 10\nclick 20 20\ndone "ok"\n'))
@@ -121,7 +121,7 @@ def test_a_hold_before_the_first_ack_stops_the_remaining_commands(entry):
 @pytest.mark.parametrize("recover_before_send", [False, True])
 def test_a_hold_during_the_last_label_invalidates_that_commands_frame(monkeypatch, recover_before_send):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             label = s.label
 
             async def hold_in_label(value):
@@ -144,7 +144,7 @@ def test_approving_a_confirmation_after_a_hold_does_not_send_the_action(monkeypa
     as_brain_host(monkeypatch, "macos")
 
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             work = asyncio.create_task(s.call("act", lines=["press cmd+delete"]))
             question = await until(ws, "confirm.request")
             await state(ws, frames_held=HELD)
@@ -158,7 +158,7 @@ def test_approving_a_confirmation_after_a_hold_does_not_send_the_action(monkeypa
 @pytest.mark.parametrize("op", ["observe", "decide", "live", "mcp"])
 def test_a_clear_waits_for_a_new_frame_before_observing_judging_or_acting(monkeypatch, op):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
@@ -186,7 +186,7 @@ def test_a_clear_waits_for_a_new_frame_before_observing_judging_or_acting(monkey
 
 def test_a_frame_received_while_held_cannot_resume_the_session(monkeypatch):
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await hold(ws, s)
             await ws.send(frame(18))
             await eventually(lambda: s.ring.newest().seq == 18)
@@ -203,7 +203,7 @@ def test_a_frame_received_while_held_cannot_resume_the_session(monkeypatch):
 
 def test_an_identical_heartbeat_on_the_same_clock_tick_is_a_fresh_generation(monkeypatch):
     async def run():
-        async with client("background") as (_, s):
+        async with client("drive") as (_, s):
             original = s.ring.newest()
             monkeypatch.setattr(s.clock, "now", lambda: original.t)
             s.note_frames_held(HELD)
@@ -223,7 +223,7 @@ def test_an_identical_heartbeat_on_the_same_clock_tick_is_a_fresh_generation(mon
 
 def test_a_hold_that_cleared_before_the_planner_wait_still_requires_a_new_frame(monkeypatch):
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
@@ -238,7 +238,7 @@ def test_a_hold_that_cleared_before_the_planner_wait_still_requires_a_new_frame(
 
 def test_a_new_task_keeps_the_planners_hold_wait_instead_of_failing_at_entry(monkeypatch):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             waiting = asyncio.Event()
             wait = SessionBrain._wait_frames
 
@@ -259,7 +259,7 @@ def test_a_new_task_keeps_the_planners_hold_wait_instead_of_failing_at_entry(mon
 
 def test_the_planners_kill_switch_ends_a_recovery_wait_promptly(monkeypatch):
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
@@ -276,7 +276,7 @@ def test_the_planners_kill_switch_ends_a_recovery_wait_promptly(monkeypatch):
 
 def test_another_hold_during_recovery_refuses_the_waiting_action(monkeypatch):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
@@ -295,7 +295,7 @@ def test_another_hold_during_recovery_refuses_the_waiting_action(monkeypatch):
 
 def test_a_hold_and_its_clear_back_to_back_during_recovery_refuse_the_waiting_action(monkeypatch):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
@@ -317,7 +317,7 @@ def test_a_hold_and_its_clear_back_to_back_during_recovery_refuse_the_waiting_ac
 @pytest.mark.parametrize("stop", [False, True])
 def test_cancellation_or_stop_during_recovery_sends_no_input(monkeypatch, stop):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             blocked = frame_wait(monkeypatch, s)
@@ -339,7 +339,7 @@ def test_cancellation_or_stop_during_recovery_sends_no_input(monkeypatch, stop):
 
 def test_recovery_timeout_keeps_the_frame_invalid(monkeypatch):
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await hold(ws, s)
             await clear(ws, s)
             wait = s.ring.wait_for
@@ -358,7 +358,7 @@ def test_recovery_timeout_keeps_the_frame_invalid(monkeypatch):
 
 def test_mouse_cleanup_still_moves_back_and_releases_during_a_hold():
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             work = asyncio.create_task(s.call("act", lines=["move 4 4", "hold mouse", "click 10 10"]))
             for line in ("move 4 4", "hold mouse"):
                 item = (await until(ws, "computer.commands"))["cmds"][0]
@@ -375,7 +375,7 @@ def test_mouse_cleanup_still_moves_back_and_releases_during_a_hold():
 
 def test_a_key_release_can_still_be_delivered_during_a_hold():
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await send(ws, "client.state", frames_held=HELD, held=["shift"])
             await eventually(lambda: s.frames_held is not None)
             commands, result = await finish(ws, asyncio.create_task(s.brain().raw(["release shift"])))

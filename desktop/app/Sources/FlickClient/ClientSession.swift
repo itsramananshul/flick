@@ -4,9 +4,11 @@ import FlickCore
 
 public struct SessionConfig {
     public var brainURL = URL(string: Flick.defaultBrainURL)!
-    /// Background (acting, pointer untouched) by default; Dry-run on request.
-    public var mode: InputMode = .background
-    public var driveConsent = false
+    /// Drive (real input, the app comes forward) by default; Dry-run or Guide
+    /// on request.
+    public var mode: InputMode = .drive
+    /// Drive is the acting mode: choosing it is the consent the brain asks for.
+    public var driveConsent = true
     /// The owner token of the brain the app started (BrainProcess), proved
     /// (never sent) in session.create so that brain honors the user's Drive
     /// consent, confirmations and Live provider, and required back from it
@@ -34,15 +36,13 @@ public struct SessionConfig {
     /// alongside the action: the action never waits for it to land.
     public var flyToTargets = true
     /// Stop a running command when the user touches the mouse or keyboard.
-    /// nil = by mode: on for drive and dry-run, off for background (the user
-    /// keeps working while Flick acts inside another app; Esc twice still
-    /// stops everything).
+    /// nil = by mode: on for drive and dry-run (Esc twice still stops
+    /// everything).
     public var interruptOnUserInput: Bool? = nil
     /// Guide never acts, so the user's own clicks (following the pointer)
     /// never stop it.
-    public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .background && mode != .guide) }
+    public var interruptsOnInput: Bool { interruptOnUserInput ?? (mode != .guide) }
     /// How much pointer motion counts as a takeover (Settings > Safety).
-    /// Applies in Drive and Dry-run; Background keeps Standard.
     public var pointerTolerance: PointerTolerance = .standard
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for flick-client.
@@ -569,9 +569,8 @@ public final class ClientSession {
         return Apps.frontmost?.processIdentifier == pid
     }
 
-    /// Private mode: Insert types only into the shared app. Background mode
-    /// already types into that app's process alone; Drive types into the
-    /// frontmost app, so there the shared app must be frontmost. Nil = allowed.
+    /// Private mode: Insert types only into the shared app. Drive types into
+    /// the frontmost app, so the shared app must be frontmost. Nil = allowed.
     static func insertRefusal(mode: InputMode, targetApp: String?, targetFrontmost: Bool) -> String? {
         guard let app = targetApp, !app.isEmpty, mode == .drive, !targetFrontmost else { return nil }
         return "off_target_app: Private mode inserts only into \(app); switch to it and try again"
@@ -741,10 +740,9 @@ public final class ClientSession {
     }
 
     /// The front app's bundle id for client.state, only while a key line
-    /// would go to that same app (`keysPID`: `Executor.targetPID(at: nil)`).
-    /// In Background mode keys go to the app last acted on, which need not be
-    /// in front: a Return for a chat window behind must not borrow the
-    /// exemption of the editor in front. Unknown or over 255 characters: nil.
+    /// would go to that same app (`keysPID`: `Executor.targetPID(at: nil)`):
+    /// a Return for a chat window behind must not borrow the exemption of the
+    /// editor in front. Unknown or over 255 characters: nil.
     static func reportedBundle(_ bundle: String?, frontPID: pid_t?, keysPID: pid_t?) -> String? {
         guard let bundle, bundle.count <= 255, let frontPID, let keysPID, frontPID == keysPID else { return nil }
         return bundle
@@ -783,16 +781,9 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
-        // Background mode with no named target: keys go by pid to the app last
-        // acted on, which is often not the app in front (Flick never brings it
-        // forward). Read focus there and name that app, so the gate judges the
-        // app a Return really reaches, not the one the user is looking at.
-        let keysPID = executor.targetPID(at: nil)
-        let keysApp: NSRunningApplication? = config.mode == .background && config.targetApp == nil
-            ? keysPID.flatMap { NSRunningApplication(processIdentifier: $0) } : nil
         if AXPermission.trusted, !readingFocus {
             readingFocus = true
-            let app = keysApp ?? AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+            let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
             let after = lastRanCmd
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let f = AXSearch.focus(of: app)
@@ -815,12 +806,10 @@ public final class ClientSession {
         // Its bundle id under the same rule, and only while keys go to it:
         // the safety gate lets Return in a text area run only in a short list
         // of editor apps it names.
-        s.frontmost_bundle = keysApp != nil
-            ? Self.reportedBundle(keysApp?.bundleIdentifier, frontPID: keysPID, keysPID: keysPID)
-            : Self.reportedBundle(
-                Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
-                                       hasTarget: config.isPrivate, targetPID: targetPID),
-                frontPID: front?.processIdentifier, keysPID: keysPID)
+        s.frontmost_bundle = Self.reportedBundle(
+            Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
+                                   hasTarget: config.isPrivate, targetPID: targetPID),
+            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         // Only on change, and the pointer only coarsely, to keep traffic low.

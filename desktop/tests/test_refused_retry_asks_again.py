@@ -15,7 +15,7 @@ import pytest
 
 from flick.decide.fake import FakeDecider
 from brain_host import as_brain_host
-from test_background_recovery import planner, refuse
+from test_refusal_recovery import planner, refuse
 from test_server import DELETE, ack, client, send, until
 
 
@@ -47,7 +47,7 @@ def run_task(monkeypatch, turns, step_done, script):
     monkeypatch.setattr("flick.server.session.get_decider", lambda *_: FakeDecider({"step_done": step_done}))
 
     async def run():
-        async with client("background", platform="macos") as (ws, s):
+        async with client("drive", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             await send(ws, "input.text.append", text="delete the selected file")
             return await script(ws)

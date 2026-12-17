@@ -13,7 +13,7 @@ No TCP, model or OS input: real WebSocket frames against a fake planner.
 import asyncio
 
 from brain_host import as_brain_host
-from test_background_recovery import planner
+from test_refusal_recovery import planner
 from test_server import client, frame, send, until
 
 from flick.brain.loop import typed_read_back
@@ -45,7 +45,7 @@ def run_type(monkeypatch, observed):
     planner(monkeypatch, [['type "Hello"'], ['done "typed"']], seen)
 
     async def run():
-        async with client("background", platform="windows") as (ws, s):
+        async with client("drive", platform="windows") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             await send(ws, "input.text.append", text="Open Notepad and type Hello from Flick")
             c = (await until(ws, "computer.commands"))["cmds"][0]

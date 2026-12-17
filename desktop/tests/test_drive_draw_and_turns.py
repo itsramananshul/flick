@@ -72,7 +72,7 @@ def test_no_mode_has_a_turn_limit_by_default():
     cfg = Config()
     assert DEFAULT_MAX_TURNS == DRIVE_MAX_TURNS == sys.maxsize
     assert cfg.turns_for("drive") == sys.maxsize
-    for mode in ("dry-run", "background", "guide"):
+    for mode in ("dry-run", "guide"):
         assert cfg.turns_for(mode) == sys.maxsize
 
 
@@ -86,7 +86,7 @@ def test_the_prompt_names_a_turn_limit_only_when_there_is_one(max_turns, line):
 @pytest.mark.parametrize("turns", [1, 4, 6, 25])
 def test_the_users_own_max_turns_wins_in_every_mode(turns):
     cfg = Config(max_turns=turns)
-    for mode in ("drive", "dry-run", "background", "guide"):
+    for mode in ("drive", "dry-run", "guide"):
         assert cfg.turns_for(mode) == turns
 
 
@@ -110,7 +110,7 @@ def test_a_negative_max_turns_is_refused(tmp_path):
 def _session(mode, **cfg):
     s = Session(Config(provider="fake", decider="fake", **cfg))
     s.local = False
-    s.mode, s.consent, s.modes = mode, True, {"dry-run", "background", "drive"}
+    s.mode, s.consent, s.modes = mode, True, {"dry-run", "drive"}
     s.ring.push(Frame(b"test", 80, 60, 0))
     return s
 
@@ -119,10 +119,9 @@ def _session(mode, **cfg):
     "mode, cfg, turns",
     [
         ("drive", {}, sys.maxsize),
-        ("background", {}, sys.maxsize),
         ("dry-run", {}, sys.maxsize),
         ("drive", {"max_turns": 5}, 5),
-        ("background", {"max_turns": 12}, 12),
+        ("dry-run", {"max_turns": 12}, 12),
     ],
 )
 def test_the_app_session_gives_the_brain_the_modes_turn_limit(mode, cfg, turns):

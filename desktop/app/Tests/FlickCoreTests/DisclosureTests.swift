@@ -271,11 +271,11 @@ import Testing
     @Test func sessionCreateCarriesCaptureAndConfirmations() throws {
         let d = DisplayInfo(id: 1, widthPt: 100, heightPt: 100, scale: 2, originX: 0, originY: 0)
         let screen = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
-            SessionCreate(displays: [d], mode: .background, inputBackend: "ax+pid"))) as? [String: Any]
+            SessionCreate(displays: [d], mode: .drive, inputBackend: "cgevent"))) as? [String: Any]
         #expect(screen?["capture"] as? String == "screen")
         #expect(screen?["confirmations"] == nil)  // default on: not sent
         let priv = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
-            SessionCreate(displays: [d], mode: .background, inputBackend: "ax+pid", targetApp: "FixtureApp",
+            SessionCreate(displays: [d], mode: .drive, inputBackend: "cgevent", targetApp: "FixtureApp",
                           capture: .app, confirmations: false))) as? [String: Any]
         #expect(priv?["capture"] as? String == "app")
         #expect(priv?["confirmations"] as? Bool == false)

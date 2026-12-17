@@ -66,7 +66,7 @@ def run_click(monkeypatch, before_ack, after_ack, after_done=()):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
     async def go():
-        async with client("background", platform="macos") as (ws, s):
+        async with client("drive", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.app_response_timeout_s = TIMEOUT
             await send(ws, "input.text.append", text="click the button")
@@ -294,7 +294,7 @@ def test_a_frame_captured_before_the_click_is_still_no_change_after_a_later_fail
 
 def test_session_drops_a_captured_time_after_the_frame_ts(monkeypatch):
     async def go():
-        async with client("background", platform="macos") as (ws, s):
+        async with client("drive", platform="macos") as (ws, s):
             await frame(ws, 18, 2.0, "black", captured=2.5)  # later than its own ts: not trusted
             await frame(ws, 19, 3.0, "white", captured=2.9)
             await asyncio.sleep(0.1)
@@ -309,7 +309,7 @@ def test_capture_time_that_arrives_after_the_frame_wakes_a_waiting_settle(monkey
     # only its later metadata places it after the input, so that metadata
     # must wake the reader too, or it would wait for the next frame.
     async def go():
-        async with client("background", platform="macos") as (ws, s):
+        async with client("drive", platform="macos") as (ws, s):
             await ws.send(HEADER.pack(1, 2.0, 18) + jpeg("black"))
             await until_frame(s, 18)
             waiter = asyncio.create_task(s.ring.wait_change_after(1e9, 5, client_t=1.5))

@@ -102,7 +102,7 @@ import Testing
         let shared = try writeApp(in: dir, file: "SharedApp", id: "example.sharedapp", localized: "Partagé")
         for target in ["SharedApp", "example.sharedapp"] {
             for query in ["Partagé", "example.sharedapp", "SharedApp"] {
-                let (ex, opened) = executor(target: target, dir: dir, mode: .background)
+                let (ex, opened) = executor(target: target, dir: dir, mode: .drive)
                 let out = ex.open(query)
                 #expect(out.ok, "target \(target), open \(query): \(out.error ?? "")")
                 #expect(opened().map(path) == [real(shared)])
@@ -123,13 +123,13 @@ import Testing
         try writeApp(in: impostor, file: "Impostor2", id: "example.impostor2", localized: "example.sharedapp")
         for target in ["SharedApp", "example.sharedapp"] {
             for query in ["Autre", "example.other", "Other"] {
-                let (ex, opened) = executor(target: target, dir: dir, mode: .background)
+                let (ex, opened) = executor(target: target, dir: dir, mode: .drive)
                 #expect(ex.open(query).error == "off_target_app", "target \(target), open \(query)")
                 #expect(opened().isEmpty)
             }
             // The shared app is not installed here: its name must not reach the impostors.
             for query in ["SharedApp", "example.sharedapp"] {
-                let (ex, opened) = executor(target: target, dir: impostor, mode: .background)
+                let (ex, opened) = executor(target: target, dir: impostor, mode: .drive)
                 #expect(ex.open(query).error == "off_target_app", "target \(target), open \(query)")
                 #expect(opened().isEmpty)
             }
@@ -144,7 +144,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let shared = try writeApp(in: dir, file: "SharedApp", id: "example.sharedapp", localized: "Partagé")
         let other = try writeApp(in: dir, file: "Other", id: "example.other", localized: "Autre")
-        for mode in [InputMode.dryRun, .background, .drive] {
+        for mode in [InputMode.dryRun, .drive] {
             for target in ["SharedApp", "example.sharedapp"] {
                 let (ex, opened) = executor(target: target, dir: dir, mode: mode)
                 #expect(ex.open("Partagé").ok)

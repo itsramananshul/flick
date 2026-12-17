@@ -17,7 +17,7 @@ import Testing
         starts += 1
         done(.failed("The brain could not start."))
     }
-    state.mode = .background
+    state.mode = .drive
     state.session = ClientSession(config: SessionConfig())  // an open session, as when Live is on
     state.live = true
     state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: true)))  // Live's company accepted

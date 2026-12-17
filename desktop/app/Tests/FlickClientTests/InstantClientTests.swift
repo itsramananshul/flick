@@ -23,6 +23,7 @@ import Testing
             opens.calls.append((t, activate))
             return nil
         }
+        e.activeBrowser = { nil }  // never the browser that happens to be in front where the tests run
         return e
     }
 
@@ -44,13 +45,21 @@ import Testing
         }
     }
 
-    @Test func backgroundLinksRouteToTheHandlerWithoutActivatingIt() {
+    @Test func linksOpenInTheBrowserTheUserIsIn() throws {
         let opens = Opens()
-        let e = executor(.background, opens: opens)
-        e.defaultHandler = { _ in URL(fileURLWithPath: "/Applications/Browser.app") }
-        e.runningPID = { $0 == "/Applications/Browser.app" ? 4242 : nil }
-        #expect(e.execute(.open(target: "https://example.com"), mapping: nil).ok)
-        #expect(e.lastPID == 4242 && opens.calls.first?.1 == false)
+        let e = executor(.drive, opens: opens)
+        let chrome = URL(fileURLWithPath: "/Applications/Other Browser.app")
+        e.activeBrowser = { chrome }
+        let url = try #require(URL(string: "https://youtube.com"))
+        #expect(e.execute(.open(target: url.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: url, browser: chrome))
+        // A mail draft still goes to the mail app, never the browser.
+        #expect(e.execute(.open(target: "mailto:a@example.com"), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: try #require(URL(string: "mailto:a@example.com")), browser: nil))
+        // Not in a browser: the default browser.
+        e.activeBrowser = { nil }
+        #expect(e.execute(.open(target: url.absoluteString), mapping: nil).ok)
+        #expect(opens.calls.last?.0 == .link(url: url, browser: nil))
     }
 
     @Test func privateLinksRequireTheBoundBrowser() throws {
@@ -93,7 +102,7 @@ import Testing
             "x-apple.systempreferences:com.apple.preference.security", "itms-apps://apps.apple.com/app/id1",
             "vscode://file/tmp/run.sh", "shortcuts://run-shortcut?name=Anything", "terminal:ls",
         ]
-        for mode in [InputMode.drive, .background] {
+        for mode in [InputMode.drive] {
             let e = executor(mode, opens: opens)
             for address in refused {
                 #expect(e.execute(.open(target: address), mapping: nil).error == "open_scheme_refused", "\(address)")
@@ -112,12 +121,12 @@ import Testing
         var out = executor(.dryRun, opens: opens).execute(.open(target: "Safari"), mapping: nil)
         #expect(out.ok && out.via == "dry-run" && out.observed["open"] == "app" && out.planned.isEmpty)
         #expect(opens.calls.isEmpty)
-        // Background opens without bringing it forward; drive brings it forward.
-        out = executor(.background, opens: opens).execute(.open(target: "Safari"), mapping: nil)
+        // Drive opens it and brings it forward.
+        out = executor(.drive, opens: opens).execute(.open(target: "Safari"), mapping: nil)
         #expect(out.ok && out.via == "workspace")
         out = executor(.drive, opens: opens).execute(.open(target: "downloads"), mapping: nil)
         #expect(out.ok && out.observed["open"] == "folder")
-        #expect(opens.calls.map(\.1) == [false, true])
+        #expect(opens.calls.map(\.1) == [true, true])
         // Not found, in every mode, and no event is ever posted (Guide refuses
         // before it even looks the name up).
         for mode in InputMode.allCases {
@@ -126,30 +135,6 @@ import Testing
             #expect(!miss.ok && miss.error == (mode == .guide ? Executor.guideRefusal : "open_not_found") && e.postedCount == 0)
         }
         #expect(opens.calls.count == 2)
-    }
-
-    /// Background mode stopped on step 1 with `no_target_app`: `open "Safari"`
-    /// opened it without bringing it forward, and the next key had nowhere to
-    /// go. The app just opened now receives keys and typing.
-    @Test func afterABackgroundOpenKeysGoToThatApp() {
-        let opens = Opens()
-        let e = executor(.background, opens: opens)
-        e.runningPID = { $0 == "/Applications/Safari.app" ? 4242 : nil }
-        #expect(e.lastPID == nil)
-        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok)
-        #expect(e.lastPID == 4242 && e.targetPID(at: nil) == 4242)
-        // A folder opens in Finder and names no app to type into.
-        #expect(e.execute(.open(target: "downloads"), mapping: nil).ok)
-        #expect(e.lastPID == 4242)
-        // An app that is not running yet (still launching) changes nothing.
-        e.runningPID = { _ in nil }
-        #expect(e.execute(.open(target: "Safari"), mapping: nil).ok && e.lastPID == 4242)
-        // Dry-run and drive never retarget this way.
-        for mode in [InputMode.dryRun, .drive] {
-            let other = executor(mode, opens: opens)
-            other.runningPID = { _ in 4242 }
-            #expect(other.execute(.open(target: "Safari"), mapping: nil).ok && other.lastPID == nil)
-        }
     }
 
     /// Demo parity: "take a screenshot of just the board, now paste that under
@@ -173,7 +158,7 @@ import Testing
                 #expect(!out.ok && out.error == Executor.guideRefusal && written.isEmpty)
             case .dryRun:
                 #expect(out.ok && out.via == "dry-run" && written.isEmpty)
-            case .background, .drive:
+            case .drive:
                 #expect(out.ok && out.via == "clipboard" && written == [png])
             }
             #expect(e.postedCount == 0)
@@ -185,7 +170,7 @@ import Testing
             }
             #expect(written.count <= 1)
         }
-        let failing = Executor(mode: .background, targetApp: nil)
+        let failing = Executor(mode: .drive, targetApp: nil)
         failing.writeClipboard = { _ in false }
         #expect(failing.copyPicture(png).error == "copy_failed")
         // The wire command carries the picture.
@@ -217,11 +202,11 @@ import Testing
         #expect(Date().timeIntervalSince(t0) < 0.05)
     }
 
-    @Test func takeoverUsesTheToleranceInDriveAndDryRunOnly() {
+    @Test func takeoverUsesTheChosenTolerance() {
         var c = SessionConfig()
         #expect(c.pointerTolerance == .standard && c.takeoverTolerance == .standard)
         c.pointerTolerance = .assistive
-        for (mode, want) in [(InputMode.drive, PointerTolerance.assistive), (.dryRun, .assistive), (.background, .standard)] {
+        for (mode, want) in [(InputMode.drive, PointerTolerance.assistive), (.dryRun, .assistive)] {
             c.mode = mode
             #expect(c.takeoverTolerance == want)
         }

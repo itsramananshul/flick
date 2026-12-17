@@ -20,7 +20,7 @@ async def state(ws, **extra):
 
 def test_client_state_starts_and_ends_the_hold():
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=3.5)
             reason, since = s.frames_held
             assert reason == HELD and since >= s.ring.newest().t
@@ -36,7 +36,7 @@ def test_client_state_starts_and_ends_the_hold():
 @pytest.mark.parametrize("bad", [12, "", "x" * 201, "line\nbreak"])
 def test_a_malformed_hold_is_refused(bad):
     async def run():
-        async with client("background") as (_, s):
+        async with client("drive") as (_, s):
             with pytest.raises(ValueError):
                 s.note_frames_held(bad)
 
@@ -45,7 +45,7 @@ def test_a_malformed_hold_is_refused(bad):
 
 def test_no_turn_plans_on_a_frame_from_before_the_hold():
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=1.0)
             b = s.brain(planning=True)
             waiting = asyncio.create_task(b._wait_frames())
@@ -64,7 +64,7 @@ def test_no_turn_plans_on_a_frame_from_before_the_hold():
 
 def test_the_run_stops_and_names_the_cause_when_frames_stay_held():
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await state(ws, frames_held=NO_ACCESS, frames_held_since=1.0)
             b = s.brain(planning=True)
             b.cfg.frames_held_max_s = 0.2
@@ -79,7 +79,7 @@ def test_the_run_stops_and_names_the_cause_when_frames_stay_held():
 
 def test_live_acts_on_nothing_while_frames_are_held():
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=1.0)
             out = await s.live_act(["click 10 10"])
             assert len(out) == 1 and out[0].startswith("held: the app is not sending the screen")
@@ -93,7 +93,7 @@ def test_live_acts_on_nothing_while_frames_are_held():
 )
 def test_mcp_shows_judges_and_acts_on_nothing_while_frames_are_held(op, args):
     async def run():
-        async with client("background", target_app="FixtureApp") as (ws, s):
+        async with client("drive", target_app="FixtureApp") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=1.0)
             with pytest.raises(ValueError, match="held: the app is not sending the screen"):
                 await s.call(op, **args)
@@ -115,7 +115,7 @@ def test_a_malformed_hold_rejects_the_whole_report():
 
 def test_done_is_not_judged_from_a_frame_held_back():
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=1.0)
             b = s.brain(planning=True)
             b.cfg.frames_held_max_s = 0.2
@@ -145,7 +145,7 @@ def test_a_done_check_that_times_out_while_held_names_the_hold():
 
 def test_an_instant_command_waits_for_a_frame_from_after_the_hold():
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await state(ws, frames_held=HELD, frames_held_since=1.0)
             await send(ws, "input.text.append", text="next tab")
             await asyncio.sleep(0.3)
@@ -163,7 +163,7 @@ def test_an_instant_command_waits_for_a_frame_from_after_the_hold():
 
 def test_an_instant_command_does_nothing_and_names_a_hold_that_lasts():
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await state(ws, frames_held=NO_ACCESS, frames_held_since=1.0)
             make = s.brain
 

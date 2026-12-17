@@ -342,7 +342,7 @@ class Config:
         envs.insert(0, env_name)
 
     def turns_for(self, mode: str) -> int:
-        """The turn limit for a run in `mode` (dry-run, background, drive,
+        """The turn limit for a run in `mode` (dry-run, drive,
         guide). The user's own max_turns wins; otherwise there is no limit."""
         if self.max_turns > 0:
             return self.max_turns

@@ -109,7 +109,7 @@ def test_another_client_cannot_turn_confirmations_off_or_allow_drive(token):
     make the brain's own settings stricter."""
 
     async def run():
-        async with client("background", owner_token=token, drive_consent=True, confirmations=False) as (ws, s):
+        async with client("dry-run", owner_token=token, drive_consent=True, confirmations=False) as (ws, s):
             assert not s.owner
             assert s.confirmations is True
             assert s.consent is False
@@ -135,7 +135,7 @@ def test_another_client_asking_for_drive_at_session_create_is_refused():
 
 def test_the_app_that_started_the_brain_sets_the_users_settings():
     async def run():
-        async with client("background", drive_consent=True, confirmations=False) as (ws, s):
+        async with client("drive", drive_consent=True, confirmations=False) as (ws, s):
             assert s.owner
             assert s.confirmations is False
             assert s.consent is True

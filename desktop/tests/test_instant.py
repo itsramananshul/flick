@@ -321,7 +321,7 @@ async def client(mode="dry-run", **cfg):
                 ws,
                 "session.create",
                 mode=mode,
-                modes=["dry-run", "background", "drive"],
+                modes=["dry-run", "drive"],
                 drive_consent=True,
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])],
@@ -399,12 +399,12 @@ def test_instant_runs_through_gate_and_mode(monkeypatch):
     NoNetwork(monkeypatch)
 
     async def run():
-        async with client("background") as (ws, s):
+        async with client("drive") as (ws, s):
             await send(ws, "input.text.append", text="next tab")
             safety = await until(ws, "computer.safety.finished")
             assert safety["outcome"] == "allow"  # control+tab is a safe navigation combo
             c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["line"] == "press control+tab" and c["mode"] == "background"
+            assert c["line"] == "press control+tab" and c["mode"] == "drive"
             await ack(ws, c)
             done = await until(ws, "task.updated", state="done")
             assert done["title"] == "next tab"
@@ -531,7 +531,7 @@ def test_open_refusals_stay_instant_and_never_call_planner(
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
     async def run():
-        async with client("background", decider="fake") as (ws, s):
+        async with client("drive", decider="fake") as (ws, s):
             await send(ws, "input.text.append", text=request_text)
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == expected_line

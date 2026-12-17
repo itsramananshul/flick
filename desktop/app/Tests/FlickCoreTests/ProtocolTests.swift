@@ -6,16 +6,16 @@ import Testing
     @Test func envelopeRoundTrip() throws {
         let create = SessionCreate(
             displays: [DisplayInfo(id: 1, widthPt: 1512, heightPt: 982, scale: 2, originX: 0, originY: 0)],
-            mode: .background, inputBackend: "ax+pid", targetApp: "FixtureApp")
+            mode: .drive, inputBackend: "cgevent", targetApp: "FixtureApp")
         let env = Envelope(type: EventType.sessionCreate, session: nil, ts: 0.0, data: try JSONValue.from(create))
         let text = try env.encoded()
         #expect(text.contains("\"type\":\"session.create\""))
-        #expect(text.contains("\"modes\":[\"dry-run\",\"background\"]"))
+        #expect(text.contains("\"modes\":[\"dry-run\",\"drive\"]"))
         let back = try Envelope.decode(text)
         #expect(back == env)
         let p = try back.payload(SessionCreate.self)
         #expect(p.displays.first?.width_pt == 1512)
-        #expect(p.mode == "background")
+        #expect(p.mode == "drive")
     }
 
     @Test func decodeBrainCommands() throws {

@@ -167,7 +167,7 @@ enum Shots {
             return x
         }
         var t = TaskRecord(id: "c", title: "Add 47 and 38 in Calculator", state: done ? "done" : "active",
-                           started: now.addingTimeInterval(-7), ended: done ? now : nil, mode: "background")
+                           started: now.addingTimeInterval(-7), ended: done ? now : nil, mode: "drive")
         t.steps = [
             step("1", "Open Calculator", .done, 820),
             step("2", "Type 47 + 38", done ? .done : .active, done ? 640 : 0),
@@ -179,7 +179,7 @@ enum Shots {
 
     static func mailTask() -> TaskRecord {
         var t = TaskRecord(id: "m", title: "Reply to Sam about Thursday", state: "active",
-                           started: Date().addingTimeInterval(-12), mode: "background")
+                           started: Date().addingTimeInterval(-12), mode: "drive")
         func step(_ id: String, _ text: String, _ st: Step.Status, _ ms: Double = 0) -> Step {
             var x = Step(id: id, line: "", text: text, status: st)
             if ms > 0 { x.act = ms }
@@ -205,7 +205,7 @@ enum Shots {
         s.model = "default"
         s.status = .connected
         s.label = .idle
-        s.mode = .background
+        s.mode = .drive
         s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
         let now = Date()
         func step(_ id: String, _ line: String, _ text: String, _ st: Step.Status, _ c: [Double], waited: Double? = nil) -> Step {
@@ -214,14 +214,14 @@ enum Shots {
             x.waitedMs = waited
             return x
         }
-        var current = TaskRecord(id: "9", title: "Search for Jev", state: "active", started: now.addingTimeInterval(-6), mode: "background")
+        var current = TaskRecord(id: "9", title: "Search for Jev", state: "active", started: now.addingTimeInterval(-6), mode: "drive")
         current.steps = [
             step("c1", "click 712 116", "Click the search field", .done, [90, 40, 610, 60, 210, 130]),
             step("c2", "type \"Jev\"", "Type \"Jev\"", .done, [80, 40, 430, 90, 120, 80]),
             step("c3", "click 852 116", "Press Search", .waiting, []),
         ]
         var t1 = TaskRecord(id: "8", title: "Search for Jev in Directory", state: "done", started: now.addingTimeInterval(-600),
-                            ended: now.addingTimeInterval(-591.6), mode: "background",
+                            ended: now.addingTimeInterval(-591.6), mode: "drive",
                             notes: ["Typed Jev in Directory and pressed Search after the confirm. One result, Jev Lindqvist."])
         t1.steps = [
             step("a1", "click 712 116", "Clicked the search field", .done, [90, 40, 610, 120, 180, 100]),
@@ -229,11 +229,11 @@ enum Shots {
             step("a3", "click 852 116", "Pressed Search", .done, [90, 40, 410, 3260, 120, 100], waited: 3000),
         ]
         let t2 = TaskRecord(id: "7", title: "Rename the Q4 deck in Finder", state: "done", started: now.addingTimeInterval(-7200),
-                            ended: now.addingTimeInterval(-7186), mode: "background")
+                            ended: now.addingTimeInterval(-7186), mode: "drive")
         let t3 = TaskRecord(id: "6", title: "Find the Kitehouse invoice in Mail", state: "done", started: now.addingTimeInterval(-14400),
                             ended: now.addingTimeInterval(-14378), mode: "dry-run")
         let t4 = TaskRecord(id: "5", title: "Book Thursday 3 pm with Sam", state: "stopped", started: now.addingTimeInterval(-90000),
-                            ended: now.addingTimeInterval(-89991), mode: "background")
+                            ended: now.addingTimeInterval(-89991), mode: "drive")
         s.tasks = [current, t1, t2, t3, t4]
         return s
     }

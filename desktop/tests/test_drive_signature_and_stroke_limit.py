@@ -179,7 +179,7 @@ def test_moves_with_no_button_held_are_not_points():
 def _session(mode):
     s = Session(Config(provider="fake", decider="fake"))
     s.local = False
-    s.mode, s.consent, s.modes = mode, True, {"dry-run", "background", "drive"}
+    s.mode, s.consent, s.modes = mode, True, {"dry-run", "drive"}
     s.ring.push(Frame(b"test", 80, 60, 0))
     return s
 
