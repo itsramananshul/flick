@@ -78,12 +78,21 @@ public final class SecureFieldMask: @unchecked Sendable {
     public var onLog: ((String) -> Void)?
     private var cappedLogged = Set<pid_t>()
     var now: () -> Double = { ProcessInfo.processInfo.systemUptime }
-    var background: (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .utility).async(execute: $0) }
+    /// Where the scan and the page checks run. Frames wait on their answers
+    /// (a page check over `pageTTL` old holds every frame), so they run at
+    /// the priority of work the user is waiting for: at utility priority a
+    /// busy Mac (a build on every core) starved them and frames were held
+    /// most of the time, which stops any task that is acting.
+    var background: (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
     let ttl = 0.5
     /// A page check counts for `pageTTL` seconds and is redone after
     /// `pageRefresh`, so a clean page keeps flowing while it is checked again.
     let pageTTL = 1.0
     let pageRefresh = 0.5
+    /// A page check that failed (a read timed out) is tried again this soon:
+    /// frames are held until one succeeds, so waiting out `pageRefresh` only
+    /// made the hold longer.
+    let pageRetry = 0.1
 
     private let lock = NSLock()
     /// The last scan: its app, when, and the password fields found.
@@ -176,7 +185,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         lock.lock()
         let cached = pageChecks[page]
         let age = cached.map { now() - $0.at } ?? .infinity
-        let due = !pageChecking.contains(page) && age >= pageRefresh
+        let due = !pageChecking.contains(page) && age >= (cached?.result == .failed ? pageRetry : pageRefresh)
         if due { pageChecking.insert(page) }
         lock.unlock()
         if due {
@@ -692,8 +701,17 @@ public final class SecureFieldMask: @unchecked Sendable {
         let page = pages[id]
         pagesLock.unlock()
         guard let page else { return .failed }
-        return checkPage(page, liveAX)
+        // The check runs beside the frames, not in their way, so it can wait
+        // longer for the browser than the focus probe does: at the probe's
+        // 80 ms a busy Mac failed check after check, and each failure held
+        // every frame until the next one. A late answer is still the answer.
+        var ax = liveAX
+        ax.setTimeout = { AXUIElementSetMessagingTimeout($0, pageCheckTimeout) }
+        return checkPage(page, ax)
     }
+
+    /// AX messaging timeout for a page check's reads (`checkRememberedPage`).
+    static let pageCheckTimeout: Float = 0.5
 
     /// An element's identity across reads: CFHash agrees with CFEqual.
     static func identity(_ el: AXUIElement) -> Int { Int(truncatingIfNeeded: CFHash(el)) }
@@ -990,7 +1008,7 @@ public final class SecureFieldMask: @unchecked Sendable {
 /// most `limit` seconds. A probe still running (a hung app) means the next
 /// frames get `unknown` until it returns, so they are held, never sent blind.
 final class Prober: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "flick.secure-focus")
+    private let queue = DispatchQueue(label: "flick.secure-focus", qos: .userInitiated)  // a frame waits on it
     private let lock = NSLock()
     private var busy = false
 
