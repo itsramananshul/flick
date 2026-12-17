@@ -12,22 +12,34 @@ import Foundation
 /// category and thrown away (it can hold an email address or a masked key).
 /// The probes run at the same time, each with its own deadline.
 public enum AgentCLI: String, CaseIterable, Sendable {
-    case codex, claude, antigravity
+    // ChatGPT and Claude plans first: they are the front-door choices.
+    case codex, claude, opencode, pi, gemini, qwen, cursor, antigravity
 
     /// The executable's file name.
     public var binary: String {
         switch self {
         case .codex: return "codex"
         case .claude: return "claude"
+        case .opencode: return "opencode"
+        case .pi: return "pi"
+        case .gemini: return "gemini"
+        case .qwen: return "qwen"
+        case .cursor: return "cursor-agent"
         case .antigravity: return "agy"
         }
     }
 
-    /// The CLI's own sign-in check. Never a login, never an interactive prompt.
+    /// The CLI's own sign-in check. Never a login, never an interactive
+    /// prompt, never a model turn. Empty: the CLI has no status command, so
+    /// Flick only looks for it and never runs it (`.installed`).
     public var statusArguments: [String] {
         switch self {
         case .codex: return ["login", "status"]
         case .claude: return ["auth", "status"]
+        case .opencode: return ["auth", "list", "--standalone", "--format", "json"]
+        case .pi: return ["auth", "check", "--no-refresh"]
+        case .gemini, .qwen: return []
+        case .cursor: return ["status"]
         case .antigravity: return ["login", "--status"]
         }
     }
@@ -37,28 +49,58 @@ public enum AgentCLI: String, CaseIterable, Sendable {
         switch self {
         case .codex: return "ChatGPT"
         case .claude: return "Claude"
+        case .opencode: return "OpenCode"
+        case .pi: return "Pi"
+        case .gemini: return "Gemini CLI"
+        case .qwen: return "Qwen Code"
+        case .cursor: return "Cursor Agent"
         case .antigravity: return "Antigravity"
+        }
+    }
+
+    /// The plan names people know: the two subscriptions get their own line.
+    public var planTitle: String {
+        switch self {
+        case .codex: return "Use my ChatGPT plan"
+        case .claude: return "Use my Claude plan"
+        default: return accountName
         }
     }
 
     /// An explicit path for this CLI (absolute; nothing else is tried).
     public var explicitVariable: String? { self == .codex ? "FLICK_CODEX_BIN" : nil }
 
-    /// What the card's button does.
-    public var route: AgentRoute {
+    /// The provider name in `BrainLaunch.providers` this CLI drives.
+    public var providerName: String? {
         switch self {
-        case .codex: return .provider(ChatGPTPlan.providerName)
-        case .claude: return .provider("Claude Code")
-        // No Antigravity route yet; Gemini with a key is the nearest one.
-        case .antigravity: return .manual("Gemini")
+        case .codex: return ChatGPTPlan.providerName
+        case .claude: return "Claude Code"
+        case .opencode: return "OpenCode"
+        case .pi: return "Pi"
+        case .gemini: return "Gemini CLI"
+        case .qwen: return "Qwen Code"
+        case .cursor: return "Cursor Agent"
+        case .antigravity: return nil
         }
     }
 
-    /// The card's one line under "Signed in on this Mac".
+    /// What the card's button does.
+    public var route: AgentRoute {
+        if let p = providerName { return .provider(p) }
+        // No Antigravity route yet; Gemini with a key is the nearest one.
+        return .manual("Gemini")
+    }
+
+    /// The card's one line.
     public var cardLine: String {
         switch self {
         case .codex: return "Your ChatGPT plan through the Codex CLI. No API key."
-        case .claude: return "Use your plan through the Claude Code CLI. No API key."
+        case .claude: return "Your Claude plan through the Claude Code CLI. No API key."
+        case .opencode: return "Whatever model OpenCode is set up with. Tools stay off."
+        case .pi: return "Pi's own sign-in. Tools, extensions and sessions stay off."
+        case .gemini: return "Your Google sign-in through Gemini CLI, in plan mode."
+        case .qwen: return "Your Qwen sign-in through Qwen Code, in plan mode."
+        case .cursor: return "Your Cursor plan, read-only ask mode. Sees the element list, not the screen."
         case .antigravity: return "Flick cannot use Antigravity yet. A Gemini API key works today."
         }
     }
@@ -67,8 +109,9 @@ public enum AgentCLI: String, CaseIterable, Sendable {
     public var buttonTitle: String {
         switch self {
         case .codex: return "Use ChatGPT"
-        case .claude: return "Use Claude Code"
+        case .claude: return "Use Claude"
         case .antigravity: return "Add Gemini key"
+        default: return "Use \(accountName)"
         }
     }
 
@@ -93,6 +136,22 @@ public enum AgentCLI: String, CaseIterable, Sendable {
             guard loggedIn else { return .signedOut }
             guard obj["authMethod"] as? String == "claude.ai" else { return .unknown }
             return .signedIn
+        case .opencode:
+            // A list of configured integrations: not proof of an active sign-in.
+            guard exitCode == 0, let data = output.data(using: .utf8),
+                  let list = try? JSONSerialization.jsonObject(with: data) as? [Any]
+            else { return .unknown }
+            return list.isEmpty ? .signedOut : .installed
+        case .pi:
+            let word = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if exitCode == 0 && word == "ready" { return .signedIn }
+            return word == "not_ready" ? .signedOut : .unknown
+        case .cursor:
+            let t = output.lowercased()
+            if t.contains("not logged in") { return .signedOut }
+            return exitCode == 0 && t.contains("logged in") ? .signedIn : .unknown
+        case .gemini, .qwen:
+            return .installed
         case .antigravity:
             return exitCode == 0 ? .signedIn : .signedOut
         }
@@ -109,9 +168,14 @@ public enum AgentRoute: Equatable, Sendable {
 
 public enum AgentAccount: Equatable, Sendable {
     case checking, missing, signedIn, apiKeyOnly, signedOut, unknown, timedOut
+    /// Installed, sign-in not checkable without a model turn (no status
+    /// command, or only a list of configured integrations).
+    case installed
 
     /// Shown under "Signed in on this Mac".
     public var signedIn: Bool { self == .signedIn }
+    /// Offered as a choice: signed in, or installed with a sign-in Flick cannot check.
+    public var usable: Bool { self == .signedIn || self == .installed || self == .unknown }
 }
 
 /// Runs a short status command and keeps at most `limit` bytes of its output.
@@ -258,7 +322,10 @@ public enum AgentAccounts {
         let explicit = cli.explicitVariable.flatMap { env[$0] }
         guard let exe = find(cli, path: env["PATH"], home: home, explicit: explicit, nvmBins: nvmBins, isTrusted: isTrusted)
         else { return .missing }
+        // No status command: never run it (a bare run could start a model turn).
+        if cli.statusArguments.isEmpty { return cli.classify(exitCode: 0, output: "") }
         var child = ChatGPTPlan.childEnvironment(env, codex: exe, home: home, nvmBins: nvmBins)
+        if cli != .codex { child.removeValue(forKey: "CODEX_HOME") }
         if cli == .claude {
             child.removeValue(forKey: "CODEX_HOME")
             for k in configVariables { if let v = env[k] { child[k] = v } }
@@ -301,5 +368,11 @@ public enum AgentAccounts {
     /// The cards under "Signed in on this Mac", in a fixed order.
     public static func signedIn(_ found: [AgentCLI: AgentAccount]) -> [AgentCLI] {
         AgentCLI.allCases.filter { found[$0]?.signedIn == true }
+    }
+
+    /// Every CLI Flick can drive that is on this Mac (signed in, or installed
+    /// with a sign-in it cannot check), in a fixed order.
+    public static func usable(_ found: [AgentCLI: AgentAccount]) -> [AgentCLI] {
+        AgentCLI.allCases.filter { $0.providerName != nil && found[$0]?.usable == true }
     }
 }

@@ -26,7 +26,12 @@ sealed interface FlickCommand {
     /** Something Flick does to the phone (needs "tap for you"). */
     sealed interface DeviceAction : FlickCommand
 
-    data class Tap(val target: CommandTarget) : DeviceAction
+    /**
+     * [expectedLabel] is the name the model read for element #N. Flick checks it
+     * against the live element before tapping, so a wrong number on a packed
+     * keypad is refused instead of pressing the wrong key.
+     */
+    data class Tap(val target: CommandTarget, val expectedLabel: String? = null) : DeviceAction
 
     /** Replaces the text of [field], or of the field that already has focus when null. */
     data class Type(val field: CommandTarget.Element?, val text: String) : DeviceAction
@@ -75,7 +80,7 @@ object CommandLineParser {
     private const val TARGET = """(?:#(\d+)|(\d+(?:\.\d+)?)\s*[\s,]\s*(\d+(?:\.\d+)?))"""
     private const val QUOTED = """[“"](.*)[”"]"""
 
-    private val tapPattern = Regex("""^tap\s+$TARGET$""", RegexOption.IGNORE_CASE)
+    private val tapPattern = Regex("""^tap\s+$TARGET(?:\s+$QUOTED)?$""", RegexOption.IGNORE_CASE)
     private val typePattern = Regex("""^type\s+(?:#(\d+)\s+)?$QUOTED$""", RegexOption.IGNORE_CASE)
     private val focusPattern = Regex("""^focus\s+#(\d+)$""", RegexOption.IGNORE_CASE)
     private val pointPattern = Regex("""^point\s+$TARGET(?:\s+$QUOTED)?$""", RegexOption.IGNORE_CASE)
@@ -100,7 +105,8 @@ object CommandLineParser {
             "ignore" -> return FlickCommand.Ignore
         }
         tapPattern.matchEntire(commandText)?.let { match ->
-            return FlickCommand.Tap(target(match.groupValues[1], match.groupValues[2], match.groupValues[3]))
+            val expectedLabel = unescaped(match.groupValues[4]).trim().takeIf { it.isNotEmpty() }
+            return FlickCommand.Tap(target(match.groupValues[1], match.groupValues[2], match.groupValues[3]), expectedLabel)
         }
         typePattern.matchEntire(commandText)?.let { match ->
             val textToType = unescaped(match.groupValues[2])

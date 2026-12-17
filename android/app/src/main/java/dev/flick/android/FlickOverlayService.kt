@@ -1,7 +1,6 @@
 package dev.flick.android
 
 import android.Manifest
-import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -69,6 +68,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 class FlickOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** True while the type box or the confirmation stands in for the Strip. */
+    private var panelIsStandingIn = false
     /** A display-bound context for the overlay windows: a Service's own context isn't a visual one. */
     private lateinit var overlayContext: Context
     private lateinit var windowManager: WindowManager
@@ -83,9 +84,8 @@ class FlickOverlayService : Service() {
     private var screenCaptureSession: ScreenCaptureSession? = null
     private var cursorOverlayView: CursorOverlayView? = null
     private var cursorOverlayLayoutParams: WindowManager.LayoutParams? = null
-    private var buddyBubbleView: BuddyBubbleView? = null
+    private var buddyBubbleView: FlickStripView? = null
     private var buddyBubbleLayoutParams: WindowManager.LayoutParams? = null
-    private var bubbleSnapAnimator: ValueAnimator? = null
     private var stopObservingAlwaysListening: (() -> Unit)? = null
 
     private var currentStepsJob: Job? = null
@@ -93,6 +93,8 @@ class FlickOverlayService : Service() {
     private var taskIdleTimeoutJob: Job? = null
     private val conversationHistory = ArrayDeque<ConversationExchange>()
     private var activeTask: FlickTask? = null
+    /** What Flick is saying out loud right now (and for a moment after), to ignore its own echo. */
+    private var textBeingSpoken: String? = null
     /** Touches Flick itself injects also reach the bubble as "outside" touches; this filters them out. */
     private var ignoreOutsideTouchesUntilUptimeMillis = 0L
 
@@ -118,9 +120,12 @@ class FlickOverlayService : Service() {
             onPartialTranscript = ::handlePartialTranscript,
             onUtteranceHeard = ::handleUtteranceHeard,
         )
-        typeQuestionPanel = TypeQuestionPanel(overlayContext, windowManager)
-        actionConfirmationPanel = ActionConfirmationPanel(overlayContext, windowManager)
+        // Each takes the Strip's place while it's open: one Flick thing at the top.
+        typeQuestionPanel = TypeQuestionPanel(overlayContext, windowManager, ::setStripStandingIn)
+        actionConfirmationPanel = ActionConfirmationPanel(overlayContext, windowManager, ::setStripStandingIn)
         appLauncher = AppLauncher(this)
+        // Flick's own app is the control while it's open: the Strip would only cover its header.
+        serviceScope.launch { mutableFlickAppIsInFront.collect { applyStripVisibility() } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -208,19 +213,19 @@ class FlickOverlayService : Service() {
         cursorOverlayView = newCursorOverlayView
         cursorOverlayLayoutParams = newCursorOverlayLayoutParams
 
-        val bubbleWindowSize = dp(76f).toInt()
-        val newBuddyBubbleView = BuddyBubbleView(
+        val newFlickStripView = FlickStripView(
             context = overlayContext,
             onHoldToTalkStarted = ::handleHoldToTalkStarted,
             onHoldToTalkReleased = ::handleHoldToTalkReleased,
             onQuickTap = ::handleBubbleQuickTap,
-            onDragBy = ::moveBubbleBy,
-            onDragFinished = ::snapBubbleToNearestEdge,
-            onTouchOutsideBubble = ::handleTouchOutsideBubble,
+            onSlideBy = { horizontalDeltaPixels -> moveBubbleBy(horizontalDeltaPixels, 0f) },
+            onSlideFinished = ::saveStripPosition,
+            onTouchOutsideStrip = ::handleTouchOutsideBubble,
         )
+        val stripHeight = stripWindowHeight()
         val newBuddyBubbleLayoutParams = WindowManager.LayoutParams(
-            bubbleWindowSize,
-            bubbleWindowSize,
+            dp(STRIP_WIDTH_DP).toInt(),
+            stripHeight,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -233,11 +238,12 @@ class FlickOverlayService : Service() {
             gravity = Gravity.TOP or Gravity.START
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = "Flick bubble"
+            title = "Flick strip"
             moveToSavedBubblePosition(this)
         }
-        windowManager.addView(newBuddyBubbleView, newBuddyBubbleLayoutParams)
-        buddyBubbleView = newBuddyBubbleView
+        windowManager.addView(newFlickStripView, newBuddyBubbleLayoutParams)
+        buddyBubbleView = newFlickStripView
+        applyStripVisibility()
         buddyBubbleLayoutParams = newBuddyBubbleLayoutParams
     }
 
@@ -251,7 +257,6 @@ class FlickOverlayService : Service() {
     private fun removeOverlayWindows() {
         typeQuestionPanel.dismiss()
         actionConfirmationPanel.dismiss()
-        bubbleSnapAnimator?.cancel()
         buddyBubbleView?.let { windowManager.removeView(it) }
         cursorOverlayView?.let { windowManager.removeView(it) }
         buddyBubbleView = null
@@ -283,51 +288,39 @@ class FlickOverlayService : Service() {
         )
     }
 
-    /** Puts the bubble on its saved edge, at its saved height on the current screen. */
+    /**
+     * The Strip sits just under the status bar, top centre. (Android hands
+     * touches in the status bar itself to the system, so it can't live there.)
+     */
+    private fun stripWindowHeight(): Int = dp(STRIP_HEIGHT_DP).toInt()
+
+    private fun statusBarHeight(): Int {
+        val statusBarHeightId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (statusBarHeightId > 0) resources.getDimensionPixelSize(statusBarHeightId) else 0
+    }
+
+    /** Top edge, at its saved place along it (centred by default). */
     private fun moveToSavedBubblePosition(bubbleLayoutParams: WindowManager.LayoutParams) {
-        val screenHeight = windowManager.maximumWindowMetrics.bounds.height()
-        bubbleLayoutParams.x = bubbleXForEdge(flickSettings.savedBubbleIsOnLeftEdge, bubbleLayoutParams.width)
-        bubbleLayoutParams.y = (screenHeight * flickSettings.savedBubbleVerticalPositionFraction).toInt()
-            .coerceIn(0, screenHeight - bubbleLayoutParams.height)
-    }
-
-    /** The bubble hugs an edge, poking a little past it so it doesn't cover much of the app underneath. */
-    private fun bubbleXForEdge(isOnLeftEdge: Boolean, bubbleWindowSize: Int): Int {
         val screenWidth = windowManager.maximumWindowMetrics.bounds.width()
-        val edgeInset = dp(2f).toInt()
-        return if (isOnLeftEdge) edgeInset else screenWidth - bubbleWindowSize - edgeInset
+        val freeWidth = (screenWidth - bubbleLayoutParams.width).coerceAtLeast(0)
+        bubbleLayoutParams.x = (freeWidth * flickSettings.savedStripHorizontalPositionFraction).toInt()
+        bubbleLayoutParams.y = statusBarHeight() + dp(4f).toInt()
     }
 
-    private fun moveBubbleBy(horizontalDeltaPixels: Float, verticalDeltaPixels: Float) {
+    private fun moveBubbleBy(horizontalDeltaPixels: Float, @Suppress("UNUSED_PARAMETER") verticalDeltaPixels: Float) {
         val bubbleView = buddyBubbleView ?: return
         val bubbleLayoutParams = buddyBubbleLayoutParams ?: return
         val screenBounds = windowManager.maximumWindowMetrics.bounds
-        bubbleSnapAnimator?.cancel()
         bubbleLayoutParams.x = (bubbleLayoutParams.x + horizontalDeltaPixels.toInt())
             .coerceIn(0, screenBounds.width() - bubbleLayoutParams.width)
-        bubbleLayoutParams.y = (bubbleLayoutParams.y + verticalDeltaPixels.toInt())
-            .coerceIn(0, screenBounds.height() - bubbleLayoutParams.height)
         windowManager.updateViewLayout(bubbleView, bubbleLayoutParams)
     }
 
-    private fun snapBubbleToNearestEdge() {
-        val bubbleView = buddyBubbleView ?: return
+    private fun saveStripPosition() {
         val bubbleLayoutParams = buddyBubbleLayoutParams ?: return
-        val screenBounds = windowManager.maximumWindowMetrics.bounds
-        val bubbleIsOnLeftHalf = bubbleLayoutParams.x + bubbleLayoutParams.width / 2 < screenBounds.width() / 2
-        val snappedX = bubbleXForEdge(isOnLeftEdge = bubbleIsOnLeftHalf, bubbleWindowSize = bubbleLayoutParams.width)
-
-        bubbleSnapAnimator?.cancel()
-        bubbleSnapAnimator = ValueAnimator.ofInt(bubbleLayoutParams.x, snappedX).apply {
-            duration = 220
-            addUpdateListener { animator ->
-                bubbleLayoutParams.x = animator.animatedValue as Int
-                if (bubbleView.isAttachedToWindow) windowManager.updateViewLayout(bubbleView, bubbleLayoutParams)
-            }
-            start()
-        }
-        flickSettings.savedBubbleIsOnLeftEdge = bubbleIsOnLeftHalf
-        flickSettings.savedBubbleVerticalPositionFraction = bubbleLayoutParams.y.toFloat() / screenBounds.height()
+        val screenWidth = windowManager.maximumWindowMetrics.bounds.width()
+        val freeWidth = (screenWidth - bubbleLayoutParams.width).coerceAtLeast(1)
+        flickSettings.savedStripHorizontalPositionFraction = bubbleLayoutParams.x.toFloat() / freeWidth
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -396,7 +389,7 @@ class FlickOverlayService : Service() {
             flickIsBusy || cursorIsOut || activeTask != null -> stopCurrentWork(endTask = true)
             typeQuestionPanel.isShowing -> typeQuestionPanel.dismiss()
             else -> {
-                cursorOverlayView?.hideCaption()
+                hideStatusLine()
                 typeQuestionPanel.show(::askFlick)
             }
         }
@@ -417,13 +410,14 @@ class FlickOverlayService : Service() {
                 lookAgainAfterUserTouch(task)
 
             task != null && task.actionCount > 0 && !task.isWaitingForUserTouch -> {
+                Log.i(LOG_TAG, "The user touched the phone mid-task: handing it back")
                 stopCurrentWork(endTask = true)
                 showCaptionForAWhile("okay, it's all yours.", visibleMillis = 2_500)
             }
 
             cursorOverlayView?.isPointing == true && buddyVoiceState != BuddyVoiceState.Thinking -> {
                 returnCursorToBubble()
-                if (buddyVoiceState == BuddyVoiceState.Idle) cursorOverlayView?.hideCaption()
+                if (buddyVoiceState == BuddyVoiceState.Idle) hideStatusLine()
             }
         }
     }
@@ -433,6 +427,7 @@ class FlickOverlayService : Service() {
      * finished sentence, because a partial "stop" may still become "stop the timer".
      */
     private fun handlePartialTranscript(partialTranscript: String) {
+        if (HeardSpeech.isLikelyEchoOf(partialTranscript, textBeingSpoken)) return
         if (activeTask == null && buddyVoiceState == BuddyVoiceState.Idle && !typeQuestionPanel.isShowing) {
             showCaptionForAWhile(HeardSpeech.withoutWakeWord(partialTranscript), visibleMillis = 2_000)
         }
@@ -440,23 +435,39 @@ class FlickOverlayService : Service() {
 
     /** Always listening: the user finished a sentence. No "hey flick" needed, but it's fine to say it. */
     private fun handleUtteranceHeard(heardSentence: String) {
+        // Flick keeps listening while it talks; its own voice coming back isn't the user.
+        if (HeardSpeech.isLikelyEchoOf(heardSentence, textBeingSpoken)) return
         val request = HeardSpeech.withoutWakeWord(heardSentence)
         val task = activeTask
         when {
             HeardSpeech.isStopRequest(heardSentence) -> if (flickHasSomethingToStop()) stopBecauseUserSaidSo()
             request.isBlank() -> if (HeardSpeech.startsWithWakeWord(heardSentence)) {
+                flickVoice.stopSpeaking()
                 showCaptionForAWhile("i'm listening.", visibleMillis = 2_500)
             }
             // They're typing a question; whatever was said nearby isn't it.
             typeQuestionPanel.isShowing -> Unit
-            // Flick is in the middle of a step: pass this along with the next one instead of dropping that step.
-            task != null && buddyVoiceState == BuddyVoiceState.Thinking -> {
-                task.feedbackDuringTask += request
-                task.feedbackNotYetSent += request
+            // Mid-task: the user is steering. Drop the rest of this step and
+            // go straight to what they just said, instead of finishing the plan first.
+            task != null -> interruptTaskWith(request)
+            else -> {
+                flickVoice.stopSpeaking()
+                askFlick(request)
             }
-
-            else -> askFlick(request)
         }
+    }
+
+    /**
+     * The user spoke while Flick was working: stop talking, cancel the step in
+     * flight (no more of its commands run) and an open confirmation card
+     * (that counts as "cancel"), then take the next step from what they said.
+     */
+    private fun interruptTaskWith(request: String) {
+        flickVoice.stopSpeaking()
+        actionConfirmationPanel.dismiss()
+        taskIdleTimeoutJob?.cancel()
+        showStatusLine("got it: $request")
+        askFlick(request)
     }
 
     private fun flickHasSomethingToStop(): Boolean =
@@ -499,7 +510,7 @@ class FlickOverlayService : Service() {
         flickVoice.stopSpeaking()
         taskIdleTimeoutJob?.cancel()
         pendingCaptionHideJob?.cancel()
-        cursorOverlayView?.hideCaption()
+        hideStatusLine()
         returnCursorToBubble()
         task.finishedStepCount += 1
         task.isWaitingForUserTouch = false
@@ -575,6 +586,7 @@ class FlickOverlayService : Service() {
                 systemPrompt = CompanionPrompt.systemPrompt(
                     canActOnScreen = accessibilityService != null,
                     isAlwaysListening = shouldAlwaysListen(),
+                    isFullAccess = flickSettings.isFullAccess,
                 ),
                 conversationHistory = conversationHistory.toList(),
                 capturedScreenFrame = capturedScreenFrame,
@@ -590,8 +602,14 @@ class FlickOverlayService : Service() {
                     !turn.isClosed
                 }
                 .collect()
+            Log.i(
+                LOG_TAG,
+                "Turn ended: ${turn.ending ?: "reply finished"} after ${turn.deviceActionCount} actions; " +
+                    "said: ${turn.spokenText.take(TURN_LOG_SPEECH_CHARACTERS)}",
+            )
             finishTurn(turn, step, task, wasWaitingForUserTouch)
         } catch (cancellationException: CancellationException) {
+            Log.i(LOG_TAG, "Turn stopped before it finished")
             throw cancellationException
         } catch (stepException: Exception) {
             val safeErrorText = SecretRedactor.redact(stepException.toString(), listOf(aiEndpointSettings.apiKey))
@@ -610,7 +628,7 @@ class FlickOverlayService : Service() {
                 turn.spokenLines += replyLine.text
                 turn.writtenLines += replyLine.text
                 // Shown at once: the user sees the reply start while Flick works.
-                cursorOverlayView?.showCaption(turn.spokenText)
+                showStatusLine(turn.spokenText)
             }
 
             is ReplyLine.Command -> {
@@ -818,6 +836,17 @@ class FlickOverlayService : Service() {
             )
         }
 
+        override fun holdStill() {
+            cursorOverlayView?.holdStill()
+        }
+
+        override fun moveFreely() {
+            cursorOverlayView?.moveFreely()
+        }
+
+        override val isFullAccess: Boolean
+            get() = flickSettings.isFullAccess
+
         override suspend fun askToConfirm(actionDescription: String): Boolean {
             Log.i(LOG_TAG, "Asking the user before: $actionDescription")
             return actionConfirmationPanel.askToConfirm(actionDescription)
@@ -885,7 +914,7 @@ class FlickOverlayService : Service() {
         taskIdleTimeoutJob = serviceScope.launch {
             delay(TASK_IDLE_TIMEOUT_MILLIS)
             endTask()
-            cursorOverlayView?.hideCaption()
+            hideStatusLine()
             returnCursorToBubble()
         }
     }
@@ -902,7 +931,7 @@ class FlickOverlayService : Service() {
         taskIdleTimeoutJob?.cancel()
         setBubbleTouchable(true)
         ignoreOutsideTouchesUntilUptimeMillis = 0L
-        cursorOverlayView?.hideCaption()
+        hideStatusLine()
         returnCursorToBubble()
         buddyVoiceState = BuddyVoiceState.Idle
     }
@@ -914,10 +943,16 @@ class FlickOverlayService : Service() {
     /** Speaks and captions [replyText]. Listening pauses meanwhile so Flick doesn't hear itself. */
     private fun speak(replyText: String, onFinished: () -> Unit) {
         buddyVoiceState = BuddyVoiceState.Speaking
-        cursorOverlayView?.showCaption(replyText)
-        voiceInput.pauseWhileFlickSpeaks()
+        showStatusLine(replyText)
+        // Listening goes on while Flick talks, so the user can cut in;
+        // what Flick hears of its own voice is filtered out as an echo.
+        textBeingSpoken = replyText
         flickVoice.speak(replyText) {
-            voiceInput.resumeAfterFlickSpoke()
+            // Its voice may still be in the recognizer's last segment for a moment.
+            serviceScope.launch {
+                delay(ECHO_TAIL_MILLIS)
+                if (textBeingSpoken === replyText) textBeingSpoken = null
+            }
             buddyVoiceState = BuddyVoiceState.Idle
             onFinished()
         }
@@ -931,8 +966,57 @@ class FlickOverlayService : Service() {
         }
     }
 
+    /**
+     * Everything Flick says or does is shown inside the Strip, which grows to
+     * fit the line: one thing at the top, nothing floating elsewhere.
+     */
+    private fun showStatusLine(text: String) {
+        val stripView = buddyBubbleView ?: return
+        val line = text.trim().replaceFirstChar { it.uppercaseChar() }
+        val screenWidth = windowManager.maximumWindowMetrics.bounds.width()
+        val chromeWidth = stripView.statusChromeWidth
+        // Rounded up with a little slack: a pixel short would wrap the last word.
+        val stripWidth = kotlin.math.ceil(chromeWidth + stripView.singleLineTextWidth(line) + dp(2f)).toInt()
+            .coerceIn(dp(STRIP_WIDTH_DP).toInt(), screenWidth - dp(STRIP_SCREEN_MARGIN_DP * 2).toInt())
+        stripView.setStatusLine(line, kotlin.math.ceil(stripWidth - chromeWidth).toInt())
+        resizeStrip(stripWidth, stripView.preferredHeight())
+    }
+
+    private fun hideStatusLine() {
+        val stripView = buddyBubbleView ?: return
+        if (stripView.statusLine == null) return
+        stripView.setStatusLine(null, 0)
+        resizeStrip(dp(STRIP_WIDTH_DP).toInt(), stripWindowHeight())
+    }
+
+    /** Hides the Strip while the type box or the confirmation stands in for it. */
+    private fun setStripStandingIn(panelIsShowing: Boolean) {
+        panelIsStandingIn = panelIsShowing
+        applyStripVisibility()
+    }
+
+    private fun applyStripVisibility() {
+        val stripIsHidden = panelIsStandingIn || mutableFlickAppIsInFront.value
+        buddyBubbleView?.visibility = if (stripIsHidden) View.INVISIBLE else View.VISIBLE
+    }
+
+        /** Grows or shrinks the Strip around its saved place along the top. */
+    private fun resizeStrip(stripWidth: Int, stripHeight: Int) {
+        val stripView = buddyBubbleView ?: return
+        val stripLayoutParams = buddyBubbleLayoutParams ?: return
+        if (stripLayoutParams.width == stripWidth && stripLayoutParams.height == stripHeight) return
+        val screenWidth = windowManager.maximumWindowMetrics.bounds.width()
+        val idleWidth = dp(STRIP_WIDTH_DP).toInt()
+        val idleLeft = ((screenWidth - idleWidth).coerceAtLeast(0) * flickSettings.savedStripHorizontalPositionFraction).toInt()
+        val centerX = idleLeft + idleWidth / 2
+        stripLayoutParams.width = stripWidth
+        stripLayoutParams.height = stripHeight
+        stripLayoutParams.x = (centerX - stripWidth / 2).coerceIn(0, (screenWidth - stripWidth).coerceAtLeast(0))
+        windowManager.updateViewLayout(stripView, stripLayoutParams)
+    }
+
     private fun showCaptionForAWhile(captionText: String, visibleMillis: Long = 4_500) {
-        cursorOverlayView?.showCaption(captionText)
+        showStatusLine(captionText)
         scheduleCaptionHide(visibleMillis)
     }
 
@@ -940,7 +1024,7 @@ class FlickOverlayService : Service() {
         pendingCaptionHideJob?.cancel()
         pendingCaptionHideJob = serviceScope.launch {
             delay(afterMillis)
-            cursorOverlayView?.hideCaption()
+            hideStatusLine()
         }
     }
 
@@ -1057,6 +1141,12 @@ class FlickOverlayService : Service() {
 
     companion object {
         private const val LOG_TAG = "Flick"
+        /** How much of a turn's spoken reply the log keeps. */
+        private const val TURN_LOG_SPEECH_CHARACTERS = 160
+        private const val STRIP_WIDTH_DP = 150f
+        private const val STRIP_HEIGHT_DP = 38f
+        private const val STRIP_SCREEN_MARGIN_DP = 12f
+        private const val ECHO_TAIL_MILLIS = 1_500L
         private const val ACTION_START = "dev.flick.android.action.START"
         private const val ACTION_STOP = "dev.flick.android.action.STOP"
         private const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
@@ -1081,6 +1171,12 @@ class FlickOverlayService : Service() {
         private const val OVERLAY_STILL_TIMEOUT_MILLIS = 600L
 
         private val mutableIsRunning = MutableStateFlow(false)
+        private val mutableFlickAppIsInFront = MutableStateFlow(false)
+
+        /** Flick's own app tells the Strip when it is on screen, so the Strip steps aside. */
+        fun flickAppIsInFront(isInFront: Boolean) {
+            mutableFlickAppIsInFront.value = isInFront
+        }
 
         /** Whether Flick is currently on, for the setup screen's start/stop button. */
         val isRunning: StateFlow<Boolean> = mutableIsRunning.asStateFlow()

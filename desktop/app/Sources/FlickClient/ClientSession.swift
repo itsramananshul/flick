@@ -902,7 +902,7 @@ public final class ClientSession {
     /// Feedback only: nothing is posted until the line itself arrives, and
     /// the preview lands with no click ripple. A block, a declined or timed
     /// out confirmation, a withdrawn line or Stop takes it back
-    /// (`BuddyModel.cancelPreview`).
+    /// (`FlickModel.cancelPreview`).
     func preview(_ s: SafetyEvent) {
         guard !takeoverPending, !stopped, config.flyToTargets, let o = overlay,
               let p = Self.previewPoint(s, mapping: s.frame_seq.flatMap { frames[$0] } ?? latest) else { return }
@@ -943,7 +943,7 @@ public final class ClientSession {
         let a = m.toGlobal(x, y), b = m.toGlobal(x + w, y + h)
         let color = Theme.Palette.accent
         o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y), color: color,
-                           until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.params["text"]?.string,
+                           until: FlickModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.params["text"]?.string,
                            clip: inkClip(m)))
     }
 
@@ -1000,7 +1000,7 @@ public final class ClientSession {
         events.guide(mark)
         guard let o = overlay else { return }
         let store = o.drawing.store
-        let now = BuddyModel.now
+        let now = FlickModel.now
         switch mark.kind {
         case "clear":
             o.model.clearInk()
@@ -1081,7 +1081,7 @@ public final class ClientSession {
                     done(ExecOutcome(ok: false, error: "draw_secure_field: never drawn over a password field", via: "none"))
                     return
                 }
-                var start = BuddyModel.now
+                var start = FlickModel.now
                 var drawTime = 0.45
                 if spec.shape.isInk || spec.shape == .stroke {
                     let speed = Double(spec.speed ?? (spec.shape == .marker ? 900 : spec.shape == .stroke ? 1400 : 700))

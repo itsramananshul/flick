@@ -13,10 +13,18 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,21 +56,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.password
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -74,41 +84,61 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 
 /**
- * Setup screen: grant the permissions, point Flick at an AI, and turn it on.
- * Once on, Flick lives in its floating bubble and this screen steps out of the way.
+ * Flick's app: first-run onboarding on white dot-wave pages, then home (one control that turns
+ * Flick on and off) and Settings, both in black smoked glass.
+ * Once on, Flick lives in its Strip at the top and this screen steps out of the way.
  */
 class MainActivity : ComponentActivity() {
+    private var systemBarsAreOnPaper: Boolean? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // The page is always light, so the status and navigation bar icons must always be dark,
-        // even when the phone itself is in dark mode.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-        )
-        setContent { FlickSetupScreen(onFlickStarted = { moveTaskToBack(true) }) }
+        useSystemBarsFor(isOnPaper = false)
+        setContent {
+            FlickSetupScreen(
+                onFlickStarted = { moveTaskToBack(true) },
+                onPaperChanged = ::useSystemBarsFor,
+            )
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        FlickOverlayService.flickAppIsInFront(true)
+    }
+
+    override fun onPause() {
+        FlickOverlayService.flickAppIsInFront(false)
+        super.onPause()
+    }
+
+    /**
+     * Dark status and navigation bar icons on the white onboarding pages, light ones on the
+     * black app, whatever the phone's own light or dark mode.
+     */
+    private fun useSystemBarsFor(isOnPaper: Boolean) {
+        if (systemBarsAreOnPaper == isOnPaper) return
+        systemBarsAreOnPaper = isOnPaper
+        val barStyle = if (isOnPaper) {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
     }
 }
 
-private object FlickPalette {
-    val pageBackground = Color(0xFFF5F5F5)
-    val cardBackground = Color(0xFFEBEBED)
-    val cardBorder = Color(0xFFD6D6D9)
-    val primaryText = Color(FlickColors.PRIMARY_TEXT)
-    val secondaryText = Color(0xFF7A7A7E)
-    val cursorBlue = Color(FlickColors.CURSOR_BLUE)
-    val pillTop = Color(FlickColors.PILL_TOP)
-    val pillMiddle = Color(FlickColors.PILL_MIDDLE)
-    val pillBottom = Color(FlickColors.PILL_BOTTOM)
-    val pillBorder = Color(FlickColors.PILL_BORDER)
-    val pillText = Color(FlickColors.PILL_TEXT)
-    val doneGreen = Color(0xFF2E9E5B)
-}
+/** Which page the app shows. */
+private enum class FlickScreen { Setup, Home, Settings }
+
+/** How long home shows "Starting" after screen-sharing consent, if Flick's service never reports in. */
+private const val SERVICE_START_GRACE_MS = 6_000L
 
 @Composable
-private fun FlickSetupScreen(onFlickStarted: () -> Unit) {
+private fun FlickSetupScreen(onFlickStarted: () -> Unit, onPaperChanged: (isOnPaper: Boolean) -> Unit) {
     val context = LocalContext.current
     val flickSettings = remember { FlickSettings(context) }
     val flickIsRunning by FlickOverlayService.isRunning.collectAsState()
@@ -118,6 +148,7 @@ private fun FlickSetupScreen(onFlickStarted: () -> Unit) {
     var notificationsAreGranted by remember { mutableStateOf(notificationsGranted(context)) }
     var canTapForUser by remember { mutableStateOf(FlickAccessibilityService.isEnabledInSettings(context)) }
     var isAlwaysListening by remember { mutableStateOf(flickSettings.isAlwaysListening) }
+    var isFullAccess by remember { mutableStateOf(flickSettings.isFullAccess) }
 
     // Permissions can change in system Settings while this screen is away; re-check on return.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -156,170 +187,336 @@ private fun FlickSetupScreen(onFlickStarted: () -> Unit) {
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { wasGranted -> notificationsAreGranted = wasGranted }
+    // "Starting" on home: from the tap until Android's screen-sharing answer, then until the service reports in.
+    var isAwaitingScreenSharingConsent by remember { mutableStateOf(false) }
+    var isAwaitingFlickService by remember { mutableStateOf(false) }
+    LaunchedEffect(isAwaitingFlickService, flickIsRunning) {
+        if (!isAwaitingFlickService) return@LaunchedEffect
+        if (!flickIsRunning) delay(SERVICE_START_GRACE_MS)
+        isAwaitingFlickService = false
+    }
+    val isStarting = !flickIsRunning && (isAwaitingScreenSharingConsent || isAwaitingFlickService)
+
     val screenSharingConsentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { consentResult ->
+        isAwaitingScreenSharingConsent = false
         val consentData = consentResult.data
         if (consentResult.resultCode == Activity.RESULT_OK && consentData != null) {
+            isAwaitingFlickService = true
             FlickOverlayService.start(context, consentResult.resultCode, consentData)
             onFlickStarted()
         }
     }
 
-    val everythingIsReady = canDrawOverApps && microphoneIsGranted
+    val setupStatus = SetupStatus(
+        canDrawOverApps = canDrawOverApps,
+        microphoneIsGranted = microphoneIsGranted,
+        canTapForUser = canTapForUser,
+        notificationsAreGranted = notificationsAreGranted,
+        modelIsSet = aiBaseUrlFieldState.text.isNotBlank() && aiModelNameFieldState.text.isNotBlank(),
+    )
 
+    // Onboarding shows on a launch that finds Flick not fully set up; after that the user moves
+    // between pages only by their own taps, so nothing jumps while they type.
+    var screen by rememberSaveable { mutableStateOf(if (setupStatus.requiredIsDone) FlickScreen.Home else FlickScreen.Setup) }
+    var setupStep by rememberSaveable { mutableStateOf(SetupStep.Welcome) }
+    var setupIsFixing by rememberSaveable { mutableStateOf(false) }
+    val firstRunSteps = remember { firstRunSetupSteps() }
+    SideEffect { onPaperChanged(screen == FlickScreen.Setup) }
+
+    val startFlick = {
+        val mediaProjectionManager = context.getSystemService(MediaProjectionManager::class.java)
+        // Ask for the whole screen: Flick has to see whichever app the user is in.
+        val consentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            mediaProjectionManager.createScreenCaptureIntent(
+                MediaProjectionConfig.createConfigForDefaultDisplay(),
+            )
+        } else {
+            mediaProjectionManager.createScreenCaptureIntent()
+        }
+        isAwaitingScreenSharingConsent = true
+        screenSharingConsentLauncher.launch(consentIntent)
+    }
+    val allowSetupStep: (SetupStep) -> Unit = { step ->
+        when (step) {
+            SetupStep.FloatOverApps -> context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()),
+            )
+            SetupStep.Microphone -> microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            SetupStep.TapForYou -> context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            SetupStep.Notification -> notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            SetupStep.Welcome, SetupStep.Model, SetupStep.Mode, SetupStep.Done -> Unit
+        }
+    }
+    val setFullAccess: (Boolean) -> Unit = { turnedOn ->
+        isFullAccess = turnedOn
+        flickSettings.isFullAccess = turnedOn
+    }
+    val goHome = {
+        setupIsFixing = false
+        screen = FlickScreen.Home
+    }
+    val continueSetup = {
+        if (setupIsFixing) {
+            // Sent here from home for one missing thing: go to the next missing one, or back home.
+            val nextMissingStep = setupStatus.firstMissingRequiredStep
+            if (nextMissingStep == null) goHome() else setupStep = nextMissingStep
+        } else {
+            val stepIndex = firstRunSteps.indexOf(setupStep)
+            if (stepIndex >= firstRunSteps.lastIndex) goHome() else setupStep = firstRunSteps[stepIndex + 1]
+        }
+    }
+    val setupStepIndex = firstRunSteps.indexOf(setupStep)
+    val goBackInSetup: (() -> Unit)? = when {
+        setupIsFixing -> goHome
+        setupStepIndex > 0 -> { { setupStep = firstRunSteps[setupStepIndex - 1] } }
+        else -> null
+    }
+    BackHandler(enabled = screen == FlickScreen.Settings) { screen = FlickScreen.Home }
+    BackHandler(enabled = screen == FlickScreen.Setup && goBackInSetup != null) { goBackInSetup?.invoke() }
+
+    AnimatedContent(
+        targetState = screen,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FlickPalette.pageBackground),
+        transitionSpec = {
+            when {
+                targetState == FlickScreen.Settings ->
+                    (slideInHorizontally(tween(320)) { width -> width / 6 } + fadeIn(tween(260))) togetherWith
+                        fadeOut(tween(200))
+                initialState == FlickScreen.Settings ->
+                    fadeIn(tween(260)) togetherWith
+                        (slideOutHorizontally(tween(300)) { width -> width / 6 } + fadeOut(tween(220)))
+                // Onboarding and the app: a short crossfade from paper to black glass.
+                else -> fadeIn(tween(420)) togetherWith fadeOut(tween(320))
+            }
+        },
+        label = "Flick screen",
+    ) { shownScreen ->
+        when (shownScreen) {
+            FlickScreen.Setup -> FlickOnboarding(
+                step = setupStep,
+                isFixing = setupIsFixing,
+                status = setupStatus,
+                isFullAccess = isFullAccess,
+                endpointField = aiBaseUrlFieldState,
+                apiKeyField = aiApiKeyFieldState,
+                modelField = aiModelNameFieldState,
+                onAllow = allowSetupStep,
+                onFullAccessChanged = setFullAccess,
+                onContinue = continueSetup,
+                onSkip = { if (setupIsFixing) goHome() else continueSetup() },
+                onBack = goBackInSetup,
+            )
+            FlickScreen.Home -> FlickHome(
+                flickIsRunning = flickIsRunning,
+                isStarting = isStarting,
+                setupIsComplete = setupStatus.requiredIsDone,
+                isAlwaysListening = isAlwaysListening && microphoneIsGranted,
+                isFullAccess = isFullAccess,
+                modelName = aiModelNameFieldState.text.toString(),
+                onControlTap = {
+                    val missingStep = setupStatus.firstMissingRequiredStep
+                    when {
+                        flickIsRunning -> FlickOverlayService.stop(context)
+                        isStarting -> Unit
+                        // Something required is missing: take the user to that step instead of starting.
+                        missingStep != null -> {
+                            setupStep = missingStep
+                            setupIsFixing = true
+                            screen = FlickScreen.Setup
+                        }
+                        else -> startFlick()
+                    }
+                },
+                onOpenSettings = { screen = FlickScreen.Settings },
+            )
+            FlickScreen.Settings -> FlickSettingsPage(
+                status = setupStatus,
+                isAlwaysListening = isAlwaysListening,
+                isFullAccess = isFullAccess,
+                endpointField = aiBaseUrlFieldState,
+                apiKeyField = aiApiKeyFieldState,
+                modelField = aiModelNameFieldState,
+                onAllow = allowSetupStep,
+                onAlwaysListeningChanged = { turnedOn ->
+                    isAlwaysListening = turnedOn
+                    flickSettings.isAlwaysListening = turnedOn
+                },
+                onFullAccessChanged = setFullAccess,
+                onBack = { screen = FlickScreen.Home },
+            )
+        }
+    }
+}
+
+/** Settings: every option, in today's black smoked-glass sections. */
+@Composable
+private fun FlickSettingsPage(
+    status: SetupStatus,
+    isAlwaysListening: Boolean,
+    isFullAccess: Boolean,
+    endpointField: TextFieldState,
+    apiKeyField: TextFieldState,
+    modelField: TextFieldState,
+    onAllow: (SetupStep) -> Unit,
+    onAlwaysListeningChanged: (Boolean) -> Unit,
+    onFullAccessChanged: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FlickPalette.pageBackground)
+            .background(FlickPalette.pageBrush)
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("flick", fontSize = 38.sp, fontWeight = FontWeight.Medium, color = FlickPalette.primaryText)
-        Text(
-            "an ai buddy that lives on your phone. it sees your screen when you ask, talks back, " +
-                "points at exactly what to tap, and can tap it for you.",
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
-            color = FlickPalette.secondaryText,
-        )
+        Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundIconButton(contentDescription = "Back", onClick = onBack, isOnPaper = false) { iconColor ->
+                backChevron(iconColor)
+            }
+            Spacer(Modifier.width(14.dp))
+            Text(
+                "Settings",
+                fontSize = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.4).sp,
+                color = FlickPalette.primaryText,
+            )
+        }
 
-        SetupCard(title = "let flick in") {
+        SectionLabel("Permissions")
+        SetupCard {
             PermissionRow(
-                title = "float over your apps",
-                explanation = "so the bubble and the blue cursor can sit on top of anything.",
-                isDone = canDrawOverApps,
-                onAllow = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}".toUri()),
-                    )
-                },
+                title = "Float over apps",
+                explanation = "So the Strip and the cursor can sit on top of anything.",
+                isDone = status.canDrawOverApps,
+                onAllow = { onAllow(SetupStep.FloatOverApps) },
             )
-            DottedDivider()
+            Hairline()
             PermissionRow(
-                title = "hear you",
-                explanation = "so you can talk to it. it only listens while flick is on.",
-                isDone = microphoneIsGranted,
-                onAllow = { microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                title = "Microphone",
+                explanation = "So you can talk to it. It only listens while Flick is on.",
+                isDone = status.microphoneIsGranted,
+                onAllow = { onAllow(SetupStep.Microphone) },
             )
-            DottedDivider()
+            Hairline()
             PermissionRow(
-                title = "tap for you",
-                explanation = "lets flick tap, type and scroll when you ask it to do something. optional." +
-                    if (canTapForUser) {
+                title = "Tap for you",
+                explanation = "Lets Flick tap, type and scroll to do what you ask." +
+                    if (status.canTapForUser) {
                         ""
                     } else {
-                        " if android says it's restricted, open flick's app info, tap ⋮ and allow restricted settings."
+                        " If Android says it's restricted, open Flick's app info, tap ⋮ and allow restricted settings."
                     },
-                isDone = canTapForUser,
-                onAllow = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                isDone = status.canTapForUser,
+                onAllow = { onAllow(SetupStep.TapForYou) },
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                DottedDivider()
+                Hairline()
                 PermissionRow(
-                    title = "show that it's on",
-                    explanation = "a quiet notification with a stop button. optional.",
-                    isDone = notificationsAreGranted,
-                    onAllow = { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    title = "Notification",
+                    explanation = "A quiet notification with a stop button. Optional.",
+                    isDone = status.notificationsAreGranted,
+                    onAllow = { onAllow(SetupStep.Notification) },
                 )
             }
         }
 
-        SetupCard(title = "talking") {
+        SectionLabel("Voice")
+        SetupCard {
             ToggleRow(
-                title = "just talk",
-                explanation = "flick listens the whole time it's on, so you never have to touch it. " +
-                    "turn off to talk only while you hold the bubble.",
+                title = "Always listening",
+                explanation = "Just talk, any time, even while Flick is working. " +
+                    "Off: hold the Strip to talk.",
                 isOn = isAlwaysListening,
-                onToggle = { turnedOn ->
-                    isAlwaysListening = turnedOn
-                    flickSettings.isAlwaysListening = turnedOn
-                },
+                onToggle = onAlwaysListeningChanged,
             )
         }
 
-        SetupCard(title = "your ai") {
+        SectionLabel("Mode")
+        SetupCard {
+            ModeRow(
+                title = "Auto",
+                explanation = "Does it all, but asks you before deleting, buying, sending or signing out.",
+                isSelected = !isFullAccess,
+                onSelect = { onFullAccessChanged(false) },
+            )
+            Hairline()
+            ModeRow(
+                title = "Full access",
+                explanation = "Does anything you ask, without stopping to check.",
+                isSelected = isFullAccess,
+                onSelect = { onFullAccessChanged(true) },
+            )
+        }
+
+        SectionLabel("Model")
+        SetupCard {
             Text(
-                "any openai-compatible endpoint with a model that can see images: litellm, openrouter, opencode, ollama…",
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
+                "Any OpenAI-compatible endpoint with a model that can see images: LiteLLM, OpenRouter, OpenCode, Ollama.",
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
                 color = FlickPalette.secondaryText,
             )
             SettingsTextField(
-                label = "endpoint",
-                textFieldState = aiBaseUrlFieldState,
+                label = "Endpoint",
+                textFieldState = endpointField,
                 placeholder = "https://your-proxy.example.com/v1",
                 keyboardType = KeyboardType.Uri,
             )
             SettingsTextField(
-                label = "api key",
-                textFieldState = aiApiKeyFieldState,
-                placeholder = "leave empty if your proxy needs none",
+                label = "API key",
+                textFieldState = apiKeyField,
+                placeholder = "Leave empty if your proxy needs none",
                 isSecret = true,
             )
             SettingsTextField(
-                label = "model",
-                textFieldState = aiModelNameFieldState,
-                placeholder = "a vision model name",
+                label = "Model",
+                textFieldState = modelField,
+                placeholder = "A vision model name",
             )
         }
 
-        Spacer(Modifier.height(4.dp))
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (flickIsRunning) {
-                GlossyPillButton(text = "stop flick", onClick = { FlickOverlayService.stop(context) })
-            } else {
-                GlossyPillButton(
-                    text = "start flick",
-                    isEnabled = everythingIsReady,
-                    onClick = {
-                        val mediaProjectionManager = context.getSystemService(MediaProjectionManager::class.java)
-                        // Ask for the whole screen: Flick has to see whichever app the user is in.
-                        val consentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            mediaProjectionManager.createScreenCaptureIntent(
-                                MediaProjectionConfig.createConfigForDefaultDisplay(),
-                            )
-                        } else {
-                            mediaProjectionManager.createScreenCaptureIntent()
-                        }
-                        screenSharingConsentLauncher.launch(consentIntent)
-                    },
-                )
-            }
-        }
         Text(
-            if (flickIsRunning && isAlwaysListening && microphoneIsGranted) {
-                "flick is on. talk to it any time, tap the bubble to type, drag it anywhere."
-            } else if (flickIsRunning) {
-                "flick is on. hold the bubble to talk, tap it to type, drag it anywhere."
-            } else if (!everythingIsReady) {
-                "let flick float over apps and hear you first."
-            } else {
-                "android will ask to share your screen. flick only looks at it when you ask something."
-            },
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 14.sp,
-            lineHeight = 19.sp,
-            color = FlickPalette.secondaryText,
+            "Flick only looks at your screen while it's working on something you asked.",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp, bottom = 8.dp),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = FlickPalette.tertiaryText,
             textAlign = TextAlign.Center,
         )
     }
 }
 
 @Composable
-private fun SetupCard(title: String, content: @Composable () -> Unit) {
+private fun SectionLabel(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = FlickPalette.secondaryText,
+    )
+}
+
+@Composable
+private fun SetupCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(FlickPalette.cardBackground)
-            .border(1.dp, FlickPalette.cardBorder, RoundedCornerShape(14.dp))
-            .padding(18.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(FlickPalette.glassBrush)
+            .border(1.dp, FlickPalette.glassRim, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, fontSize = 20.sp, color = FlickPalette.primaryText)
         content()
     }
 }
@@ -328,14 +525,22 @@ private fun SetupCard(title: String, content: @Composable () -> Unit) {
 private fun PermissionRow(title: String, explanation: String, isDone: Boolean, onAllow: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 17.sp, color = FlickPalette.primaryText)
-            Text(explanation, fontSize = 14.sp, lineHeight = 19.sp, color = FlickPalette.secondaryText)
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = FlickPalette.primaryText)
+            Text(explanation, fontSize = 13.sp, lineHeight = 18.sp, color = FlickPalette.secondaryText)
         }
         Spacer(Modifier.width(12.dp))
         if (isDone) {
-            Text("✓ on", fontSize = 15.sp, color = FlickPalette.doneGreen, fontWeight = FontWeight.Medium)
+            Text("✓ On", fontSize = 14.sp, color = FlickPalette.onGreen, fontWeight = FontWeight.SemiBold)
         } else {
-            GlossyPillButton(text = "allow", isCompact = true, onClick = onAllow)
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(FlickPalette.solid)
+                    .clickable(onClick = onAllow)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+            ) {
+                Text("Allow", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = FlickPalette.ink)
+            }
         }
     }
 }
@@ -344,64 +549,117 @@ private fun PermissionRow(title: String, explanation: String, isDone: Boolean, o
 private fun ToggleRow(title: String, explanation: String, isOn: Boolean, onToggle: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 17.sp, color = FlickPalette.primaryText)
-            Text(explanation, fontSize = 14.sp, lineHeight = 19.sp, color = FlickPalette.secondaryText)
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = FlickPalette.primaryText)
+            Text(explanation, fontSize = 13.sp, lineHeight = 18.sp, color = FlickPalette.secondaryText)
         }
         Spacer(Modifier.width(12.dp))
         Switch(
             checked = isOn,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
-                checkedTrackColor = FlickPalette.primaryText,
-                checkedThumbColor = Color.White,
-                uncheckedTrackColor = FlickPalette.cardBorder,
-                uncheckedThumbColor = Color.White,
-                uncheckedBorderColor = FlickPalette.cardBorder,
+                checkedTrackColor = FlickPalette.solid,
+                checkedThumbColor = FlickPalette.ink,
+                checkedBorderColor = FlickPalette.solid,
+                uncheckedTrackColor = Color(0xFF2A2A2D),
+                uncheckedThumbColor = FlickPalette.secondaryText,
+                uncheckedBorderColor = Color(0xFF2A2A2D),
             ),
         )
     }
 }
 
 @Composable
-private fun DottedDivider() {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        repeat(60) {
+private fun ModeRow(title: String, explanation: String, isSelected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = FlickPalette.primaryText)
+            Text(explanation, fontSize = 13.sp, lineHeight = 18.sp, color = FlickPalette.secondaryText)
+        }
+        Spacer(Modifier.width(12.dp))
+        // A white disc with a black dot: selected. An empty ring: not.
+        Box(
+            Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (isSelected) FlickPalette.solid else Color(0xFF3A3A3D)),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
                 Modifier
-                    .size(width = 2.dp, height = 1.dp)
-                    .background(FlickPalette.cardBorder),
+                    .size(if (isSelected) 8.dp else 18.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) FlickPalette.ink else FlickPalette.glassBottom),
             )
         }
     }
 }
 
 @Composable
-private fun SettingsTextField(
+private fun Hairline() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(FlickPalette.hairline),
+    )
+}
+
+/** Colours for [SettingsTextField]: dark glass in Settings, paper in onboarding. */
+internal class FieldLook(val label: Color, val background: Color, val text: Color, val placeholder: Color)
+
+internal val DarkFieldLook = FieldLook(
+    label = FlickPalette.primaryText,
+    background = FlickPalette.fieldBackground,
+    text = FlickPalette.primaryText,
+    placeholder = FlickPalette.tertiaryText,
+)
+
+internal val PaperFieldLook = FieldLook(
+    label = PaperPalette.ink,
+    background = PaperPalette.wash,
+    text = PaperPalette.ink,
+    placeholder = PaperPalette.quietText,
+)
+
+@Composable
+internal fun SettingsTextField(
     label: String,
     textFieldState: TextFieldState,
     placeholder: String,
     keyboardType: KeyboardType = KeyboardType.Text,
     isSecret: Boolean = false,
+    look: FieldLook = DarkFieldLook,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, fontSize = 13.sp, color = FlickPalette.secondaryText)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = look.label)
         Box(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.White)
-                .border(1.dp, FlickPalette.cardBorder, RoundedCornerShape(10.dp))
-                .padding(horizontal = 12.dp, vertical = 11.dp),
+                .clip(RoundedCornerShape(12.dp))
+                .background(look.background)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
         ) {
-            if (textFieldState.text.isEmpty()) Text(placeholder, fontSize = 15.sp, color = Color(0xFFAAAAAE))
-            val fieldTextStyle = TextStyle(fontSize = 15.sp, color = FlickPalette.primaryText)
+            if (textFieldState.text.isEmpty()) Text(placeholder, fontSize = 15.sp, color = look.placeholder)
+            val fieldTextStyle = TextStyle(fontSize = 15.sp, color = look.text)
             val fieldCursorBrush = SolidColor(FlickPalette.cursorBlue)
             if (isSecret) {
                 BasicSecureTextField(
                     state = textFieldState,
                     textStyle = fieldTextStyle,
                     cursorBrush = fieldCursorBrush,
-                    modifier = Modifier.fillMaxWidth(),
+                    // Dots on screen aren't enough: without this the key itself is
+                    // readable by every accessibility service (and screen readers).
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clearAndSetSemantics {
+                            password()
+                            contentDescription = label
+                        },
                 )
             } else {
                 BasicTextField(
@@ -414,37 +672,6 @@ private fun SettingsTextField(
                 )
             }
         }
-    }
-}
-
-/** Flick's black pill button. */
-@Composable
-private fun GlossyPillButton(
-    text: String,
-    onClick: () -> Unit,
-    isEnabled: Boolean = true,
-    isCompact: Boolean = false,
-) {
-    val pillShape = CircleShape
-    Box(
-        modifier = Modifier
-            .alpha(if (isEnabled) 1f else 0.45f)
-            .shadow(if (isEnabled) 8.dp else 0.dp, pillShape, ambientColor = FlickPalette.primaryText)
-            .clip(pillShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(FlickPalette.pillTop, FlickPalette.pillMiddle, FlickPalette.pillBottom),
-                ),
-            )
-            .border(1.dp, FlickPalette.pillBorder, pillShape)
-            .clickable(enabled = isEnabled, onClick = onClick)
-            .padding(
-                horizontal = if (isCompact) 18.dp else 34.dp,
-                vertical = if (isCompact) 7.dp else 12.dp,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, fontSize = if (isCompact) 15.sp else 18.sp, color = FlickPalette.pillText, fontWeight = FontWeight.Medium)
     }
 }
 

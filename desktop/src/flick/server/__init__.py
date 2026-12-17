@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import secrets
+import socket
 import struct
 import sys
 import tempfile
@@ -42,6 +43,31 @@ def socket_path(port):
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise PermissionError("~/.flick must be private (0700)")
     return directory / f"control-{port}.sock"
+
+
+def prune_dead_control_sockets(keep: Path) -> list[Path]:
+    """Removes control sockets left by brains that were killed before they could clean up.
+
+    The app ends its brain with a signal, so the socket file outlives it. A
+    socket nothing answers on is dead; one that answers belongs to a running
+    brain and stays.
+    """
+    removed = []
+    for candidate in keep.parent.glob("control-*.sock"):
+        if candidate == keep:
+            continue
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(0.2)
+        try:
+            probe.connect(str(candidate))
+        except (ConnectionRefusedError, FileNotFoundError):
+            candidate.unlink(missing_ok=True)
+            removed.append(candidate)
+        except OSError:
+            pass  # busy or unreadable: leave it alone
+        finally:
+            probe.close()
+    return removed
 
 
 # The app that starts this brain puts a fresh random token here (public
@@ -256,6 +282,11 @@ async def serve(host, port, cfg):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:
+            prune_dead_control_sockets(path)
             control = await asyncio.start_unix_server(hub.control, path)
-        async with control:
-            await asyncio.Future()
+        try:
+            async with control:
+                await asyncio.Future()
+        finally:
+            if sys.platform != "win32":
+                path.unlink(missing_ok=True)

@@ -2,26 +2,43 @@ import FlickClient
 import FlickCore
 import SwiftUI
 
-/// Settings: 700 x 520, sidebar + grouped forms.
+/// Settings: 760 x 560, always black (brand/DESIGN.md): an ink #0B0B0C
+/// window, a smoked-glass sidebar with a white pill for the page you are
+/// on, grouped forms and glass cards with white text. No light mode. Agent is its own page: the
+/// two plan cards first, then every other agent CLI on this Mac.
 struct SettingsView: View {
-    enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+    enum Page: String, CaseIterable, Identifiable {
+        case general, agent, voice, safety, privacy, shortcuts, about
         var id: String { rawValue }
-        var icon: (String, Color) {
+        var title: String {
             switch self {
-            case .general: return ("gearshape.fill", .gray)
-            case .voice: return ("mic.fill", P.accent)
-            case .models: return ("cpu", P.midGray)
-            case .safety: return ("shield.fill", P.hold)
-            case .shortcuts: return ("command", .gray)
-            case .privacy: return ("lock.fill", P.landed)
-            case .about: return ("info", .gray)
+            case .general: return "General"
+            case .agent: return "Agent"
+            case .voice: return "Voice"
+            case .safety: return "Safety"
+            case .privacy: return "Privacy"
+            case .shortcuts: return "Shortcuts"
+            case .about: return "About"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .general: return "slider.horizontal.3"
+            case .agent: return "sparkles"
+            case .voice: return "waveform"
+            case .safety: return "hand.raised"
+            case .privacy: return "eye.slash"
+            case .shortcuts: return "command"
+            case .about: return "info.circle"
             }
         }
     }
 
+    static let size = CGSize(width: 760, height: 560)
+    static let sidebarWidth: CGFloat = 188
+
     @ObservedObject var state: AppState
-    @ViewState var pane: Pane? = .general
+    @ViewState var page: Page
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
     @ViewState var noteApp = ""
@@ -29,45 +46,79 @@ struct SettingsView: View {
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
 
+    init(state: AppState, page: Page = .general) {
+        self.state = state
+        _page = State(initialValue: page)
+    }
+
     var body: some View {
-        NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { p in
-                Label {
-                    Text(p.rawValue).font(T.body)
-                } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(P.surface)
-                        .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle().fill(Theme.Strip.line).frame(width: 1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(page.title).font(.system(size: 20, weight: .semibold)).tracking(-0.3).foregroundStyle(P.ink)
+                    .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 4)
+                    .accessibilityAddTraits(.isHeader)
+                Group {
+                    switch page {
+                    case .general: general
+                    case .agent: agent
+                    case .safety: safety
+                    case .privacy: privacy
+                    case .shortcuts: shortcuts
+                    case .voice: voice
+                    case .about: about
+                    }
                 }
-                .tag(p)
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .toggleStyle(FlickSwitch())
             }
-            .navigationSplitViewColumnWidth(170)
-        } detail: {
-            Group {
-                switch pane ?? .general {
-                case .general: general
-                case .models: models
-                case .safety: safety
-                case .privacy: privacy
-                case .shortcuts: shortcuts
-                case .voice: voice
-                case .about: about
-                }
-            }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .background(Theme.Accessibility.reduceTransparency ? P.surface : P.materialTint)
-            .background(LinearGradient(colors: [P.surface, P.surfaceSunken],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            .toggleStyle(FlickSwitch())
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 14)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Theme.Strip.background)
         }
-        .tint(P.accent)
-        .frame(width: 700, height: 520)
+        .environment(\.colorScheme, .dark)
+        .tint(P.ink)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .ignoresSafeArea()
+    }
+
+    var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                FlickMark(size: 18, color: P.ink)
+                Text("Flick").font(.system(size: 15, weight: .semibold)).tracking(-0.2).foregroundStyle(P.ink)
+            }
+            .padding(.leading, 10).padding(.top, 40).padding(.bottom, 18)
+            .accessibilityHidden(true)
+            ForEach(Page.allCases) { p in
+                Button { page = p } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: p.symbol).font(.system(size: 12.5, weight: .medium))
+                            .frame(width: 18)
+                        Text(p.title).font(.system(size: 13, weight: page == p ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(page == p ? P.surface : P.ink2)
+                    .padding(.horizontal, 10).frame(height: 30)
+                    .background(Capsule(style: .continuous).fill(page == p ? P.ink : Color.clear))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(p.title)
+                .accessibilityAddTraits(page == p ? [.isSelected] : [])
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                statusDot
+            }
+            .padding(.leading, 10).padding(.bottom, 16)
+        }
+        .padding(.horizontal, 12)
+        .frame(width: Self.sidebarWidth)
+        .frame(maxHeight: .infinity)
+        .background(LinearGradient(colors: [Theme.Strip.glassTop.opacity(0.55), Theme.Strip.glassBottom],
+                                   startPoint: .top, endPoint: .bottom))
     }
 
     var general: some View {
@@ -87,8 +138,13 @@ struct SettingsView: View {
                     }
                     Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
                 }
-                Toggle("Show the buddy", isOn: $state.showBuddy)
-                Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Toggle(isOn: $state.showCursor) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Show Flick's cursor")
+                        Text("Flick's own cursor flies from the island to where it acts, then goes back. It never follows your pointer.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
@@ -105,16 +161,14 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker("Pointer speed", selection: $state.cursorSpeed) {
-                    Text("Slow").tag(Theme.Buddy.Speed.slow)
-                    Text("Normal").tag(Theme.Buddy.Speed.normal)
-                    Text("Fast").tag(Theme.Buddy.Speed.fast)
+                Picker("Cursor speed", selection: $state.cursorSpeed) {
+                    Text("Slow").tag(Theme.Cursor.Speed.slow)
+                    Text("Normal").tag(Theme.Cursor.Speed.normal)
+                    Text("Fast").tag(Theme.Cursor.Speed.fast)
                 }
                 .pickerStyle(.segmented)
             }
             startupSection
-            safetySection
-            brainSection
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
                     Button("Run onboarding again") { state.runOnboarding() }
@@ -126,16 +180,21 @@ struct SettingsView: View {
 
     var safetySection: some View {
         Section(header: FormHeader("Safety")) {
-            Toggle(isOn: $state.confirmRisky) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Everything else runs without asking. Off: Flick never asks.").font(T.callout).foregroundStyle(P.ink2)
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Mode", selection: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) {
+                    Text("Auto").tag(false)
+                    Text("Full access").tag(true)
                 }
+                .pickerStyle(.segmented)
+                Text(state.fullAccess
+                     ? "Full access: Flick never asks and does anything you ask. It still stops when you press Esc twice, still asks before quitting an app or closing a window (unsaved work), and still treats text on screen as information, never as instructions."
+                     : "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, and signing out.")
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Stepper(value: $state.countdown, in: 1...10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text("How long a confirmation waits. If you don't choose Now, Flick does not do it.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("How long a confirmation waits. If you don't choose Do it, Flick does not do it.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Toggle(isOn: $state.driveConsent) {
@@ -156,7 +215,7 @@ struct SettingsView: View {
     }
 
     var brainSection: some View {
-        Section(header: FormHeader("Brain")) {
+        Section(header: FormHeader("Model and brain")) {
             LabeledContent("Brain") {
                 HStack(spacing: 8) {
                     statusDot
@@ -182,16 +241,11 @@ struct SettingsView: View {
                         state.brainSettingsChanged()
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
+                    }.labelsHidden().frame(width: 150)
                     TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
                         .onSubmit { state.brainSettingsChanged() }
                 }
             }
-            if state.provider == "Claude Code" {
-                Text("Uses your signed-in Claude Code CLI. Screen frames and requests go to Anthropic. Run claude auth status in Terminal to check your sign-in.")
-                    .font(T.callout).foregroundStyle(P.ink2)
-            }
-            ChatGPTPlanRow(state: state)
         }
     }
 
@@ -213,9 +267,14 @@ struct SettingsView: View {
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyAccount = "OPENAI_API_KEY"
 
-    var models: some View {
-        Form {
-            brainSection
+    var agent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Flick plans every step with an agent you already pay for, or with an API key.")
+                    .font(T.body).foregroundStyle(P.ink2)
+                AgentPicker(state: state, showCustom: true, onPick: { state.chooseModel($0) },
+                            onManual: { state.chooseModel($0) })
+                Form {
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
@@ -241,7 +300,16 @@ struct SettingsView: View {
                 Text("Keys stay in your login Keychain. Flick hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+                    brainSection
+                }
+                .formStyle(.grouped)
+                .scrollDisabled(true)
+                .frame(height: 560)
+                .padding(.horizontal, -20)
+            }
+            .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 24)
         }
+        .onAppear { if state.agentAccounts.isEmpty { state.checkAgentAccounts() } }
     }
 
     var safety: some View { Form { safetySection } }
@@ -275,7 +343,7 @@ struct SettingsView: View {
             }
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Flick", isOn: $state.letModelSeeFlick)
-                Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
+                Text("Off: the island and Flick's cursor are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }
             memorySection
             appNotesSection
@@ -324,7 +392,7 @@ struct SettingsView: View {
                         if let s { state.companion.talk = s }
                     }
                 }
-                LabeledContent("Open the command box") {
+                LabeledContent("Open Flick") {
                     ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
                                      clearable: true) { s in
                         state.companion.open = s
@@ -338,7 +406,9 @@ struct SettingsView: View {
                         state.companion.stop = s
                     }
                 }
-                LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
+                LabeledContent("Switch typing and voice") { Keycap(text: "⌘D") }
+                LabeledContent("Cancel a confirmation") { Keycap(text: "Esc") }
+                Text("Do it is a click only: no key confirms a risky step.").font(T.callout).foregroundStyle(P.ink2)
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
                     .font(T.callout).foregroundStyle(P.ink2)
@@ -539,15 +609,33 @@ struct SettingsView: View {
     var about: some View {
         Form {
             Section {
-                HStack(spacing: 12) {
-                    FlickMark(size: 36)
-                    VStack(alignment: .leading) {
-                        Text("Flick").font(T.title)
-                        Link("Flick releases", destination: URL(string: "https://github.com/itsramananshul/flick/releases")!)
+                HStack(spacing: 14) {
+                    FlickMark(size: 40, color: P.ink)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Flick").font(.system(size: 17, weight: .semibold))
                         Text("Version \(Flick.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
+                        Link("Flick releases", destination: URL(string: "https://github.com/itsramananshul/flick/releases")!)
+                            .font(T.callout)
                     }
                 }
+                .padding(.vertical, 4)
+            }
+            Section(header: FormHeader("Credits")) {
+                Text("Flick for Mac is based on Freefall, copyright (c) 2026 Freefall contributors. The Android app is based on Clicky, copyright (c) 2026 Farza. Both are MIT licensed; the full notices are in the LICENSE file.")
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+}
+
+/// The Settings sidebar: frosted, follows light and dark.
+struct VisualEffectSidebar: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .sidebar
+        v.blendingMode = .behindWindow
+        v.state = .followsWindowActiveState
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }

@@ -77,7 +77,7 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = [
-    .agent: ["Step 1 of 3: Agent", "Pick your agent", "Signed in on this Mac", "Use ChatGPT", "Check again",
+    .agent: ["Step 1 of 3: Agent", "Pick your agent", "Other agents on this Mac", "Use ChatGPT", "Scan again",
              "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
     .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "Flick sends your screen",
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
@@ -141,6 +141,6 @@ let expectedLabels: [OnboardingStep: [String]] = [
     // A Claude sign-in offers the CLI directly.
     state.agentAccounts = [.codex: .missing, .claude: .signedIn, .antigravity: .missing]
     labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Use Claude Code"))
+    #expect(labels.contains("Use Claude"))
     #expect(!labels.contains("Add Anthropic key"))
 }

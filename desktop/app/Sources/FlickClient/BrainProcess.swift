@@ -119,6 +119,11 @@ public final class BrainProcess {
     /// the spec or a key changed. `keys` (the Keychain read) is called only for
     /// a brain this object starts or already owns. Calls `done` on the main queue.
     /// `arguments`: extra `serve` flags (voice settings); a change restarts our child too.
+    /// Settings > Model > Custom command: handed to the brain the app starts
+    /// as `FLICK_CUSTOM_CLI`; a change restarts it.
+    public var customCommand: String?
+    var startedCustomCommand: String?
+
     public func ensure(brainURL: String, providerSpec: String, arguments: [String] = [],
                        keys: @escaping () -> [String: String], done: @escaping (Outcome) -> Void) {
         guard let ep = BrainLaunch.localEndpoint(brainURL) else {
@@ -130,7 +135,8 @@ public final class BrainProcess {
             if running {
                 let k = keys()
                 current = k
-                if spec != providerSpec || args != arguments || keysPrint != BrainLaunch.fingerprint(k) { stopNow() }
+                if spec != providerSpec || args != arguments || keysPrint != BrainLaunch.fingerprint(k)
+                    || startedCustomCommand != customCommand { stopNow() }
             }
             if Self.listening(host: ep.host, port: ep.port) {
                 let mine = running
@@ -159,7 +165,10 @@ public final class BrainProcess {
         p.executableURL = URL(fileURLWithPath: cmd.executable)
         p.arguments = cmd.arguments
         let token = BrainLaunch.newOwnerToken()
-        p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys, ownerToken: token)
+        let custom = customCommand
+        startedCustomCommand = custom
+        p.environment = BrainLaunch.childEnvironment(base: baseEnvironment, keys: keys, ownerToken: token,
+                                                     customCommand: custom)
         let log = logURL
         // Owner-only log (0600): it never holds keys, but it holds what the brain said.
         FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])

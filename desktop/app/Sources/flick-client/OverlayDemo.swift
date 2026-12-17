@@ -23,7 +23,7 @@ enum OverlayDemo {
         let vf = main.visibleFrame
 
         if args.flags.contains("sheet") || args.options["state"] == "sheet" {
-            let host = NSHostingView(rootView: BuddySheetView())
+            let host = NSHostingView(rootView: CursorSheetView())
             let size = host.fittingSize
             let w = window(NSRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2, width: size.width, height: size.height))
             w.contentView = host
@@ -51,14 +51,13 @@ enum OverlayDemo {
         overlay.setVisibleToCapture(true)  // demo only: let screencapture see it
         keep.append(overlay)
         let m = overlay.model
-        m.followPointer = false
 
         // Stage geometry in Quartz points.
         let mainH = CGDisplayBounds(CGMainDisplayID()).height
         let top = mainH - stageRect.maxY
         func q(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: stageRect.minX + x, y: top + y) }
-        let field = q(130, 152), button = q(316, 152), rest = q(380, 250)
-        m.fly(to: rest)
+        let field = q(130, 152), button = q(316, 152)
+        m.home = q(300, -40)  // a Strip above the stage
 
         let state = args.options["state"] ?? "all"
         func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }

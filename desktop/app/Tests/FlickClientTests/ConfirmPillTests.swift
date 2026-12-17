@@ -18,8 +18,8 @@ import FlickCore
         var log: [String] = []
     }
 
-    func model() -> (BuddyModel, Box) {
-        let m = BuddyModel()
+    func model() -> (FlickModel, Box) {
+        let m = FlickModel()
         let b = Box()
         m.clock = { b.t }
         m.injectedReason = { b.injected }
@@ -45,7 +45,7 @@ import FlickCore
             let (m, b) = model()
             b.t = 105
             b.injected = reason
-            for source in [BuddyModel.ConfirmSource.click, .key, .accessibility, .program] {
+            for source in [FlickModel.ConfirmSource.click, .key, .accessibility, .program] {
                 m.answerConfirm(true, source: source)
             }
             #expect(m.confirm != nil && b.answers.isEmpty)
@@ -57,7 +57,7 @@ import FlickCore
     }
 
     @Test func everyApprovalIsLoggedWithItsSource() {
-        for (source, words) in [(BuddyModel.ConfirmSource.click, "click"), (.key, "key"),
+        for (source, words) in [(FlickModel.ConfirmSource.click, "click"), (.key, "key"),
                                 (.accessibility, "accessibility action")] {
             let (m, b) = model()
             b.t = 101
@@ -71,15 +71,15 @@ import FlickCore
         #expect(b.log.isEmpty)
     }
 
-    /// Return still on its way from the agent's typed line must not press Now:
-    /// the pill has Esc for Cancel and no default action. (Read from the
-    /// source: SwiftUI does not expose a view's shortcuts.)
-    @Test func nowHasNoReturnShortcut() throws {
+    /// Return still on its way from the agent's typed line must not press Do it:
+    /// the Card's confirmation has Esc for Cancel and no default action.
+    /// (Read from the source: SwiftUI does not expose a view's shortcuts.)
+    @Test func doItHasNoReturnShortcut() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/FlickClient/UI/BuddyViews.swift")
+            .deletingLastPathComponent().appendingPathComponent("Sources/FlickClient/UI/ConfirmBar.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
-        let start = try #require(source.range(of: "public struct ConfirmPill: View {"))
-        let end = try #require(source.range(of: "struct PillTextButton", range: start.upperBound..<source.endIndex))
+        let start = try #require(source.range(of: "public struct ConfirmBar: View {"))
+        let end = try #require(source.range(of: "struct CountdownRing", range: start.upperBound..<source.endIndex))
         let pill = String(source[start.lowerBound..<end.lowerBound])
         #expect(!pill.contains(".defaultAction"))
         #expect(pill.contains(".keyboardShortcut(.cancelAction)"))

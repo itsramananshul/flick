@@ -58,10 +58,11 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
 
     /// Push to talk, unchanged since 0.1: hold ⌃Space.
     public static let defaultTalk = Shortcut(keyCode: 49, modifiers: [.control])
-    /// Open the command box from any app: ⇧⌘Space. Not ⌃⇧Space (the talk
-    /// shortcut where macOS holds ⌃Space for input sources), not ⌃⌥ (the
-    /// VoiceOver keys), and none of macOS's own Space shortcuts.
-    public static let defaultOpen = Shortcut(keyCode: 49, modifiers: [.shift, .cmd])
+    /// Open Flick (the Strip's Card) from any app: ⌥Space (brand/DESIGN.md,
+    /// same on Windows as Ctrl+Alt+Space). Not ⌃⇧Space (the talk shortcut
+    /// where macOS holds ⌃Space for input sources), not ⌃⌥ (the VoiceOver
+    /// keys), and none of macOS's own Space shortcuts.
+    public static let defaultOpen = Shortcut(keyCode: 49, modifiers: [.option])
 
     public var carbonModifiers: UInt32 { modifiers.reduce(0) { $0 | $1.carbon } }
 

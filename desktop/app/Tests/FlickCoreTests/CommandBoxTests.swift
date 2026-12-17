@@ -119,7 +119,7 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
 
 @Test func openShortcutDefaultsToShiftCommandSpaceAndKeepsAnExplicitNone() throws {
     #expect(CompanionSettings().open == Shortcut.defaultOpen)
-    #expect(Shortcut.defaultOpen.display == "⇧⌘Space")
+    #expect(Shortcut.defaultOpen.display == "⌥Space")
     #expect(ShortcutRules.conflict(Shortcut.defaultOpen) == nil)
     // Never the talk shortcut on any Mac: ⌃Space, or ⌃⇧Space where macOS holds ⌃Space.
     #expect(Shortcut.defaultOpen != Shortcut.defaultTalk)

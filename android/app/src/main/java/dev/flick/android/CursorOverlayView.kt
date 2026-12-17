@@ -28,7 +28,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Full-screen, touch-through layer that draws Flick's blue triangle as it
+ * Full-screen, touch-through layer that draws Flick's cursor (its logo) as it
  * flies out of the bubble and points at something in another app, plus the
  * label next to it and a caption of what Flick is saying.
  *
@@ -39,14 +39,23 @@ import kotlin.math.sqrt
 class CursorOverlayView(context: Context) : View(context) {
 
     private val cursorBlue = FlickColors.CURSOR_BLUE
-    private val triangleSideLength = dp(22f)
-    private val triangleHeight = triangleSideLength * sqrt(3f) / 2f
-    private val restingTriangleRotationDegrees = -35f
+    private val cursorMarkHeight = dp(28f)
+    private val restingTriangleRotationDegrees = FlickMark.LOGO_POSE_ROTATION_DEGREES
 
+    // The cursor is Flick's logo: ink black with a thin white outline so it
+    // reads on dark screens, and a soft shadow. Never blue, never a glow.
+    private val cursorOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = FlickMark.STROKE_UNITS * FlickMark.scaleForHeight(cursorMarkHeight) + dp(3f)
+        setShadowLayer(dp(4f), 0f, dp(2f), Color.argb(110, 0, 0, 0))
+    }
     private val trianglePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = cursorBlue
-        style = Paint.Style.FILL
-        setShadowLayer(dp(9f), 0f, 0f, cursorBlue)
+        color = Color.rgb(0x0B, 0x0B, 0x0C)
+        style = Paint.Style.FILL_AND_STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = FlickMark.STROKE_UNITS * FlickMark.scaleForHeight(cursorMarkHeight)
     }
     private val targetRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = cursorBlue
@@ -54,8 +63,8 @@ class CursorOverlayView(context: Context) : View(context) {
         strokeWidth = dp(2.5f)
     }
     private val labelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = cursorBlue
-        setShadowLayer(dp(6f), 0f, 0f, Color.argb(128, 0x33, 0x80, 0xFF))
+        color = Color.rgb(0x0B, 0x0B, 0x0C)
+        setShadowLayer(dp(4f), 0f, dp(2f), Color.argb(70, 0, 0, 0))
     }
     private val labelTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -71,13 +80,8 @@ class CursorOverlayView(context: Context) : View(context) {
         textSize = sp(15f)
     }
 
-    // Triangle with its tip at (0,0) pointing straight up, so the tip lands exactly on the target.
-    private val trianglePathWithTipAtOrigin = Path().apply {
-        moveTo(0f, 0f)
-        lineTo(-triangleSideLength / 2f, triangleHeight)
-        lineTo(triangleSideLength / 2f, triangleHeight)
-        close()
-    }
+    // Flick's mark with its tip at (0,0) pointing straight up, so the tip lands exactly on the target.
+    private val trianglePathWithTipAtOrigin = FlickMark.tipUpPath(cursorMarkHeight)
 
     private var isCursorOutOfBubble = false
     private val cursorTipScreenPosition = PointF()
@@ -269,6 +273,18 @@ class CursorOverlayView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * Holds the landing ring still while Flick measures what its action did,
+     * so its own pulse never reads as "the screen changed".
+     */
+    fun holdStill() {
+        targetRingAnimator?.pause()
+    }
+
+    fun moveFreely() {
+        targetRingAnimator?.resume()
+    }
+
     private fun startTargetRingPulse() {
         targetRingAnimator?.cancel()
         targetRingAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -331,6 +347,7 @@ class CursorOverlayView(context: Context) : View(context) {
         canvas.withTranslation(cursorTipScreenPosition.x, cursorTipScreenPosition.y) {
             rotate(cursorRotationDegrees)
             scale(cursorFlightScale, cursorFlightScale)
+            drawPath(trianglePathWithTipAtOrigin, cursorOutlinePaint)
             drawPath(trianglePathWithTipAtOrigin, trianglePaint)
         }
     }

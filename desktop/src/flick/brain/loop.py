@@ -52,6 +52,7 @@ from ..safety.gate import (
     SafetyGate,
     Verdict,
     leaves_field_at,
+    presses_return,
 )
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
@@ -97,6 +98,19 @@ ADOPT_NEVER = frozenset(
     }
 )
 RETARGET_POLL_S = 0.05
+# A shortcut such as Cmd+Space opens Spotlight, a menu or a window in a few
+# hundred ms; keys sent at once land in the app that was in front before it.
+# The next keyboard line waits for the screen to change, at most this long,
+SHORTCUT_SETTLE_S = 0.6
+# then this much more for the new panel to take keyboard focus.
+SHORTCUT_FOCUS_S = 0.08
+SHORTCUT_POLL_S = 0.03
+# Return right after typing: a search field (Spotlight, an app's search box)
+# lists its results a few hundred ms after the text, and Return before them
+# opens nothing. Return waits until the screen has been still this long,
+TYPED_QUIET_S = 0.45
+# and never longer than this after the text was sent.
+TYPED_SETTLE_MAX_S = 1.5
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -148,6 +162,15 @@ def keeps_app(
     if v == "press":
         return not set(a["keys"]) & CHORD_MODIFIERS and isinstance(focus, dict) and focus.get("role") in TEXT_ROLES
     return False
+
+
+def is_shortcut(cmd: Command) -> bool:
+    """A key press with Cmd, Control or Option and a real key: it may open a
+    panel, a menu or a window that takes the keys after it."""
+    if cmd.verb != "press":
+        return False
+    keys = set(cmd.args["keys"])
+    return bool(keys & CHORD_MODIFIERS) and not keys <= MODIFIER_KEYS
 
 
 def sends_keys(cmd: Command) -> bool:
@@ -437,6 +460,10 @@ class Brain:
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
+        # (screen change count, session time) of the last shortcut sent, until a keyboard line waited for it
+        self._shortcut_sent: tuple[int | None, float] | None = None
+        # session time the last text was typed, until a Return waited for its results
+        self._typed_t: float | None = None
         self._releasing = False  # letting go of a held mouse button as a run ends: the stop checks let it through
         self._moving_back = False  # the let-go move back is out and has not finished
         self.decider = decider
@@ -1152,6 +1179,47 @@ class Brain:
                 self._target_pending = False
                 self._log("refocus", line=cmd.verb, result="adopt_target_dropped")
 
+    async def _settle_after_shortcut(self, cmd: Command) -> None:
+        """Before the first keyboard line after a shortcut: wait until the
+        screen shows what the shortcut opened (at most SHORTCUT_SETTLE_S), so
+        `press cmd+space` then `type "Calculator"` types into Spotlight."""
+        sent = self._shortcut_sent
+        if sent is None or not sends_keys(cmd):
+            return
+        self._shortcut_sent = None
+        if self.cfg.dry_run:
+            return
+        changes_before, sent_t = sent
+        deadline = sent_t + SHORTCUT_SETTLE_S
+        while self.clock.now() < deadline and not self._stopping():
+            changes = getattr(self.ring, "changes", None)
+            if changes is not None and changes_before is not None and changes != changes_before:
+                await asyncio.sleep(SHORTCUT_FOCUS_S)
+                return
+            await asyncio.sleep(SHORTCUT_POLL_S)
+
+    async def _settle_before_return(self, cmd: Command) -> None:
+        """Before Return right after typing: wait until the screen is still
+        for TYPED_QUIET_S (results listed), at most TYPED_SETTLE_MAX_S after
+        the text was sent, so `type "Calculator"` then `press return` in
+        Spotlight opens Calculator."""
+        typed_t = self._typed_t
+        if typed_t is None or not presses_return(cmd):
+            return
+        self._typed_t = None
+        if self.cfg.dry_run:
+            return
+        deadline = typed_t + TYPED_SETTLE_MAX_S
+        changes = getattr(self.ring, "changes", None)
+        still_since = typed_t
+        while self.clock.now() < deadline and not self._stopping():
+            now_changes = getattr(self.ring, "changes", None)
+            if now_changes != changes:
+                changes, still_since = now_changes, self.clock.now()
+            elif self.clock.now() - still_since >= TYPED_QUIET_S:
+                return
+            await asyncio.sleep(SHORTCUT_POLL_S)
+
     async def _refocus(self, cmd: Command) -> str | None:
         """Issue #236: before the first keyboard line after a terminal
         confirmation, bring the target app back to the front and check it is
@@ -1380,6 +1448,8 @@ class Brain:
             self._stop_on_refused(cmd, f"{cmd.verb} denied")  # after the let-go above, which a stop would skip
             return
         self._send_to = None
+        await self._settle_after_shortcut(cmd)
+        await self._settle_before_return(cmd)
         refocus_error = await self._refocus(cmd)
         if self._stopping():
             # Stopped while the gate ran (a decider call, a confirmation):
@@ -1432,6 +1502,10 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if moves_focus(cmd):
             self._note_focus_moved()
+        if res.error is None and is_shortcut(cmd):
+            self._shortcut_sent = (changes0, timing.dispatched_t)
+        if res.error is None and cmd.verb in ("type", "el_type"):
+            self._typed_t = timing.dispatched_t
         if res.error is None:
             await self._retarget(cmd)
         if mouse and res.error is None:

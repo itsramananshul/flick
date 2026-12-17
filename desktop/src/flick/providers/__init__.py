@@ -34,6 +34,13 @@ VENDORS: dict[str, str] = {
     "chatgpt": "chatgpt",
     "codex": "chatgpt",
     "fake": "fake",
+    "opencode": "agent_cli",
+    "pi": "agent_cli",
+    "gemini-cli": "agent_cli",
+    "qwen-code": "agent_cli",
+    "cursor-agent": "agent_cli",
+    "custom-cli": "agent_cli",
+
 }
 
 
@@ -61,11 +68,11 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
         raise ValueError(f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}")
-    if not model and vendor not in ("fake", "chatgpt", "codex", "claude-code"):
+    if not model and mod_name != "agent_cli" and vendor not in ("fake", "chatgpt", "codex", "claude-code"):
         raise ValueError(f"provider spec {spec!r} needs a model, e.g. {vendor}:<model>")
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
         raise ValueError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
-    extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
+    extra = {"vendor": vendor} if mod_name in {"openai_compatible", "agent_cli"} else {}
     return instantiate(module, "Provider", model, config, **extra)

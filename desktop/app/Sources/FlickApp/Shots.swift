@@ -3,8 +3,22 @@ import FlickClient
 import FlickCore
 import SwiftUI
 
-/// `FlickApp --shot NAME`: render one window with sample data so the
-/// design can be checked against the mock. No brain, no microphone, no prompts.
+/// `FlickApp --shot NAME`: render one surface with sample data so the design
+/// can be checked. No brain, no microphone, no prompts, no input injected.
+///
+/// The Strip, the Card and the cursor are drawn on a private stage: a
+/// window of their own with a plain backdrop and a sample app, so a
+/// screenshot of that one window (`screencapture -l`) never contains
+/// anything of the user's own screen.
+///
+///   strip       the idle Strip
+///   card        the Card with a typed task
+///   steps       the Card mid-task, numbered steps
+///   confirm     the Card asking before a risky step
+///   listening   the Card while it listens (live transcript)
+///   answer      the Card with an answer
+///   cursor      the logo cursor pointing at a target, with its tag and ring
+///   onboarding[-STEP], settings[-PAGE], history, disclosure: the windows
 enum Shots {
     static var keep: [AnyObject] = []
     static let suite = "dev.flick.desktop.shots"
@@ -19,6 +33,10 @@ enum Shots {
         HistoryStore.enabled = false
     }
 
+    static let stageNames: Set<String> = ["strip", "card", "steps", "confirm", "listening", "answer", "cursor", "full",
+                                          "notch-strip", "notch-card", "notch-steps", "notch-working", "notch-confirm", "notch-full",
+                                          "notch-listening", "notch-answer"]
+
     static func run(name: String, argv: [String]) {
         isolateSettings()
         let app = NSApplication.shared
@@ -28,33 +46,25 @@ enum Shots {
         }
         let state = sample()
         let w: NSWindow
-        switch name {
-        case "popover", "popover-demo":
-            if name == "popover-demo" {  // the Demo model with a Codex CLI signed in
-                state.provider = "Demo"
-                state.model = "demo"
-                state.status = .off
-                state.tasks = []
-                state.chatgptSignIn = .chatgpt
-                state.keyIsSaved = { _ in false }
-            }
-            let host = NSHostingView(rootView: PopoverView(state: state)
-                .background(P.surface)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
-            let size = host.fittingSize
-            w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.contentView = host
-        case _ where name == "onboarding" || name.hasPrefix("onboarding-"):
-            // onboarding (agent), onboarding-share, -permissions, -voice, -practice (old names still work)
+        if stageNames.contains(name) {
+            w = stage(name, state: state)
+        } else if name == "onboarding" || name.hasPrefix("onboarding-") {
             let step = OnboardingRender.step(named: String(name.dropFirst("onboarding".count).drop { $0 == "-" }))
             w = AppWindows.make("onboarding", state: state)
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
+            let host = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
+            host.sizingOptions = []
+            w.contentViewController = host
+            w.setContentSize(OnboardingView.size)
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
-        default:
+        } else if name.hasPrefix("settings-") {
+            let page = SettingsView.Page(rawValue: String(name.dropFirst("settings-".count))) ?? .general
+            w = AppWindows.make("settings", state: state)
+            let host = NSHostingController(rootView: SettingsView(state: state, page: page))
+            host.sizingOptions = []
+            w.contentViewController = host
+            w.setContentSize(SettingsView.size)
+        } else {
             w = AppWindows.make(name, state: state)
         }
         w.level = .floating
@@ -62,7 +72,7 @@ enum Shots {
         w.center()
         w.orderFrontRegardless()
         keep.append(w)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             let mainH = CGDisplayBounds(CGMainDisplayID()).height
             let f = w.frame
             let s = String(format: "%.0f,%.0f,%.0f,%.0f", f.minX, mainH - f.maxY, f.width, f.height)
@@ -72,18 +82,130 @@ enum Shots {
             }
             print("window \(w.windowNumber) \(s)")
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
+        let seconds = argv.firstIndex(of: "--seconds").flatMap { Double(argv[$0 + 1]) } ?? 5
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
         app.run()
     }
 
-    /// Sample tasks shaped like the design mock. Never saved to disk.
+    // MARK: - The stage
+
+    static let stageSize = CGSize(width: 900, height: 600)
+
+    static func stage(_ full: String, state: AppState) -> NSWindow {
+        let model = state.overlay.model
+        let presenter = StripPresenter()
+        let notched = full.hasPrefix("notch-")
+        var name = notched ? String(full.dropFirst("notch-".count)) : full
+        if notched { presenter.notch = NotchGeometry(width: 186, height: 32) }
+        if name == "full" { state.fullAccess = true; name = "steps" }
+        if name == "working" {  // idle shape in the notch while a task runs
+            presenter.expanded = false
+            name = "steps"
+        } else {
+            presenter.expanded = name != "strip"
+        }
+        let size = stageSize
+        switch name {
+        case "card":
+            state.draft = "Open Calculator and add 47 and 38"
+            state.tasks = Array(state.tasks.dropFirst())
+            model.set(state: .idle)
+        case "steps":
+            model.set(state: .working, text: "Working")
+            state.tasks[0] = calculatorTask(waiting: false)
+        case "confirm":
+            model.set(state: .waiting, text: "Waiting for you")
+            state.tasks[0] = mailTask()
+            model.fly(to: CGPoint(x: 600, y: 400))  // out on the target, so the question sits at the cursor
+            model.requestConfirm(id: "shot", summary: "Send the email to Sam Lee", countdown: 8)
+        case "listening":
+            state.listening = true
+            model.set(state: .listening)
+            model.transcript("open calculator and add forty seven and thirty eight")
+            model.setMicLevel(0.6)
+            state.tasks = Array(state.tasks.dropFirst())
+        case "answer":
+            state.tasks[0] = calculatorTask(waiting: false, done: true)
+            model.set(state: .done)
+            state.answer = "47 + 38 = 85. Calculator shows the result."
+        case "cursor":
+            model.set(state: .working, text: "Working")
+            var t = calculatorTask(waiting: false)
+            t.steps[1].status = .done
+            t.steps[1].act = 640
+            t.steps[2].status = .active
+            state.tasks[0] = t
+        default:
+            model.set(state: .idle)
+            state.tasks = Array(state.tasks.dropFirst())
+        }
+        let view = StageView(state: state, model: model, presenter: presenter, showCursor: name == "cursor" || name == "confirm", notched: notched)
+            .frame(width: size.width, height: size.height)
+            .environment(\.glassBlending, .withinWindow)
+            .environment(\.colorScheme, NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.isOpaque = true
+        w.hasShadow = false
+        w.contentView = NSHostingView(rootView: view)
+        // Keep the model ticking (countdown, mic level) without the overlay windows.
+        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            let c = model.confirm
+            model.advance(now: FlickModel.now)
+            if c != nil && model.confirm == nil { model.requestConfirm(id: "shot", summary: "Send the email to Sam Lee", countdown: 8) }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        keep.append(t)
+        return w
+    }
+
+    static func calculatorTask(waiting: Bool, done: Bool = false) -> TaskRecord {
+        let now = Date()
+        func step(_ id: String, _ text: String, _ st: Step.Status, _ ms: Double = 0) -> Step {
+            var x = Step(id: id, line: "", text: text, status: st)
+            if ms > 0 { x.act = ms }
+            return x
+        }
+        var t = TaskRecord(id: "c", title: "Add 47 and 38 in Calculator", state: done ? "done" : "active",
+                           started: now.addingTimeInterval(-7), ended: done ? now : nil, mode: "background")
+        t.steps = [
+            step("1", "Open Calculator", .done, 820),
+            step("2", "Type 47 + 38", done ? .done : .active, done ? 640 : 0),
+            step("3", "Press =", done ? .done : .todo, done ? 210 : 0),
+            step("4", "Read the result", done ? .done : .todo, done ? 380 : 0),
+        ]
+        return t
+    }
+
+    static func mailTask() -> TaskRecord {
+        var t = TaskRecord(id: "m", title: "Reply to Sam about Thursday", state: "active",
+                           started: Date().addingTimeInterval(-12), mode: "background")
+        func step(_ id: String, _ text: String, _ st: Step.Status, _ ms: Double = 0) -> Step {
+            var x = Step(id: id, line: "", text: text, status: st)
+            if ms > 0 { x.act = ms }
+            return x
+        }
+        t.steps = [
+            step("1", "Open Mail", .done, 700),
+            step("2", "Find Sam's message", .done, 1300),
+            step("3", "Write the reply", .done, 2100),
+            step("4", "Send", .waiting),
+        ]
+        return t
+    }
+
+    /// Sample tasks for the windows. Never saved to disk.
     static func sample() -> AppState {
         let s = AppState.shared
         s.keyIsSaved = { _ in true }  // the sample has a working model: no Keychain read, no offer
         s.chatgptSignIn = .missing  // and the Codex CLI is never run for a shot
+        s.agentAccounts = [.codex: .signedIn, .claude: .signedIn, .opencode: .installed, .gemini: .installed,
+                           .pi: .missing, .qwen: .missing, .cursor: .missing, .antigravity: .missing]
+        s.provider = ChatGPTPlan.providerName
+        s.model = "default"
         s.status = .connected
-        s.label = .waiting
+        s.label = .idle
         s.mode = .background
+        s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
         let now = Date()
         func step(_ id: String, _ line: String, _ text: String, _ st: Step.Status, _ c: [Double], waited: Double? = nil) -> Step {
             var x = Step(id: id, line: line, text: text, status: st)
@@ -93,36 +215,155 @@ enum Shots {
         }
         var current = TaskRecord(id: "9", title: "Search for Jev", state: "active", started: now.addingTimeInterval(-6), mode: "background")
         current.steps = [
-            step("c1", "say \"search for Jev\"", "Heard \"search for Jev\"", .done, [120, 60, 520, 40, 80, 80]),
-            step("c2", "click 712 116", "Clicked the search field", .done, [90, 40, 610, 60, 210, 130]),
-            step("c3", "type \"Jev\"", "Typed \"Jev\"", .done, [80, 40, 430, 90, 120, 80]),
-            step("c4", "click 852 116", "Press Search", .waiting, []),
-            step("c5", "done \"Check the results\"", "Check the results", .todo, []),
+            step("c1", "click 712 116", "Click the search field", .done, [90, 40, 610, 60, 210, 130]),
+            step("c2", "type \"Jev\"", "Type \"Jev\"", .done, [80, 40, 430, 90, 120, 80]),
+            step("c3", "click 852 116", "Press Search", .waiting, []),
         ]
-        var t1 = TaskRecord(id: "8", title: "Search for Jev", state: "done", started: now.addingTimeInterval(-600), ended: now.addingTimeInterval(-591.6), mode: "background",
-                            notes: ["Typed Jev in Directory and pressed Search after the 3 s confirm. One result, Jev Lindqvist."])
+        var t1 = TaskRecord(id: "8", title: "Search for Jev in Directory", state: "done", started: now.addingTimeInterval(-600),
+                            ended: now.addingTimeInterval(-591.6), mode: "background",
+                            notes: ["Typed Jev in Directory and pressed Search after the confirm. One result, Jev Lindqvist."])
         t1.steps = [
             step("a1", "click 712 116", "Clicked the search field", .done, [90, 40, 610, 120, 180, 100]),
             step("a2", "type \"Jev\"", "Typed into the field", .done, [80, 40, 430, 90, 120, 80]),
             step("a3", "click 852 116", "Pressed Search", .done, [90, 40, 410, 3260, 120, 100], waited: 3000),
-            step("a4", "check \"Results for Jev\"", "Confirmed one result", .done, [60, 30, 300, 0, 0, 70]),
         ]
-        let t2 = TaskRecord(id: "7", title: "Rename the Q4 deck in Finder", state: "done", started: now.addingTimeInterval(-7200), ended: now.addingTimeInterval(-7186), mode: "background")
-        let t3 = TaskRecord(id: "6", title: "Find the Kitehouse invoice in Mail", state: "done", started: now.addingTimeInterval(-14400), ended: now.addingTimeInterval(-14378), mode: "dry-run")
-        let t4 = TaskRecord(id: "5", title: "Book Thursday 3 pm with Sam", state: "stopped", started: now.addingTimeInterval(-90000), ended: now.addingTimeInterval(-89991), mode: "background")
+        let t2 = TaskRecord(id: "7", title: "Rename the Q4 deck in Finder", state: "done", started: now.addingTimeInterval(-7200),
+                            ended: now.addingTimeInterval(-7186), mode: "background")
+        let t3 = TaskRecord(id: "6", title: "Find the Kitehouse invoice in Mail", state: "done", started: now.addingTimeInterval(-14400),
+                            ended: now.addingTimeInterval(-14378), mode: "dry-run")
+        let t4 = TaskRecord(id: "5", title: "Book Thursday 3 pm with Sam", state: "stopped", started: now.addingTimeInterval(-90000),
+                            ended: now.addingTimeInterval(-89991), mode: "background")
         s.tasks = [current, t1, t2, t3, t4]
         return s
     }
 }
 
-struct VisualEffect: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = material
-        v.blendingMode = .behindWindow
-        v.state = .active
-        return v
+/// A plain desktop for screenshots: a quiet backdrop, a menu bar, a sample
+/// Calculator window, the Strip (or Card) at the top centre and, for the
+/// cursor shot, Flick's cursor pointing at the "=" key.
+/// A white document window behind the Card, so the glass has something to blur.
+private struct SampleNote: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(0..<3) { _ in Circle().fill(Color(white: 0.82)).frame(width: 10, height: 10) }
+            }
+            .padding(.bottom, 6)
+            Text("Thursday plan").font(.system(size: 20, weight: .bold)).foregroundStyle(.black)
+            ForEach(["Book the room for 10:00", "Send Sam the agenda", "Print two copies of the brief",
+                     "Lunch with the design team", "Review the launch checklist", "Call the venue about parking"], id: \.self) {
+                Text($0).font(.system(size: 14)).foregroundStyle(.black.opacity(0.8))
+            }
+        }
+        .padding(18)
+        .frame(width: 420, height: 330, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white))
+        .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
+}
+
+struct StageView: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var model: FlickModel
+    @ObservedObject var presenter: StripPresenter
+    var showCursor: Bool
+    var notched = false
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(white: 0.84), Color(white: 0.74)], startPoint: .top, endPoint: .bottom)
+            SampleNote().offset(x: -190, y: 120)
+            SampleCalculator(display: showCursor ? "47+38" : "0")
+                .offset(x: 170, y: 190)
+            if showCursor { cursorScene }
+            VStack(spacing: 0) {
+                menuBar
+                if !notched { strip }
+                Spacer(minLength: 0)
+            }
+            if notched {
+                // The camera housing, then the Strip over it, flush with the top edge.
+                NotchShape(bottomRadius: 10).fill(Color.black)
+                    .frame(width: presenter.notch.width, height: presenter.notch.height)
+                strip
+            }
+        }
+        .environment(\.colorScheme, .light)
+    }
+
+    var strip: some View {
+        StripView(state: state, model: model, strip: presenter)
+            .frame(width: StripMetrics.panelSize.width, height: 560, alignment: .top)
+            .clipped()
+    }
+
+    var menuBar: some View {
+        HStack(spacing: 18) {
+            Image(systemName: "applelogo").font(.system(size: 13, weight: .semibold))
+            Text("Calculator").font(.system(size: 13, weight: .bold))
+            Text("Edit").font(.system(size: 13))
+            Text("View").font(.system(size: 13))
+            Spacer()
+            FlickMark(size: 14, color: .black)
+            Text("Tue 9:41").font(.system(size: 13))
+        }
+        .foregroundStyle(.black.opacity(0.85))
+        .padding(.horizontal, 16)
+        .frame(height: notched ? 32 : 26)
+        .background(Color.white.opacity(0.55))
+    }
+
+    /// The "=" key of the sample Calculator: where the cursor points.
+    var cursorScene: some View {
+        let target = CGPoint(x: 450 + 170 + 78, y: 190 + 300 + 26)
+        let s = Theme.Cursor.size, hot = Theme.Cursor.tip
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+            LandingRing(progress: 0.32).position(target)
+            FlickCursorView().position(x: target.x - hot.x + s / 2, y: target.y - hot.y + s / 2)
+            if model.confirm != nil {
+                // Near the right edge it opens to the cursor's left, as on screen.
+                CursorConfirmView(model: model)
+                    .frame(width: 400, alignment: .trailing)
+                    .position(x: target.x - 10 - 200, y: target.y + 8 + CursorConfirm.size.height / 2)
+            } else {
+                CursorTag(text: "Press =").position(x: target.x + s + 34, y: target.y + s * 0.75)
+            }
+        }
+    }
+}
+
+/// A small sample app window drawn in SwiftUI (no real app is captured).
+struct SampleCalculator: View {
+    var display: String
+    let keys: [[String]] = [["AC", "\u{00B1}", "%", "\u{00F7}"], ["7", "8", "9", "\u{00D7}"], ["4", "5", "6", "\u{2212}"],
+                            ["1", "2", "3", "+"], ["0", ".", "="]]
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                ForEach(0..<3) { _ in Circle().fill(Color(white: 0.72)).frame(width: 11, height: 11) }
+                Spacer()
+            }
+            .padding(.horizontal, 12).frame(height: 30)
+            Text(display).font(.system(size: 40, weight: .light)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 16).frame(height: 64)
+            VStack(spacing: 1) {
+                ForEach(keys, id: \.self) { row in
+                    HStack(spacing: 1) {
+                        ForEach(row, id: \.self) { k in
+                            Text(k).font(.system(size: 20)).foregroundStyle(.white)
+                                .frame(maxWidth: k == "0" ? .infinity : nil)
+                                .frame(width: k == "0" ? nil : 59, height: 52)
+                                .background(["\u{00F7}", "\u{00D7}", "\u{2212}", "+", "="].contains(k) ? Color(white: 0.45)
+                                    : Color(white: ["AC", "\u{00B1}", "%"].contains(k) ? 0.33 : 0.24))
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: 239)
+        .background(Color(white: 0.16))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
+    }
 }

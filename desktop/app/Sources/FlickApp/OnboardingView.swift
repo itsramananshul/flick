@@ -37,7 +37,10 @@ struct OnboardingView: View {
     var previewGrants: [Bool]?
     var finish: () -> Void
 
-    static let size = CGSize(width: 720, height: 700)
+    /// The window: the white step card on the dot-wave field.
+    static let size = CGSize(width: 800, height: 780)
+    /// The white card the steps sit in.
+    static let cardSize = CGSize(width: 720, height: 700)
     /// The practice stage's height (PracticeStage coordinates).
     static let practiceHeight: CGFloat = 168
 
@@ -60,13 +63,23 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            OB.surface
-            stepPage
-                .id(flow.step)
-                .transition(pageTransition)
+            DotWaves(still: isStatic ? 12 : nil)
+            ZStack {
+                Color.white
+                stepPage
+                    .id(flow.step)
+                    .transition(pageTransition)
+            }
+            .frame(width: Self.cardSize.width, height: Self.cardSize.height)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(white: 0.906), lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 30, y: 14)
+            .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+            .padding(.top, 20)
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .tint(OB.action)
+        .environment(\.colorScheme, .light)
         .ignoresSafeArea()
         .onAppear {
             perms.poll()
@@ -206,31 +219,19 @@ struct OnboardingView: View {
             }
             .accessibilityHidden(true)
             Spacer()
-            HStack(spacing: 2) {
-                ForEach(OnboardingTab.allCases, id: \.self) { tab in tabPill(tab) }
+            VStack(alignment: .trailing, spacing: 7) {
+                Text(flow.step.tab.map { "Step \($0.number) of \(OnboardingFlow.tabCount) \u{00B7} \($0.name)" } ?? "Practice, optional")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(OB.ink2)
+                HStack(spacing: 4) {
+                    ForEach(OnboardingTab.allCases, id: \.self) { tab in
+                        let reached = flow.step.tab.map { tab.rawValue <= $0.rawValue } ?? true
+                        Capsule().fill(reached ? OB.action : OB.line).frame(width: 36, height: 3)
+                    }
+                }
             }
-            .padding(3)
-            .background(Capsule().fill(OB.card))
-            .overlay(Capsule().stroke(OB.line, lineWidth: 1))
             .accessibilityElement(children: .ignore)
             .obLabel(progressLabel)
         }
-    }
-
-    func tabPill(_ tab: OnboardingTab) -> some View {
-        let current = flow.step.tab == tab
-        let done = flow.step.tab.map { tab.rawValue < $0.rawValue } ?? true
-        return HStack(spacing: 5) {
-            if done && !current {
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
-            } else {
-                Text("\(tab.number)").font(.system(.callout, weight: .bold)).monospacedDigit()
-            }
-            Text(tab.name).font(.system(.callout, weight: current ? .semibold : .medium))
-        }
-        .foregroundStyle(current ? OB.actionText : OB.ink2)
-        .padding(.horizontal, 12).frame(minHeight: 28)
-        .background(Capsule().fill(current ? OB.action : Color.clear))
     }
 
     var progressLabel: String {

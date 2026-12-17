@@ -80,6 +80,24 @@ class TaskStore:
         self.log("task_add", title, cur.lastrowid)
         return Task(cur.lastrowid, title, status)
 
+    def retire_repeats(self, title: str) -> list[int]:
+        """Closes unfinished tasks with the same title as a request asked again.
+
+        A one-shot request that stopped early stays unfinished; asking it again
+        would otherwise list every earlier copy to the model as more work.
+        """
+        wanted = " ".join(title.split()).casefold()
+        repeats = [
+            task_id
+            for task_id, other_title in self.db.execute("SELECT id, title FROM tasks WHERE status!='done'")
+            if " ".join(other_title.split()).casefold() == wanted
+        ]
+        for task_id in repeats:
+            self.db.execute("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), task_id))
+            self.log("task_superseded", title, task_id)
+        self.db.commit()
+        return repeats
+
     def _deactivate(self) -> None:
         self.db.execute("UPDATE tasks SET status='queued', updated=? WHERE status='active'", (time.time(),))
 

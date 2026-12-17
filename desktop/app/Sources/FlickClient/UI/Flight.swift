@@ -1,9 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// The cursor's flight from S to T: a quadratic Bezier that always arcs over
-/// (up the screen) to the target of an action. Coordinates are
-/// Quartz global points (Y down). Pure math, unit tested.
+/// The cursor's flight from S to T: a quadratic Bezier that bows gently to
+/// one side of the straight line (upward for a sideways flight, to the
+/// right for a straight drop from the Strip). Coordinates are Quartz global
+/// points (Y down). Pure math, unit tested.
 public struct Flight: Equatable, Sendable {
     public var start: CGPoint
     public var control: CGPoint
@@ -15,12 +16,21 @@ public struct Flight: Equatable, Sendable {
         let dx = t.x - s.x, dy = t.y - s.y
         let d = hypot(dx, dy)
         let mid = CGPoint(x: (s.x + t.x) / 2, y: (s.y + t.y) / 2)
-        let c = CGPoint(x: mid.x, y: mid.y - Theme.Buddy.arcLift(d))
-        return Flight(start: s, control: c, end: t, duration: Theme.Buddy.flightDuration(d), startTime: time)
+        var c = mid
+        if d > 0.5 {
+            // The normal to the path, turned so it points up the screen (or right).
+            var n = CGPoint(x: -dy / d, y: dx / d)
+            if n.y > 0 || (abs(n.y) < 1e-9 && n.x < 0) { n = CGPoint(x: -n.x, y: -n.y) }
+            let lift = Theme.Cursor.arcLift(d)
+            c = CGPoint(x: mid.x + n.x * lift, y: mid.y + n.y * lift)
+        }
+        return Flight(start: s, control: c, end: t, duration: Theme.Cursor.flightDuration(d), startTime: time)
     }
 
-    public static func easeInOutCubic(_ u: Double) -> Double {
-        u * u * (3 - 2 * u)
+    /// Smooth start, longer settle: the cursor arrives and eases in.
+    public static func ease(_ u: Double) -> Double {
+        let x = min(max(u, 0), 1)
+        return x < 0.5 ? 4 * x * x * x : 1 - pow(-2 * x + 2, 3) / 2
     }
 
     /// Linear progress 0...1 at `time`.
@@ -32,36 +42,11 @@ public struct Flight: Equatable, Sendable {
         return CGPoint(x: a * start.x + b * control.x + c * end.x, y: a * start.y + b * control.y + c * end.y)
     }
 
-    public func tangent(_ e: Double) -> CGPoint {
-        CGPoint(x: 2 * (1 - e) * (control.x - start.x) + 2 * e * (end.x - control.x),
-                y: 2 * (1 - e) * (control.y - start.y) + 2 * e * (end.y - control.y))
-    }
-
-    /// Position, tilt (degrees) and scale of the cursor at `time`.
-    public func pose(at time: Double) -> (point: CGPoint, tilt: Double, scale: Double) {
+    /// Position and scale of the cursor at `time`. The mark never spins: it
+    /// lifts a little in flight (scale) and settles to 1 on landing.
+    public func pose(at time: Double) -> (point: CGPoint, scale: Double) {
         let u = progress(at: time)
-        let e = Self.easeInOutCubic(u)
-        let tan = tangent(e)
-        // The shape is already tilted left at rest. Use the shortest turn back
-        // to that angle on landing, keeping the tip pinned throughout.
-        let angle = atan2(tan.y, tan.x) * 180 / .pi + 90 - Theme.Buddy.restingAngle
-        let turn = angle.remainder(dividingBy: 360)
-        let settle = Self.easeInOutCubic(max(0, (u - 0.82) / 0.18))
-        let moving = hypot(tan.x, tan.y) > 0.01
-        return (point(e), moving ? turn * (1 - settle) : 0, moving ? 1 + 0.3 * sin(.pi * u) : 1)
-    }
-
-    /// Trail samples behind the cursor: (point, diameter, opacity), newest first.
-    public func trail(at time: Double) -> [(CGPoint, CGFloat, Double)] {
-        guard !finished(at: time) else { return [] }
-        var out: [(CGPoint, CGFloat, Double)] = []
-        let n = Theme.Buddy.trailSamples
-        for i in 1...n {
-            let t = time - Double(i) * Theme.Buddy.trailStep
-            guard t > startTime else { break }
-            let k = Double(i - 1) / Double(n - 1)
-            out.append((point(Self.easeInOutCubic(progress(at: t))), CGFloat(7 - 6 * k), 0.45 * (1 - k)))
-        }
-        return out
+        let moving = hypot(end.x - start.x, end.y - start.y) > 0.5
+        return (point(Self.ease(u)), moving ? 1 + 0.1 * sin(.pi * u) : 1)
     }
 }

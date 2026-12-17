@@ -223,7 +223,7 @@ private func watchState(_ mic: FakeMic) -> AppState {
 /// The overlay's own 4 s error reset, run through its real code path.
 @MainActor
 private func runOverlayErrorReset(_ state: AppState) {
-    state.overlay.model.advance(pointer: .zero, now: BuddyModel.now + 5)
+    state.overlay.model.advance(pointer: .zero, now: FlickModel.now + 5)
 }
 
 @MainActor @Test func liveStaysWarnedThroughTheOverlayResetAndThenStops() {

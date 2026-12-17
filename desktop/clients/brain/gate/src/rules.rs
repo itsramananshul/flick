@@ -226,7 +226,17 @@ fn subset(combo: &[&str], keys: &BTreeSet<String>) -> bool {
 /// `press` or `hold` of Space or Return: it presses whatever has focus.
 pub fn is_focus_key(cmd: &Command) -> bool {
     match cmd.verb.as_str() {
-        "press" => cmd.keys.iter().flatten().any(|k| FOCUS_KEYS.contains(&k.as_str())),
+        "press" => {
+            let keys: Vec<&str> = cmd.keys.iter().flatten().map(String::as_str).collect();
+            let pressed: Vec<&str> = keys.iter().copied().filter(|k| FOCUS_KEYS.contains(k)).collect();
+            // A Space chord with cmd, control or option is a shortcut the system or
+            // app takes (Spotlight, input source, autocomplete); it never presses
+            // the focused button. Return chords still count: cmd+return sends mail.
+            let space_shortcut = !pressed.is_empty()
+                && pressed.iter().all(|k| *k == "space")
+                && keys.iter().any(|k| CHORD_MODIFIERS.contains(k));
+            !pressed.is_empty() && !space_shortcut
+        }
         "hold" => cmd.key.as_deref().is_some_and(|k| FOCUS_KEYS.contains(&k)),
         _ => false,
     }

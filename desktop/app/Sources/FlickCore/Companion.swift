@@ -8,7 +8,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
     public var talk = Shortcut.defaultTalk
     /// An extra stop shortcut. Esc twice always stops too and cannot be turned off.
     public var stop: Shortcut?
-    /// Opens the command box from any app (default ⇧⌘Space; nil = none). It
+    /// Opens Flick from any app (default ⌥Space; nil = none). It
     /// is how the box opens when the menu-bar icon hides behind the notch.
     public var open: Shortcut? = Shortcut.defaultOpen
     /// Core Audio device UID of the chosen microphone; nil = system default.

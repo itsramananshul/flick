@@ -4,28 +4,23 @@ import FlickCore
 import QuartzCore
 import SwiftUI
 
-/// State of the companion and everything around it (label pill, bubble,
-/// confirmation pill, ink). Positions are Quartz global points. Advanced at
+/// What Flick shows: its state (the Strip's word), what was heard and said
+/// (the Card), a pending confirmation (the Card's two buttons), ink, and its
+/// own cursor, the logo. Positions are Quartz global points. Advanced at
 /// 60 Hz by `OverlayController`; views read `pose` and the published fields.
-public final class BuddyModel: ObservableObject {
+///
+/// The cursor lives in the Strip (`home`). It leaves only to act or point,
+/// flies to the target on a gentle curve, waits there a moment, and flies
+/// back. It never follows or sits next to the user's own pointer.
+public final class FlickModel: ObservableObject {
     public struct Pose: Equatable {
         public var tip: CGPoint = .zero
-        public var tilt: Double = 0
         public var scale: Double = 1
-        public var breath: Double = 0  // 0...1
-        public var trail: [TrailDot] = []
-        public var shake: CGFloat = 0
         public var time: Double = 0
     }
 
-    public struct TrailDot: Equatable, Identifiable {
-        public var id: Int
-        public var point: CGPoint
-        public var size: CGFloat
-        public var alpha: Double
-    }
-
-    public struct Bubble: Equatable {
+    /// A line heard (the user's words, live) or said (Flick's answer).
+    public struct Utterance: Equatable {
         public enum Style: Equatable { case transcript, say }
         public var text: String
         public var style: Style
@@ -90,37 +85,42 @@ public final class BuddyModel: ObservableObject {
     /// How long Guide ink and points stay up (seconds), fading at the end.
     public static let guideInkSeconds = 6.0
 
-    @Published public var state: BuddyState = .idle
+    @Published public var state: FlickState = .idle
     @Published public var labelText: String = ""
     @Published public private(set) var pose = Pose()
-    @Published public var bubble: Bubble?
+    @Published public var bubble: Utterance?
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
+    /// Settings > Show Flick's cursor. Off: actions still run, nothing flies.
     @Published public var visible = true
-    @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
     }
+    /// The cursor is out of the Strip (flying, pointing, or parked on a target).
+    @Published public private(set) var away = false
 
-    public var followPointer = true
-    /// Global frame of the visible pill (for click routing), set by the view.
-    public var pillRect: CGRect?
+    /// Where the cursor docks: the mark in the Strip (global points, the
+    /// tip's position). Set by the Strip when it is placed.
+    public var home: CGPoint = CGPoint(x: 0, y: 0) {
+        didSet { if !away && flight == nil { pose.tip = home } }
+    }
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
 
     var flight: Flight?
+    /// The flight in the air is the way home: on landing the cursor docks.
+    var goingHome = false
+    /// When a parked cursor goes home (the last action's landing + linger).
+    var returnAt: Double?
     var landing: [(Double, () -> Void)] = []
-    var velocity = CGPoint.zero
     var lastAdvance: Double = 0
     var lastStateChange: Double = 0
-    var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
 
     public init() {
-        let p = Displays.pointer
-        pose.tip = CGPoint(x: p.x + Theme.Buddy.restOffset.width, y: p.y + Theme.Buddy.restOffset.height)
+        pose.tip = home
     }
 
     public static var now: Double { CACurrentMediaTime() }
@@ -128,11 +128,11 @@ public final class BuddyModel: ObservableObject {
     // MARK: - Commands from the session
 
     public func setLabel(_ label: String, detail: String? = nil) {
-        let s = BuddyState(label: label)
+        let s = FlickState(label: label)
         set(state: s, text: s == .working ? String((detail ?? label).prefix(28)) : (s == .idle ? "" : label))
     }
 
-    public func set(state s: BuddyState, text: String? = nil) {
+    public func set(state s: FlickState, text: String? = nil) {
         let changed = s != state
         state = s
         labelText = text ?? s.word
@@ -140,8 +140,6 @@ public final class BuddyModel: ObservableObject {
             lastStateChange = Self.now
             Announcer.shared.announce("Flick is \(labelText.isEmpty ? "idle" : labelText)")
         }
-        errorStart = s == .error ? Self.now : nil
-        if s == .done { burstStart = Self.now }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
@@ -152,11 +150,11 @@ public final class BuddyModel: ObservableObject {
         }
     }
 
-    /// A few plain words on the pill: 40 characters at most, never cut mid-word.
+    /// A few plain words on the Strip: 40 characters at most, never cut mid-word.
     public func showError(_ text: String) { set(state: .error, text: CompanionNotice.fit(text)) }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
-    public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    public func say(_ text: String) { bubble = Utterance(text: text, style: .say, start: Self.now) }
+    public func transcript(_ text: String) { bubble = Utterance(text: text, style: .transcript, start: Self.now) }
 
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {
@@ -169,10 +167,10 @@ public final class BuddyModel: ObservableObject {
     /// input already on its way (a Return from the agent's typed line, a
     /// click near where the pill appears) cannot press it.
     public static let approveSettle = 0.5
-    var clock: () -> Double = { BuddyModel.now }
+    var clock: () -> Double = { FlickModel.now }
     /// Why the input being handled now cannot be the user's (it was posted
     /// by Flick, or the executor is acting), or nil.
-    var injectedReason: () -> String? = { BuddyModel.liveInjectedReason() }
+    var injectedReason: () -> String? = { FlickModel.liveInjectedReason() }
     /// Local log lines (approvals and ignored approvals, with their source).
     public var onLog: ((String) -> Void)?
 
@@ -244,7 +242,7 @@ public final class BuddyModel: ObservableObject {
 
     /// Guide: fly to a target and stay there for `hold` seconds. The user's
     /// real pointer never moves: only the overlay does.
-    public func point(to target: CGPoint, label: String? = nil, hold: Double = BuddyModel.guideInkSeconds) {
+    public func point(to target: CGPoint, label: String? = nil, hold: Double = FlickModel.guideInkSeconds) {
         fly(to: target)
         let words = label?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") ?? ""
         pointingLabel = words.isEmpty ? "Right here" : String(words.prefix(32))
@@ -267,25 +265,30 @@ public final class BuddyModel: ObservableObject {
     }
 
     /// The previewed line will not run (blocked, declined, timed out, stopped,
-    /// or dropped by the brain): end the flight and go back to the pointer,
-    /// instead of staying parked on a target nothing acts on. No ripple.
-    public func cancelPreview(pointer: CGPoint = Displays.pointer) {
+    /// or dropped by the brain): the cursor goes home to the Strip instead of
+    /// staying parked on a target nothing acts on. No ripple.
+    public func cancelPreview(pointer: CGPoint = .zero) {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
-        let home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
-        var p = pose
-        p.trail = []
-        p.tilt = 0
-        p.scale = 1
-        if Theme.Motion.reduce {
-            p.tip = home
-            flight = nil
-        } else {
-            flight = Flight.plan(from: p.tip, to: home, at: Self.now)
-        }
-        pose = p
+        goHome()
+    }
+
+    /// Back to the Strip (no ripple); docks on landing.
+    public func goHome() {
+        returnAt = nil
         flightRipples = false
+        guard away || flight != nil else { return }
+        if Theme.Motion.reduce || !visible {
+            flight = nil
+            goingHome = false
+            pose.tip = home
+            pose.scale = 1
+            away = false
+            return
+        }
+        flight = Flight.plan(from: pose.tip, to: home, at: Self.now)
+        goingHome = true
     }
 
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
@@ -295,6 +298,9 @@ public final class BuddyModel: ObservableObject {
         pointingLabel = nil
         previewing = false
         flightRipples = true
+        goingHome = false
+        returnAt = nil
+        away = true
         if Theme.Motion.reduce {
             pose.tip = target
             flight = nil
@@ -332,7 +338,9 @@ public final class BuddyModel: ObservableObject {
 
     // MARK: - Frame step
 
-    public func advance(pointer: CGPoint, now t: Double = BuddyModel.now) {
+    /// One frame. `pointer` is the user's pointer: never followed, kept for
+    /// callers that pass it.
+    public func advance(pointer: CGPoint = .zero, now t: Double = FlickModel.now) {
         let dt = lastAdvance == 0 ? 1.0 / 60 : min(0.05, t - lastAdvance)
         lastAdvance = t
         var p = pose
@@ -346,32 +354,26 @@ public final class BuddyModel: ObservableObject {
             flight = nil  // landed on the pen's start
             let done = t >= tr.start + tr.duration
             p.tip = (done ? tr.points.last : Polyline.point(tr.points, at: (t - tr.start) / max(tr.duration, 0.01))) ?? p.tip
-            p.trail = []
-            p.tilt = 0
             p.scale = 1
             if done { tracePath = nil }
         } else if let f = flight {
             let pz = f.pose(at: t)
             p.tip = pz.point
-            p.tilt = pz.tilt
             p.scale = pz.scale
-            p.trail = f.trail(at: t).enumerated().map { TrailDot(id: $0.offset, point: $0.element.0, size: $0.element.1, alpha: $0.element.2) }
             if f.finished(at: t) {
                 flight = nil
-                p.trail = []
-                p.tilt = 0
                 p.scale = 1
-                if flightRipples { clickRipple(at: f.end) }
+                if goingHome {
+                    goingHome = false
+                    p.tip = home
+                    away = false
+                } else {
+                    if flightRipples { clickRipple(at: f.end) }
+                    returnAt = t + Theme.Cursor.linger
+                }
             }
-        } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
-            // Critically-damped-ish spring toward pointer + rest offset.
-            let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
-            let k = 120.0, damp = 2 * sqrt(k) * 0.72
-            let ax = k * (target.x - p.tip.x) - damp * velocity.x
-            let ay = k * (target.y - p.tip.y) - damp * velocity.y
-            velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
-            p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
-            p.trail = []
+        } else if !away {
+            p.tip = home  // docked: follows the Strip, never the pointer
         }
         // landing callbacks
         if !landing.isEmpty {
@@ -379,26 +381,19 @@ public final class BuddyModel: ObservableObject {
             landing.removeAll { $0.0 <= t }
             due.forEach { $0.1() }
         }
-        // idle breathing 2 s after the last state change
-        if !Theme.Motion.reduce, flight == nil, t - lastStateChange > 2 {
-            p.breath = (1 - cos(2 * .pi * (t - lastStateChange - 2) / Theme.Buddy.breathPeriod)) / 2
-        } else {
-            p.breath = 0
-        }
-        // error shake: 3 cycles, 6 pt, 0.4 s
-        if let e = errorStart, t - e < 0.4, !Theme.Motion.reduce {
-            p.shake = 6 * sin((t - e) / 0.4 * 3 * 2 * .pi) * (1 - (t - e) / 0.4)
-        } else {
-            p.shake = 0
-        }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
-        if let h = holdUntil, t >= h { holdUntil = nil; pointingLabel = nil; velocity = .zero }
+        if let h = holdUntil, t >= h { holdUntil = nil; pointingLabel = nil; returnAt = t }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
-        if let b = burstStart, t - b > 0.7 { burstStart = nil }
         pose = p
+        // Parked on a target: home once it has waited, unless a point is
+        // held, the pen is drawing, a confirmation is up, or it is previewing.
+        if away, flight == nil, tracePath == nil, holdUntil == nil, confirm == nil, !previewing,
+           let r = returnAt, t >= r {
+            goHome()
+        }
     }
 }
 

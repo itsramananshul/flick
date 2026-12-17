@@ -3,7 +3,7 @@ import Testing
 @testable import FlickApp
 
 @Test func connectedRestingLabelWithClosedMicShowsIdleTemplate() {
-    let activity = MenuBarActivity(label: BuddyState(label: "Listening"), microphoneOpen: false)
+    let activity = MenuBarActivity(label: FlickState(label: "Listening"), microphoneOpen: false)
     #expect(activity.displayLabel == .idle)
     #expect(!activity.isActive)
     #expect(StatusIcon.image(running: activity.isActive).isTemplate)
@@ -11,15 +11,15 @@ import Testing
     #expect(StatusIcon.mark.isValid)
 }
 
-@Test(arguments: [BuddyState.idle, .listening])
-func openMicShowsListeningEvenBeforeBrainUpdatesLabel(label: BuddyState) {
+@Test(arguments: [FlickState.idle, .listening])
+func openMicShowsListeningEvenBeforeBrainUpdatesLabel(label: FlickState) {
     let activity = MenuBarActivity(label: label, microphoneOpen: true)
     #expect(activity.displayLabel == .listening)
     #expect(activity.isActive)
 }
 
-@Test(arguments: [BuddyState.thinking, .working, .waiting])
-func tasksKeepTheirStatusWithTheMicClosed(label: BuddyState) {
+@Test(arguments: [FlickState.thinking, .working, .waiting])
+func tasksKeepTheirStatusWithTheMicClosed(label: FlickState) {
     let activity = MenuBarActivity(label: label, microphoneOpen: false)
     #expect(activity.displayLabel == label)
     #expect(activity.isActive)

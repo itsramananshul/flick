@@ -74,6 +74,12 @@ def _key_vendor(spec: str) -> str | None:
         "openai-compatible",
         "whisper-local",
         "claude-code",
+        "opencode",
+        "pi",
+        "gemini-cli",
+        "qwen-code",
+        "cursor-agent",
+        "custom-cli",
         "chatgpt",
         "codex",
         "parakeet",
@@ -903,6 +909,7 @@ async def _run_async(args, cfg: Config) -> int:
             return 2
         # The database outlives this process. A new request owns its notes,
         # even if a previous command left an unfinished task active.
+        tasks.retire_repeats(task_text)
         request = tasks.add(task_text, activate=True)
         brain.note_task_id = request.id
         out(f"task: {task_text}")

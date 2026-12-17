@@ -32,9 +32,9 @@ import Testing
         let (s, overlay) = session()
         overlay.model.advance(pointer: .zero)
         var done: [(line: String, out: ExecOutcome, flying: Bool, at: Double)] = []
-        s.events.commandDone = { c, out in done.append((c.line, out, overlay.model.flight != nil, BuddyModel.now)) }
+        s.events.commandDone = { c, out in done.append((c.line, out, overlay.model.flight != nil, FlickModel.now)) }
 
-        let ready = BuddyModel.now
+        let ready = FlickModel.now
         s.queue = [WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
         s.pump()
         // With Reduce Motion on, the companion jumps there and a click used to wait 150 ms.
@@ -106,12 +106,12 @@ import Testing
     final class Ripples {
         var points: [CGPoint] = []
         var watch: AnyCancellable?
-        init(_ m: BuddyModel) { watch = m.$ripple.sink { [weak self] r in if let r { self?.points.append(r.point) } } }
+        init(_ m: FlickModel) { watch = m.$ripple.sink { [weak self] r in if let r { self?.points.append(r.point) } } }
     }
 
     /// Run the frame step well past any flight.
-    @MainActor func land(_ m: BuddyModel) {
-        let t = BuddyModel.now
+    @MainActor func land(_ m: FlickModel) {
+        let t = FlickModel.now
         m.advance(pointer: .zero, now: t + 3)
         m.advance(pointer: .zero, now: t + 6)
     }
@@ -127,7 +127,7 @@ import Testing
     /// Every way the previewed line ends without running takes the Drop back
     /// from the target, with no ripple, and posts nothing.
     @MainActor @Test func aPreviewThatWillNotRunGoesBack() async throws {
-        let cases: [(String, (ClientSession, BuddyModel) -> Void)] = [
+        let cases: [(String, (ClientSession, FlickModel) -> Void)] = [
             ("blocked", { s, _ in
                 s.handle(Self.safety(EventType.safetyFinished, ["cmd_id": "c1", "outcome": "block", "reason": "risky"]))
             }),
@@ -143,7 +143,7 @@ import Testing
             ("confirmation timed out", { s, m in
                 s.handle(Envelope(type: EventType.confirmRequest, ts: 0,
                                   data: ["confirm_id": "k1", "cmd_id": "c1", "summary": "click 900 500", "countdown_s": 1]))
-                m.advance(pointer: .zero, now: BuddyModel.now + 30)
+                m.advance(pointer: .zero, now: FlickModel.now + 30)
                 #expect(m.confirm == nil)
             }),
             ("Esc twice", { s, _ in s.userInput(.killAll) }),
@@ -203,7 +203,7 @@ import Testing
         s.queue = [WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
         s.pump()
         s.userStop()  // same main-queue turn: the result can no longer be reported
-        overlay.model.advance(pointer: .zero, now: BuddyModel.now + 2)
+        overlay.model.advance(pointer: .zero, now: FlickModel.now + 2)
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(done == 0 && s.inFlight == nil && s.queue.isEmpty)
     }
@@ -227,7 +227,7 @@ import Testing
         s.pump()
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { gate.signal() }
         s.userStop()  // waits on the executor queue, so the queued click runs after the stop
-        overlay.model.advance(pointer: .zero, now: BuddyModel.now + 2)  // the flight lands
+        overlay.model.advance(pointer: .zero, now: FlickModel.now + 2)  // the flight lands
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(done == 0 && s.inFlight == nil && s.queue.isEmpty)
         #expect(recorded(s).isEmpty)
@@ -256,7 +256,7 @@ import Testing
             s.pump()
             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { gate.signal() }
             stop(s)
-            overlay.model.advance(pointer: .zero, now: BuddyModel.now + 2)
+            overlay.model.advance(pointer: .zero, now: FlickModel.now + 2)
             try await Task.sleep(nanoseconds: 100_000_000)
             #expect(done == 0 && s.inFlight == nil && s.queue.isEmpty, "\(name)")
             #expect(recorded(s).isEmpty, "\(name)")

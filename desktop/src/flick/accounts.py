@@ -1,7 +1,10 @@
 """Agent CLIs signed in on this computer ("Signed in on this Mac").
 
 Runs each CLI's own status command, all at once, each with its own
-deadline: `codex login status`, `claude auth status`, `agy login --status` and OpenCode auth list.
+deadline: `codex login status`, `claude auth status`, `agy login --status`,
+`opencode auth list`, `pi auth check` and `cursor-agent status`. Gemini CLI and
+Qwen Code have no status command: they are only looked for, never run (a bare
+run could start a model turn), and report "sign-in state unknown".
 Same boundary as the ChatGPT plan provider (providers/chatgpt.py):
 
 - The CLI is found in the usual install folders, then absolute PATH folders
@@ -12,8 +15,9 @@ Same boundary as the ChatGPT plan provider (providers/chatgpt.py):
   tokens; the CLI keeps its own state. The output is reduced to a category and
   dropped (it can hold an email address or a masked key).
 
-ChatGPT and Claude plans can be selected as planners. OpenCode can list
-configured integrations, which is not proof of an active sign-in.
+ChatGPT and Claude plans, and every other CLI here except Antigravity, can be
+selected as planners (providers/agent_cli.py). OpenCode can list configured
+integrations, which is not proof of an active sign-in.
 """
 
 from __future__ import annotations
@@ -87,6 +91,18 @@ def _classify_opencode(code: int, text: str) -> str:
     return CONFIGURED if entries else SIGNED_OUT
 
 
+def _classify_pi(code: int, text: str) -> str:
+    if code == 0 and text.strip() == "ready":
+        return SIGNED_IN
+    return SIGNED_OUT if text.strip() == "not_ready" else UNKNOWN
+
+
+def _classify_cursor(code: int, text: str) -> str:
+    if "not logged in" in text.lower():
+        return SIGNED_OUT
+    return SIGNED_IN if not code and "logged in" in text.lower() else UNKNOWN
+
+
 def _classify_exit(code: int, text: str) -> str:
     return SIGNED_IN if code == 0 else SIGNED_OUT
 
@@ -124,9 +140,14 @@ CLIS = (
         "opencode",
         ("auth", "list", "--standalone", "--format", "json"),
         "OpenCode",
-        "status only",
+        "provider opencode:",
         _classify_opencode,
     ),
+    AgentCLI("pi", "pi", ("auth", "check", "--no-refresh"), "Pi", "provider pi:", _classify_pi),
+    # No non-interactive status command. Do not accidentally submit a prompt.
+    AgentCLI("gemini-cli", "gemini", (), "Gemini CLI", "provider gemini-cli:", lambda *_: UNKNOWN),
+    AgentCLI("qwen-code", "qwen", (), "Qwen Code", "provider qwen-code:", lambda *_: UNKNOWN),
+    AgentCLI("cursor-agent", "cursor-agent", ("status",), "Cursor Agent", "provider cursor-agent:", _classify_cursor),
 )
 
 CLAUDE = next(c for c in CLIS if c.id == "claude")
@@ -153,7 +174,7 @@ def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = N
     seen: set[str] = set()
     dirs = chatgpt._candidate_dirs(home or Path.home())
     if cli.id == "opencode":
-        dirs.append(str((home or Path.home()) / ".opencode/bin"))
+        dirs.insert(0, str((home or Path.home()) / ".opencode/bin"))
     for folder in [*dirs, *chatgpt._path_dirs(env)]:
         if folder in seen or not chatgpt._safe_owner(Path(folder)):
             continue
@@ -205,6 +226,8 @@ def check(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = 
     exe = find(cli, env, home)
     if not exe:
         return MISSING
+    if not cli.args:
+        return UNKNOWN
     child = child_env(cli, exe, env, home)
     with tempfile.TemporaryDirectory(prefix="flick-status-") as cwd:
         r = run_status([exe, *cli.args], child, cwd, timeout)
@@ -241,13 +264,13 @@ def summary(found: dict[str, str]) -> list[str]:
         UNKNOWN: "sign-in state unknown",
         TIMED_OUT: f"no answer within {TIMEOUT:g} s",
         MISSING: "not found",
-        CONFIGURED: "integrations configured (status only, sign-in unverified)",
+        CONFIGURED: "integrations configured (sign-in unverified)",
     }
     lines = []
     for c in CLIS:
         state = found.get(c.id, MISSING)
         line = f"{c.account} ({c.binary}): {words[state]}"
-        if state == SIGNED_IN:
+        if state in (SIGNED_IN, CONFIGURED):
             line += f"; use {c.route}"
         lines.append(line)
     return lines

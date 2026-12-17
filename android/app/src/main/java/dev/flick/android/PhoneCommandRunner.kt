@@ -18,8 +18,16 @@ interface ActingSurface {
     /** Parts of the screen that move by themselves while Flick works (the bubble). */
     fun flickOwnScreenAreas(): List<ScreenFraction>
 
+    /** Stops Flick's own animations until [moveFreely], so only the app's changes are measured. */
+    fun holdStill()
+
+    fun moveFreely()
+
     /** Shows the confirmation card; true only when the user said "do it". */
     suspend fun askToConfirm(actionDescription: String): Boolean
+
+    /** Full access mode: risky actions run without the confirmation card. */
+    val isFullAccess: Boolean
 }
 
 /** What one turn's actions share. */
@@ -57,13 +65,14 @@ class PhoneCommandRunner(
 ) {
 
     suspend fun run(command: FlickCommand.DeviceAction, turn: TurnContext): ActionOutcome = when (command) {
-        is FlickCommand.Tap -> tap(command.target, turn, commandName = "tap")
+        is FlickCommand.Tap -> tap(command.target, turn, commandName = "tap", expectedLabel = command.expectedLabel)
         is FlickCommand.Type -> type(command, turn)
         FlickCommand.Enter -> pressEnter(turn)
         is FlickCommand.Focus -> focus(command.element, turn)
         is FlickCommand.Scroll -> {
             val directionName = command.direction.name.lowercase()
-            val (scrolled, screenDifference) = measured { accessibilityService.scroll(command.direction) }
+            // Flick's own swipe, so it isn't taken for the user grabbing the phone (which stops the task).
+            val (scrolled, screenDifference) = measured { actingSurface.actAsFlick { accessibilityService.scroll(command.direction) } }
             ActionOutcome(
                 report = if (scrolled) "scroll $directionName: done${effectOf(screenDifference)}" else "scroll $directionName: the swipe didn't go through",
                 screenDifference = screenDifference,
@@ -183,16 +192,39 @@ class PhoneCommandRunner(
 
     /** For the confirmation card: what the user is asked about, in their words. */
     private fun confirmationText(target: ResolvedTarget): String =
-        target.element?.let { element -> "tap " + (element.name?.let { "\"$it\"" } ?: "this ${element.role}") } ?: "tap here"
+        target.element?.let { element ->
+            "tap " + (element.name?.let { "\"${withoutRoleSuffix(it)}\"" } ?: "this ${element.role}")
+        } ?: "tap here"
+
+    /** Samsung reads buttons out as "Send, Button"; the user only needs "Send". */
+    private fun withoutRoleSuffix(name: String): String =
+        name.replace(Regex(""",\s*(button|double tap to activate)\s*$""", RegexOption.IGNORE_CASE), "").ifBlank { name }
 
     // endregion
 
     // region Commands
 
-    private suspend fun tap(target: CommandTarget, turn: TurnContext, commandName: String): ActionOutcome =
+    private suspend fun tap(
+        target: CommandTarget,
+        turn: TurnContext,
+        commandName: String,
+        expectedLabel: String? = null,
+    ): ActionOutcome =
         when (val resolution = resolve(target, turn, commandName)) {
             is Resolution.Unusable -> resolution.outcome
-            is Resolution.Found -> tapResolved(resolution.target, turn, describe(resolution.target, commandName))
+            is Resolution.Found -> {
+                val found = resolution.target
+                val element = (found as? ResolvedTarget.OnElement)?.element
+                if (element != null && expectedLabel != null && !TapLabelCheck.fits(expectedLabel, element.name, element.value)) {
+                    ActionOutcome(
+                        report = "$commandName #${element.number} \"$expectedLabel\": wrong_element, #${element.number} is" +
+                            "${nameSuffix(element)}, not \"$expectedLabel\". nothing was done; find \"$expectedLabel\" in the element list",
+                        endsTurn = true,
+                    )
+                } else {
+                    tapResolved(found, turn, describe(found, commandName))
+                }
+            }
         }
 
     private suspend fun tapResolved(target: ResolvedTarget, turn: TurnContext, description: String): ActionOutcome {
@@ -318,6 +350,7 @@ class PhoneCommandRunner(
                     endsTurn = true,
                 )
 
+                actingSurface.isFullAccess -> null
                 actingSurface.askToConfirm(verdict.actionDescription) -> null
                 else -> {
                     turn.declinedActions += verdict.actionDescription
@@ -341,6 +374,15 @@ class PhoneCommandRunner(
      */
     private suspend fun <T> measured(action: suspend () -> T): Pair<T, ScreenDifference?> {
         actingSurface.waitUntilFlickIsStill()
+        actingSurface.holdStill()
+        try {
+            return measuredWhileStill(action)
+        } finally {
+            actingSurface.moveFreely()
+        }
+    }
+
+    private suspend fun <T> measuredWhileStill(action: suspend () -> T): Pair<T, ScreenDifference?> {
         // Lets the still overlay reach the screen mirror before the "before" look.
         delay(FRAME_ARRIVAL_MILLIS)
         val thumbnailBefore = screenCaptureSession.currentThumbnail()

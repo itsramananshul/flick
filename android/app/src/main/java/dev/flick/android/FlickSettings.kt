@@ -45,19 +45,23 @@ class FlickSettings(context: Context) {
         }
     }
 
-    /** Last bubble spot, so Flick comes back where the user left it. */
-    var savedBubbleVerticalPositionFraction: Float
-        get() = preferences.getFloat(KEY_BUBBLE_Y_FRACTION, 0.62f)
-        set(value) = preferences.edit { putFloat(KEY_BUBBLE_Y_FRACTION, value) }
-
-    var savedBubbleIsOnLeftEdge: Boolean
-        get() = preferences.getBoolean(KEY_BUBBLE_ON_LEFT, false)
-        set(value) = preferences.edit { putBoolean(KEY_BUBBLE_ON_LEFT, value) }
+    /** Where the Strip sits along the top edge, 0 (left) to 1 (right); centred by default. */
+    var savedStripHorizontalPositionFraction: Float
+        get() = preferences.getFloat(KEY_STRIP_X_FRACTION, 0.5f)
+        set(value) = preferences.edit { putFloat(KEY_STRIP_X_FRACTION, value.coerceIn(0f, 1f)) }
 
     /** Listen the whole time Flick is on, instead of only while the bubble is held. */
     var isAlwaysListening: Boolean
         get() = preferences.getBoolean(KEY_ALWAYS_LISTENING, true)
         set(value) = preferences.edit { putBoolean(KEY_ALWAYS_LISTENING, value) }
+
+    /**
+     * Full access: Flick never stops to ask before sending, paying, deleting
+     * or signing out. Off (Auto, the default): it asks first.
+     */
+    var isFullAccess: Boolean
+        get() = preferences.getBoolean(KEY_FULL_ACCESS, false)
+        set(value) = preferences.edit { putBoolean(KEY_FULL_ACCESS, value) }
 
     /** Calls [onChanged] whenever [isAlwaysListening] changes. Returns a function that stops watching. */
     fun observeAlwaysListening(onChanged: (Boolean) -> Unit): () -> Unit {
@@ -73,8 +77,8 @@ class FlickSettings(context: Context) {
         const val KEY_BASE_URL = "ai_base_url"
         const val KEY_API_KEY = "ai_api_key"
         const val KEY_MODEL_NAME = "ai_model_name"
-        const val KEY_BUBBLE_Y_FRACTION = "bubble_y_fraction"
-        const val KEY_BUBBLE_ON_LEFT = "bubble_on_left"
+        const val KEY_STRIP_X_FRACTION = "strip_x_fraction"
         const val KEY_ALWAYS_LISTENING = "always_listening"
+        const val KEY_FULL_ACCESS = "full_access"
     }
 }

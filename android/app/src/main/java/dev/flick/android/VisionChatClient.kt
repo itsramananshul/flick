@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -124,6 +126,11 @@ class VisionChatClient {
                 )
             }
             readReply(connection, apiKey, onReplyChunk)
+        } catch (droppedConnection: IOException) {
+            // A dropped request (the turn closed mid-reply) surfaces as "Socket closed"
+            // from the blocked read: report it as the cancellation it is, not a failure.
+            currentCoroutineContext().ensureActive()
+            throw droppedConnection
         } finally {
             connection.disconnect()
         }

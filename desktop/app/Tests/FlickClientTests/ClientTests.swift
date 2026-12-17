@@ -881,35 +881,35 @@ import Testing
 
     // MARK: Overlay math
 
-    @Test func flightArcsUpAndLandsOnTarget() {
+    @Test func flightBowsGentlyAndLandsOnTarget() {
         let s = CGPoint(x: 100, y: 500), t = CGPoint(x: 700, y: 500)
         let f = Flight.plan(from: s, to: t, at: 0)
         #expect(f.control.y < 500)  // over, never under
-        #expect(f.duration >= 0.55 && f.duration <= 1.2)
+        #expect(f.duration >= 0.45 && f.duration <= 1.1)
         let end = f.pose(at: f.duration)
         #expect(abs(end.point.x - 700) < 0.01 && abs(end.point.y - 500) < 0.01)
         let mid = f.pose(at: f.duration / 2)
-        #expect(mid.point == CGPoint(x: 400, y: 460))
-        #expect(abs(end.tilt) < 0.01 && abs(end.scale - 1) < 0.01)
+        #expect(abs(mid.point.x - 400) < 0.01 && abs(mid.point.y - 465) < 0.01)
+        #expect(abs(end.scale - 1) < 0.01)
         let still = Flight.plan(from: s, to: s, at: 0).pose(at: 0.3)
-        #expect(still.tilt == 0 && still.scale == 1)
-        #expect(abs(mid.scale - 1.30) < 0.01)
-        #expect(abs(mid.tilt + Theme.Buddy.restingAngle - 90) < 0.01)
-        #expect(!f.trail(at: f.duration / 2).isEmpty)
-        #expect(f.trail(at: f.duration + 0.1).isEmpty)
-        // also arcs up when flying right-to-left
+        #expect(still.scale == 1 && still.point == s)
+        #expect(abs(mid.scale - 1.10) < 0.01)
+        // also bows up when flying right-to-left
         #expect(Flight.plan(from: t, to: s, at: 0).control.y < 500)
+        // a straight drop from the Strip bows sideways, not along its own line
+        let drop = Flight.plan(from: CGPoint(x: 500, y: 20), to: CGPoint(x: 500, y: 620), at: 0)
+        #expect(drop.control.x > 500 + 30)
     }
 
-    @Test func labelsMapToBuddyStates() {
-        #expect(BuddyState(label: "Listening") == .listening)
-        #expect(BuddyState(label: "Waiting for you") == .waiting)
-        #expect(BuddyState(label: "Paused") == .paused)
-        #expect(BuddyState(label: "whatever") == .idle)
+    @Test func labelsMapToFlickStates() {
+        #expect(FlickState(label: "Listening") == .listening)
+        #expect(FlickState(label: "Waiting for you") == .waiting)
+        #expect(FlickState(label: "Paused") == .paused)
+        #expect(FlickState(label: "whatever") == .idle)
     }
 
     @Test func confirmationCountsDownPausesOnHoverAndTimesOutToNo() {
-        let m = BuddyModel()
+        let m = FlickModel()
         var answer: Bool?
         m.onConfirm = { _, ok in answer = ok }
         m.requestConfirm(id: "c1", summary: "Press Search", countdown: 3)
@@ -935,7 +935,7 @@ import Testing
     }
 
     @Test func leavingTheWaitingStateAnswersNoOnce() {
-        let m = BuddyModel()
+        let m = FlickModel()
         var t = 100.0
         m.clock = { t }
         m.injectedReason = { nil }  // no input from Flick in this test
@@ -953,7 +953,7 @@ import Testing
     }
 
     @Test func bubbleTypesOnThenFades() {
-        let b = BuddyModel.Bubble(text: "Found Jev. One result.", style: .say, start: 10)
+        let b = FlickModel.Utterance(text: "Found Jev. One result.", style: .say, start: 10)
         #expect(b.visible(at: 0) == 0)
         #expect(b.visible(at: 9.98) == 0)
         #expect(b.visible(at: 10.1) < b.text.count)

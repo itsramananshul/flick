@@ -154,14 +154,6 @@ struct PracticeStage: View {
         }
     }
 
-    var buddy: BuddyState {
-        switch phase {
-        case .idle: return .idle
-        case .asked: return .thinking
-        case .clickField, .typing, .pressSearch: return .working
-        case .done: return .done
-        }
-    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -213,9 +205,9 @@ struct PracticeStage: View {
                     .offset(x: 470, y: 64)
             }
             // The cursor's tip sits on the target.
-            BuddyView(state: buddy).scaleEffect(1.4)
-                .frame(width: 28, height: 28)
-                .offset(x: target.x - 4, y: target.y - 4)
+            FlickCursorView(size: 30)
+                .frame(width: 30, height: 30)
+                .offset(x: target.x - 0.3 * Theme.Cursor.tipUnit.x, y: target.y - 0.3 * Theme.Cursor.tipUnit.y)
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)

@@ -32,4 +32,14 @@ class HeardSpeechTest {
         assertFalse(HeardSpeech.isStopRequest("stop the timer"))
         assertFalse(HeardSpeech.isStopRequest("where do i cancel my subscription"))
     }
+
+    @Test
+    fun filtersFlicksOwnVoiceButNotTheUser() {
+        val flickSays = "okay, opening the calculator and adding forty seven and thirty eight."
+        assertTrue(HeardSpeech.isLikelyEchoOf("opening the calculator", flickSays))
+        assertTrue(HeardSpeech.isLikelyEchoOf("Adding forty-seven and thirty eight", flickSays))
+        assertFalse(HeardSpeech.isLikelyEchoOf("no, use the google app instead", flickSays))
+        assertFalse(HeardSpeech.isLikelyEchoOf("open the calculator", null))
+        assertFalse(HeardSpeech.isLikelyEchoOf("make it fifty instead", flickSays))
+    }
 }

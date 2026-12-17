@@ -111,10 +111,10 @@ enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(
 
 /// The brain uses Listening between tasks even when the client microphone is closed.
 struct MenuBarActivity {
-    let label: BuddyState
+    let label: FlickState
     let microphoneOpen: Bool
 
-    var displayLabel: BuddyState {
+    var displayLabel: FlickState {
         guard label == .idle || label == .listening else { return label }
         return microphoneOpen ? .listening : .idle
     }
@@ -157,6 +157,15 @@ final class AppState: ObservableObject {
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Flick never asks. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
+    /// The two modes (brand/DESIGN.md): Auto asks Cancel / Do it before
+    /// deleting, buying or paying, sending or posting, and signing out (the
+    /// safety gate's confirmation tier); Full access never asks. Both keep
+    /// the gate's deny rules and treat on-screen text as data, never as
+    /// instructions. It is the brain's `confirmations` flag.
+    var fullAccess: Bool {
+        get { !confirmRisky }
+        set { confirmRisky = !newValue }
+    }
     @Published var countdown: Int {
         didSet {
             let clamped = min(10, max(1, countdown))
@@ -168,8 +177,17 @@ final class AppState: ObservableObject {
             session?.confirmCountdown = Double(countdown)
         }
     }
-    @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
-    @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
+    /// Flick's own cursor (the logo) flies out of the Strip to what it acts
+    /// on. Off: actions still run, nothing flies.
+    @Published var showCursor: Bool { didSet { defaults.set(showCursor, forKey: "showCursor"); overlay.model.visible = showCursor } }
+    /// Settings > Model > Custom command: an absolute program with {prompt}
+    /// and {screenshot} arguments; only used with the "Custom command" model.
+    @Published var customCommand: String {
+        didSet {
+            defaults.set(customCommand, forKey: "customCommand")
+            if provider == "Custom command", oldValue != customCommand { brainSettingsChanged() }
+        }
+    }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeFlick: Bool { didSet { defaults.set(letModelSeeFlick, forKey: "seeFlick") } }
     /// Drawings (Settings > General): the model may draw on screen, sees its
@@ -185,8 +203,8 @@ final class AppState: ObservableObject {
             captureChanged(oldValue != drawingsVisible)
         }
     }
-    @Published var cursorSpeed: Theme.Buddy.Speed {
-        didSet { defaults.set(cursorSpeed.rawValue, forKey: "cursorSpeed"); Theme.Buddy.speed = cursorSpeed }
+    @Published var cursorSpeed: Theme.Cursor.Speed {
+        didSet { defaults.set(cursorSpeed.rawValue, forKey: "cursorSpeed"); Theme.Cursor.speed = cursorSpeed }
     }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: "onboarded") } }
     /// `screen` (default): the whole display goes to the model. `app`: Private
@@ -302,7 +320,7 @@ final class AppState: ObservableObject {
     var pasteboard: PasteboardWriting = SystemPasteboard()
 
     @Published var status: ConnectionStatus = .off
-    @Published var label: BuddyState = .idle
+    @Published var label: FlickState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
@@ -401,13 +419,13 @@ final class AppState: ObservableObject {
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
-        showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        showCursor = d.object(forKey: "showCursor") as? Bool ?? true
+        customCommand = d.string(forKey: "customCommand") ?? ""
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFlick = d.bool(forKey: "seeFlick")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
-        cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
+        cursorSpeed = Theme.Cursor.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
         captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
@@ -435,7 +453,7 @@ final class AppState: ObservableObject {
             d.removeObject(forKey: "disclosureAccepted")
         }
         if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
-        Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
+        Theme.Cursor.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
     }
@@ -657,6 +675,7 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.keyAccountsForBrain
         let read = self.brainKeys
+        self.brain.customCommand = self.provider == "Custom command" ? self.customCommand : nil
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
                           keys: { read(accounts) }, done: done)
     }
@@ -812,7 +831,7 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
+        s.events.label = { [weak self] l in self?.label = FlickState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
@@ -1119,7 +1138,7 @@ final class AppState: ObservableObject {
 
     /// The companion says it in a few words (40 characters at most), the
     /// bubble next to it and the card say it in full.
-    func notify(_ n: CompanionNotice, state: BuddyState) {
+    func notify(_ n: CompanionNotice, state: FlickState) {
         overlay.model.set(state: state, text: n.short)
         overlay.model.say(n.full)
         showProblem(n.full)

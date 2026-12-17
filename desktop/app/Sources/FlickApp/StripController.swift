@@ -1,0 +1,180 @@
+import AppKit
+import Combine
+import FlickClient
+import FlickCore
+import SwiftUI
+
+/// Owns the Strip's window: places it at the top centre of the main
+/// screen, in the notch on a notched Mac (like an island), else just under the menu bar,
+/// lets clicks through everywhere but the visible shape, tells the cursor
+/// where home is, and opens the Card when there is something to see.
+final class StripController {
+    let state: AppState
+    let presenter = StripPresenter()
+    private(set) var panel: StripPanel?
+    /// Auto mode's question at the cursor.
+    lazy var atCursor = CursorConfirm(model: model)
+    var openSettings: () -> Void = {}
+    var openHistory: () -> Void = {}
+    private var bag: Set<AnyCancellable> = []
+    private var observers: [NSObjectProtocol] = []
+    private var collapseWork: DispatchWorkItem?
+    /// The Card was opened by the user (click, shortcut), not by an event.
+    private var openedByUser = false
+
+    init(state: AppState) {
+        self.state = state
+        presenter.onToggle = { [weak self] in self?.toggle(focus: true) }
+        presenter.onCollapse = { [weak self] in self?.collapse() }
+    }
+
+    var model: FlickModel { state.overlay.model }
+
+    func show() {
+        let p = StripPanel(size: StripMetrics.panelSize)
+        let view = StripView(state: state, model: model, strip: presenter,
+                             openSettings: { [weak self] in self?.openSettings() },
+                             openHistory: { [weak self] in self?.openHistory() })
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: StripMetrics.panelSize)
+        p.contentView = host
+        panel = p
+        place()
+        p.orderFrontRegardless()
+        p.setVisibleToCapture(state.letModelSeeFlick)
+        observe()
+    }
+
+    /// Top centre of the screen with the menu bar: in the notch, flush with
+    /// the top edge, on a Mac that has one; else hanging under the menu bar.
+    func place() {
+        guard let p = panel, let screen = NSScreen.screens.first else { return }
+        let size = StripMetrics.panelSize
+        let notch = NotchGeometry.of(screen)
+        if presenter.notch != notch { presenter.notch = notch }
+        let top = notch.present ? screen.frame.maxY : screen.visibleFrame.maxY
+        p.setFrame(NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: top - size.height,
+                          width: size.width, height: size.height), display: true)
+        updateGeometry()
+    }
+
+    /// Panel coordinates (top-left origin) to Quartz global points.
+    func global(_ r: CGRect) -> CGRect? {
+        guard let p = panel, !r.isNull else { return nil }
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        return CGRect(x: p.frame.minX + r.minX, y: mainHeight - p.frame.maxY + r.minY, width: r.width, height: r.height)
+    }
+
+    func updateGeometry() {
+        panel?.setHitRect(global(presenter.shapeFrame))
+        if let m = global(presenter.markFrame) {
+            let tip = Theme.Cursor.tipUnit
+            model.home = CGPoint(x: m.minX + m.width * tip.x / 100, y: m.minY + m.height * tip.y / 100)
+        }
+    }
+
+    // MARK: - Open and close
+
+    func toggle(focus: Bool) {
+        presenter.expanded ? collapse() : expand(focus: focus, byUser: true)
+    }
+
+    func expand(focus: Bool, byUser: Bool) {
+        collapseWork?.cancel()
+        if byUser { openedByUser = true }
+        if !presenter.expanded {
+            withAnimation(Theme.Motion.morph) { presenter.expanded = true }
+        }
+        if focus, let p = panel {
+            p.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.async { self.presenter.focusToken += 1 }
+        }
+    }
+
+    func collapse() {
+        collapseWork?.cancel()
+        guard model.confirm == nil else { return }  // a question stays in sight until answered
+        openedByUser = false
+        if presenter.expanded || presenter.details {
+            withAnimation(Theme.Motion.morph) {
+                presenter.expanded = false
+                presenter.details = false
+            }
+        }
+        // Give the keyboard back to the app the user was in.
+        if let p = panel, p.isKeyWindow {
+            p.orderOut(nil)
+            p.orderFrontRegardless()
+        }
+    }
+
+    /// Close by itself after `delay`, unless the user is in the island
+    /// (pointer over it, typing in it, or the step list open). `finished`:
+    /// a task just ended, so typing focus alone does not keep it open.
+    func collapseLater(_ delay: Double, finished: Bool = false) {
+        collapseWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let typing = !finished && self.panel?.isKeyWindow == true
+            if self.presenter.hovering || self.presenter.details || typing || self.model.state.busy || self.model.confirm != nil {
+                self.collapseLater(3, finished: finished)
+                return
+            }
+            self.collapse()
+        }
+        collapseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    // MARK: - Events
+
+    private func observe() {
+        presenter.$shapeFrame.combineLatest(presenter.$markFrame)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateGeometry() }
+            .store(in: &bag)
+        _ = atCursor
+        state.overlay.onStep = { [weak self] pointer in
+            self?.panel?.track(pointer: pointer)
+            self?.atCursor.track(pointer: pointer)
+        }
+        // A confirmation always opens the Card: the question must be seen.
+        model.$confirm.map { $0 != nil }.removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] asking in if asking { self?.expand(focus: false, byUser: false) } }
+            .store(in: &bag)
+        // Saying something, or a task starting, opens it too; when it is
+        // over it closes again by itself unless the user opened it.
+        model.$state.removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] s in
+                guard let self else { return }
+                switch s {
+                case .listening, .working, .waiting:
+                    self.expand(focus: false, byUser: false)
+                case .done:
+                    // "Done: 85", then back into the notch.
+                    self.collapseLater(StripMetrics.doneLinger, finished: true)
+                case .error:
+                    self.collapseLater(5, finished: true)
+                case .idle:
+                    if !self.openedByUser && self.presenter.expanded { self.collapseLater(2.5) }
+                default:
+                    break
+                }
+            }
+            .store(in: &bag)
+        state.$letModelSeeFlick.removeDuplicates()
+            .sink { [weak self] on in self?.panel?.setVisibleToCapture(on) }
+            .store(in: &bag)
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
+                                            queue: .main) { [weak self] _ in self?.place() })
+        if let p = panel {
+            observers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: p, queue: .main) { [weak self] _ in
+                guard let self, self.presenter.expanded, !self.model.state.busy, self.model.confirm == nil else { return }
+                self.collapse()
+            })
+        }
+    }
+}

@@ -11,6 +11,13 @@ public enum Disclosure {
         case "openrouter": return "OpenRouter"
         case "openai", "openai-realtime", "realtime": return "OpenAI"
         case "claude-code": return "Anthropic"
+        // Agent CLIs: the CLI sends the request to whichever model it is set up with.
+        case "opencode": return "OpenCode's model provider"
+        case "pi": return "Pi's model provider"
+        case "gemini-cli": return "Google"
+        case "qwen-code": return "Qwen Code's model provider"
+        case "cursor-agent": return "Cursor"
+        case "custom-cli": return "your custom command"
         case "chatgpt", "codex": return "OpenAI"  // ChatGPT plan: screenshots go to OpenAI through the Codex CLI
         case "anthropic": return "Anthropic"
         case "gemini", "gemini-live", "gemini-computer-use": return "Google"

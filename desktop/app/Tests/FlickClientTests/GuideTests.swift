@@ -140,10 +140,10 @@ final class FakeSink: PCMSink {
     }
 
     @Test func companionLandsHoldsAndInkFades() {
-        let b = BuddyModel()
+        let b = FlickModel()
         let target = CGPoint(x: 640, y: 300)
         b.point(to: target, label: "Search", hold: 3)
-        let t0 = BuddyModel.now
+        let t0 = FlickModel.now
         b.advance(pointer: .zero, now: t0 + 1.5)  // the flight is over
         #expect(b.landedLabel == "Search")
         #expect(abs(b.pose.tip.x - 640) < 0.5 && abs(b.pose.tip.y - 300) < 0.5)

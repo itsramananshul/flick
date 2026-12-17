@@ -57,6 +57,21 @@ public enum BrainLaunch {
                  defaultModel: "default", keyHint: "Uses your own Codex CLI (codex login), no API key"),
         Provider(name: "Claude Code", vendor: "claude-code", keyAccount: nil,
                  defaultModel: "default", keyHint: "Sign in with your Claude plan in the Claude Code CLI."),
+        // Other agent CLIs on this Mac: each runs one tool-free turn per step
+        // with its own sign-in (src/flick/providers/agent_cli.py).
+        Provider(name: "OpenCode", vendor: "opencode", keyAccount: nil,
+                 defaultModel: "default", keyHint: "Uses the model OpenCode is set up with (opencode auth login)."),
+        Provider(name: "Pi", vendor: "pi", keyAccount: nil,
+                 defaultModel: "default", keyHint: "Uses Pi's own sign-in (pi auth)."),
+        Provider(name: "Gemini CLI", vendor: "gemini-cli", keyAccount: nil,
+                 defaultModel: "default", keyHint: "Uses your Google sign-in in Gemini CLI."),
+        Provider(name: "Qwen Code", vendor: "qwen-code", keyAccount: nil,
+                 defaultModel: "default", keyHint: "Uses your sign-in in Qwen Code."),
+        Provider(name: "Cursor Agent", vendor: "cursor-agent", keyAccount: nil,
+                 defaultModel: "default", keyHint: "Uses your Cursor plan (cursor-agent login)."),
+        Provider(name: "Custom command", vendor: "custom-cli", keyAccount: nil,
+                 defaultModel: "default",
+                 keyHint: "Your own program. Give its absolute path with {prompt} and {screenshot} arguments."),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
     ]
@@ -99,8 +114,11 @@ public enum BrainLaunch {
     /// leaves a brain with stale keys behind. A brain started by hand keeps
     /// its own environment; this is only the app's launch.
     public static func childEnvironment(base: [String: String], keys: [String: String],
-                                        ownerToken: String? = nil) -> [String: String] {
+                                        ownerToken: String? = nil, customCommand: String? = nil) -> [String: String] {
         var env = base.filter { !isInheritedAPIKeyEnv($0.key) }
+        // Only the app's own setting picks the custom command, never an inherited variable.
+        env.removeValue(forKey: customCommandEnv)
+        if let c = customCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty { env[customCommandEnv] = c }
         env.removeValue(forKey: ownerTokenEnv)  // only the token made for this launch
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
@@ -109,6 +127,21 @@ public enum BrainLaunch {
         env["FLICK_EXIT_WITH_APP"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         return env
+    }
+
+    /// The custom command template (Settings > Model > Custom command):
+    /// an absolute program and its arguments, with {prompt} and {screenshot}.
+    public static let customCommandEnv = "FLICK_CUSTOM_CLI"
+
+    /// Why a custom command template cannot run, or nil. Mirrors the brain's check.
+    public static func customCommandProblem(_ template: String) -> String? {
+        let parts = template.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        guard let exe = parts.first, !exe.isEmpty else { return "Type the command Flick should run." }
+        guard exe.hasPrefix("/") else { return "Start with the program's absolute path, like /usr/local/bin/mycli." }
+        let rest = parts.dropFirst()
+        guard rest.contains("{prompt}"), rest.contains("{screenshot}")
+        else { return "Add {prompt} and {screenshot}, each as its own argument." }
+        return nil
     }
 
     /// The brain reads its owner token from here once at start and removes

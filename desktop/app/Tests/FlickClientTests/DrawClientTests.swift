@@ -199,12 +199,12 @@ import Testing
     }
 
     @Test func theCompanionFollowsThePen() {
-        let b = BuddyModel()
+        let b = FlickModel()
         let pts = [CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 100)]
         let delay = b.trace(pts, duration: 1)
         guard !Theme.Motion.reduce else { #expect(delay == 0); return }
-        #expect(delay > 0.5)
-        let t0 = BuddyModel.now + delay
+        #expect(delay >= 0.45)  // it flies to the first point before the pen starts
+        let t0 = FlickModel.now + delay
         b.advance(pointer: .zero, now: t0 + 0.5)
         #expect(abs(b.pose.tip.x - 200) < 2 && abs(b.pose.tip.y - 100) < 2)
         b.advance(pointer: .zero, now: t0 + 1.2)

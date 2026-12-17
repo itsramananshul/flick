@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Transparent panel covering one screen at screen-saver level. Click-through
-/// everywhere except over a pill (stop, cancel, now): `OverlayController`
-/// turns mouse events on only while the pointer is over one. Never activates
+/// Transparent panel covering one screen at screen-saver level. Always
+/// click-through: the cursor, its ring and tag, and ink never take a click
+/// (confirmations live in the Card, see `StripPanel`). Never activates
 /// Flick. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
 /// user lets the model see Flick.
 final class OverlayPanel: NSPanel {
@@ -28,11 +28,9 @@ final class OverlayPanel: NSPanel {
     override var ignoresMouseEvents: Bool {
         didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
     }
-    override var canBecomeKey: Bool { true }  // Esc on the confirmation pill
+    override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// Input Flick posted itself never reaches the pill: the agent cannot
-    /// answer its own question.
     override func sendEvent(_ event: NSEvent) {
         if Self.dropsInjected(event.type, event.cgEvent) { return }
         super.sendEvent(event)
@@ -43,22 +41,81 @@ final class OverlayPanel: NSPanel {
         .otherMouseDown, .otherMouseUp,
     ]
 
+    /// Input Flick posted itself never reaches Flick's own controls: the
+    /// agent cannot answer its own question.
     static func dropsInjected(_ type: NSEvent.EventType, _ event: CGEvent?) -> Bool {
         inputTypes.contains(type) && InjectedInput.isOurs(event)
     }
 }
 
-struct PillFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let n = nextValue()
-        if !n.isNull { value = n }
+/// The window that holds the Strip and the Card, at the top centre of the
+/// main screen, just under the menu bar. It never activates Flick by itself,
+/// becomes key only for typing, drops input Flick posted (so the agent can
+/// never press "Do it" or type into the Card), and stays out of screen
+/// capture unless the user lets the model see Flick.
+///
+/// Its frame is the largest the Card can be; only the visible shape takes
+/// clicks (`setHitRect`): everywhere else clicks fall through to the app below.
+public final class StripPanel: NSPanel {
+    /// Never pushed below the menu bar: in the notch the Strip sits flush
+    /// with the top edge of the screen.
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    /// Which of Flick's click-taking surfaces this is (drive mode's own-window check).
+    public var clickSource = "strip"
+
+    public init(size: CGSize) {
+        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        level = .statusBar
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false  // the views draw their own soft shadows
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        isMovable = false
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        sharingType = .none
+        ignoresMouseEvents = true
+        setAccessibilityLabel("Flick")
+        setAccessibilityRole(.popover)
     }
+
+    public override var canBecomeKey: Bool { true }  // typing, Esc on a confirmation
+    public override var canBecomeMain: Bool { false }
+
+    public override var ignoresMouseEvents: Bool {
+        didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
+    }
+
+    public override func sendEvent(_ event: NSEvent) {
+        if OverlayPanel.dropsInjected(event.type, event.cgEvent) { return }
+        super.sendEvent(event)
+    }
+
+    /// The visible Strip or Card, in Quartz global points: it takes clicks,
+    /// the rest of the window lets them through. Drive mode sees the same rect.
+    public private(set) var hitRect: CGRect?
+
+    public func setHitRect(_ r: CGRect?) {
+        hitRect = r
+        OwnWindows.setTakingClicks(r.map { [$0.insetBy(dx: -2, dy: -2)] } ?? [], source: clickSource)
+    }
+
+    /// Called at 60 Hz with the pointer: mouse events on only over the shape.
+    public func track(pointer: CGPoint) {
+        let over = hitRect?.insetBy(dx: -2, dy: -2).contains(pointer) ?? false
+        if ignoresMouseEvents == over { ignoresMouseEvents = !over }
+    }
+
+    public func setVisibleToCapture(_ on: Bool) { sharingType = on ? .readOnly : .none }
 }
 
-/// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
+/// Everything drawn on one screen: ink, the landing ring, and Flick's own
+/// cursor with its tag while it is out of the Strip.
 struct OverlayRootView: View {
-    @ObservedObject var model: BuddyModel
+    @ObservedObject var model: FlickModel
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
@@ -68,79 +125,41 @@ struct OverlayRootView: View {
     var body: some View {
         let pose = model.pose
         let tip = local(pose.tip)
-        let center = CGPoint(x: tip.x + Theme.Buddy.tipToCenter.width, y: tip.y + Theme.Buddy.tipToCenter.height)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let s = Theme.Cursor.size
+        let hot = Theme.Cursor.tip
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
-                Canvas { ctx, _ in
-                    for d in pose.trail {
-                        let p = local(d.point)
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.accent.opacity(d.alpha)))
-                    }
-                }
-                .allowsHitTesting(false)
-            }
             if let r = model.ripple {
-                let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.accent, lineWidth: 2)
-                    .frame(width: 26, height: 26)
-                    .scaleEffect(0.4 + 1.2 * k)
-                    .opacity(max(0, 0.7 * (1 - k)))
+                LandingRing(progress: (pose.time - r.time) / 0.6)
                     .position(local(r.point))
                     .allowsHitTesting(false)
             }
-            if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 3 / 28, y: 3 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+            if model.visible && model.away && onThisScreen {
+                FlickCursorView()
+                    .scaleEffect(pose.scale, anchor: UnitPoint(x: hot.x / s, y: hot.y / s))
+                    .position(x: tip.x - hot.x + s / 2, y: tip.y - hot.y + s / 2)
                     .allowsHitTesting(false)
                 ZStack {
-                    if let label = model.landedLabel, model.confirm == nil, model.bubble == nil {
-                        let w = min(236, DrawMetrics.textSize(label, font: DrawMetrics.labelFont).width + 24)
-                        let x = tip.x + 24 + w < size.width ? tip.x + 16 + w / 2 : tip.x - 16 - w / 2
-                        // Leave room below the pointer for the status and Stop controls.
-                        let y = tip.y < 48 ? tip.y + 84 : tip.y - 24
-                        Text(label).font(Font(DrawMetrics.labelFont)).lineLimit(1).foregroundStyle(.white)
-                            .padding(.horizontal, 10).frame(width: w, height: 26)
-                            .background(Capsule().fill(Theme.Palette.charcoal))
-                            .shadow(color: Theme.Palette.charcoal.opacity(0.32), radius: 6, y: 3)
-                            .position(x: max(8 + w / 2, min(size.width - w / 2 - 8, x)), y: y)
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
-                            .allowsHitTesting(false)
+                    if let label = model.landedLabel {
+                        let w = min(240, DrawMetrics.textSize(label, font: DrawMetrics.labelFont).width + 22)
+                        // To the right of the mark, below its tip; flipped near the right edge.
+                        let right = tip.x + s + 6 + w < size.width
+                        let x = right ? tip.x + s + 2 + w / 2 : tip.x - 8 - w / 2
+                        let y = min(size.height - 20, tip.y + s * 0.75)
+                        CursorTag(text: label)
+                            .position(x: max(8 + w / 2, x), y: y)
+                            .transition(.scale(scale: 0.85, anchor: right ? .leading : .trailing).combined(with: .opacity))
                     }
                 }
                 .frame(width: size.width, height: size.height)
                 .animation(Theme.Motion.pop, value: model.landedLabel)
-                if let b = model.bubble {
-                    let flip = center.x + 24 + 240 > size.width
-                    let w: CGFloat = 264, h: CGFloat = 140
-                    // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
-                    let x = flip ? center.x - 16 - w / 2 : center.x + 16 + w / 2
-                    SpeechBubble(bubble: b, time: pose.time, tailOnLeft: !flip)
-                        .frame(width: w, height: h, alignment: flip ? .trailing : .leading)
-                        .position(x: x, y: center.y)
-                        .allowsHitTesting(false)
-                }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                .allowsHitTesting(false)
             }
         }
-        .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
-        .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
-        }
-        .accessibilityHidden(model.confirm == nil)
+        .accessibilityHidden(true)
     }
 }
 
@@ -148,7 +167,7 @@ struct OverlayRootView: View {
 /// `clip` rects (the target app's windows); labels are not, so a label next
 /// to a window edge stays readable.
 struct InkLayer: View {
-    let inks: [BuddyModel.Ink]
+    let inks: [FlickModel.Ink]
     let origin: CGPoint
     let time: Double
 
@@ -216,34 +235,16 @@ struct InkLayer: View {
     }
 }
 
-/// Confirmation pill when a confirm is pending, else the label pill.
-struct PillContent: View {
-    @ObservedObject var model: BuddyModel
-    let time: Double
-    var body: some View {
-        Group {
-            if let c = model.confirm {
-                ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
-                            onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
-                    .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
-            }
-        }
-        .animation(Theme.Motion.snappy, value: model.state)
-    }
-}
-
 /// Owns the overlay windows and steps the model at 60 Hz.
 public final class OverlayController {
-    public let model: BuddyModel
+    public let model: FlickModel
     /// The drawing layer: shapes, ink and the answer card (DrawOverlay.swift).
     public let drawing = DrawOverlayController()
     var panels: [OverlayPanel] = []
     var timer: Timer?
     var observer: NSObjectProtocol?
 
-    public init(model: BuddyModel = BuddyModel()) {
+    public init(model: FlickModel = FlickModel()) {
         self.model = model
     }
 
@@ -268,9 +269,11 @@ public final class OverlayController {
         timer?.invalidate()
         timer = nil
         panels.forEach { $0.orderOut(nil) }
-        OwnWindows.setTakingClicks([])
         drawing.hide()
     }
+
+    /// Called every frame after the model steps (the Strip tracks the pointer here).
+    public var onStep: ((CGPoint) -> Void)?
 
     /// Let the model see Flick: include the overlay in screen capture.
     public func setVisibleToCapture(_ on: Bool) {
@@ -279,7 +282,7 @@ public final class OverlayController {
     }
 
     /// True when the user lets the model see Flick: then anything on the
-    /// pill can reach the model through a frame.
+    /// overlay or the Card can reach the model through a frame.
     public private(set) var visibleToCapture = false
 
     /// Window numbers to exclude from capture by id (belt and braces).
@@ -297,7 +300,7 @@ public final class OverlayController {
             let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
             p.contentView = host
             p.orderFrontRegardless()
-            OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
+            OwnWindows.set(p.windowNumber, ignoresMouseEvents: true)
             return p
         }
     }
@@ -306,14 +309,6 @@ public final class OverlayController {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
         drawing.step(pointer: pointer, now: model.pose.time)
-        // Clicks pass through except over a pill.
-        let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
-        // The pill takes clicks once the pointer reaches it, so drive mode
-        // treats it as a window on top even while the panel lets clicks through.
-        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
-        let overPill = pill?.contains(pointer) ?? false
-        for p in panels where p.ignoresMouseEvents == overPill {
-            p.ignoresMouseEvents = !overPill
-        }
+        onStep?(pointer)
     }
 }

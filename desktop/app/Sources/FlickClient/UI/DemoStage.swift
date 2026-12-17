@@ -10,7 +10,7 @@ public struct DemoStageView: View {
 
     public var body: some View {
         ZStack {
-            Theme.Gradient.backdrop
+            Theme.Palette.surfaceSunken
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
                     Circle().fill(Color(nsColor: NSColor(hex: 0x999999))).frame(width: 11, height: 11)
@@ -57,54 +57,53 @@ public final class DemoCard: ObservableObject {
     public init() {}
 }
 
-/// Every buddy state side by side, with its pill, like the design strip.
-public struct BuddySheetView: View {
+/// The cursor's moments side by side: docked in the Strip, in flight,
+/// pointing with its tag, landing with the ring.
+public struct CursorSheetView: View {
     public init() {}
-    let states: [(BuddyState, String, String)] = [
-        (.idle, "Idle", "Follows your cursor"),
-        (.listening, "Listening", "Rings follow your voice"),
-        (.thinking, "Thinking", "A light shimmer"),
-        (.working, "Working", "Flies, leaves a trail"),
-        (.paused, "Paused", "Amber and still"),
-        (.error, "Can't find Search", "One shake, plain words"),
-        (.done, "Done", "Landed, verified"),
-    ]
-
     public var body: some View {
         TimelineView(.animation) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             HStack(spacing: 12) {
-                ForEach(states, id: \.0) { s in
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Theme.Palette.surfaceSunken
-                            VStack(spacing: 14) {
-                                BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
-                                    .scaleEffect(1.6)
-                                    .frame(width: 48, height: 48)
-                                if s.0 != .idle {
-                                    LabelPill(state: s.0, text: s.1, time: t, onStop: {})
-                                } else {
-                                    Color.clear.frame(height: 26)
-                                }
-                            }
-                        }
-                        .frame(height: 120)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.0 == .error ? "Error" : s.1).font(Theme.Typography.headline).foregroundStyle(Theme.Palette.ink)
-                            Text(s.2).font(Theme.Typography.callout).foregroundStyle(Theme.Palette.ink2)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
-                        .padding(10)
+                tile("In the Strip", "Home, when nothing is acting") {
+                    HStack(spacing: 8) {
+                        FlickMark(size: 15, color: Theme.Strip.text)
+                        Text("Ready").font(Theme.Typography.strip).foregroundStyle(Theme.Strip.text)
                     }
-                    .frame(width: 150)
-                    .background(Theme.Palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(Theme.Palette.hairline, lineWidth: 0.5))
+                    .padding(.horizontal, 14).frame(height: 34)
+                    .background(InkSurface(Capsule(style: .continuous), elevation: .strip))
+                }
+                tile("Pointing", "A tag says what it means") {
+                    HStack(alignment: .top, spacing: 2) {
+                        FlickCursorView()
+                        CursorTag(text: "Search").offset(y: 18)
+                    }
+                }
+                tile("Landing", "One blue ring, then home") {
+                    ZStack {
+                        LandingRing(progress: t.truncatingRemainder(dividingBy: 1.2) / 0.6)
+                        FlickCursorView().offset(x: 13 - Theme.Cursor.tip.x, y: 13 - Theme.Cursor.tip.y)
+                    }
                 }
             }
             .padding(16)
             .background(Theme.Palette.surfaceSunken)
         }
+    }
+
+    func tile<C: View>(_ title: String, _ note: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(spacing: 0) {
+            ZStack { Theme.Palette.surfaceSunken; content() }.frame(height: 120)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Theme.Typography.headline).foregroundStyle(Theme.Palette.ink)
+                Text(note).font(Theme.Typography.callout).foregroundStyle(Theme.Palette.ink2)
+            }
+            .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .topLeading)
+            .padding(10)
+        }
+        .frame(width: 180)
+        .background(Theme.Palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).stroke(Theme.Palette.hairline, lineWidth: 0.75))
     }
 }

@@ -5,29 +5,28 @@ import FlickClient
 import FlickCore
 import SwiftUI
 
-// Flick: menu-bar app. The cursor lives on screen; this shell is the quiet
-// utility around it (popover, onboarding, settings, history).
+// Flick: a Strip at the top centre of the screen that opens into the Card,
+// its own cursor (the logo) that flies out of the Strip to act, and a
+// menu-bar item. Onboarding, settings and history are plain windows.
 //
 //   Flick.app                      normal launch
-//   FlickApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
-//                                     render one window with sample data for screenshots
-//                                     (no brain connection, no microphone, no prompts)
+//   FlickApp --shot NAME [--theme light|dark] [--frame-file PATH]
+//                                     render one surface with sample data for screenshots
+//                                     (no brain connection, no microphone, no prompts; Shots.swift)
 //   Flick --self-test DIR          onboarding to the Demo model and a dry run with the
 //                                     app's own brain, settings isolated (see SelfTest.swift)
 //   FlickApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.shared
     var statusItem: NSStatusItem?
-    let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
-    /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
-    var commandPanel: NSPanel?
+    lazy var strip = StripController(state: state)
     private var indicatorObserver: AnyCancellable?
     /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
     /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
@@ -64,17 +63,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = StatusIcon.image(running: false)
         item.button?.target = self
-        item.button?.action = #selector(togglePopover)
+        item.button?.action = #selector(statusClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         item.button?.setAccessibilityLabel("Flick")
         statusItem = item
 
-        popover.behavior = .transient
-        popover.delegate = self
-
-        state.overlay.model.visible = state.showBuddy
-        state.overlay.model.followPointer = state.followCursor
+        state.overlay.model.visible = state.showCursor
         state.overlay.show()
+        strip.openSettings = { [weak self] in self?.show("settings") }
+        strip.openHistory = { [weak self] in self?.show("history") }
+        strip.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
             .sink { [weak self] _ in
@@ -104,76 +102,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         show("onboarding")
     }
 
-    /// Opening Flick again (Dock, Finder, Spotlight) opens the command box,
-    /// so it is reachable even when the menu-bar icon hides behind the notch.
+    /// Opening Flick again (Dock, Finder, Spotlight) opens the Card.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openCommandBox() }
+        if !state.onboarded { show("onboarding") } else { openCard() }
         return false
     }
 
-    /// The command box: the popover under the menu-bar icon when the icon is
-    /// on screen and clear of the notch, else a floating window (CommandBox).
-    func openCommandBox() {
-        NSApp.activate(ignoringOtherApps: true)
-        showCommandBox()
-    }
-
-    /// The menu-bar click and the open shortcut both come here. The popover
-    /// is sized for the screen of the icon before it is shown, and checked
-    /// once shown: if any of it is outside that screen's visible frame
-    /// (under the menu bar, behind the notch, past an edge), the floating
-    /// window opens on that screen instead (public #1007, #854).
-    func showCommandBox() {
-        guard !popover.isShown else { return }
-        if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
-            p.makeKeyAndOrderFront(nil)
-            return
-        }
-        guard commandBoxPresentation == .popover, let b = statusItem?.button, let screen = b.window?.screen else {
-            showCommandPanel()
-            return
-        }
-        commandPanel?.close()
-        popover.contentViewController = commandView(on: screen).makeController()
-        popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-    }
-
-    func commandView(on screen: NSScreen) -> PopoverView {
-        PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
-                    openHistory: { [weak self] in self?.show("history") },
-                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
-    }
-
-    /// Watches the shown popover's window; AppKit can move or grow it after
-    /// it opens (the opening animation, content that grows).
-    private var popoverWatch: [NSObjectProtocol] = []
-
-    func popoverDidShow(_ notification: Notification) {
-        guard let w = popover.contentViewController?.view.window else { return }
-        let check: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.keepPopoverOnScreen() }
-        }
-        popoverWatch = [NSWindow.didResizeNotification, NSWindow.didMoveNotification].map {
-            NotificationCenter.default.addObserver(forName: $0, object: w, queue: .main, using: check)
-        }
-        keepPopoverOnScreen()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        popoverWatch.forEach(NotificationCenter.default.removeObserver)
-        popoverWatch = []
-    }
-
-    /// The popover's content (the box under its arrow) must lie inside the
-    /// visible frame of its screen; otherwise it gives way to the floating
-    /// window there, which is always placed inside it.
-    func keepPopoverOnScreen() {
-        guard popover.isShown, let v = popover.contentViewController?.view, let w = v.window,
-              let screen = w.screen ?? statusItem?.button?.window?.screen else { return }
-        let content = w.convertToScreen(v.convert(v.bounds, to: nil))
-        if CommandBox.fits(content, in: screen.visibleFrame) { return }
-        popover.performClose(nil)
-        showCommandPanel(on: screen)
+    /// The Card with the cursor in its field, from the shortcut, the menu or a reopen.
+    func openCard() {
+        strip.expand(focus: true, byUser: true)
     }
 
     /// macOS acts on this shortcut itself: an input-source shortcut
@@ -182,78 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         SystemShortcuts.holds(s, symbolicHotKeys: AppState.symbolicHotKeys, keyboardSources: AppState.keyboardSources)
     }
 
-    var commandBoxPresentation: CommandBox.Presentation {
-        guard let b = statusItem?.button, let w = b.window else { return .floating }
-        let frame = w.convertToScreen(b.convert(b.bounds, to: nil))
-        let screen = w.screen
-        let notch = screen.flatMap { CommandBox.notch(leftArea: $0.auxiliaryTopLeftArea, rightArea: $0.auxiliaryTopRightArea) }
-        return CommandBox.presentation(button: frame, visible: w.occlusionState.contains(.visible),
-                                       screen: screen?.frame, notch: notch)
-    }
-
-    /// Keeps the floating window inside its screen's visible frame as its
-    /// content grows (an NSWindow grows up from its bottom edge); removed
-    /// when the window closes.
-    private var panelWatch: [NSObjectProtocol] = []
-
-    /// The floating command box, on `screen` or else the screen the pointer
-    /// is on, sized for it and placed inside its visible frame. Flick is
-    /// made the active app first, so typing and Esc go to the box even when
-    /// it opens from a menu-bar click (or the popover fallback) while
-    /// another app is in front.
-    func showCommandPanel(on screen: NSScreen? = nil) {
-        NSApp.activate(ignoringOtherApps: true)
-        popover.performClose(nil)
-        if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {
-            p.makeKeyAndOrderFront(nil)
-            return
-        }
-        commandPanel?.close()
-        let screens = NSScreen.screens
-        let pointer = CommandBox.visibleFrame(at: NSEvent.mouseLocation, screens: screens.map { ($0.frame, $0.visibleFrame) })
-        guard let screen = screen ?? screens.first(where: { $0.visibleFrame == pointer }) ?? NSScreen.main else { return }
-        let host = NSHostingController(rootView: commandView(on: screen).background(P.surface))
-        host.sizingOptions = [.preferredContentSize]
-        host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
-        let p = NSPanel(contentViewController: host)
-        p.styleMask = [.titled, .closable, .fullSizeContentView]
-        p.title = "Flick"
-        p.titleVisibility = .hidden
-        p.titlebarAppearsTransparent = true
-        p.level = .floating
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        p.setAccessibilityLabel("Flick command box")
-        p.setFrameOrigin(CommandBox.floatingOrigin(size: p.frame.size, visibleFrame: screen.visibleFrame))
-        stopPanelWatch()
-        let center = NotificationCenter.default
-        panelWatch = [
-            center.addObserver(forName: NSWindow.didResizeNotification, object: p, queue: .main) { [weak p] _ in
-                MainActor.assumeIsolated {
-                    guard let p else { return }
-                    let inside = CommandBox.clamped(p.frame, to: (p.screen ?? screen).visibleFrame)
-                    if inside != p.frame { p.setFrame(inside, display: true) }
-                }
-            },
-            center.addObserver(forName: NSWindow.willCloseNotification, object: p, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated {
-                    // Only this window's close: a replaced window's close must not drop the new one's watch.
-                    guard let self, (note.object as? NSWindow) === self.commandPanel else { return }
-                    self.stopPanelWatch()
-                }
-            },
-        ]
-        commandPanel = p
-        p.makeKeyAndOrderFront(nil)
-    }
-
-    func stopPanelWatch() {
-        panelWatch.forEach(NotificationCenter.default.removeObserver)
-        panelWatch = []
-    }
-
-    /// Talk (hold), open the command box, and the optional extra stop
+    /// Talk (hold), open the Card, and the optional extra stop
     /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
         hotkey = nil
@@ -278,7 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                                          systemHeld: c.open.map(systemHolds) ?? false)
         if let open = c.open, openProblem == nil {
             let o = Hotkey(id: 3, keyCode: UInt32(open.keyCode), modifiers: open.carbonModifiers,
-                           down: { [weak self] in self?.openCommandBox() }, up: {})
+                           down: { [weak self] in self?.strip.toggle(focus: true) }, up: {})
             if o.registered {
                 openHotkey = o
             } else {
@@ -322,37 +188,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    @objc func togglePopover() {
+    /// Left click opens or closes the Card; right click (or Control-click) shows the menu.
+    @objc func statusClicked() {
         guard let b = statusItem?.button else { return }
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) {
-            popover.performClose(nil)
             statusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
             return
         }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else if let p = commandPanel, p.isVisible {
-            p.close()
-        } else {
-            showCommandBox()
-        }
+        strip.toggle(focus: true)
     }
 
-    /// Right-click (or Control-click) on the menu-bar icon.
     func statusMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
-        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
-        settings.target = self
-        m.addItem(settings)
+        func add(_ title: String, _ action: Selector, _ key: String = "") {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.target = self
+            m.addItem(i)
+        }
+        add("Ask Flick", #selector(askFlick))
+        if state.overlay.model.state.busy { add("Stop", #selector(stopTask)) }
+        m.addItem(.separator())
+        add("History\u{2026}", #selector(openHistoryWindow))
+        add("Settings\u{2026}", #selector(openSettingsWindow), ",")
+        m.addItem(.separator())
         m.addItem(withTitle: "Quit Flick", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return m
     }
 
+    @objc func askFlick() { openCard() }
+    @objc func stopTask() { state.stop() }
+    @objc func openHistoryWindow() { show("history") }
     @objc func openSettingsWindow() { show("settings") }
 
     func show(_ name: String) {
-        popover.performClose(nil)
+        strip.collapse()
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -397,9 +267,10 @@ enum AppWindows {
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = "What Flick sends"
         default:
-            view = AnyView(PopoverView(state: state).background(.regularMaterial))
+            view = AnyView(SettingsView(state: state))
         }
         let host = NSHostingController(rootView: view)
+        host.sizingOptions = []  // the window keeps the size set below; no title-bar inset added
         let w = NSWindow(contentViewController: host)
         w.styleMask = style
         w.title = title
@@ -412,6 +283,10 @@ enum AppWindows {
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
         }
+        // Setup is white (dot waves); the app after it is black smoked glass, always.
+        w.appearance = NSAppearance(named: name == "onboarding" ? .aqua : .darkAqua)
+        if name == "settings" { w.setContentSize(SettingsView.size) }
+        if name == "onboarding" { w.setContentSize(OnboardingView.size) }
         return w
     }
 }

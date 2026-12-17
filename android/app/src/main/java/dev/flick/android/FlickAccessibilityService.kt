@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -23,6 +24,7 @@ import android.view.inputmethod.EditorInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
@@ -431,7 +433,20 @@ class FlickAccessibilityService : AccessibilityService() {
             isChecked
         }
 
+    /**
+     * Dispatches the gesture and waits for Android to say it finished. Android
+     * can drop that callback (seen on a Samsung phone over Chrome), so a lost
+     * answer counts as "didn't go through" instead of hanging the task forever.
+     */
     private suspend fun dispatchGestureAndWait(gesturePath: Path, durationMillis: Long): Boolean =
+        withTimeoutOrNull(durationMillis + GESTURE_CALLBACK_GRACE_MILLIS) {
+            dispatchGestureAndAwaitCallback(gesturePath, durationMillis)
+        } ?: run {
+            Log.w("Flick", "No answer from Android for a gesture; treating it as not done")
+            false
+        }
+
+    private suspend fun dispatchGestureAndAwaitCallback(gesturePath: Path, durationMillis: Long): Boolean =
         suspendCancellableCoroutine { continuation ->
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(gesturePath, 0, durationMillis))
@@ -455,6 +470,7 @@ class FlickAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAP_DURATION_MILLIS = 60L
         private const val SWIPE_DURATION_MILLIS = 320L
+        private const val GESTURE_CALLBACK_GRACE_MILLIS = 2_500L
         private const val FOCUS_POLL_MILLIS = 100L
         private const val READ_BACK_DELAY_MILLIS = 150L
         // Bounds the time a huge screen (a long web page) can take to read.

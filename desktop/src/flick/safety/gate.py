@@ -1002,7 +1002,14 @@ def return_may_send(el: object, app: str | None = None) -> bool:
 def is_focus_key(cmd: Command) -> bool:
     """`press` or `hold` of Space or Return: it presses whatever has focus."""
     if cmd.verb == "press":
-        return bool(set(cmd.args["keys"]) & FOCUS_KEYS)
+        keys = set(cmd.args["keys"])
+        pressed = keys & FOCUS_KEYS
+        # A Space chord with cmd, control or option is a shortcut the system or
+        # app takes (Spotlight, input source, autocomplete); it never presses
+        # the focused button. Return chords still count: cmd+return sends mail.
+        if pressed and pressed <= {"space"} and keys & CHORD_MODIFIERS:
+            return False
+        return bool(pressed)
     return cmd.verb == "hold" and cmd.args.get("key") in FOCUS_KEYS
 
 

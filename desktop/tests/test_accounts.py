@@ -66,7 +66,7 @@ def test_every_status_command(home, monkeypatch):
     fake(home, "agy", '[ "$1 $2" = "login --status" ] && exit 0; exit 1')
     fake(home, "opencode", '[ "$*" = "auth list --standalone --format json" ] && echo "[{}]"')
     found = detect(home)
-    assert found == {"codex": accounts.API_KEY_ONLY, "claude": accounts.SIGNED_IN, "antigravity": accounts.SIGNED_IN, "opencode": accounts.CONFIGURED}
+    assert found == {"codex": accounts.API_KEY_ONLY, "claude": accounts.SIGNED_IN, "antigravity": accounts.SIGNED_IN, "opencode": accounts.CONFIGURED, **dict.fromkeys(["pi", "gemini-cli", "qwen-code", "cursor-agent"], accounts.MISSING)}
     lines = accounts.summary(found)
     assert not any("max" in line or "sk-" in line for line in lines)  # only categories
     assert "provider claude-code:" in lines[1]
@@ -85,7 +85,7 @@ def test_a_hanging_cli_times_out_without_holding_up_the_others(home, monkeypatch
     start = time.monotonic()
     found = detect(home, timeout=timeout)
     took = time.monotonic() - start
-    assert found == {"codex": accounts.TIMED_OUT, "claude": accounts.TIMED_OUT, "antigravity": accounts.SIGNED_IN, "opencode": accounts.MISSING}
+    assert found == {"codex": accounts.TIMED_OUT, "claude": accounts.TIMED_OUT, "antigravity": accounts.SIGNED_IN, "opencode": accounts.MISSING, **dict.fromkeys(["pi", "gemini-cli", "qwen-code", "cursor-agent"], accounts.MISSING)}
     # In turn, the two hanging probes alone would take 2 x timeout.
     assert took < 2 * timeout - 1, f"probes ran in turn or waited past the deadline: {took:.1f}s"
 

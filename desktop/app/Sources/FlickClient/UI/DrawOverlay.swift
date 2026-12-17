@@ -27,7 +27,7 @@ public final class DrawingStore: ObservableObject {
         let evicted = try board.add(item)
         for id in evicted { forget(id) }
         if let element { elements[item.id] = element }
-        now = BuddyModel.now
+        now = FlickModel.now
     }
 
     func forget(_ id: String) {
@@ -93,11 +93,11 @@ public final class DrawingStore: ObservableObject {
     static let settle = 0.5
 
     /// Move a window's drawings with it (dx, dy in points).
-    func move(window: UInt32, dx: Double, dy: Double, at t: Double = BuddyModel.now) {
+    func move(window: UInt32, dx: Double, dy: Double, at t: Double = FlickModel.now) {
         for id in board.move(window: window, dx: dx, dy: dy) { lastMoved[id] = t }
     }
 
-    func setPlace(id: String, _ place: DrawPlacement, at t: Double = BuddyModel.now) {
+    func setPlace(id: String, _ place: DrawPlacement, at t: Double = FlickModel.now) {
         board.setPlace(id: id, place)
         lastMoved[id] = t
     }
@@ -414,7 +414,7 @@ public final class DrawOverlayController {
     }
 
     func apply(origins: [(UInt32, CGPoint?)], frames: [(String, CGRect?)]) {
-        let now = BuddyModel.now
+        let now = FlickModel.now
         for (w, o) in origins {
             guard let o else {  // closed or minimized: its drawings go with it
                 store.dismiss(window: w, byUser: false)

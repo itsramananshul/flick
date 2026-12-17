@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -12,7 +11,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.graphics.toColorInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -22,11 +20,12 @@ import kotlinx.coroutines.launch
 /**
  * The card Flick shows before an action the safety gate won't let through on
  * its own ("tap \"Send\""): Cancel or Do it. Nobody answering means Cancel.
- * It sits at the top of the screen, away from the bubble and the caption.
+ * It is the Strip grown in place at the top; the Strip hides meanwhile.
  */
 class ActionConfirmationPanel(
     private val context: Context,
     private val windowManager: WindowManager,
+    private val onShowingChanged: (isShowing: Boolean) -> Unit,
 ) {
     private var cardView: View? = null
     private var pendingAnswer: CompletableDeferred<Boolean>? = null
@@ -60,72 +59,65 @@ class ActionConfirmationPanel(
     fun dismiss() {
         pendingAnswer?.complete(false)
         pendingAnswer = null
-        cardView?.let(windowManager::removeView)
+        val shownCard = cardView ?: return
         cardView = null
+        windowManager.removeView(shownCard)
+        onShowingChanged(false)
     }
 
-    /** Builds and adds the card; returns the cancel button, whose label counts down. */
+    /**
+     * The Strip, grown to ask: the mark and "Flick wants to tap "Send"" on top,
+     * Cancel and Do it under it. Returns the cancel button, whose label counts down.
+     */
     private fun showCard(actionDescription: String, answer: CompletableDeferred<Boolean>): TextView {
-        val headingText = TextView(context).apply {
-            setText(R.string.confirm_heading)
-            setTextColor("#6B6B70".toColorInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        }
-        val actionText = TextView(context).apply {
-            text = actionDescription
-            setTextColor(FlickColors.PRIMARY_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        val questionText = TextView(context).apply {
+            text = context.getString(R.string.confirm_heading) + " " + actionDescription
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, context.dp(4), 0, context.dp(12))
+            setPadding(context.dp(10), 0, context.dp(4), 0)
+        }
+        val questionRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(FlickMarkView(context, context.dp(15f)))
+            addView(questionText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         val cancelButton = TextView(context).apply {
-            setTextColor(FlickColors.PRIMARY_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             gravity = Gravity.CENTER
-            setPadding(context.dp(18), context.dp(10), context.dp(18), context.dp(10))
-            background = GradientDrawable().apply {
-                cornerRadius = context.dp(24).toFloat()
-                setStroke(context.dp(1), "#DADADF".toColorInt())
-            }
+            setPadding(context.dp(16), context.dp(8), context.dp(16), context.dp(8))
+            background = FlickGlass.outlinePill(context)
             setOnClickListener { answer.complete(false) }
         }
         val doItButton = TextView(context).apply {
             setText(R.string.confirm_do_it)
-            setTextColor(FlickColors.PILL_TEXT)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextColor(FlickColors.PRIMARY_TEXT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(context.dp(22), context.dp(10), context.dp(22), context.dp(10))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(FlickColors.PILL_TOP, FlickColors.PILL_MIDDLE, FlickColors.PILL_BOTTOM),
-            ).apply {
-                cornerRadius = context.dp(24).toFloat()
-                setStroke(context.dp(1), FlickColors.PILL_BORDER)
-            }
+            setPadding(context.dp(20), context.dp(8), context.dp(20), context.dp(8))
+            background = FlickGlass.solidPill(context)
             setOnClickListener { answer.complete(true) }
         }
         val buttonRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
+            setPadding(0, context.dp(10), 0, 0)
             addView(cancelButton)
-            addView(View(context), LinearLayout.LayoutParams(context.dp(10), 0))
+            addView(View(context), LinearLayout.LayoutParams(context.dp(8), 0))
             addView(doItButton)
         }
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(context.dp(18), context.dp(16), context.dp(18), context.dp(16))
-            background = GradientDrawable().apply {
-                setColor(Color.WHITE)
-                cornerRadius = context.dp(24).toFloat()
-                setStroke(context.dp(1), "#DADADF".toColorInt())
-            }
-            elevation = context.dp(12).toFloat()
-            addView(headingText)
-            addView(actionText)
+            setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
+            background = FlickGlass.background(context, context.dp(22).toFloat())
+            addView(questionRow)
             addView(buttonRow)
         }
         val cardRoot = LinearLayout(context).apply {
-            setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
+            setPadding(context.dp(12), context.dp(6), context.dp(12), context.dp(6))
             addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
 
@@ -137,12 +129,14 @@ class ActionConfirmationPanel(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
+            // Where the Strip is: top centre, just under the status bar.
             gravity = Gravity.TOP
-            fitInsetsTypes = WindowInsets.Type.systemBars()
+            fitInsetsTypes = WindowInsets.Type.statusBars()
             title = "Flick confirmation"
         }
         windowManager.addView(cardRoot, cardLayoutParams)
         cardView = cardRoot
+        onShowingChanged(true)
         return cancelButton
     }
 
