@@ -62,7 +62,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, system_prompt
+from .prompt import build_context, keys_only, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -1487,6 +1487,21 @@ class Brain:
             self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
+            self._finish_timing(timing)
+            return
+        if keys_only(self.task, self.confirmed, cmd.verb, cmd.args.get("keys") or ()):
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "moves are played with the arrow keys"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            self.confirmed.append(f"{cmd.as_written} (skipped: the moves are played with the arrow keys only)")
+            self.feedback.append(
+                f"{cmd.as_written} skipped: the user asked for a number of moves; press arrow keys only."
+            )
+            self.print(f"  SKIPPED {cmd.raw}: arrow keys only")
+            self._log("keys_only_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
         self._showed = True

@@ -67,7 +67,7 @@ done "summary"            (the whole task is complete)
 How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
-- A game or page played with keys (arrow keys in 2048, a slideshow): send a batch of up to 12 presses in one turn, then look again. Keep the batch going while each press still makes sense without seeing its result. When the user asked for a number of moves, count them with "Key presses that ran" and write done once it is reached.
+- A game or page played with keys (arrow keys in 2048, a slideshow): send a batch of up to 12 presses in one turn, then look again. Keep the batch going while each press still makes sense without seeing its result. When the user asked for a number of moves, count them with "Key presses that ran" and write done once it is reached. Play those moves with the arrow keys only: never click or press a button (New Game, Restart) on the way.
 - To swipe a carousel or photo gallery, scroll sideways at a point on it (DX > 0 shows the next item, DX < 0 the one before). A drag does not swipe most web carousels.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
@@ -312,6 +312,30 @@ def system_prompt(
 
 
 _KEY_PRESS = re.compile(r"press ([^#\s]\S*) \(ok")
+
+
+_MOVES = re.compile(
+    r"\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|"
+    r"hundred)\s+(?:more\s+)?moves?\b",
+    re.I,
+)
+ARROW_KEYS = frozenset({"up", "down", "left", "right"})
+# Lines that change nothing on screen: still fine while the moves are played.
+_QUIET_VERBS = frozenset({"wait", "say", "done", "note", "inspect", "point", "task"})
+
+
+def keys_only(task: str, confirmed: list[str], verb: str, keys: list[str] | tuple[str, ...] = ()) -> bool:
+    """True when `verb` must not run: the task asks for a number of moves
+    ("play 30 moves in 2048") and the moves have begun (a key press ran),
+    so from then on only arrow keys are pressed. Live on Windows: asked for
+    30 moves, the planner pressed the game's New Game element mid-game and
+    the score went back to zero. A click to focus the game before the
+    first move is still fine."""
+    if not _MOVES.search(task) or not any(_KEY_PRESS.match(line) for line in confirmed):
+        return False
+    if verb == "press":
+        return not keys or not set(keys) <= ARROW_KEYS
+    return verb not in _QUIET_VERBS
 
 
 def key_presses(confirmed: list[str]) -> str:
