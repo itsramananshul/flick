@@ -2,7 +2,7 @@
 //! implements them for tests on any OS.
 
 use crate::plan::PlannedEvent;
-use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
+use crate::privacy::{AxNode, CapturePlan, ProcessProbe, ScreenPart, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
 
 /// One encoded frame.
@@ -48,6 +48,14 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// What a whole shared screen shows, for a session without a target
+    /// app: the window in front, the windows of the same app on top of it,
+    /// and the taskbar, rects in pixels of the frame that shows `region` at
+    /// `frame` size. None: this backend reads only a bound target, so the
+    /// session sends no whole-screen table. Windows: UI Automation.
+    fn screen(&mut self, _region: [f64; 4], _frame: [u32; 2]) -> Result<Option<Vec<ScreenPart>>, String> {
+        Ok(None)
+    }
     /// After `type "text"` went to the bound target: the value of the field
     /// that has the keyboard there, read back once it holds `typed` or a
     /// short wait ran out. None when there is no such field, it is a secure

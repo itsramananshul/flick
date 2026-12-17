@@ -77,6 +77,9 @@ const KEEP_TABLES: usize = 8;
 /// a change was skipped: then the screen has settled and it is read once.
 const TABLE_ACTIVE: Duration = Duration::from_secs(2);
 const TABLE_EVERY: Duration = Duration::from_secs(1);
+/// Whole-screen `type #N`: how long the click gets to move the keyboard to
+/// the field before the keys are posted.
+const SCREEN_FOCUS_WAIT: Duration = Duration::from_millis(120);
 
 /// When the element table must be read for a frame (TABLE_ACTIVE).
 /// `same`: the frame shows what the last one did; `behind`: a changed frame
@@ -128,6 +131,9 @@ pub struct Client<T: Transport> {
     table_read: Option<Instant>,
     table_behind: bool,
     commanded: Option<Instant>,
+    /// A session that shares the whole screen sends its table too, until the
+    /// backend says it reads only a bound target (`Accessibility::screen`).
+    screen_tables: bool,
     arbiter: InputArbiter,
     /// Commands not finished yet, the running one first.
     queue: VecDeque<WireCommand>,
@@ -172,6 +178,7 @@ impl<T: Transport> Client<T> {
             table_read: None,
             table_behind: false,
             commanded: None,
+            screen_tables: true,
             arbiter: InputArbiter::new(),
             queue: VecDeque::new(),
             wake: None,
@@ -358,15 +365,25 @@ impl<T: Transport> Client<T> {
         while self.frames.len() > KEEP_FRAMES {
             self.frames.pop_front();
         }
-        if let Some(target) = self.binding() {
+        // Element first: a bound target sends its own table; a session that
+        // shares the whole screen sends what that screen shows (the window in
+        // front, what is on top of it, the taskbar), on the same cadence.
+        let binding = self.binding();
+        let whole_screen =
+            binding.is_none() && self.screen_tables && matches!(self.cfg.scope, CaptureScope::FullScreen { .. });
+        if binding.is_some() || whole_screen {
             let since = |t: Option<Instant>| t.map(|t| t.elapsed());
             let fits = self.last_table.as_ref().is_some_and(|(_, s)| *s == size);
             let read = !fits || read_table(same, self.table_behind, since(self.commanded), since(self.table_read));
             if read {
                 self.table_read = Some(Instant::now());
                 self.table_behind = false;
-                self.send_table(target, seq, plan.region, size)?;
-            } else {
+                match binding {
+                    Some(target) => self.send_table(target, seq, plan.region, size)?,
+                    None => self.send_screen_table(seq, plan.region, size)?,
+                }
+            } else if !self.tables.is_empty() {
+                // (No table yet: the first whole-screen read failed, and there is nothing to stand.)
                 self.table_behind |= !same;
                 self.send_unchanged(seq, size)?;
             }
@@ -393,6 +410,35 @@ impl<T: Transport> Client<T> {
     fn send_table(&mut self, target: TargetBinding, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
         let tree = self.b.ax.tree(target, region, size)?;
         let (elements, truncated) = privacy::element_table(&tree, target, size);
+        self.send_elements(elements, truncated, seq, size)
+    }
+
+    /// The table of a whole shared screen. A backend that reads only a bound
+    /// target is not asked again; a failed read is logged and tried again
+    /// with the next frame, never fatal.
+    fn send_screen_table(&mut self, seq: u32, region: [f64; 4], size: [u32; 2]) -> Result<(), String> {
+        let parts = match self.b.ax.screen(region, size) {
+            Ok(Some(parts)) => parts,
+            Ok(None) => {
+                self.screen_tables = false;
+                return Ok(());
+            }
+            Err(e) => {
+                self.log.push(format!("screen table: {e}"));
+                return Ok(());
+            }
+        };
+        let (elements, truncated) = privacy::screen_table(&parts, size);
+        self.send_elements(elements, truncated, seq, size)
+    }
+
+    fn send_elements(
+        &mut self,
+        elements: Vec<AxElement>,
+        truncated: bool,
+        seq: u32,
+        size: [u32; 2],
+    ) -> Result<(), String> {
         if self.last_table.as_ref() == Some(&(elements.clone(), size)) && !self.tables.is_empty() {
             return self.send_unchanged(seq, size);
         }
@@ -744,8 +790,74 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": via, "opened_app": opened.name }))
     }
 
+    /// An element line in a session that shares the whole screen. The
+    /// element is found again in a fresh read of the screen (where it was,
+    /// or where it moved to), then acted on as a person would, in the
+    /// foreground: the real pointer goes to its centre and clicks. Typing
+    /// clicks the field, selects what a one-line field holds, and types.
+    /// Never a background action, and never a pattern call: what the user
+    /// sees is what happened.
+    fn run_screen_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
+        // No whole-screen table was ever sent (Private capture, or a backend
+        // that reads only a bound target): there is nothing an id could mean.
+        if !matches!(self.cfg.scope, CaptureScope::FullScreen { .. }) || self.tables.is_empty() {
+            return Err("no_target_app".into());
+        }
+        let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
+        let n = match line {
+            Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
+            _ => unreachable!(),
+        };
+        if n != r.n {
+            return Err("bad_command: element id differs from the table reference".into());
+        }
+        let (_, table) = self.tables.iter().find(|(t, _)| *t == r.table).ok_or("stale_target")?;
+        let el = table.iter().find(|e| e.n == Some(n)).cloned().ok_or("stale_target")?;
+        let m = self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?;
+        let parts = self.b.ax.screen(m.region, m.frame)?.ok_or("stale_target")?;
+        let (now, _) = privacy::screen_table(&parts, m.frame);
+        let current = privacy::same_or_moved(&el, &now).ok_or("stale_target")?;
+        if current.enabled == Some(false) && !matches!(line, Line::FocusElement { .. }) {
+            return Err("element_disabled".into());
+        }
+        let bad = |e| format!("bad_command: {e}");
+        let (x, y) = (current.x + current.w / 2, current.y + current.h / 2);
+        let click = plan::plan(&lines::parse(&format!("click {x} {y}")).map_err(bad)?, &m)?;
+        let mut keys = Vec::new();
+        if let Line::TypeElement { text, .. } = line {
+            if current.role == "field" {
+                // A one-line field: the text replaces what it held.
+                keys.extend(plan::plan(&lines::parse("press ctrl+a").map_err(bad)?, &m)?);
+            }
+            keys.extend(plan::plan(&Line::Type { text: text.clone() }, &m)?);
+        }
+        let read_back = json!({ "role": current.role, "title": current.title, "label": current.label });
+        if self.cfg.mode == Mode::DryRun {
+            let planned: Vec<String> = click.iter().chain(keys.iter()).map(ToString::to_string).collect();
+            return Ok(json!({ "via": "dry-run", "planned": planned, "element": read_back }));
+        }
+        let mut posted = self.b.input.post(&click, self.cfg.mode, None);
+        if posted.is_ok() && !keys.is_empty() {
+            // The click moves the keyboard to the field before the keys go.
+            std::thread::sleep(SCREEN_FOCUS_WAIT);
+            posted = self.b.input.post(&keys, self.cfg.mode, None);
+        }
+        match posted {
+            Ok(via) => Ok(json!({ "via": via, "element": read_back })),
+            Err(e) => {
+                let released = self.release_input();
+                if !released.is_empty() {
+                    self.log.push(format!("released after a failed post: {released:?}"));
+                }
+                Err(e)
+            }
+        }
+    }
+
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
-        let target = self.binding().ok_or("no_target_app")?;
+        let Some(target) = self.binding() else {
+            return self.run_screen_element(c, line);
+        };
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
             Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,

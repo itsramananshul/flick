@@ -296,6 +296,17 @@ pub struct AxElement {
     /// `Some(false)` for a disabled element; omitted when enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// `Some(true)` for the text field that has the keyboard; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focused: Option<bool>,
+    /// `Some(true)` for a selected tab, row or radio button; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<bool>,
+    /// `menu`, `popover`, `sheet`, `dialog`: on top of the app. `taskbar`
+    /// (`menubar`, `dock` on macOS): the system's own bar, only in a
+    /// whole-screen table.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,

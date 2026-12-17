@@ -63,8 +63,9 @@ pub mod property {
     pub const AUTOMATION_ID: i32 = 30011;
     pub const HELP_TEXT: i32 = 30013;
     pub const IS_PASSWORD: i32 = 30019;
+    pub const HAS_KEYBOARD_FOCUS: i32 = 30008;
 
-    pub const CACHED: [i32; 8] = [
+    pub const CACHED: [i32; 9] = [
         BOUNDING_RECTANGLE,
         PROCESS_ID,
         CONTROL_TYPE,
@@ -73,6 +74,7 @@ pub mod property {
         AUTOMATION_ID,
         HELP_TEXT,
         IS_PASSWORD,
+        HAS_KEYBOARD_FOCUS,
     ];
 }
 
@@ -134,6 +136,8 @@ pub struct UiaElement {
     pub is_enabled: bool,
     /// UIA_IsPasswordPropertyId.
     pub is_password: bool,
+    /// UIA_HasKeyboardFocusPropertyId.
+    pub has_focus: bool,
     pub process_id: u32,
     /// BoundingRectangle mapped to frame pixels by the backend.
     pub rect: [i64; 4],
@@ -156,6 +160,13 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
         id: non_empty(&e.automation_id),
         value: if e.is_password { None } else { e.value.clone() },
         enabled: e.is_enabled,
+        // Only a text control says it has the keyboard: a focused button or
+        // list is not where typing goes.
+        focused: e.has_focus && matches!(e.control_type, control::EDIT | control::COMBO_BOX | control::DOCUMENT),
+        // Not read yet: SelectionItemPattern.IsSelected and
+        // TogglePattern.ToggleState (docs/element-first.md).
+        selected: false,
+        on: None,
         secure: e.is_password,
         owner: start_time(e.process_id).map(|start_time| TargetBinding {
             pid: e.process_id,

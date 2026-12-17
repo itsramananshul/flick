@@ -202,6 +202,12 @@ pub struct AxNode {
     pub id: Option<String>,
     pub value: Option<String>,
     pub enabled: bool,
+    /// It has the keyboard (text fields only).
+    pub focused: bool,
+    /// A selected tab, row or radio button.
+    pub selected: bool,
+    /// A checkbox or switch: on or off. None: not an on-off control, or unread.
+    pub on: Option<bool>,
     /// Password or other protected text: never listed, nor anything under it.
     pub secure: bool,
     pub owner: Option<TargetBinding>,
@@ -258,8 +264,11 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
             label: n.label.clone(),
             placeholder: n.placeholder.clone(),
             id: n.id.clone(),
-            value: n.value.clone(),
+            value: wire_value(n),
             enabled: (!n.enabled).then_some(false),
+            focused: n.focused.then_some(true),
+            selected: n.selected.then_some(true),
+            layer: None,
             x: n.rect[0],
             y: n.rect[1],
             w: n.rect[2],
@@ -267,6 +276,161 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
         })
         .collect();
     (table, truncated)
+}
+
+/// The value a table carries: the field's text, or `on` / `off` for a
+/// checkbox or switch (the brain prints those as a state).
+fn wire_value(n: &AxNode) -> Option<String> {
+    n.value
+        .clone()
+        .or_else(|| n.on.map(|on| if on { "on" } else { "off" }.to_string()))
+}
+
+/// One piece of a whole-screen read: the window in front, a window of the
+/// same app on top of it (a menu, a drop-down, a dialog it owns), or the
+/// taskbar.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ScreenPart {
+    /// None: the window in front. `menu`, `popover`, `sheet`, `dialog`: on
+    /// top of it. `taskbar`: the system's own bar.
+    pub layer: Option<&'static str>,
+    pub roots: Vec<AxNode>,
+}
+
+/// Layers that sit on top of the window in front: listed first.
+pub const ON_TOP_LAYERS: [&str; 4] = ["menu", "popover", "sheet", "dialog"];
+pub const TASKBAR_LAYER: &str = "taskbar";
+/// When a screen has more than MAX_ELEMENTS, the taskbar still gets this many.
+pub const TASKBAR_RESERVE: usize = 24;
+
+/// The relevance group of a node in a whole-screen table, lowest first:
+/// 0 enabled controls on top, 1 the focused field, 2 the app's enabled
+/// controls, 3 the taskbar, 4 disabled controls, 5 text and images.
+fn screen_group(n: &AxNode, layer: Option<&str>) -> Option<u8> {
+    let role = n.role.as_str();
+    if CONTROLS.contains(&role) {
+        Some(if !n.enabled {
+            4
+        } else if layer.is_some_and(|l| ON_TOP_LAYERS.contains(&l)) {
+            0
+        } else if layer == Some(TASKBAR_LAYER) {
+            3
+        } else if n.focused {
+            1
+        } else {
+            2
+        })
+    } else if CONTENT.contains(&role) && layer != Some(TASKBAR_LAYER) {
+        Some(5)
+    } else {
+        None
+    }
+}
+
+/// Build the numbered element table of a whole shared screen: what is on top
+/// first, then the focused field, the controls of the window in front, the
+/// taskbar, disabled controls, then text and images; each group in reading
+/// order, at most 150 (`truncated` when more). The cap is by relevance: with
+/// too many elements the controls keep their place, the taskbar keeps up to
+/// TASKBAR_RESERVE, and text takes what is left. Secure fields and their
+/// subtrees, and nodes whose centre is outside the frame, are dropped.
+pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, bool) {
+    let mut found: Vec<(u8, Option<&'static str>, &AxNode)> = Vec::new();
+    fn walk<'a>(
+        n: &'a AxNode,
+        layer: Option<&'static str>,
+        frame: [u32; 2],
+        out: &mut Vec<(u8, Option<&'static str>, &'a AxNode)>,
+    ) {
+        if n.secure {
+            return; // the whole subtree
+        }
+        let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);
+        let inside =
+            n.rect[2] > 0 && n.rect[3] > 0 && cx >= 0 && cy >= 0 && cx < frame[0] as i64 && cy < frame[1] as i64;
+        if let (Some(g), true) = (screen_group(n, layer), inside) {
+            out.push((g, layer, n));
+        }
+        for c in &n.children {
+            walk(c, layer, frame, out);
+        }
+    }
+    for p in parts {
+        for r in &p.roots {
+            walk(r, p.layer, frame, &mut found);
+        }
+    }
+    found.sort_by_key(|(g, _, n)| (*g, n.rect[1], n.rect[0]));
+    let truncated = found.len() > MAX_ELEMENTS;
+    if truncated {
+        let count = |g: u8| found.iter().filter(|(x, _, _)| *x == g).count();
+        let taskbar = count(3).min(TASKBAR_RESERVE);
+        let controls = (count(0) + count(1) + count(2)).min(MAX_ELEMENTS - taskbar);
+        let disabled = count(4).min(MAX_ELEMENTS - taskbar - controls);
+        let content = MAX_ELEMENTS - taskbar - controls - disabled;
+        // What each bucket may still take: controls, taskbar, disabled, content.
+        let mut left = [controls, taskbar, disabled, content];
+        found.retain(|(g, _, _)| {
+            let bucket = match *g {
+                0..=2 => 0,
+                3 => 1,
+                4 => 2,
+                _ => 3,
+            };
+            let keep = left[bucket] > 0;
+            if keep {
+                left[bucket] -= 1;
+            }
+            keep
+        });
+    }
+    let table = found
+        .into_iter()
+        .enumerate()
+        .map(|(i, (_, layer, n))| AxElement {
+            n: Some(i as u32 + 1),
+            role: n.role.clone(),
+            title: n.title.clone(),
+            label: n.label.clone(),
+            placeholder: n.placeholder.clone(),
+            id: n.id.clone(),
+            value: wire_value(n),
+            enabled: (!n.enabled).then_some(false),
+            focused: n.focused.then_some(true),
+            selected: n.selected.then_some(true),
+            layer: layer.map(str::to_string),
+            x: n.rect[0],
+            y: n.rect[1],
+            w: n.rect[2],
+            h: n.rect[3],
+        })
+        .collect();
+    (table, truncated)
+}
+
+/// The element of an older table in a fresh read of the screen: the same
+/// role, names and layer at the same place (within a pixel), else the one
+/// element with that role, layer and a name that moved (the page scrolled, a
+/// window was dragged). None: it is gone, or cannot be told from another.
+pub fn same_or_moved(el: &AxElement, now: &[AxElement]) -> Option<AxElement> {
+    fn names(e: &AxElement) -> [&Option<String>; 4] {
+        [&e.title, &e.label, &e.placeholder, &e.id]
+    }
+    let alike: Vec<&AxElement> = now
+        .iter()
+        .filter(|e| e.role == el.role && e.layer == el.layer && names(e) == names(el))
+        .collect();
+    let near = |e: &AxElement| {
+        (e.x - el.x).abs() <= 1 && (e.y - el.y).abs() <= 1 && (e.w - el.w).abs() <= 1 && (e.h - el.h).abs() <= 1
+    };
+    if let Some(e) = alike.iter().find(|e| near(**e)) {
+        return Some(AxElement::clone(e));
+    }
+    let named = names(el).iter().any(|n| n.is_some());
+    match alike.as_slice() {
+        [e] if named => Some(AxElement::clone(e)),
+        _ => None,
+    }
 }
 
 /// `client.state.frontmost_app`: the target's name when it is frontmost, else
@@ -433,6 +597,119 @@ mod tests {
         let many: Vec<AxNode> = (0..200).map(|i| node("button", "b", APP, [i, 0, 1, 1])).collect();
         let (table, truncated) = element_table(&many, APP, [400, 300]);
         assert_eq!((table.len(), truncated), (MAX_ELEMENTS, true));
+    }
+
+    #[test]
+    fn screen_table_lists_what_is_on_top_first_and_marks_the_taskbar() {
+        let mut window = node("window", "Notes", APP, [0, 0, 400, 260]);
+        let mut password = node("field", "Password", APP, [10, 200, 200, 20]);
+        password.secure = true;
+        password.children.push(node("text", "inner", APP, [12, 202, 10, 10]));
+        let mut search = node("field", "Search", APP, [10, 40, 200, 20]);
+        search.focused = true;
+        search.value = Some("cats".into());
+        let mut wifi = node("checkbox", "Wi-Fi", APP, [10, 100, 80, 20]);
+        wifi.on = Some(true);
+        let mut tab = node("tab", "Week", APP, [100, 10, 60, 20]);
+        tab.selected = true;
+        let mut later = node("button", "Later", APP, [10, 70, 50, 20]);
+        later.enabled = false;
+        window.children = vec![
+            node("text", "Welcome", APP, [10, 130, 80, 10]),
+            node("button", "New", APP, [10, 10, 50, 20]),
+            tab,
+            search,
+            later,
+            wifi,
+            password,
+            node("button", "Offscreen", APP, [5000, 5000, 10, 10]),
+        ];
+        let menu = node("menuitem", "Copy", APP, [20, 150, 100, 20]);
+        let mut bar = node("group", "Taskbar", OTHER, [0, 260, 400, 40]);
+        bar.children = vec![
+            node("button", "Start", OTHER, [0, 262, 40, 36]),
+            node("text", "12:00", OTHER, [350, 270, 40, 20]),
+        ];
+        let parts = [
+            ScreenPart { layer: Some(TASKBAR_LAYER), roots: vec![bar] },
+            ScreenPart { layer: None, roots: vec![window] },
+            ScreenPart { layer: Some("menu"), roots: vec![menu] },
+        ];
+        let (table, truncated) = screen_table(&parts, [400, 300]);
+        let rows: Vec<_> = table
+            .iter()
+            .map(|e| (e.n.unwrap(), e.title.clone().unwrap(), e.layer.clone()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (1, "Copy".to_string(), Some("menu".to_string())), // on top
+                (2, "Search".to_string(), None),                   // has the keyboard
+                (3, "New".to_string(), None),
+                (4, "Week".to_string(), None),
+                (5, "Wi-Fi".to_string(), None),
+                (6, "Start".to_string(), Some("taskbar".to_string())),
+                (7, "Later".to_string(), None), // disabled
+                (8, "Welcome".to_string(), None), // text; the taskbar's clock text is not listed
+            ]
+        );
+        assert!(!truncated);
+        assert_eq!((table[1].focused, table[1].value.as_deref()), (Some(true), Some("cats")));
+        assert_eq!(table[3].selected, Some(true));
+        assert_eq!(table[4].value.as_deref(), Some("on"));
+        assert_eq!(table[6].enabled, Some(false));
+        assert!(table.iter().all(|e| e.title.as_deref() != Some("Password") && e.title.as_deref() != Some("inner")));
+    }
+
+    #[test]
+    fn a_crowded_screen_keeps_controls_and_the_taskbar_before_text() {
+        let texts: Vec<AxNode> = (0..200).map(|i| node("text", "t", APP, [i, 0, 1, 1])).collect();
+        let buttons: Vec<AxNode> = (0..100).map(|i| node("button", "b", APP, [i, 10, 1, 1])).collect();
+        let pins: Vec<AxNode> = (0..40).map(|i| node("button", "pin", OTHER, [i, 290, 1, 1])).collect();
+        let parts = [
+            ScreenPart { layer: None, roots: [texts, buttons].concat() },
+            ScreenPart { layer: Some(TASKBAR_LAYER), roots: pins },
+        ];
+        let (table, truncated) = screen_table(&parts, [400, 300]);
+        let count = |title: &str| table.iter().filter(|e| e.title.as_deref() == Some(title)).count();
+        assert!(truncated);
+        assert_eq!(table.len(), MAX_ELEMENTS);
+        assert_eq!((count("b"), count("pin"), count("t")), (100, TASKBAR_RESERVE, MAX_ELEMENTS - 100 - TASKBAR_RESERVE));
+        assert_eq!(table.iter().map(|e| e.n.unwrap()).collect::<Vec<_>>(), (1..=MAX_ELEMENTS as u32).collect::<Vec<_>>());
+        // More controls than fit: the taskbar still keeps its share.
+        let many: Vec<AxNode> = (0..300).map(|i| node("button", "b", APP, [i, 10, 1, 1])).collect();
+        let pins: Vec<AxNode> = (0..40).map(|i| node("button", "pin", OTHER, [i, 290, 1, 1])).collect();
+        let parts = [
+            ScreenPart { layer: None, roots: many },
+            ScreenPart { layer: Some(TASKBAR_LAYER), roots: pins },
+        ];
+        let (table, _) = screen_table(&parts, [400, 300]);
+        let count = |title: &str| table.iter().filter(|e| e.title.as_deref() == Some(title)).count();
+        assert_eq!((count("b"), count("pin")), (MAX_ELEMENTS - TASKBAR_RESERVE, TASKBAR_RESERVE));
+    }
+
+    #[test]
+    fn an_element_is_found_again_where_it_was_or_where_it_moved() {
+        let table = |nodes: Vec<AxNode>| screen_table(&[ScreenPart { layer: None, roots: nodes }], [400, 300]).0;
+        let before = table(vec![node("button", "Send", APP, [10, 10, 50, 20]), node("button", "Open", APP, [10, 40, 50, 20])]);
+        let send = before[0].clone();
+        // The same place, a pixel off.
+        let now = table(vec![node("button", "Send", APP, [11, 10, 50, 20])]);
+        assert_eq!(same_or_moved(&send, &now).map(|e| e.x), Some(11));
+        // The page scrolled: the one element with that role and name.
+        let now = table(vec![node("button", "Send", APP, [10, 120, 50, 20]), node("button", "Open", APP, [10, 150, 50, 20])]);
+        assert_eq!(same_or_moved(&send, &now).map(|e| e.y), Some(120));
+        // Two with the name and neither where it was: it cannot be told which.
+        let now = table(vec![node("button", "Send", APP, [10, 120, 50, 20]), node("button", "Send", APP, [10, 200, 50, 20])]);
+        assert_eq!(same_or_moved(&send, &now), None);
+        // Gone.
+        assert_eq!(same_or_moved(&send, &table(vec![node("button", "Open", APP, [10, 10, 50, 20])])), None);
+        // An unnamed element is only itself at its own place.
+        let mut bare = node("button", "", APP, [10, 10, 50, 20]);
+        bare.title = None;
+        let unnamed = table(vec![bare.clone()])[0].clone();
+        bare.rect = [10, 120, 50, 20];
+        assert_eq!(same_or_moved(&unnamed, &table(vec![bare])), None);
     }
 
     #[test]

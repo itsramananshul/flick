@@ -16,7 +16,7 @@
 use std::time::{Duration, Instant};
 
 use flick_client_core::backend::{Accessibility, AxAction};
-use flick_client_core::privacy::{AxNode, TargetBinding};
+use flick_client_core::privacy::{AxNode, ScreenPart, TASKBAR_LAYER, TargetBinding};
 use flick_client_core::protocol::AxElement;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
@@ -24,11 +24,13 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
     IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
     TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId,
+    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
     UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
     UIA_TextPatternId, UIA_ValuePatternId,
 };
+
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -44,7 +46,11 @@ const _: () = {
     assert!(UIA_AutomationIdPropertyId.0 == property::AUTOMATION_ID);
     assert!(UIA_HelpTextPropertyId.0 == property::HELP_TEXT);
     assert!(UIA_IsPasswordPropertyId.0 == property::IS_PASSWORD);
+    assert!(UIA_HasKeyboardFocusPropertyId.0 == property::HAS_KEYBOARD_FOCUS);
 };
+
+/// The taskbar's windows: the main one, and one on every other display.
+const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 /// How long `read_back` waits for posted keys to land in the field.
 const READ_BACK_WAIT: Duration = Duration::from_millis(1500);
@@ -105,6 +111,7 @@ impl WinAx {
                 help_text: e.CachedHelpText().map(|s| s.to_string()).unwrap_or_default(),
                 is_enabled: e.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
                 is_password,
+                has_focus: e.CachedHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false),
                 process_id: e.CachedProcessId().unwrap_or(0) as u32,
                 // Screen rect for now; mapped to frame pixels by `tree`.
                 rect: [
@@ -139,6 +146,20 @@ impl WinAx {
             }
             Ok(out)
         }
+    }
+
+    /// One top-level window's cached subtree, rects mapped to frame pixels.
+    /// A Store app is read from its CoreWindow. None: it closed meanwhile.
+    fn read_window(&mut self, hwnd: isize, region: [f64; 4], frame: [u32; 2]) -> Result<Option<UiaElement>, String> {
+        let (_, root) = probe::owner_of(probe::hwnd(hwnd));
+        // SAFETY: a top-level window handle from this process's own listing.
+        let root = match unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) } {
+            Ok(r) => r,
+            Err(_) => return Ok(None),
+        };
+        let mut e = self.read(&root, false, 0)?;
+        map_rects(&mut e, region, frame);
+        Ok(Some(e))
     }
 
     /// The text of the target's field that takes keys (input::focus_window),
@@ -239,6 +260,62 @@ impl Accessibility for WinAx {
         }
         let start = probe::memo_start_time();
         Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
+    }
+
+    /// The whole screen, for a session that shares all of it: the taskbar,
+    /// the window in front, and the windows its app shows above it (a menu,
+    /// a drop-down, a dialog it owns). Windows of the same app below the one
+    /// in front are covered or inactive and are not read; no other app is
+    /// read. Password fields and what is under them are never read, as in
+    /// `tree`.
+    fn screen(&mut self, region: [f64; 4], frame: [u32; 2]) -> Result<Option<Vec<ScreenPart>>, String> {
+        self.store.clear();
+        self.last.clear();
+        let start = probe::memo_start_time();
+        let mut read: Vec<(Option<&'static str>, UiaElement)> = Vec::new();
+        // The taskbar first: it is small, and MAX_NODES then cuts a huge app, not it.
+        let mut bars: Vec<isize> = Vec::new();
+        for w in probe::raw_windows() {
+            if w.visible && !w.cloaked && TASKBAR_CLASSES.contains(&w.class.as_str()) {
+                bars.push(w.hwnd);
+                if let Some(e) = self.read_window(w.hwnd, region, frame)? {
+                    read.push((Some(TASKBAR_LAYER), e));
+                }
+            }
+        }
+        // SAFETY: a plain read.
+        let front = unsafe { GetForegroundWindow() };
+        let front_raw = front.0 as isize;
+        if !front.0.is_null() && !bars.contains(&front_raw) {
+            let (pid, _) = probe::owner_of(front);
+            // The app's windows on screen, topmost first.
+            let order: Vec<isize> = match probe::start_time(pid) {
+                Some(start_time) => winlist::paint_order(&probe::windows(), TargetBinding { pid, start_time })
+                    .into_iter()
+                    .rev()
+                    .map(|(h, _)| h)
+                    .collect(),
+                None => Vec::new(),
+            };
+            let above = order.iter().position(|h| *h == front_raw).unwrap_or(0);
+            for h in &order[..above] {
+                if let Some(e) = self.read_window(*h, region, frame)? {
+                    read.push((Some("menu"), e));
+                }
+            }
+            if let Some(e) = self.read_window(front_raw, region, frame)? {
+                read.push((None, e));
+            }
+        }
+        let parts = read
+            .iter()
+            .map(|(layer, e)| ScreenPart {
+                layer: *layer,
+                roots: vec![uia::to_ax(e, &start)],
+            })
+            .collect();
+        self.last = read.into_iter().map(|(_, e)| e).collect();
+        Ok(Some(parts))
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
