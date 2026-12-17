@@ -42,6 +42,10 @@ final class Voice: VoiceSession {
     private var installed = false
     private var failures = 0
     private var draft = ""
+    /// Always listening: the pieces of one sentence said with pauses, until the user is done.
+    private var sentence = SpokenSentence()
+    private var check: Task<Void, Never>?
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     var preview: (String) -> Void = { _ in }
     var command: (String) -> Void = { _ in }
     var failure: (String) -> Void = { _ in }
@@ -113,37 +117,85 @@ final class Voice: VoiceSession {
                 if !words.isEmpty && words != self.draft {
                     self.failures = 0
                     let phrase = words.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                    if SpokenSentence.startsOver(from: self.draft, to: words) {
+                        // The words before the pause were dropped from the transcript: keep
+                        // them as a finished piece of the sentence.
+                        if let stop = self.sentence.final(self.draft, at: Self.now) {
+                            self.draft = stop
+                            return self.commit(reason: "stop")
+                        }
+                        SessionLog.record("speech piece restart")
+                    }
                     self.draft = words
-                    if ["stop", "cancel", "home", "go home", "scroll down", "scroll up"].contains(phrase) {
+                    // A stop is never held. Navigation words act at once only when they are not
+                    // the end of a sentence already under way.
+                    if ["stop", "cancel"].contains(phrase)
+                        || (!self.sentence.isHolding && ["home", "go home", "scroll down", "scroll up"].contains(phrase)) {
                         self.preview(words)
                         guard self.generation == ticket else { return }
                         self.commit(reason: "local")
                         return
                     }
-                    self.preview(words)
+                    self.preview(self.sentence.partial(words, at: Self.now))
+                    guard self.generation == ticket else { return }
+                    self.schedule()
                     // A pause between partial transcripts need not be a pause in speech.
                     // Give the on-device recognizer time to revise a short prefix.
                     let delay = words.split(whereSeparator: \.isWhitespace).count < 3 ? 1200 : 900
                     self.silence?.cancel()
                     self.silence = Task {
                         try? await Task.sleep(for: .milliseconds(delay))
-                        if !Task.isCancelled && self.generation == ticket { self.commit(reason: "quiet") }
+                        if !Task.isCancelled && self.generation == ticket { self.endPiece(reason: "quiet") }
                     }
                 }
-                if final { self.commit(reason: "final") }
+                if final { self.endPiece(reason: "final") }
             }
         }
     }
 
+    /// Acts on the words heard now (a stop, or a navigation word), dropping anything held.
     private func commit(reason: String) {
         SessionLog.record("speech commit " + reason)
         let text = draft
+        sentence.clear()
+        check?.cancel()
         listen()
         if !text.isEmpty { command(text) }
     }
 
+    /// The recognizer's words stopped changing: one piece of a sentence is finished. A fresh
+    /// recognition request hears the next piece, and the sentence is acted on once the user has
+    /// been quiet long enough for what the words so far say (longer after "plus" or "and").
+    private func endPiece(reason: String) {
+        let text = draft
+        listen()
+        if let now = sentence.final(text, at: Self.now) {
+            SessionLog.record("speech commit stop")
+            check?.cancel()
+            if !now.isEmpty { command(now) }
+            return
+        }
+        SessionLog.record("speech piece " + reason + (SpokenSentence.goesOn(sentence.text) ? " continues" : ""))
+        schedule()
+    }
+
+    private func schedule() {
+        check?.cancel()
+        guard let at = sentence.nextCheckAt else { return }
+        check = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, at - Self.now)))
+            guard !Task.isCancelled, let self else { return }
+            if let text = self.sentence.due(at: Self.now) {
+                SessionLog.record("speech commit sentence")
+                if !text.isEmpty { self.command(text) }
+            } else {
+                self.schedule()
+            }
+        }
+    }
+
     func speak(_ text: String) {
-        guard draft.isEmpty else { return }
+        guard draft.isEmpty, !sentence.isHolding else { return }
         hush()
         let reply = AVSpeechUtterance(string: text)
         reply.voice = AVSpeechSynthesisVoice(language: "en-US")
@@ -155,6 +207,8 @@ final class Voice: VoiceSession {
     func end() {
         generation += 1
         silence?.cancel()
+        check?.cancel()
+        sentence.clear()
         recognition?.cancel()
         recognition = nil
         hush()

@@ -12,6 +12,7 @@
 		1D20CD95E35368199C7A659E /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C2335CE5A55A09CDAD2F0D4 /* Preferences.swift */; };
 		29C1E080C7C565EB15DABB6C /* SessionLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF267955DCE224CF49F03132 /* SessionLog.swift */; };
 		2C00628164ADB5C92E2A9F03 /* RunnerClient in Frameworks */ = {isa = PBXBuildFile; productRef = 2BBD283469CB42758BE7E0A5 /* RunnerClient */; };
+		2C9F893499F2EA9AD1CDD6FE /* SpokenSentence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0532F47FF2433355827614AB /* SpokenSentence.swift */; };
 		3B05148558317EA3D9AB6E99 /* Island.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DF1DBAA51947CA877AF2307 /* Island.swift */; };
 		3D1FC72DA1FA81F74E321DAF /* Sail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 366F7D22E207385F314DEAEC /* Sail.swift */; };
 		4A8D64AC83EE013D4F90A948 /* FlickIsland.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F4F907298860E27438D173A5 /* FlickIsland.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -22,6 +23,7 @@
 		78EB5A5059A7DD9B869DAB2D /* LinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9896484729CF513E231472F /* LinkTests.swift */; };
 		7AFEEDFCB8682A6FED4D3BD8 /* FlickTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CB5978DE4771D876545601C /* FlickTests.swift */; };
 		7DC13D9302B8FDD97B91B445 /* DotWaves.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3607B52E5BA4EACEA847875 /* DotWaves.swift */; };
+		8AF945CFC4428A758B197B06 /* SpokenSentenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 759577B1C7942788B6304275 /* SpokenSentenceTests.swift */; };
 		8DFCFEA255668D74F38EB5A2 /* StardiveProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 5D00D311D0772CA53192D86F /* StardiveProtocol */; };
 		99AC10668F6269A424DA946F /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C37950AAA553A7527A95FAB5 /* Voice.swift */; };
 		9A942FB644811118321ECA61 /* ActionModels in Frameworks */ = {isa = PBXBuildFile; productRef = 7BBAC0D2E02A0FBEDABF6E75 /* ActionModels */; };
@@ -77,6 +79,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0532F47FF2433355827614AB /* SpokenSentence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenSentence.swift; sourceTree = "<group>"; };
 		0BA3BFD06CB1B7D6D0E94B14 /* ActionModels */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ActionModels; path = vendor/Stardive/Core/ActionModels; sourceTree = SOURCE_ROOT; };
 		1FAFC4CF41D88BCF41AE9A15 /* RunnerClient */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RunnerClient; path = vendor/Stardive/Core/RunnerClient; sourceTree = SOURCE_ROOT; };
 		1FB456A4F657D7BE126695E3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -88,6 +91,7 @@
 		57688E42E4E814452E90C8CB /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
 		5C2335CE5A55A09CDAD2F0D4 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
 		6B666BF1EF0BBE81517860C7 /* LinkNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkNode.swift; sourceTree = "<group>"; };
+		759577B1C7942788B6304275 /* SpokenSentenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenSentenceTests.swift; sourceTree = "<group>"; };
 		7C33DACDCA051C9CF8EBCC3F /* Flick.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Flick.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7CB5978DE4771D876545601C /* FlickTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlickTests.swift; sourceTree = "<group>"; };
 		7DF1DBAA51947CA877AF2307 /* Island.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Island.swift; sourceTree = "<group>"; };
@@ -175,6 +179,7 @@
 				5C2335CE5A55A09CDAD2F0D4 /* Preferences.swift */,
 				B1E11BA79FF76DB637874D87 /* Remote.swift */,
 				AF267955DCE224CF49F03132 /* SessionLog.swift */,
+				0532F47FF2433355827614AB /* SpokenSentence.swift */,
 				C37950AAA553A7527A95FAB5 /* Voice.swift */,
 			);
 			path = Flick;
@@ -195,6 +200,7 @@
 				B9EA40E49131E7BD1BA7839A /* LinkShotsTests.swift */,
 				E9896484729CF513E231472F /* LinkTests.swift */,
 				38B543694762E084074F1FC8 /* PhoneTests.swift */,
+				759577B1C7942788B6304275 /* SpokenSentenceTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -383,6 +389,7 @@
 				1BB13530F4152944162BB4CE /* LinkShotsTests.swift in Sources */,
 				78EB5A5059A7DD9B869DAB2D /* LinkTests.swift in Sources */,
 				EA2D33D8EC2D6B6FB2D6749D /* PhoneTests.swift in Sources */,
+				8AF945CFC4428A758B197B06 /* SpokenSentenceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -422,6 +429,7 @@
 				3D1FC72DA1FA81F74E321DAF /* Sail.swift in Sources */,
 				BD73195FFBA63CBB236E262E /* SessionActivity.swift in Sources */,
 				29C1E080C7C565EB15DABB6C /* SessionLog.swift in Sources */,
+				2C9F893499F2EA9AD1CDD6FE /* SpokenSentence.swift in Sources */,
 				99AC10668F6269A424DA946F /* Voice.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

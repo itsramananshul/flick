@@ -63,6 +63,8 @@ final class Assistant: ObservableObject {
     private var input: Task<Void, Never>?
     private var heard = ""
     private var speaking = false
+    /// The speech being heard has interrupted the running task (see `voice.preview`).
+    private var interrupted = false
 
     private let voice: VoiceSession
     private var remote: Remote?
@@ -92,9 +94,18 @@ final class Assistant: ObservableObject {
         voice.preview = { [weak self] words in
             guard let self, running else { return }
             self.voice.hush()
+            // Words that may go on the task running on this iPhone ("plus 3 plus 2 plus
+            // one") leave it working; only a command of its own interrupts it at once.
+            let mayFold = foldsIntoTurn && !SpokenSentence.isNewInstruction(words)
             if !speaking {
-                SessionLog.record("speech partial interrupt=\(phoneTurn)")
+                SessionLog.record("speech partial interrupt=\(phoneTurn && !mayFold)")
                 speaking = true
+            }
+            if !interrupted && mayFold {
+                // Still cancels a countdown before a risky action (AgentLoop.handle(partial:)).
+                enqueue { await $0.handle(partial: words) }
+            } else if !interrupted {
+                interrupted = true
                 cancelTurn()
                 if phoneTurn {
                     phoneTurn = false
@@ -136,6 +147,7 @@ final class Assistant: ObservableObject {
         settings = false
         heard = ""
         speaking = false
+        interrupted = false
         refreshSetup()
         SessionLog.record("session start target=" + (targetMac ? "computer" : "phone"))
         loop = makeLoop(base, model, access)
@@ -218,6 +230,8 @@ final class Assistant: ObservableObject {
         if linkTurn { reportLink(status) }
         seconds = status.countdown.map(Int.init)
         working = [.thinking, .acting, .confirming].contains(status.phase)
+        // The task is over even while the user speaks: what they say next starts a new one.
+        if status.phase == .listening { phoneTurn = false }
         guard !speaking else { return }
         var line = status.label
         switch status.phase {
@@ -232,7 +246,6 @@ final class Assistant: ObservableObject {
             answer(line)
             return
         case .listening:
-            phoneTurn = false
             island.show(heard, "Listening", seconds: nil)
             return
         default: break
@@ -241,15 +254,29 @@ final class Assistant: ObservableObject {
         island.show(heard, line, seconds: seconds)
     }
 
+    /// A phone task of the user's own is running here, so more words can join it.
+    private var foldsIntoTurn: Bool { phoneTurn && !linkTurn && current == nil }
+
     func handle(_ text: String) {
         guard running else { return }
         speaking = false
+        interrupted = false
         heard = text
         if link.answerVoice(text) { return }
         if Request(text, paired: false) == .stop {
             SessionLog.record("command target=local heard=" + SessionLog.transcript(text))
             link.userStopped()
             end()
+            return
+        }
+        if foldsIntoTurn, Request(text, paired: false) == .phone(text), !link.namesDevice(text),
+           !SpokenSentence.isNewInstruction(text) {
+            // Said after the task started: the rest of the sentence, or an addition. The loop
+            // takes it as a correction, keeping the instruction before it and the steps done.
+            guard !SpokenSentence.isFragment(text) else { return }
+            SessionLog.record("command target=phone fold heard=" + SessionLog.transcript(text))
+            working = true
+            enqueue { await $0.handle(utterance: text) }
             return
         }
         cancelTurn()

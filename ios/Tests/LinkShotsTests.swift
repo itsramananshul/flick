@@ -16,7 +16,9 @@ final class LinkShotsTests: XCTestCase {
     private let pin = String(repeating: "ab", count: 32)
 
     override func setUpWithError() throws {
-        let dir = try XCTUnwrap(ProcessInfo.processInfo.environment["FLICK_SHOTS_DIR"], "set FLICK_SHOTS_DIR to render")
+        guard let dir = ProcessInfo.processInfo.environment["FLICK_SHOTS_DIR"] else {
+            throw XCTSkip("set FLICK_SHOTS_DIR to render")
+        }
         out = URL(fileURLWithPath: dir)
         try FileManager.default.createDirectory(at: out!, withIntermediateDirectories: true)
         keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }

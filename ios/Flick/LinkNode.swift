@@ -185,14 +185,24 @@ final class LinkNode {
     /// The text to run on this iPhone, or nil when it went to another device (or was refused out loud).
     func route(_ text: String) -> String? {
         guard !desktops.isEmpty else { return text }
-        let me = LinkRoute.Node(id: LinkStore.nodeID, name: LinkStore.nodeName, kind: "iphone", via: nil)
-        let computers = desktops.map { LinkRoute.Node(id: $0.id, name: $0.name, kind: $0.kind, via: $0.id) }
-        switch LinkRoute.route(text, me: me, desktops: computers, phones: Array(rosters.values),
-                               defaultTarget: LinkStore.defaultTarget, seen: seen) {
+        switch decide(text, defaultTarget: LinkStore.defaultTarget) {
         case .here(let rest): return rest
         case .refused(_, let reason): say?(reason); return nil
         case .remote(let rest, let node): send(rest, to: node); return nil
         }
+    }
+
+    /// Whether `text` names a device ("on my Mac, …", "on my phone …"): such words are
+    /// routed as a request of their own, never folded into the task running here.
+    func namesDevice(_ text: String) -> Bool {
+        decide(text, defaultTarget: nil) != .here(text)
+    }
+
+    private func decide(_ text: String, defaultTarget: String?) -> LinkRoute.Decision {
+        let me = LinkRoute.Node(id: LinkStore.nodeID, name: LinkStore.nodeName, kind: "iphone", via: nil)
+        let computers = desktops.map { LinkRoute.Node(id: $0.id, name: $0.name, kind: $0.kind, via: $0.id) }
+        return LinkRoute.route(text, me: me, desktops: computers, phones: Array(rosters.values),
+                               defaultTarget: defaultTarget, seen: seen)
     }
 
     /// "Yes" or "no" while another device waits for an answer here.
