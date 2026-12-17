@@ -659,3 +659,56 @@ def test_the_cli_reads_the_bundle_id_only_when_one_app_takes_the_keys(front, ref
     brain._refocus_target = refocus
     brain.cfg = BrainConfig(app_client=app_client)
     assert asyncio.run(brain.front_bundle()) == expect
+
+
+# ------------------------------------------- a keypad app's Return is "=" (macOS)
+
+
+@pytest.mark.parametrize("app", ["com.apple.calculator", "com.apple.Calculator"])
+def test_plain_return_in_calculator_runs_without_asking(monkeypatch, app):
+    """Live, Background mode: "work out 128 times 7" typed 128*7, then `press
+    return` asked with nobody there to answer, timed out and stopped the task."""
+    assert verdict(monkeypatch, "press return", None, app=app).action == "allow"
+
+
+@pytest.mark.parametrize("keys", ["cmd+return", "shift+return", "option+return", "space"])
+def test_a_chord_or_space_in_calculator_still_asks(monkeypatch, keys):
+    assert verdict(monkeypatch, f"press {keys}", None, app="com.apple.calculator").action == "confirm"
+
+
+@pytest.mark.parametrize("app", [None, "", "com.apple.calculator.evil", "com.apple.mail", "com.apple.Terminal"])
+def test_unknown_focus_return_elsewhere_still_asks(monkeypatch, app):
+    assert verdict(monkeypatch, "press return", None, app=app).action == "confirm"
+
+
+def test_windows_keeps_asking_in_a_calculator(monkeypatch):
+    assert verdict(monkeypatch, "press return", None, platform="windows", app="com.apple.calculator").action == "confirm"
+
+
+def test_a_send_field_in_calculator_still_asks(monkeypatch):
+    focus = el(1, "AXTextArea", "Message", 0, 0)
+    assert verdict(monkeypatch, "press return", focus, app="com.apple.calculator").action == "confirm"
+
+
+@pytest.mark.parametrize(
+    "line, focus, held, keeps",
+    [
+        ("press 7", None, set(), True),  # Calculator's keypad: no text focus, keys still go there
+        ("press return", None, set(), True),
+        ("press return", LINK, set(), True),  # the keys go to one process whatever they press
+        ("press cmd+tab", None, set(), False),  # a chord may switch apps
+        ("press return", None, {"cmd"}, False),
+    ],
+)
+def test_keys_keep_the_app_where_they_go_to_one_process(line, focus, held, keeps):
+    assert keeps_app(parse_line(line), None, focus, frozenset(held), keys_keep_app=True) is keeps
+
+
+@pytest.mark.parametrize(
+    "mode, platform, keeps",
+    [("background", "macos", True), ("background", "windows", False), ("drive", "macos", False)],
+)
+def test_only_mac_background_keys_keep_the_app(mode, platform, keeps):
+    brain = Stub(executor=Stub(s=Stub(mode=mode, platform=platform)))
+    assert SessionBrain.keys_keep_app(brain) is keeps
+    assert Brain.keys_keep_app(Brain.__new__(Brain)) is False

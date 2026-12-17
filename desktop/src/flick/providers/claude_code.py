@@ -31,6 +31,9 @@ FLAGS = (
     "--input-format", "stream-json", "--output-format", "stream-json",
     "--system-prompt", "Follow the Flick planner instructions. Return plain command lines only. Never call tools.",
 )
+# `system` events that only report progress: a token count while it thinks, and
+# what the session is for. Accepted before or after init; they never count as init.
+STATUS_SUBTYPES = frozenset({"thinking_tokens", "dev_intent"})
 REFUSED = "Claude Code did not confirm a tool-free turn. Check your CLI version and managed settings."
 MAX_OUTPUT = 1024 * 1024
 
@@ -54,6 +57,8 @@ async def _reply(reader: asyncio.StreamReader) -> str:
         if not isinstance(event, dict) or result is not None:
             raise ProviderError(REFUSED)
         kind = event.get("type")
+        if kind == "system" and event.get("subtype") in STATUS_SUBTYPES:
+            continue  # progress notes from newer CLIs (2.1.35x): no text, no tool, no answer
         if kind == "system" and event.get("subtype") == "init":
             if initialized or event.get("tools") != [] or event.get("mcp_servers") != []:
                 raise ProviderError(REFUSED)

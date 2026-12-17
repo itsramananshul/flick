@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import uuid
@@ -367,6 +368,7 @@ RECOVERY_HINTS = {
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
+BUNDLE_WAIT_S = 0.4  # how long a turn waits for the focus read that follows the last command
 
 
 def _cmd_serial(cmd_id) -> int:
@@ -415,6 +417,13 @@ class SessionBrain(Brain):
         else the app the client reports in front."""
         return self.executor.s.target_app or self.frontmost_app()
 
+    def keys_keep_app(self):
+        """Background mode: the Mac client posts keys to one app's process
+        (the target, else the app last pointed at), and only a pointer line
+        changes which, so a plain key never moves them."""
+        s = self.executor.s
+        return s.mode == "background" and resolve_platform(s.platform) == "macos"
+
     def clicks_keep_app(self):
         """Keys go to the target's process whatever a click hits: Background
         mode with a target app, or Private capture (Drive posts keys to the
@@ -427,19 +436,37 @@ class SessionBrain(Brain):
     async def front_bundle(self):
         """The bundle id the client reports for the app input goes to
         (client.state `frontmost_bundle`: in Private mode the target's, only
-        while it is in front). Trusted only from a report whose focus was read
-        after the last command this session sent finished (`after_cmd` is that
-        command): an older one may name Notes while a scroll since sent keys
-        to Slack (a move or scroll does not mark focus as moved). No report
-        that fresh: None, and Return asks."""
+        while it is in front; in Background mode the app keys go to). Trusted
+        only from a report whose focus was read after the last command this
+        session sent finished (`after_cmd` is that command): an older one may
+        name Notes while a scroll since sent keys to Slack (a move or scroll
+        does not mark focus as moved). The read that follows a command can
+        still be on its way when the next turn starts: wait for it briefly.
+        No report that fresh: None, and Return asks. A report that found
+        nothing focused (role "", as in Calculator) still names the app."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + BUNDLE_WAIT_S
+        while True:
+            bundle, pending = self._bundle_now()
+            if bundle is not None or not pending or loop.time() >= deadline:
+                return bundle
+            await asyncio.sleep(0.05)
+
+    def _bundle_now(self):
+        """(bundle or None, whether a newer focus read may still arrive)."""
         s = self.executor.s
         bundle = s.state.get("frontmost_bundle")
-        if not isinstance(bundle, str) or len(bundle) > 255 or self.client_focus() is None:
-            return None
         focus = s.state.get("ax_focus")
-        if not isinstance(focus, dict) or _cmd_serial(focus.get("after_cmd")) != s.serial:
-            return None
-        return bundle
+        if not isinstance(focus, dict):
+            return None, False  # this client sends no focus reads: nothing to wait for
+        after = _cmd_serial(focus.get("after_cmd"))
+        if after > s.serial or after < getattr(s, "focus_moved_serial", 0):
+            return None, after < s.serial
+        if after != s.serial:
+            return None, True
+        if not isinstance(bundle, str) or not bundle or len(bundle) > 255:
+            return None, False
+        return bundle, False
 
     def _note_focus_moved(self):
         # Kept on the session, not this brain: each task (and each Insert)
@@ -448,6 +475,23 @@ class SessionBrain(Brain):
         s = self.executor.s
         s.focus_moved_t = self._focus_moved_t
         s.focus_moved_serial = s.serial
+
+    def _fresh_focus_report(self):
+        """The client's last `ax_focus` report when it is fresh enough to
+        trust (see client_focus), whatever it names; else None. A report with
+        role "" says the client read focus and nothing had it."""
+        s = self.executor.s
+        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+            return None
+        f = s.state.get("ax_focus")
+        if not isinstance(f, dict):
+            return None
+        after = _cmd_serial(f.get("after_cmd"))
+        if after < getattr(s, "focus_moved_serial", 0) or after > s.serial:
+            # Older than the last focus move, or naming a command this
+            # session never sent (c_999999999999): not a report to trust.
+            return None
+        return f
 
     def client_focus(self):
         """The focused element of the target app (the frontmost app without
@@ -462,16 +506,8 @@ class SessionBrain(Brain):
         A report without `after_cmd` counts only before any line moved focus.
         Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
         that line ran."""
-        s = self.executor.s
-        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
-            return None
-        f = s.state.get("ax_focus")
-        if not isinstance(f, dict):
-            return None
-        after = _cmd_serial(f.get("after_cmd"))
-        if after < getattr(s, "focus_moved_serial", 0) or after > s.serial:
-            # Older than the last focus move, or naming a command this
-            # session never sent (c_999999999999): not a report to trust.
+        f = self._fresh_focus_report()
+        if f is None:
             return None
         role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
         if not role:

@@ -114,3 +114,27 @@ def test_turn_times_out(stub):
     stub(hang=True)
     with pytest.raises(ProviderError, match="timed out"):
         run(1)
+
+
+def test_newer_cli_status_events_are_accepted(stub):
+    """Claude Code 2.1.35x adds `system` progress events: `dev_intent` (before
+    init) and `thinking_tokens` (while it thinks). They carry no text or tool."""
+    status = {"type": "system", "subtype": "thinking_tokens", "tokens": 12}
+    stub({"type": "system", "subtype": "dev_intent", "kind": "x"}, INIT, status,
+         {"type": "assistant", "message": {"content": [{"type": "text", "text": "click 3 4"}]}}, status, DONE)
+    assert run() == ["click 3 4"]
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        [{"type": "system", "subtype": "thinking_tokens"}, DONE],  # still no init
+        [INIT, {"type": "system", "subtype": "hook_response"}, DONE],  # any other system event
+        [INIT, {"type": "system", "subtype": "init", "tools": [], "mcp_servers": []}, DONE],  # init twice
+        [INIT, DONE, {"type": "system", "subtype": "thinking_tokens"}],  # anything after the result
+    ],
+)
+def test_other_system_events_still_fail_closed(stub, events):
+    stub(*events)
+    with pytest.raises(ProviderError, match="tool-free"):
+        run()

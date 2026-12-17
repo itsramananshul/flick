@@ -134,7 +134,12 @@ def moves_focus(cmd: Command) -> bool:
 
 
 def keeps_app(
-    cmd: Command, hit: dict | None, focus: dict | None, held: frozenset[str], clicks_keep_app: bool = False
+    cmd: Command,
+    hit: dict | None,
+    focus: dict | None,
+    held: frozenset[str],
+    clicks_keep_app: bool = False,
+    keys_keep_app: bool = False,
 ) -> bool:
     """A planned line after which keys surely still go to the same app:
     typing text, a move or scroll onto a known element of this turn's table
@@ -148,7 +153,10 @@ def keeps_app(
     scroll over Slack makes that Slack even while Notes stays in front. In
     Drive with Screen capture a click is system-wide: on a part of the text
     area another window covers, it lands on that window and brings it
-    forward, and keys follow the app in front."""
+    forward, and keys follow the app in front. `keys_keep_app`: keys go to
+    one app's process whatever they press (the Mac app's Background mode),
+    so a plain key (no Cmd, Control or Option) keeps them there: "press 1"
+    in Calculator, then Return, still goes to Calculator."""
     v, a = cmd.verb, cmd.args
     if held & CHORD_MODIFIERS:
         return False
@@ -160,7 +168,9 @@ def keeps_app(
         el = a.get("element") if v.startswith("el_") else hit
         return clicks_keep_app and isinstance(el, dict) and el.get("role") in TEXT_ROLES
     if v == "press":
-        return not set(a["keys"]) & CHORD_MODIFIERS and isinstance(focus, dict) and focus.get("role") in TEXT_ROLES
+        if set(a["keys"]) & CHORD_MODIFIERS:
+            return False
+        return keys_keep_app or (isinstance(focus, dict) and focus.get("role") in TEXT_ROLES)
     return False
 
 
@@ -952,7 +962,7 @@ class Brain:
             hit = self._hit(a["x"], a["y"])
         else:
             hit = None
-        if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
+        if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app(), self.keys_keep_app()):
             self._plan_app = None
         return {"targets": targets, "held": held, "app": app}
 
@@ -2204,6 +2214,11 @@ class Brain:
     def frontmost_app(self) -> str | None:
         """The frontmost app's name, when the client reports it (None: unknown)."""
         return None
+
+    def keys_keep_app(self) -> bool:
+        """Plain keys cannot move where keys go (`keeps_app`). Never here: the
+        CLI's keys go to the app in front, and a key may bring another app forward."""
+        return False
 
     def clicks_keep_app(self) -> bool:
         """A click cannot move where keys go (`keeps_app`). Never here: the

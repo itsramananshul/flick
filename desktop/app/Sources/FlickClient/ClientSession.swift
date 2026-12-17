@@ -763,9 +763,16 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
+        // Background mode with no named target: keys go by pid to the app last
+        // acted on, which is often not the app in front (Flick never brings it
+        // forward). Read focus there and name that app, so the gate judges the
+        // app a Return really reaches, not the one the user is looking at.
+        let keysPID = executor.targetPID(at: nil)
+        let keysApp: NSRunningApplication? = config.mode == .background && config.targetApp == nil
+            ? keysPID.flatMap { NSRunningApplication(processIdentifier: $0) } : nil
         if AXPermission.trusted, !readingFocus {
             readingFocus = true
-            let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+            let app = keysApp ?? AXSearch.app(target: config.targetApp, bound: capturer?.bound)
             let after = lastRanCmd
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let f = AXSearch.focus(of: app)
@@ -777,16 +784,23 @@ public final class ClientSession {
             }
         }
         let focus = lastFocus
+        // A finished read that found nothing focused is still news: role ""
+        // tells the brain which app Return goes to (Calculator never focuses
+        // an element) while still naming no element.
+        let readFocus: (role: String, title: String)? = focus.map { ($0.role, $0.title) }
+            ?? (lastFocusAfter != nil ? ("", "") : nil)
         var s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
-                            axFocus: focus.map { ($0.role, $0.title) }, focusContext: focus?.context,
+                            axFocus: readFocus, focusContext: focus?.context,
                             focusAfterCmd: lastFocusAfter)
         // Its bundle id under the same rule, and only while keys go to it:
         // the safety gate lets Return in a text area run only in a short list
         // of editor apps it names.
-        s.frontmost_bundle = Self.reportedBundle(
-            Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
-                                   hasTarget: config.isPrivate, targetPID: targetPID),
-            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+        s.frontmost_bundle = keysApp != nil
+            ? Self.reportedBundle(keysApp?.bundleIdentifier, frontPID: keysPID, keysPID: keysPID)
+            : Self.reportedBundle(
+                Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
+                                       hasTarget: config.isPrivate, targetPID: targetPID),
+                frontPID: front?.processIdentifier, keysPID: keysPID)
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         // Only on change, and the pointer only coarsely, to keep traffic low.

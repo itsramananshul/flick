@@ -947,6 +947,10 @@ CODE_EDITOR_APPS = frozenset(
     }
 )
 EDITOR_APPS = DOCUMENT_APPS | CODE_EDITOR_APPS
+# Apps with no text to send, where a plain Return is a keypad's "=": it computes
+# and can send, submit or delete nothing. With focus unknown in one of these, a
+# plain Return runs without asking. Any modifier, or any other app, still asks.
+KEYPAD_APPS = frozenset({"com.apple.calculator"})
 MULTILINE_ROLES = {"AXTextArea", "document"}
 # How a code editor's own text area names itself: Xcode's "Source Editor",
 # VS Code's and Cursor's "Editor content; ...", JetBrains' "Editor for
@@ -1621,7 +1625,14 @@ class SafetyGate:
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
-                floor = "the focused element is unknown"
+                keypad = (
+                    presses_return(cmd)
+                    and (app or "").lower() in KEYPAD_APPS
+                    and self.platform == "macos"
+                    and self.keys_down(cmd, held) == {"return"}
+                )
+                if not keypad:
+                    floor = "the focused element is unknown"
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
