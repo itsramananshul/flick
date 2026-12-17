@@ -500,9 +500,9 @@ def stage(app: Path, cache: Path, root: Path = ROOT) -> Path:
 
 
 def _project_version(root: Path) -> str:
-    import tomllib
-
-    return tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    """flick.__version__, which pyproject.toml reads (the repository's VERSION)."""
+    text = (root / "src" / "flick" / "__init__.py").read_text(encoding="utf-8")
+    return re.search(r'^__version__ = "([^"]+)"', text, re.M).group(1)
 
 
 def _path_needles(*paths: str) -> list[bytes]:

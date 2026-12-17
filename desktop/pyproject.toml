@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flick"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
 readme = "README.md"
 license = { text = "MIT" }
@@ -103,6 +103,10 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
 
 [project.scripts]
 flick = "flick.cli:main"
+
+# The repository's VERSION file, copied into flick/__init__.py (tests/test_versions_agree.py checks it).
+[tool.setuptools.dynamic]
+version = { attr = "flick.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

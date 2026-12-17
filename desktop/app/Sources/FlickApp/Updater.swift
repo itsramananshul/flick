@@ -18,6 +18,8 @@ final class Updater: ObservableObject {
         case idle
         case checking
         case upToDate(String)
+        /// A newer release without a Mac build (yet): nothing to install.
+        case noMacBuild(String)
         case available(String)
         case downloading(String)
         /// Downloaded and checked; restarts when Flick and the user are idle.
@@ -67,6 +69,7 @@ final class Updater: ObservableObject {
         case .idle: return "Flick \(current)"
         case .checking: return "Checking for updates…"
         case let .upToDate(v): return "Flick is up to date (v\(v))"
+        case let .noMacBuild(v): return "Flick is up to date (v\(current)); version \(v) has no Mac build yet"
         case let .available(v): return "Version \(v) is available"
         case let .downloading(v): return "Downloading version \(v)…"
         case let .ready(v): return "Version \(v) is ready; Flick restarts when you're away"
@@ -95,8 +98,7 @@ final class Updater: ObservableObject {
                 phase = .upToDate(v)
             case let .noMacBuild(v):
                 offer = nil
-                phase = .upToDate(current)
-                NSLog("update: \(v) has no Mac build yet")
+                phase = .noMacBuild(v)
             case let .available(v, app, sums):
                 offer = (v, app, sums)
                 phase = .available(v)
@@ -317,7 +319,7 @@ struct UpdatesPage: View {
 /// drawn offscreen like --render-link (nothing on screen, no network).
 @MainActor
 enum UpdatesRender {
-    static let states = ["uptodate", "checking", "available", "downloading", "ready", "installing", "failed"]
+    static let states = ["uptodate", "nomacbuild", "checking", "available", "downloading", "ready", "installing", "failed"]
 
     static func run(to dir: String) -> Bool {
         let app = NSApplication.shared

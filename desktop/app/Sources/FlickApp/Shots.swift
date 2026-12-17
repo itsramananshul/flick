@@ -19,7 +19,7 @@ import SwiftUI
 ///   answer      the Card with an answer
 ///   cursor      the logo cursor pointing at a target, with its tag and ring
 ///   onboarding[-STEP], settings[-PAGE], history, disclosure: the windows
-///   settings-updates-STATE  Updates in one state: uptodate, checking, available,
+///   settings-updates-STATE  Updates in one state: uptodate, nomacbuild, checking, available,
 ///                           downloading, ready, installing, failed
 enum Shots {
     static var keep: [AnyObject] = []
@@ -107,6 +107,7 @@ enum Shots {
         let v = ReleaseVersion(u.current).map { "\($0.major).\($0.minor).\($0.patch + 1)" } ?? "0.2.1"
         switch state {
         case "checking": u.preview(.checking)
+        case "nomacbuild": u.preview(.noMacBuild(v), checked: at)
         case "available": u.preview(.available(v), checked: at)
         case "downloading": u.preview(.downloading(v), checked: at)
         case "ready": u.preview(.ready(v), checked: at)

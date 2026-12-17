@@ -698,7 +698,7 @@ public enum Flick {
     /// Info.plist); the fallback is for tests and the headless client.
     public static let version: String = {
         guard Bundle.main.bundleIdentifier == "dev.flick.desktop",
-              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.2.0" }
+              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.2.1" }
         return v
     }()
     public static let clientName = "Flick.app/0.2"

@@ -42,7 +42,8 @@ fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 
 [ "$(uname -m)" = arm64 ] || fail "the bundled runtime is Apple silicon only"
 FILEVER="$(tr -d ' \n\r' < "$ROOT/VERSION")"
-[ "$FILEVER" = "$VER" ] || echo "note: VERSION says $FILEVER; this build is stamped $VER"
+# The brain reports flick.__version__, which follows VERSION: release only that version.
+[ "$FILEVER" = "$VER" ] || fail "VERSION says $FILEVER; bump it (and flick/__init__.py) before releasing $VER"
 gh auth status >/dev/null 2>&1 || fail "gh is not signed in (gh auth login)"
 HOST_PY="$DESKTOP/.venv/bin/python"
 [ -x "$HOST_PY" ] || HOST_PY="$(command -v python3)"
