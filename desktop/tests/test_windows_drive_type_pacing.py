@@ -1,10 +1,9 @@
-"""Windows Drive typing keeps its 15 ms pause at every length; the brain
+"""Windows Drive types a line in one burst; the brain
 refuses a Windows Drive `type` line over 1,000 characters up front and tells
 the model to split it (public #939, #1129). Unit tests only: no Windows
 machine and no real-app run."""
 
 import asyncio
-import re
 from pathlib import Path
 
 import pytest
@@ -28,14 +27,14 @@ def _type(n: int) -> Command:
     return cmd
 
 
-def test_the_cap_is_1000_characters_and_fits_the_30_s_wait_at_15_ms():
+def test_the_cap_is_1000_characters_and_a_line_goes_in_one_burst():
+    # Windows Drive types a whole line in one SendInput call, as the Mac does:
+    # no per-character pause, so 1,000 characters take well under the
+    # brain's 30 s wait.
     src = KEYS_RS.read_text(encoding="utf-8")
-    gap = re.search(r"pub const TYPE_GAP_MS:\s*u64\s*=\s*(\d+);", src)
-    assert gap is not None and int(gap.group(1)) == 15
-    assert "TYPE_BUDGET_MS" not in src and "fn type_gap_ms" not in src, "the pause never shrinks"
+    assert "TYPE_GAP_MS" not in src and "fn type_gap_ms" not in src
+    assert "fn drive_types_a_whole_line_in_one_sendinput_call" in src
     assert WINDOWS_DRIVE_TYPE_CHARS == 1_000 < MAX_TYPE_CHARS
-    # 999 pauses of 15 ms: about 15 s, well inside the brain's 30 s wait.
-    assert (WINDOWS_DRIVE_TYPE_CHARS - 1) * int(gap.group(1)) < 30_000 / 2 + 1
 
 
 def test_1000_characters_pass_and_1001_are_refused():

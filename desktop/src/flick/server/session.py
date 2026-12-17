@@ -1182,10 +1182,16 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
-            if intent is not None and intent.kind == "open" and not self.opens_here(intent.text):
+            if (
+                intent is not None
+                and intent.kind == "open"
+                and self.mode != "guide"
+                and not self.opens_here(intent.text)
+            ):
                 # A session bound to one app cannot open another one or a
                 # link: "open wikipedia" in a shared browser is the planner's
-                # job (ctrl+l, the address, return), not a refusal.
+                # job (ctrl+l, the address, return), not a refusal. Guide
+                # keeps the instant line, which it refuses at once.
                 intent = None
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
