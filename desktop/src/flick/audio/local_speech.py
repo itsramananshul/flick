@@ -15,10 +15,13 @@ the model files are downloaded, each checked against its SHA-256.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.metadata
+import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -423,9 +426,85 @@ last_confidence: float | None = None
 _lock = threading.Lock()  # one load, and one utterance at a time
 
 
+# On Windows the brain server runs the model in a helper process (preload).
+# Creating ONNX Runtime's session holds the GIL for over a second (the 621 MB
+# Parakeet encoder), and every request the brain handles meanwhile would wait.
+OWN_PROCESS = sys.platform == "win32"
+_helper: tuple[str, subprocess.Popen | None] | None = None
+
+
+def _start_helper(spec: str) -> subprocess.Popen:
+    global _helper
+    main = "import sys; from flick.audio.local_speech import _helper_main; sys.exit(_helper_main(sys.argv[1]))"
+    args = [sys.executable, *(["-I"] if sys.flags.isolated else []), "-B", "-c", main, spec]
+    proc = subprocess.Popen(
+        args,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    _helper = (spec, proc)
+    return proc
+
+
+def _ask_helper(spec: str, pcm: bytes, rate: int, language_hint: str) -> str:
+    global _helper, last_confidence
+    proc = _helper[1] if _helper and _helper[0] == spec and _helper[1] and _helper[1].poll() is None else None
+    if proc is None:
+        if why := problem(spec):
+            raise LocalSpeechError(why)
+        proc = _start_helper(spec)
+    try:
+        head = json.dumps({"n": len(pcm), "rate": rate, "hint": language_hint})
+        proc.stdin.write(head.encode() + b"\n" + pcm)
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+    except OSError:
+        line = b""
+    reply = json.loads(line) if line else {"error": "the speech helper stopped"}
+    if "error" in reply:
+        if not line:
+            proc.kill()
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+            _helper = (spec, None)  # the next request starts it again
+        raise LocalSpeechError("Speech failed. Try again.", f"On-device speech: {reply['error']}")
+    last_confidence = reply.get("confidence")
+    return str(reply.get("text", ""))
+
+
+def _helper_main(spec: str) -> int:
+    """The helper: load the model once, then one JSON line plus PCM in, one JSON line out."""
+    out = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)  # anything printed goes to the brain's log, never into a reply
+    inp = sys.stdin.buffer
+
+    def reply(**kw) -> None:
+        out.write(json.dumps(kw).encode() + b"\n")
+        out.flush()
+
+    try:
+        model = Model(spec)
+    except Exception as exc:  # each request then hears why
+        model, why = None, f"{type(exc).__name__}: {exc}"
+    while line := inp.readline():
+        req = json.loads(line)
+        pcm = inp.read(req["n"]) if req["n"] else b""
+        if model is None:
+            reply(error=why)
+            continue
+        try:
+            reply(text=model.transcribe(pcm, req["rate"], req["hint"]), confidence=last_confidence)
+        except Exception as exc:
+            reply(error=f"{type(exc).__name__}: {exc}")
+    return 0
+
+
 def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = "") -> str:
     global _model
     with _lock:
+        if _helper is not None:
+            return _ask_helper(spec, pcm, rate, language_hint) if pcm is not None else ""
         if _model is None or _model.spec != spec:
             if why := problem(spec):
                 raise LocalSpeechError(why)
@@ -437,7 +516,11 @@ def _run(spec: str, pcm: bytes | None, rate: int = RATE, language_hint: str = ""
 def preload(spec: str) -> None:
     """Load the model in the background, so the first request does not wait."""
     if problem(spec) is None:
-        threading.Thread(target=_run, args=(spec, None), name="speech-model", daemon=True).start()
+        if OWN_PROCESS:
+            with _lock:
+                _start_helper(spec)
+        else:
+            threading.Thread(target=_run, args=(spec, None), name="speech-model", daemon=True).start()
 
 
 class LocalTranscription:
@@ -455,3 +538,4 @@ class LocalTranscription:
         text = await asyncio.to_thread(_run, self.name, pcm, rate, self.language_hint)
         self.last_ms = (time.perf_counter() - t0) * 1000
         return text
+
