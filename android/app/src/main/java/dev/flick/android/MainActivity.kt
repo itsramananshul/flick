@@ -50,8 +50,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -429,12 +427,18 @@ private fun FlickSettingsPage(
 
         SectionLabel("Voice")
         SetupCard {
-            ToggleRow(
+            ModeRow(
                 title = "Always listening",
-                explanation = "Just talk, any time, even while Flick is working. " +
-                    "Off: hold the Strip to talk.",
-                isOn = isAlwaysListening,
-                onToggle = onAlwaysListeningChanged,
+                explanation = "Talk while Flick speaks or works. Say “stop” to end a task.",
+                isSelected = isAlwaysListening,
+                onSelect = { onAlwaysListeningChanged(true) },
+            )
+            Hairline()
+            ModeRow(
+                title = "Push to talk",
+                explanation = "Hold the Strip while you speak. Release to send.",
+                isSelected = !isAlwaysListening,
+                onSelect = { onAlwaysListeningChanged(false) },
             )
         }
 
@@ -542,29 +546,6 @@ private fun PermissionRow(title: String, explanation: String, isDone: Boolean, o
                 Text("Allow", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = FlickPalette.ink)
             }
         }
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, explanation: String, isOn: Boolean, onToggle: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = FlickPalette.primaryText)
-            Text(explanation, fontSize = 13.sp, lineHeight = 18.sp, color = FlickPalette.secondaryText)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = isOn,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = FlickPalette.solid,
-                checkedThumbColor = FlickPalette.ink,
-                checkedBorderColor = FlickPalette.solid,
-                uncheckedTrackColor = Color(0xFF2A2A2D),
-                uncheckedThumbColor = FlickPalette.secondaryText,
-                uncheckedBorderColor = Color(0xFF2A2A2D),
-            ),
-        )
     }
 }
 

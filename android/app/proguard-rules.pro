@@ -5,3 +5,7 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Vosk uses JNA direct mapping. Native entry points are resolved by name.
+-keep class com.sun.jna.** { *; }
+-keep class org.vosk.** { *; }

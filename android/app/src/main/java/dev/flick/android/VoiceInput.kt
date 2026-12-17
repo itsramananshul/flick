@@ -10,11 +10,19 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Flick's ears, on top of Android's built-in speech recognizer. It listens
+ * Flick's ears. It listens
  * in one of two ways:
  *
  * - Always listening: while Flick is on, every sentence the user finishes is
@@ -23,11 +31,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   returned when the bubble is let go.
  *
  * Holding the bubble takes over from always-listening, which picks up again
- * afterwards. Android's recognizer stops by itself after each pause, so
- * listening is restarted segment after segment. Main thread only.
+ * afterwards. English hands-free speech uses one local capture session.
+ * Android's recognizer (other locales, fallback and holds) restarts after
+ * each pause. Public methods and callbacks run on the main thread.
  */
 class VoiceInput(
     private val context: Context,
+    private val scope: CoroutineScope,
+    private val onSpeechStarted: (echoCancelled: Boolean) -> Unit,
+    private val onUnavailable: () -> Unit,
     /** 0..1 microphone loudness for the bubble's waveform. */
     private val onMicrophoneLevelChanged: (Float) -> Unit,
     /** While always listening: the words heard so far in the current sentence. */
@@ -46,8 +58,13 @@ class VoiceInput(
     private var consecutiveRecognizerFailures = 0
 
     private var isAlwaysListeningEnabled = false
-    /** Flick is talking: listening pauses so it doesn't hear itself. */
-    private var isPausedWhileFlickSpeaks = false
+    private var localCapture: Job? = null
+    private var localUnavailable = false
+    private val useLocalCapture: Boolean
+        get() = !localUnavailable && Locale.getDefault().language == Locale.ENGLISH.language
+
+    val canAlwaysListen: Boolean
+        get() = useLocalCapture || isSpeechRecognitionAvailable
 
     private val finishedHoldToTalkSegments = mutableListOf<String>()
     private var newestPartialTranscript = ""
@@ -58,17 +75,7 @@ class VoiceInput(
 
     fun setAlwaysListening(enabled: Boolean) {
         isAlwaysListeningEnabled = enabled
-        if (listeningMode != ListeningMode.HoldToTalk) startOrStopAlwaysListening()
-    }
-
-    fun pauseWhileFlickSpeaks() {
-        isPausedWhileFlickSpeaks = true
-        if (listeningMode == ListeningMode.AlwaysListening) startOrStopAlwaysListening()
-    }
-
-    fun resumeAfterFlickSpoke() {
-        isPausedWhileFlickSpeaks = false
-        if (listeningMode != ListeningMode.HoldToTalk) startOrStopAlwaysListening()
+        if (waitingForHoldToTalkResult == null) startOrStopAlwaysListening()
     }
 
     fun startHoldToTalk() {
@@ -86,6 +93,7 @@ class VoiceInput(
         waitingForHoldToTalkResult = holdToTalkResult
         // Ends the current segment; the recognizer then delivers its final result.
         listeningMode = ListeningMode.Off
+        restartHandler.removeCallbacksAndMessages(null)
         speechRecognizer?.stopListening()
         try {
             // Recognizers normally answer within a second of stopListening; don't hang forever if one doesn't.
@@ -98,7 +106,7 @@ class VoiceInput(
             // Also runs when the wait is cancelled (the user tapped stop), so listening always comes back.
             waitingForHoldToTalkResult = null
             newestPartialTranscript = ""
-            onMicrophoneLevelChanged(0f)
+            stopRecognizer()
             startOrStopAlwaysListening()
         }
     }
@@ -114,26 +122,60 @@ class VoiceInput(
         isAlwaysListeningEnabled = false
         stopRecognizer()
         waitingForHoldToTalkResult?.complete(Unit)
-        speechRecognizer?.destroy()
-        speechRecognizer = null
     }
 
     private fun startOrStopAlwaysListening() {
-        val shouldListen = isAlwaysListeningEnabled && !isPausedWhileFlickSpeaks
         when {
-            shouldListen && listeningMode == ListeningMode.Off -> {
+            isAlwaysListeningEnabled && listeningMode == ListeningMode.Off -> {
                 listeningMode = ListeningMode.AlwaysListening
-                startRecognizerSegment()
+                if (useLocalCapture) startLocalCapture() else startRecognizerSegment()
             }
 
-            !shouldListen && listeningMode == ListeningMode.AlwaysListening -> stopRecognizer()
+            !isAlwaysListeningEnabled && listeningMode == ListeningMode.AlwaysListening -> stopRecognizer()
+        }
+    }
+
+    private fun startLocalCapture() {
+        localCapture = scope.launch {
+            // Child callbacks are cancelled with the recording when switching
+            // modes or stopping the service, even if already queued on main.
+            val capture = ContinuousSpeech(
+                context,
+                onOnset = { hasAec -> launch { onSpeechStarted(hasAec) } },
+                onPartial = { words -> launch { onPartialTranscript(words) } },
+                onFinal = { words -> launch { onUtteranceHeard(words) } },
+            )
+            try {
+                withContext(Dispatchers.IO) { capture.run() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: LinkageError) {
+                if (isActive) fallBackToPlatform()
+            } catch (failure: Exception) {
+                if (isActive) fallBackToPlatform()
+            }
+        }
+    }
+
+    private fun fallBackToPlatform() {
+        Log.w(LOG_TAG, "Local recognition unavailable")
+        localUnavailable = true
+        if (isSpeechRecognitionAvailable) {
+            startRecognizerSegment()
+        } else {
+            listeningMode = ListeningMode.Off
+            onUnavailable()
         }
     }
 
     private fun stopRecognizer() {
         restartHandler.removeCallbacksAndMessages(null)
         listeningMode = ListeningMode.Off
+        localCapture?.cancel()
+        localCapture = null
         speechRecognizer?.cancel()
+        speechRecognizer?.destroy()
+        speechRecognizer = null
         onMicrophoneLevelChanged(0f)
     }
 
@@ -162,7 +204,7 @@ class VoiceInput(
         }
         usesOnDeviceRecognizer = onDeviceRecognizer != null
         val createdRecognizer = onDeviceRecognizer ?: SpeechRecognizer.createSpeechRecognizer(context)
-        createdRecognizer.setRecognitionListener(recognitionListener)
+        createdRecognizer.setRecognitionListener(listenerFor(createdRecognizer))
         speechRecognizer = createdRecognizer
         createdRecognizer
     }
@@ -170,7 +212,7 @@ class VoiceInput(
     private fun switchToDefaultRecognizer() {
         speechRecognizer?.destroy()
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-            setRecognitionListener(recognitionListener)
+            setRecognitionListener(listenerFor(this))
         }
         usesOnDeviceRecognizer = false
     }
@@ -187,7 +229,7 @@ class VoiceInput(
 
             ListeningMode.AlwaysListening -> {
                 startRecognizerSegment()
-                if (bestSegmentTranscript.isNotBlank()) onUtteranceHeard(bestSegmentTranscript)
+                onUtteranceHeard(bestSegmentTranscript)
             }
 
             ListeningMode.Off -> {
@@ -253,13 +295,15 @@ class VoiceInput(
         }, delayMillis)
     }
 
-    private val recognitionListener = object : RecognitionListener {
+    private fun listenerFor(owner: SpeechRecognizer) = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
+            if (speechRecognizer !== owner) return
             consecutiveRecognizerFailures = 0
             handleSegmentFinished(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull())
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (speechRecognizer !== owner) return
             val partialTranscript = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -269,15 +313,20 @@ class VoiceInput(
             if (listeningMode == ListeningMode.AlwaysListening) onPartialTranscript(partialTranscript)
         }
 
-        override fun onError(errorCode: Int) = handleRecognizerError(errorCode)
+        override fun onError(errorCode: Int) {
+            if (speechRecognizer === owner) handleRecognizerError(errorCode)
+        }
 
         override fun onRmsChanged(rmsDecibels: Float) {
+            if (speechRecognizer !== owner) return
             // Recognizers report roughly -2..10 dB; map that onto 0..1.
             onMicrophoneLevelChanged(((rmsDecibels + 2f) / 12f).coerceIn(0f, 1f))
         }
 
         override fun onReadyForSpeech(params: Bundle?) = Unit
-        override fun onBeginningOfSpeech() = Unit
+        override fun onBeginningOfSpeech() {
+            if (speechRecognizer === owner && listeningMode == ListeningMode.AlwaysListening) onSpeechStarted(false)
+        }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit

@@ -87,5 +87,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
 
+    implementation(libs.vosk.android)
+    implementation(libs.vosk.model.en)
     testImplementation(libs.junit)
 }

@@ -47,12 +47,28 @@ object HeardSpeech {
         val heardWords = words(heardTranscript)
         if (heardWords.isEmpty()) return true
         val spokenWords = words(textBeingSpoken).toSet()
+        // A correction may share most of its words with the spoken reply.
+        if (heardWords.any { it in correctionWords && it !in spokenWords }) return false
         val wordsFlickIsSaying = heardWords.count { it in spokenWords }
         return wordsFlickIsSaying.toFloat() / heardWords.size >= ECHO_WORD_SHARE
     }
 
+    /** A recognizer may put residual playback and a short interruption in one segment. */
+    fun endsWithStopAfterEcho(text: String, reply: String?): Boolean {
+        if (reply.isNullOrBlank()) return false
+        val heard = words(text)
+        if (heard.size < 3 || heard.last() !in shortStops) return false
+        val spoken = words(reply)
+        if (heard.last() in spoken) return false
+        val prefix = heard.dropLast(1)
+        return spoken.asSequence().windowed(prefix.size).any { it == prefix }
+    }
+
+    private val shortStops = setOf("stop", "cancel", "wait")
+    private val correctionWords = setOf("no", "instead", "actually", "rather", "different") + shortStops
+
     private fun words(text: String): List<String> =
-        text.lowercase().replace(Regex("""[^a-z0-9' ]"""), " ").split(Regex("""\s+""")).filter { it.isNotBlank() }
+        text.lowercase().replace(Regex("""[^\p{L}\p{N}' ]"""), " ").split(Regex("""\s+""")).filter { it.isNotBlank() }
 
     private const val ECHO_WORD_SHARE = 0.6f
 }

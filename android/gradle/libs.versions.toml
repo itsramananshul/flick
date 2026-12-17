@@ -8,6 +8,9 @@ kotlinxCoroutines = "1.11.0"
 junit = "4.13.2"
 
 [libraries]
+vosk-android = { module = "com.alphacephei:vosk-android", version = "0.3.75" }
+# Later model AARs contain only a UUID. This one includes the offline acoustic model.
+vosk-model-en = { module = "com.alphacephei:vosk-model-en", version = "0.3.45" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }

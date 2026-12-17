@@ -31,11 +31,14 @@ import java.net.UnknownHostException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,8 +96,7 @@ class FlickOverlayService : Service() {
     private var taskIdleTimeoutJob: Job? = null
     private val conversationHistory = ArrayDeque<ConversationExchange>()
     private var activeTask: FlickTask? = null
-    /** What Flick is saying out loud right now (and for a moment after), to ignore its own echo. */
-    private var textBeingSpoken: String? = null
+    private val voiceTurns = VoiceTurns()
     /** Touches Flick itself injects also reach the bubble as "outside" touches; this filters them out. */
     private var ignoreOutsideTouchesUntilUptimeMillis = 0L
 
@@ -116,9 +118,16 @@ class FlickOverlayService : Service() {
         flickVoice = FlickVoice(this)
         voiceInput = VoiceInput(
             context = this,
+            scope = serviceScope,
+            onSpeechStarted = { echoCancelled ->
+                if (!typeQuestionPanel.isShowing) {
+                    applyVoiceAction(voiceTurns.onset(echoCancelled, SystemClock.uptimeMillis()))
+                }
+            },
+            onUnavailable = { showCaptionForAWhile("Voice unavailable. Tap the Strip to type.") },
             onMicrophoneLevelChanged = { microphoneLevel -> buddyBubbleView?.updateMicrophoneLevel(microphoneLevel) },
-            onPartialTranscript = ::handlePartialTranscript,
-            onUtteranceHeard = ::handleUtteranceHeard,
+            onPartialTranscript = { handleSpeech(it, final = false) },
+            onUtteranceHeard = { handleSpeech(it, final = true) },
         )
         // Each takes the Strip's place while it's open: one Flick thing at the top.
         typeQuestionPanel = TypeQuestionPanel(overlayContext, windowManager, ::setStripStandingIn)
@@ -165,7 +174,9 @@ class FlickOverlayService : Service() {
         voiceInput.setAlwaysListening(shouldAlwaysListen())
         if (stopObservingAlwaysListening == null) {
             stopObservingAlwaysListening = flickSettings.observeAlwaysListening {
+                voiceTurns.resetInput()
                 voiceInput.setAlwaysListening(shouldAlwaysListen())
+                startForegroundWithNotification()
             }
         }
 
@@ -179,7 +190,7 @@ class FlickOverlayService : Service() {
     }
 
     private fun shouldAlwaysListen(): Boolean =
-        flickSettings.isAlwaysListening && microphoneIsGranted() && voiceInput.isSpeechRecognitionAvailable
+        flickSettings.isAlwaysListening && microphoneIsGranted() && voiceInput.canAlwaysListen
 
     private fun microphoneIsGranted(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -347,6 +358,7 @@ class FlickOverlayService : Service() {
     // region What the user does
 
     private fun handleHoldToTalkStarted() {
+        voiceTurns.resetInput()
         // Talking in the middle of a task is feedback on it, so the task stays.
         stopCurrentWork(endTask = false)
         typeQuestionPanel.dismiss()
@@ -377,7 +389,8 @@ class FlickOverlayService : Service() {
                 showCaptionForAWhile("i didn't catch that. hold me while you talk, or tap me to type.")
                 return@launchSteps
             }
-            runSteps(firstStepFor(spokenRequest))
+            buddyVoiceState = BuddyVoiceState.Idle
+            handleSpeech(spokenRequest, final = true, pushToTalk = true)
         }
     }
 
@@ -422,52 +435,41 @@ class FlickOverlayService : Service() {
         }
     }
 
-    /**
-     * Always listening: show what Flick is hearing while it's idle. "Stop" waits for the
-     * finished sentence, because a partial "stop" may still become "stop the timer".
-     */
-    private fun handlePartialTranscript(partialTranscript: String) {
-        if (HeardSpeech.isLikelyEchoOf(partialTranscript, textBeingSpoken)) return
-        if (activeTask == null && buddyVoiceState == BuddyVoiceState.Idle && !typeQuestionPanel.isShowing) {
-            showCaptionForAWhile(HeardSpeech.withoutWakeWord(partialTranscript), visibleMillis = 2_000)
-        }
+    private fun handleSpeech(text: String, final: Boolean, pushToTalk: Boolean = false) {
+        if (typeQuestionPanel.isShowing) return
+        val action = voiceTurns.heard(text, final, activeTask != null, SystemClock.uptimeMillis(), pushToTalk)
+        applyVoiceAction(action, pushToTalk)
     }
 
-    /** Always listening: the user finished a sentence. No "hey flick" needed, but it's fine to say it. */
-    private fun handleUtteranceHeard(heardSentence: String) {
-        // Flick keeps listening while it talks; its own voice coming back isn't the user.
-        if (HeardSpeech.isLikelyEchoOf(heardSentence, textBeingSpoken)) return
-        val request = HeardSpeech.withoutWakeWord(heardSentence)
-        val task = activeTask
-        when {
-            HeardSpeech.isStopRequest(heardSentence) -> if (flickHasSomethingToStop()) stopBecauseUserSaidSo()
-            request.isBlank() -> if (HeardSpeech.startsWithWakeWord(heardSentence)) {
+    private fun applyVoiceAction(action: VoiceTurns.Action, pushToTalk: Boolean = false) {
+        when (action) {
+            VoiceTurns.Action.Ignore -> Unit
+            VoiceTurns.Action.CutSpeech -> flickVoice.stopSpeaking()
+            VoiceTurns.Action.Stop -> if (pushToTalk || flickHasSomethingToStop()) stopBecauseUserSaidSo()
+            VoiceTurns.Action.Acknowledge -> {
                 flickVoice.stopSpeaking()
-                showCaptionForAWhile("i'm listening.", visibleMillis = 2_500)
+                showCaptionForAWhile("I'm listening.", visibleMillis = 2_500)
             }
-            // They're typing a question; whatever was said nearby isn't it.
-            typeQuestionPanel.isShowing -> Unit
-            // Mid-task: the user is steering. Drop the rest of this step and
-            // go straight to what they just said, instead of finishing the plan first.
-            task != null -> interruptTaskWith(request)
-            else -> {
+            is VoiceTurns.Action.Listening -> {
+                if (action.interruptStep) {
+                    stopCurrentWork(endTask = false)
+                    // Don't leave a suspended task forever if recognition fails.
+                    armTaskIdleTimeout()
+                } else if (buddyVoiceState == BuddyVoiceState.Speaking) {
+                    flickVoice.stopSpeaking()
+                }
+                if (action.words.isNotBlank()) showCaptionForAWhile(action.words, visibleMillis = 2_000)
+            }
+            is VoiceTurns.Action.Steer -> {
+                // Also covers recognizers that return a final without partials.
+                stopCurrentWork(endTask = false)
+                askFlick(action.request)
+            }
+            is VoiceTurns.Action.Start -> {
                 flickVoice.stopSpeaking()
-                askFlick(request)
+                askFlick(action.request)
             }
         }
-    }
-
-    /**
-     * The user spoke while Flick was working: stop talking, cancel the step in
-     * flight (no more of its commands run) and an open confirmation card
-     * (that counts as "cancel"), then take the next step from what they said.
-     */
-    private fun interruptTaskWith(request: String) {
-        flickVoice.stopSpeaking()
-        actionConfirmationPanel.dismiss()
-        taskIdleTimeoutJob?.cancel()
-        showStatusLine("got it: $request")
-        askFlick(request)
     }
 
     private fun flickHasSomethingToStop(): Boolean =
@@ -498,7 +500,7 @@ class FlickOverlayService : Service() {
             messageForAi = CompanionPrompt.feedbackDuringTaskMessage(
                 goal = ongoingTask.goal,
                 finishedStepCount = ongoingTask.finishedStepCount,
-                userFeedback = userRequest,
+                userFeedback = ongoingTask.feedbackDuringTask.joinToString("; "),
             ),
             rememberedUserText = userRequest,
         )
@@ -532,7 +534,11 @@ class FlickOverlayService : Service() {
     /** Only one line of work at a time: a newer request replaces an unfinished one. */
     private fun launchSteps(steps: suspend () -> Unit) {
         currentStepsJob?.cancel()
-        currentStepsJob = serviceScope.launch { steps() }
+        // A hold result can synchronously start the next job. Publish this
+        // one first so it cannot overwrite the replacement on return.
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) { steps() }
+        currentStepsJob = job
+        job.start()
     }
 
     /** Runs a step and every step that follows on its own, until Flick waits for the user or the task ends. */
@@ -559,7 +565,6 @@ class FlickOverlayService : Service() {
         }
         val wasWaitingForUserTouch = task.isWaitingForUserTouch
         task.isWaitingForUserTouch = false
-        task.feedbackNotYetSent.clear()
 
         val aiEndpointSettings = flickSettings.loadAiEndpointSettings()
         if (!aiEndpointSettings.isComplete) {
@@ -598,6 +603,7 @@ class FlickOverlayService : Service() {
             visionChatClient.streamReply(aiEndpointSettings, turnRequest)
                 .replyLines()
                 .takeWhile { replyLine ->
+                    waitForSpeech()
                     handleReplyLine(replyLine, turn, task)
                     !turn.isClosed
                 }
@@ -607,11 +613,13 @@ class FlickOverlayService : Service() {
                 "Turn ended: ${turn.ending ?: "reply finished"} after ${turn.deviceActionCount} actions; " +
                     "said: ${turn.spokenText.take(TURN_LOG_SPEECH_CHARACTERS)}",
             )
+            waitForSpeech()
             finishTurn(turn, step, task, wasWaitingForUserTouch)
         } catch (cancellationException: CancellationException) {
             Log.i(LOG_TAG, "Turn stopped before it finished")
             throw cancellationException
         } catch (stepException: Exception) {
+            currentCoroutineContext().ensureActive()
             val safeErrorText = SecretRedactor.redact(stepException.toString(), listOf(aiEndpointSettings.apiKey))
             Log.w(LOG_TAG, "Step failed: $safeErrorText")
             endTask()
@@ -619,6 +627,15 @@ class FlickOverlayService : Service() {
             returnCursorToBubble()
             showCaptionForAWhile(friendlyErrorCaption(stepException, aiEndpointSettings.apiKey), visibleMillis = 6_000)
             null
+        }
+    }
+
+    private suspend fun waitForSpeech() {
+        currentCoroutineContext().ensureActive()
+        while (true) {
+            val remaining = voiceTurns.actionDelay(SystemClock.uptimeMillis())
+            if (remaining == 0L) return
+            delay(remaining)
         }
     }
 
@@ -725,7 +742,6 @@ class FlickOverlayService : Service() {
                 return finishTask("i keep trying the same thing and nothing changes, so i'll stop here. you might need to do this bit yourself.")
 
             turn.ending == TurnEnding.Done -> {
-                if (task.feedbackNotYetSent.isNotEmpty()) return feedbackStep(task)
                 return finishTask(spokenText.ifBlank { "all done." })
             }
 
@@ -745,9 +761,6 @@ class FlickOverlayService : Service() {
             }
         }
 
-        // A point or an answer. The user said something while this step was
-        // being worked out: answer that before waiting or finishing.
-        if (task.feedbackNotYetSent.isNotEmpty()) return feedbackStep(task)
         val pointTarget = turn.pointTarget
         if (pointTarget != null) {
             pointAndWaitForUserTouch(pointTarget, spokenText.ifBlank { "right here." }, task)
@@ -762,15 +775,6 @@ class FlickOverlayService : Service() {
             return StepRequest(retryMessage, retryMessage, STEP_SCREEN_SETTLE_MAXIMUM_MILLIS, isMissingCommandRetry = true)
         }
         return finishTask(spokenText.ifBlank { "hmm, i'm not sure." })
-    }
-
-    private fun feedbackStep(task: FlickTask): StepRequest {
-        val unsentFeedback = task.feedbackNotYetSent.joinToString("; ")
-        task.feedbackNotYetSent.clear()
-        return StepRequest(
-            messageForAi = CompanionPrompt.feedbackDuringTaskMessage(task.goal, task.finishedStepCount, unsentFeedback),
-            rememberedUserText = unsentFeedback,
-        )
     }
 
     private fun pointAndWaitForUserTouch(pointTarget: PointTarget, replyText: String, task: FlickTask) {
@@ -863,6 +867,7 @@ class FlickOverlayService : Service() {
         try {
             // Let the window change reach the input system before the gesture starts.
             delay(BUBBLE_STEP_ASIDE_MILLIS)
+            waitForSpeech()
             return action()
         } finally {
             ignoreOutsideTouchesUntilUptimeMillis = SystemClock.uptimeMillis() + OWN_GESTURE_ECHO_MILLIS
@@ -880,16 +885,16 @@ class FlickOverlayService : Service() {
     ): CapturedScreenFrame {
         buddyBubbleView?.visibility = View.INVISIBLE
         cursorOverlayView?.visibility = View.INVISIBLE
-        // Let the hide reach the screen; captureFrame then waits for the screen to settle.
-        delay(SCREEN_SETTLE_MILLIS)
-        val flickHiddenSinceUptimeMillis = SystemClock.uptimeMillis()
         try {
+            // Cancellation can land during the initial hide as well as capture.
+            delay(SCREEN_SETTLE_MILLIS)
+            val flickHiddenSinceUptimeMillis = SystemClock.uptimeMillis()
             return activeScreenCaptureSession.captureFrame(
                 notBeforeUptimeMillis = flickHiddenSinceUptimeMillis,
                 maximumWaitMillis = maximumScreenSettleWaitMillis,
             )
         } finally {
-            buddyBubbleView?.visibility = View.VISIBLE
+            applyStripVisibility()
             cursorOverlayView?.visibility = View.VISIBLE
         }
     }
@@ -921,7 +926,12 @@ class FlickOverlayService : Service() {
 
     private fun stopCurrentWork(endTask: Boolean) {
         // End the task first: stopSpeaking() runs the reply's finish callback, which looks at it.
-        if (endTask) endTask()
+        if (endTask) {
+            voiceTurns.resetInput()
+            endTask()
+        } else {
+            activeTask?.isWaitingForUserTouch = false
+        }
         currentStepsJob?.cancel()
         currentStepsJob = null
         voiceInput.cancelHoldToTalk()
@@ -940,19 +950,13 @@ class FlickOverlayService : Service() {
 
     // region Speech, caption and cursor
 
-    /** Speaks and captions [replyText]. Listening pauses meanwhile so Flick doesn't hear itself. */
+    /** Playback and capture overlap. Keep a short echo reference after playback stops. */
     private fun speak(replyText: String, onFinished: () -> Unit) {
         buddyVoiceState = BuddyVoiceState.Speaking
         showStatusLine(replyText)
-        // Listening goes on while Flick talks, so the user can cut in;
-        // what Flick hears of its own voice is filtered out as an echo.
-        textBeingSpoken = replyText
+        voiceTurns.speaking(replyText)
         flickVoice.speak(replyText) {
-            // Its voice may still be in the recognizer's last segment for a moment.
-            serviceScope.launch {
-                delay(ECHO_TAIL_MILLIS)
-                if (textBeingSpoken === replyText) textBeingSpoken = null
-            }
+            voiceTurns.finishedSpeaking(SystemClock.uptimeMillis())
             buddyVoiceState = BuddyVoiceState.Idle
             onFinished()
         }
@@ -1096,8 +1100,6 @@ class FlickOverlayService : Service() {
         /** True while Flick points and waits for the user to tap; false while it works. */
         var isWaitingForUserTouch = false
         val feedbackDuringTask = mutableListOf<String>()
-        /** Said while a step was already on its way to the AI. */
-        val feedbackNotYetSent = mutableListOf<String>()
         val repeatGuard = RepeatGuard()
         /** Actions the user said no to on the confirmation card. */
         val declinedActions = mutableSetOf<String>()
@@ -1146,7 +1148,6 @@ class FlickOverlayService : Service() {
         private const val STRIP_WIDTH_DP = 150f
         private const val STRIP_HEIGHT_DP = 38f
         private const val STRIP_SCREEN_MARGIN_DP = 12f
-        private const val ECHO_TAIL_MILLIS = 1_500L
         private const val ACTION_START = "dev.flick.android.action.START"
         private const val ACTION_STOP = "dev.flick.android.action.STOP"
         private const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
