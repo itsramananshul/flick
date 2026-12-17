@@ -46,7 +46,8 @@ def test_heard_log_is_private_and_kept_short(tmp_path, monkeypatch):
     monkeypatch.setattr(heard, "MAX_BYTES", 2000)
     for i in range(100):
         heard.write(tmp_path, heard=f"open safari {i}", request="open Safari")
-    assert oct(os.stat(p).st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows has no POSIX modes; the profile's ACL keeps it private
+        assert oct(os.stat(p).st_mode & 0o777) == "0o600"
     lines = p.read_text().splitlines()
     assert 0 < len(lines) < 100 and json.loads(lines[-1])["heard"] == "open safari 99"
 

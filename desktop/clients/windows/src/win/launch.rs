@@ -5,6 +5,7 @@
 //! the model) and watches the window list.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flick_client_core::backend::{Launcher, Opened};
@@ -71,6 +72,30 @@ pub fn apps() -> Result<Vec<App>, String> {
     }
 }
 
+/// The Apps folder as last read. Reading it takes about half a second, too
+/// long for an instant `open`, so a session reads it ahead ([`warm`]) and an
+/// `open` reads it again only when the name is not in it (a new app).
+static LISTED: Mutex<Option<Arc<Vec<App>>>> = Mutex::new(None);
+
+/// Read the Apps folder on a thread of its own, for the next `open`.
+pub fn warm() {
+    std::thread::spawn(|| {
+        if super::init().is_ok() {
+            let _ = listed(true);
+        }
+    });
+}
+
+/// The Apps folder: as last read, or read now when `fresh` or never read.
+fn listed(fresh: bool) -> Result<Arc<Vec<App>>, String> {
+    if !fresh && let Some(apps) = LISTED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Ok(apps);
+    }
+    let apps = Arc::new(apps()?);
+    *LISTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(apps.clone());
+    Ok(apps)
+}
+
 /// Visible top-level windows as (hwnd, owning app instance).
 fn windows_now() -> Vec<(isize, TargetBinding)> {
     probe::windows()
@@ -118,10 +143,12 @@ impl Launcher for WinLauncher {
                 false => Err("open_failed: the app this session shares has no window open any more".into()),
             };
         }
-        let apps = apps()?;
-        let app = launch::pick(&apps, name)
-            .cloned()
-            .ok_or_else(|| format!("open_not_found: no installed app is called {name:?}"))?;
+        let app = match launch::pick(&listed(false)?, name) {
+            Some(app) => app.clone(),
+            None => launch::pick(&listed(true)?, name)
+                .cloned()
+                .ok_or_else(|| format!("open_not_found: no installed app is called {name:?}"))?,
+        };
         let exe = app
             .parsing
             .to_lowercase()
@@ -173,7 +200,7 @@ mod tests {
         super::super::init().unwrap();
         let apps = apps().unwrap();
         assert!(apps.len() > 5, "{}", apps.len());
-        for name in ["Notepad", "notepad", "Calculator"] {
+        for name in ["Notepad", "notepad", "Calculator", "edge", "notpad"] {
             let app = launch::pick(&apps, name).unwrap_or_else(|| panic!("{name}"));
             eprintln!("{name} -> {} | {}", app.name, app.parsing);
         }

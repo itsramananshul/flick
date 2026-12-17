@@ -4,9 +4,10 @@
 //! An app is opened by its name only, as the Start menu lists it (the shell's
 //! Apps folder: Start-menu shortcuts, App Paths programs and Store apps such
 //! as Notepad and Calculator). Never a path, a URL, a folder or arguments:
-//! the name must match an Apps folder entry exactly (case aside), or the
-//! file name of a program the Start menu points to (`notepad` for
-//! C:\Windows\System32\notepad.exe).
+//! the name must be an Apps folder entry's (case aside), the file name of a
+//! program the Start menu points to (`notepad` for
+//! C:\Windows\System32\notepad.exe), the end of an entry's name ("edge"), or
+//! one clearly a letter or two off (see [`pick`]).
 
 /// One entry of the shell's Apps folder.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,24 +47,106 @@ pub fn exe_stem(path: &str) -> String {
     file.strip_suffix(".exe").unwrap_or(&file).to_string()
 }
 
-/// The app `name` means: an entry whose name is `name` (case aside), else
-/// one whose program file is `name`.exe. Entries that are web links or
-/// documents are never picked.
+/// The app `name` means, among the entries that are programs (never web
+/// links or documents), in this order:
+/// 1. the entry named `name` (case aside);
+/// 2. the program `name`.exe (`notepad`);
+/// 3. the shortest entry whose name ends in `name` ("edge" for Microsoft
+///    Edge, "chrome" for Google Chrome);
+/// 4. a name a letter or two off, as speech often hears it ("notpad",
+///    "calculater"): only a clear winner, at least [`ALIKE`] alike and
+///    [`MARGIN`] ahead of the next name, and never for under 5 letters.
 pub fn pick<'a>(apps: &'a [App], name: &str) -> Option<&'a App> {
     let launchable = |a: &&App| {
         let p = a.parsing.to_lowercase();
         !(p.starts_with("http:") || p.starts_with("https:") || p.contains("://"))
             && (p.contains('!') || p.ends_with(".exe") || !p.contains('.'))
     };
-    let want = name.to_lowercase();
-    apps.iter()
-        .filter(launchable)
-        .find(|a| a.name.to_lowercase() == want)
-        .or_else(|| {
-            apps.iter()
-                .filter(launchable)
-                .find(|a| a.parsing.to_lowercase().ends_with(".exe") && exe_stem(&a.parsing) == want)
-        })
+    let apps: Vec<&App> = apps.iter().filter(launchable).collect();
+    let want = words(name);
+    if want.is_empty() {
+        return None;
+    }
+    if let Some(a) = apps.iter().find(|a| words(&a.name) == want) {
+        return Some(a);
+    }
+    if let Some(a) = apps
+        .iter()
+        .find(|a| a.parsing.to_lowercase().ends_with(".exe") && exe_stem(&a.parsing) == want)
+    {
+        return Some(a);
+    }
+    let suffix = format!(" {want}");
+    if let Some(a) = apps
+        .iter()
+        .filter(|a| words(&a.name).ends_with(&suffix))
+        .min_by_key(|a| a.name.chars().count())
+    {
+        return Some(a);
+    }
+    closest(&apps, name)
+}
+
+/// How alike a fuzzily matched name must be (1 - edits / length).
+pub const ALIKE: f64 = 0.8;
+/// How far the best fuzzy name must be ahead of the next one.
+pub const MARGIN: f64 = 0.08;
+
+/// Lowercase words separated by single spaces.
+fn words(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Letters and digits only, lowercased: "Whats app" and "WhatsApp" agree.
+fn key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn closest<'a>(apps: &[&'a App], name: &str) -> Option<&'a App> {
+    let q = key(name);
+    if !(5..=40).contains(&q.chars().count()) {
+        return None;
+    }
+    // Best score per distinct name: the same app listed twice is no rival.
+    let mut scored: Vec<(f64, String, &'a App)> = Vec::new();
+    for a in apps {
+        let k = key(&a.name);
+        if scored.iter().any(|(_, seen, _)| *seen == k) {
+            continue;
+        }
+        scored.push((similarity(&q, &k), k, a));
+    }
+    scored.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let (best, _, app) = scored.first()?;
+    let next = scored.get(1).map_or(0.0, |s| s.0);
+    (*best >= ALIKE && best - next >= MARGIN).then_some(*app)
+}
+
+/// 1 - edit distance / the longer length.
+pub fn similarity(a: &str, b: &str) -> f64 {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a == b {
+        return 1.0;
+    }
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut prev = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let cur = row[j];
+            row[j] = (row[j] + 1)
+                .min(row[j - 1] + 1)
+                .min(prev + usize::from(a[i - 1] != b[j - 1]));
+            prev = cur;
+        }
+    }
+    1.0 - row[b.len()] as f64 / a.len().max(b.len()) as f64
 }
 
 /// A window titled for the app `name`: "Calculator", "Flick test.txt -
@@ -101,6 +184,9 @@ mod tests {
                 "WordPad",
                 r"{6D809377-6AF0-444B-8957-A3773F02200E}\Windows NT\Accessories\wordpad.exe",
             ),
+            app("Microsoft Edge", "MSEdge"),
+            app("Google Chrome", "Chrome"),
+            app("Xfce Terminal (Ubuntu)", "Microsoft.AutoGenerated.{938D29D8}"),
             app("Product site", "https://example.com/"),
             app("Read me", r"C:\Program Files\X\readme.txt"),
         ]
@@ -142,6 +228,30 @@ mod tests {
         assert_eq!(pick(&a, "Product site"), None, "web links never open");
         assert_eq!(pick(&a, "Read me"), None, "documents never open");
         assert_eq!(pick(&a, "Spotify"), None);
+    }
+
+    #[test]
+    fn picks_by_the_end_of_a_name() {
+        let a = apps();
+        assert_eq!(pick(&a, "edge").unwrap().name, "Microsoft Edge");
+        assert_eq!(pick(&a, "Chrome").unwrap().name, "Google Chrome");
+        assert_eq!(pick(&a, "studio code").unwrap().name, "Visual Studio Code");
+        assert_eq!(pick(&a, "site"), None, "web links never open");
+        assert_eq!(pick(&a, "soft edge"), None, "whole words only");
+    }
+
+    #[test]
+    fn picks_a_name_a_letter_or_two_off_only_when_clear() {
+        let a = apps();
+        assert_eq!(pick(&a, "notpad").unwrap().name, "Notepad");
+        assert_eq!(pick(&a, "note pad").unwrap().name, "Notepad");
+        assert_eq!(pick(&a, "calculater").unwrap().name, "Calculator");
+        assert_eq!(pick(&a, "word pad").unwrap().name, "WordPad");
+        assert_eq!(pick(&a, "Pant"), None, "under 5 letters");
+        assert_eq!(pick(&a, "Photoshop"), None);
+        assert_eq!(pick(&a, "Spotify"), None);
+        assert!(similarity("notepad", "notpad") > ALIKE);
+        assert_eq!(similarity("", "x"), 0.0);
     }
 
     #[test]

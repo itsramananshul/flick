@@ -25,6 +25,9 @@ COMMON_APPS = (
     "Google Chrome", "Chrome", "Firefox", "Microsoft Edge", "Slack", "Spotify", "WhatsApp", "Discord", "Zoom",
     "Telegram", "Visual Studio Code", "Xcode", "Activity Monitor", "Microsoft Word", "Microsoft Excel",
     "PowerPoint", "Outlook", "Teams", "Notion", "Figma", "VLC", "Steam",
+    # Windows
+    "Notepad", "Paint", "File Explorer", "Task Manager", "Command Prompt", "PowerShell", "Snipping Tool",
+    "Edge", "Word", "Excel",
 )
 
 _AFTER = re.compile(r"\b(open|close|quit|launch|start|switch\s+to|go\s+to|in|on)\s+(?:the\s+)?", re.I)
