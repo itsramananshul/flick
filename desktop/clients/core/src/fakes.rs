@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input, Launcher, Opened};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -175,6 +175,44 @@ impl ProcessProbe for FakeProbe {
 }
 
 /// Handles to inspect the fakes after they are boxed into `Backends`.
+/// Every `open` a fake launcher saw: (name, background, target).
+pub type Opens = Rc<RefCell<Vec<(String, bool, Option<TargetBinding>)>>>;
+
+/// A launcher that knows `apps` (lowercased name -> the name it reports and
+/// starts), records every open with whether it ran in background and its
+/// target, and finds a bound target open. `aliases`: names the target
+/// answers to besides its own.
+#[derive(Default)]
+pub struct FakeLauncher {
+    pub apps: Rc<RefCell<HashMap<String, String>>>,
+    pub opened: Opens,
+    pub aliases: Rc<RefCell<Vec<String>>>,
+}
+
+impl Launcher for FakeLauncher {
+    fn open(&mut self, name: &str, background: bool, target: Option<TargetBinding>) -> Result<Opened, String> {
+        self.opened.borrow_mut().push((name.to_string(), background, target));
+        if target.is_some() {
+            // Private mode: the bound target is running with its window.
+            return Ok(Opened {
+                name: name.to_string(),
+                already: true,
+            });
+        }
+        match self.apps.borrow().get(&name.to_lowercase()) {
+            Some(app) => Ok(Opened {
+                name: app.clone(),
+                already: false,
+            }),
+            None => Err(format!("open_not_found: no app named {name:?}")),
+        }
+    }
+
+    fn is_target(&mut self, name: &str, _target: TargetBinding) -> bool {
+        self.aliases.borrow().iter().any(|a| a.eq_ignore_ascii_case(name))
+    }
+}
+
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
@@ -185,6 +223,9 @@ pub struct FakeHandles {
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
     pub fail_after: Rc<RefCell<Option<usize>>>,
     pub alive: Rc<RefCell<HashMap<u32, u64>>>,
+    pub apps: Rc<RefCell<HashMap<String, String>>>,
+    pub opened: Opens,
+    pub aliases: Rc<RefCell<Vec<String>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -203,6 +244,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     }
     let ax = FakeAccessibility::default();
     let input = FakeInput::default();
+    let launcher = FakeLauncher::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
         tree: ax.tree.clone(),
@@ -213,6 +255,9 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         released: input.released.clone(),
         fail_after: input.fail_after.clone(),
         alive: probe.alive.clone(),
+        apps: launcher.apps.clone(),
+        opened: launcher.opened.clone(),
+        aliases: launcher.aliases.clone(),
     };
     (
         Backends {
@@ -220,6 +265,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
             ax: Box::new(ax),
             input: Box::new(input),
             probe: Box::new(probe),
+            launcher: Box::new(launcher),
         },
         handles,
     )

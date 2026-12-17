@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from flick.brain.prompt import BACKGROUND_HINT, system_prompt
+from flick.brain.prompt import BACKGROUND_HINT, WINDOWS_BACKGROUND_HINT, system_prompt
 from flick.decide.fake import FakeDecider
 from flick.providers.fake import FakeProvider
 from flick.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
@@ -111,6 +111,64 @@ def test_background_focus_refusal_reaches_the_planner_with_its_reason(monkeypatc
     feedback = seen[1][1]
     assert "click 10 10 did not run (background_focus)" in feedback
     assert RECOVERY_HINTS["background_focus"] in feedback and "Drive mode" in feedback
+
+
+WINDOWS_SHORTCUT_REFUSAL = "background_shortcut: shortcuts with Ctrl, Alt, Shift or Win need Drive mode on Windows"
+
+
+def test_a_refused_windows_shortcut_is_feedback_and_the_planner_opens_the_app(monkeypatch):
+    # A live Windows run of "Open Notepad and type Hello from Flick" in
+    # Background mode: the model pressed ctrl+n (then ctrl+t), the client
+    # refused the chord, and the task stopped. Now the refusal goes back to
+    # the planner, which opens the app by name and types instead.
+    as_brain_host(monkeypatch, "windows")
+    seen = []
+    planner(monkeypatch, [["press ctrl+n"], ['open "Notepad"', 'type "Hello"', 'done "typed"']], seen)
+
+    async def run():
+        async with client("background", platform="windows") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="Open Notepad and type Hello from Flick")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == "press ctrl+n"
+            await refuse(ws, first, WINDOWS_SHORTCUT_REFUSAL)
+            for want in ('open "Notepad"', 'type "Hello"', 'done "typed"'):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == want
+                await ack(ws, c)
+            await until(ws, "task.updated", state="done")
+            assert not s.stopped
+
+    asyncio.run(run())
+    system, context = seen[0]
+    # The Windows app client's prompt offers open "Name" and Background mode
+    # says shortcuts are refused there.
+    assert 'open "Name"' in system and "Never use Start (win) or alt+tab" in system
+    assert WINDOWS_BACKGROUND_HINT in context
+    feedback = seen[1][1]
+    assert "press ctrl+n did not run (background_shortcut)" in feedback
+    assert RECOVERY_HINTS["background_shortcut"] in feedback and 'open "Name"' in feedback
+
+
+def test_the_same_refusal_again_stops_the_task(monkeypatch):
+    # The planner was told; writing the same refused line again stops.
+    as_brain_host(monkeypatch, "windows")
+    seen = []
+    planner(monkeypatch, [["press ctrl+n"], ["press ctrl+n"], ['done "x"']], seen)
+
+    async def run():
+        async with client("background", platform="windows") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 10
+            await send(ws, "input.text.append", text="Open Notepad and type Hello from Flick")
+            for _ in range(2):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == "press ctrl+n"
+                await refuse(ws, c, WINDOWS_SHORTCUT_REFUSAL)
+            await until(ws, "task.updated", state="stopped")
+
+    asyncio.run(run())
+    assert len(seen) == 2
 
 
 @pytest.mark.parametrize(
@@ -210,8 +268,13 @@ def test_recoverable_table_and_prompts():
     assert "cmd+space opens Spotlight" in system_prompt(platform="macos")
     app = system_prompt(platform="macos", app_client=True)
     assert "Spotlight (cmd+space)" in app and "cmd+tab switches apps" not in app
-    for platform in ("windows", "linux"):
-        assert system_prompt(platform=platform, app_client=True) == system_prompt(platform=platform)
+    assert system_prompt(platform="linux", app_client=True) == system_prompt(platform="linux")
+    # The Windows app has a launcher for apps (not URLs or folders).
+    win = system_prompt(platform="windows", app_client=True)
+    assert 'open "Name"' in win and "Press win to open Start" not in win and 'open "https:' not in win
+    assert "Press win to open Start" in system_prompt(platform="windows")
+    assert recoverable(WINDOWS_SHORTCUT_REFUSAL, "background") == RECOVERY_HINTS["background_shortcut"]
+    assert recoverable(WINDOWS_SHORTCUT_REFUSAL, "drive") is None
     assert system_prompt(platform="macos", app_client=True, guide=True) == system_prompt(platform="macos", guide=True)
 
 

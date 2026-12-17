@@ -136,6 +136,22 @@ OPEN_COMMAND_LINE = (
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
 
+# The Windows app client opens an app by its Start-menu name (no URLs or
+# folders: its launcher takes app names only), and its Background mode posts
+# no shortcut with ctrl, alt, shift or win (the client refuses them).
+_WINDOWS_START_LINE = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
+_WINDOWS_OPEN_LINES = """- To open an app or switch to it, write open "Name" with the name the Start menu shows (open "Notepad", open "Calculator"). Never use Start (win) or alt+tab for that.
+- Inside an app, ctrl+l focuses a browser address bar, ctrl+t opens a new tab, ctrl+n a new window or document."""
+WINDOWS_OPEN_COMMAND_LINE = (
+    'open "Name"               (open an app by its Start menu name, or find it open: open "Notepad")\n'
+)
+WINDOWS_BACKGROUND_HINT = (
+    "Mode: background. You act inside one app's windows while the user keeps their own pointer and keyboard. "
+    'Shortcuts with ctrl, alt, shift or win are refused here: open apps with open "Name", press buttons and '
+    "menu items with press #N or a click, and type text with type. If something can only be done by a "
+    "shortcut, say so with say and ask the user to switch to Drive mode."
+)
+
 # Background mode acts inside one app at a time without the user's focus or
 # pointer. Said every turn, because a model's habit is Spotlight first.
 BACKGROUND_HINT = (
@@ -264,7 +280,8 @@ def system_prompt(
     """The planner prompt in the coordinate space the model writes.
 
     app_client: the Flick app executes the lines (it has `open "Name"`):
-    on macOS the prompt lists it and stops suggesting Spotlight.
+    on macOS the prompt lists it and stops suggesting Spotlight; on Windows
+    it lists it for apps and stops suggesting Start and alt+tab.
 
     pointer: add the `point "..."` line. Its instruction carries no
     coordinates, so it reads the same in every space.
@@ -284,6 +301,10 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    elif app_client and not guide and platform == "windows":
+        prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
+            "wait MS ", WINDOWS_OPEN_COMMAND_LINE + "wait MS ", 1
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")

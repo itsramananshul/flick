@@ -179,7 +179,7 @@ RUST = Path(__file__).resolve().parents[1] / "clients/brain/gate/src/rules.rs"
 
 @pytest.mark.parametrize("name", ["CLOSE_NAME", "QUIT_APP_NAME", "NOT_QUIT_NAME"])
 def test_the_rust_gate_uses_the_same_close_patterns(name):
-    m = re.search(rf"pub const {name}: &str = concat!\((.*?)\);", RUST.read_text(encoding="utf-8"), re.S)
+    m = re.search(rf"pub const {name}: &str = (?:concat!\((.*?)\)|(r\".*?\"));", RUST.read_text(encoding="utf-8"), re.S)
     assert m, name
-    rust = "".join(re.findall(r'r"(.*?)"', m.group(1), re.S))
+    rust = "".join(re.findall(r'r"(.*?)"', m.group(1) or m.group(2), re.S))
     assert rust == getattr(g, name)

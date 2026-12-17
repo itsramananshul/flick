@@ -104,7 +104,11 @@ pub fn messages(events: &[PlannedEvent]) -> Result<Vec<Msg>, String> {
             }
             PlannedEvent::KeyDown { key } | PlannedEvent::KeyUp { key } => {
                 if MODIFIER_NAMES.contains(&key.to_ascii_lowercase().as_str()) {
-                    return Err("bad_command: shortcuts with modifiers need drive mode on Windows".into());
+                    // Nothing was posted: the brain asks the model for another way
+                    // (open "App", a click, an element press) or Drive mode.
+                    return Err(
+                        "background_shortcut: shortcuts with Ctrl, Alt, Shift or Win need Drive mode on Windows".into(),
+                    );
                 }
                 let vk = match keys::virtual_key(key)? {
                     Vk::Code(vk) => vk,
@@ -223,7 +227,10 @@ mod tests {
             PlannedEvent::KeyDown { key: "control".into() },
             PlannedEvent::KeyDown { key: "s".into() },
         ];
-        assert!(messages(&ev).unwrap_err().contains("drive mode"));
+        // A code the brain recovers from: the planner is told to open the
+        // app, click or type instead (server/dispatch.py RECOVERY_HINTS).
+        let err = messages(&ev).unwrap_err();
+        assert!(err.starts_with("background_shortcut: ") && err.contains("Drive mode"), "{err}");
     }
 
     #[test]

@@ -818,12 +818,53 @@ fn open_is_planned_in_dry_run_and_never_leaves_the_target() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
     let r = command(&mut brain, &mut c, open("Notepad", "background"));
     assert_eq!(r[0]["error"], json!("off_target_app"));
+    assert!(h.opened.borrow().is_empty(), "another app is never started");
+    // The target itself: found open (the session shares the running app).
     let r = command(&mut brain, &mut c, open("fixtureapp.exe", "background"));
     assert_eq!(
-        r[0]["error"],
-        json!("bad_command: this client cannot open apps or folders yet")
+        r[0]["observed"],
+        json!({"via": "already-open", "opened_app": "fixtureapp.exe"})
+    );
+    // A name the launcher knows is the target's (Calculator for CalculatorApp.exe).
+    h.aliases.borrow_mut().push("Fixture App".into());
+    let r = command(&mut brain, &mut c, open("Fixture App", "background"));
+    assert_eq!(r[0]["observed"]["via"], json!("already-open"));
+    assert_eq!(
+        *h.opened.borrow(),
+        vec![
+            ("fixtureapp.exe".to_string(), true, Some(APP)),
+            ("Fixture App".to_string(), true, Some(APP))
+        ]
     );
     assert!(h.posted.borrow().is_empty());
+}
+
+#[test]
+fn open_starts_an_app_by_name_through_the_launcher() {
+    // The live Windows run answered every open with "cannot open apps yet".
+    // Full screen (Drive): the launcher starts the app by its name.
+    let open = |name: &str, mode: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": mode}]);
+    let (mut c, mut brain, h) = session(Mode::Drive, false);
+    c.cfg.drive_consent = true;
+    h.apps.borrow_mut().insert("notepad".into(), "Notepad".into());
+    let r = command(&mut brain, &mut c, open("notepad", "drive"));
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    assert_eq!(r[0]["observed"], json!({"via": "launch", "opened_app": "Notepad"}));
+    let r = command(&mut brain, &mut c, open("Nothing Like It", "drive"));
+    assert!(r[0]["error"].as_str().unwrap().starts_with("open_not_found"), "{r:?}");
+    assert_eq!(
+        *h.opened.borrow(),
+        vec![
+            ("notepad".to_string(), false, None),
+            ("Nothing Like It".to_string(), false, None)
+        ]
+    );
+    // Background without a bound app still acts on nothing, open included.
+    let (mut c, mut brain, h2) = session(Mode::Background, false);
+    let r = command(&mut brain, &mut c, open("Notepad", "background"));
+    assert_eq!(r[0]["error"], json!("no_target_app"));
+    assert!(h2.opened.borrow().is_empty());
+    assert!(h.posted.borrow().is_empty() && h2.posted.borrow().is_empty());
 }
 
 #[test]

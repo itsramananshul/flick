@@ -672,19 +672,26 @@ impl<T: Transport> Client<T> {
     }
 
     /// `open "name"`: no input events. A session with a target app opens only
-    /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
-    /// have no launcher yet, so acting says so instead of acknowledging it.
-    fn open(&self, name: &str) -> Result<Value, String> {
+    /// that app (`Notepad` is `notepad.exe`; the launcher may know that
+    /// `Calculator` is CalculatorApp.exe), and only finds it open: the
+    /// target is already running. Dry-run plans it. Acting goes through the
+    /// client's launcher (`Backends::launcher`), which starts the app by its
+    /// name and waits for its window; a client without one refuses.
+    fn open(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
-        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
-            && app(name) != app(target)
+        let target = self.binding();
+        if let (CaptureScope::Private { name: target_name, .. }, Some(binding)) = (&self.cfg.scope, target)
+            && app(name) != app(target_name)
+            && (self.cfg.mode == Mode::DryRun || !self.b.launcher.is_target(name, binding))
         {
             return Err("off_target_app".into());
         }
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        Err("bad_command: this client cannot open apps or folders yet".into())
+        let opened = self.b.launcher.open(name, self.cfg.mode == Mode::Background, target)?;
+        let via = if opened.already { "already-open" } else { "launch" };
+        Ok(json!({ "via": via, "opened_app": opened.name }))
     }
 
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {

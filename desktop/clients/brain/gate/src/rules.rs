@@ -207,7 +207,7 @@ pub const CLOSE_NAME: &str = concat!(
     r"|app|application|program|button|all|others|other[\s_-]+tabs))?(?:\s*\([^()]*\))?",
     r"|_xcui:closewindow)$"
 );
-pub const QUIT_APP_NAME: &str = concat!(r"^(?:quit|exit)\s+\S");
+pub const QUIT_APP_NAME: &str = r"^(?:quit|exit)\s+\S";
 pub const NOT_QUIT_NAME: &str = concat!(
     r"^(?:quit|exit)\s+(?:full|focus|reader|presentation|picture|immersive|compact|zen|tablet|kiosk|search",
     r"|edit|selection|preview|slide|mode|overlay|mini|theater|theatre|split|zoom|private|incognito|guest",

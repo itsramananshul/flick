@@ -83,10 +83,49 @@ pub trait Input {
     }
 }
 
+/// An app `open "Name"` started or found open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    /// The app's name as the system shows it (`observed.opened_app`).
+    pub name: String,
+    /// It already had a window: nothing was started.
+    pub already: bool,
+}
+
+/// The refusal of a client that has no launcher.
+pub const NO_LAUNCHER: &str = "bad_command: this client cannot open apps or folders yet";
+
+/// `open "Name"`: start an installed app by its name and wait for its window.
+/// Names only: never a path, a URL, a folder or arguments.
+pub trait Launcher {
+    /// Start the app called `name`, or find it open, and wait until it shows
+    /// a window. With `target` (Private mode) the app must be that process:
+    /// when it has a window nothing is started. `background`: do not bring
+    /// it to the front where the OS lets the launch choose. Errors:
+    /// `open_not_found` (no app has that name), `open_failed`.
+    fn open(&mut self, name: &str, background: bool, target: Option<TargetBinding>) -> Result<Opened, String> {
+        let _ = (name, background, target);
+        Err(NO_LAUNCHER.into())
+    }
+
+    /// Private mode: whether `name` is the app of `target` though the names
+    /// differ (`open "Calculator"` for CalculatorApp.exe). Default: no.
+    fn is_target(&mut self, name: &str, target: TargetBinding) -> bool {
+        let _ = (name, target);
+        false
+    }
+}
+
+/// A client without a launcher: `open` is refused as before.
+pub struct NoLauncher;
+
+impl Launcher for NoLauncher {}
+
 /// Every OS seam a client needs, boxed so the session is OS-neutral.
 pub struct Backends {
     pub capture: Box<dyn Capture>,
     pub ax: Box<dyn Accessibility>,
     pub input: Box<dyn Input>,
     pub probe: Box<dyn ProcessProbe>,
+    pub launcher: Box<dyn Launcher>,
 }

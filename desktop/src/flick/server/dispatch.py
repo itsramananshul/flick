@@ -369,6 +369,11 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    # Windows Background mode posts no ctrl, alt, shift or win shortcut (a
+    # live run stopped on `press ctrl+n` in "Open Notepad and type ...").
+    "background_shortcut": "Background mode on Windows cannot press shortcuts with ctrl, alt, shift or win. Do it "
+    'another way: open an app with open "Name", press a button or menu item with press #N or a click, or type '
+    "the text. If only the shortcut can do it, say so with say and ask the user to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
@@ -402,6 +407,7 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     recording: Recording | None = None
     _recoveries = 0
+    _refusals: frozenset = frozenset()  # (error code, line) refusals reported to the planner this task
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
@@ -585,11 +591,18 @@ class SessionBrain(Brain):
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-            elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
+            elif (
+                (hint := recoverable(error, s.mode))
+                and self._recoveries < MAX_RECOVERIES
+                and (refusal := (error.split(":")[0].strip(), cmd.raw)) not in self._refusals
+            ):
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
+                # The same line refused the same way again stops the task:
+                # the planner did not take the hint.
                 self._recoveries += 1
-                self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
+                self._refusals = self._refusals | {refusal}
+                self.feedback.append(f"{cmd.raw} did not run ({refusal[0]}): {hint}")
             else:
                 self.killswitch.trigger("command failed or denied")
         elif cmd.verb == "note":
