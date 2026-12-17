@@ -84,7 +84,26 @@ public final class Executor {
             return []
         }
         let own = OwnWindows.snapshot()
-        return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks)
+        let primary = NSScreen.screens.first?.frame.height ?? 0
+        let dock = Self.dockArea(screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) }, primaryHeight: primary)
+        return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks,
+                               dock: dock)
+    }
+
+    /// Where the Dock really is, in Quartz global points: on each display the
+    /// strip between its frame and its visible frame on the left, right or
+    /// bottom edge (the menu bar is the top one). `screens` are AppKit frames
+    /// (bottom-left origin). An auto-hidden Dock leaves a strip of a few
+    /// points, where it would pop up.
+    static func dockArea(screens: [(frame: CGRect, visible: CGRect)], primaryHeight: CGFloat) -> [CGRect] {
+        var out: [CGRect] = []
+        func quartz(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height) }
+        for (f, v) in screens {
+            if v.minY > f.minY { out.append(quartz(CGRect(x: f.minX, y: f.minY, width: f.width, height: v.minY - f.minY))) }
+            if v.minX > f.minX { out.append(quartz(CGRect(x: f.minX, y: f.minY, width: v.minX - f.minX, height: f.height))) }
+            if v.maxX < f.maxX { out.append(quartz(CGRect(x: v.maxX, y: f.minY, width: f.maxX - v.maxX, height: f.height))) }
+        }
+        return out
     }
 
     /// The windows a HID click can land on, front to back, from
@@ -95,8 +114,12 @@ public final class Executor {
     /// they ignore mouse events (`ownClickThrough`, by window number), and
     /// the parts of those that still take clicks (`ownTakingClicks`, Quartz
     /// global points) go on top as blocking.
+    ///
+    /// The Dock's window covers the whole display on recent macOS, clear
+    /// outside the Dock itself, and blocked every click as "the Dock".
+    /// `dock` (dockArea): the Dock's rows count only where the Dock is.
     static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
-                           ownClickThrough: Set<Int>, ownTakingClicks: [CGRect]) -> [StackedWindow] {
+                           ownClickThrough: Set<Int>, ownTakingClicks: [CGRect], dock: [CGRect]? = nil) -> [StackedWindow] {
         var out = ownTakingClicks.map {
             StackedWindow(x: Double($0.minX), y: Double($0.minY), w: Double($0.width), h: Double($0.height), isTarget: false, owner: "Flick")
         }
@@ -105,6 +128,18 @@ public final class Executor {
             if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
             let owner = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
             if owner == own, let n = (w[kCGWindowNumber as String] as? NSNumber)?.intValue, ownClickThrough.contains(n) { continue }
+            let name = w[kCGWindowOwnerName as String] as? String
+            if name == "Dock", owner != pid, let dock {
+                let row = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+                for r in dock {
+                    let part = row.intersection(r)
+                    if !part.isNull, !part.isEmpty {
+                        out.append(StackedWindow(x: Double(part.minX), y: Double(part.minY), w: Double(part.width), h: Double(part.height),
+                                                 isTarget: false, owner: name))
+                    }
+                }
+                continue
+            }
             out.append(StackedWindow(x: Double(b["X"] ?? 0), y: Double(b["Y"] ?? 0), w: Double(b["Width"] ?? 0), h: Double(b["Height"] ?? 0),
                                      isTarget: owner == pid && owner != own, owner: w[kCGWindowOwnerName as String] as? String))
         }

@@ -445,6 +445,32 @@ import Testing
         return r
     }
 
+    /// Live, macOS 27: the Dock owns a window as large as the display, clear
+    /// outside the Dock, and every Private Drive click was refused as "Blocked
+    /// by Dock". The Dock blocks only where it is.
+    @Test func theDockBlocksOnlyWhereItIs() {
+        let target: Int32 = 500, dockPID: Int32 = 90
+        // A 1470 x 956 display, the Dock 75 pt tall along the bottom (AppKit frames).
+        let screens = [(frame: CGRect(x: 0, y: 0, width: 1470, height: 956),
+                        visible: CGRect(x: 0, y: 75, width: 1470, height: 848))]
+        let dock = Executor.dockArea(screens: screens, primaryHeight: 956)
+        #expect(dock == [CGRect(x: 0, y: 881, width: 1470, height: 75)])
+        let info = [row(dockPID, layer: 20, 0, 0, 1470, 956, name: "Dock"), row(target, layer: 0, 80, 60, 1280, 820)]
+        let stack = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], ownTakingClicks: [], dock: dock)
+        func refused(_ x: Double, _ y: Double) -> Bool {
+            CaptureSource.offWindow([OSEvent(.mouseDown, x: x, y: y)], stack: stack, pointer: (0, 0)) != nil
+        }
+        #expect(!refused(861, 569))  // a video link in the middle of the page
+        #expect(refused(400, 900))  // on the Dock itself
+        // Without the Dock's real area (older callers) the row counts whole, as before.
+        let whole = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], ownTakingClicks: [])
+        #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 861, y: 569)], stack: whole, pointer: (0, 0)) != nil)
+        // An auto-hidden Dock: a strip of a few points where it pops up.
+        let hidden = Executor.dockArea(screens: [(frame: CGRect(x: 0, y: 0, width: 1470, height: 956),
+                                                  visible: CGRect(x: 0, y: 4, width: 1470, height: 919))], primaryHeight: 956)
+        #expect(hidden == [CGRect(x: 0, y: 952, width: 1470, height: 4)])
+    }
+
     /// Every layer counts: a floating panel, banner, Dock or menu from
     /// another app over the target takes the click, so the point is refused.
     @Test func clickStackCountsWindowsOnEveryLayer() {
