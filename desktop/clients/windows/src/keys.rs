@@ -100,8 +100,60 @@ pub enum Vk {
     NeedsLayout(char),
 }
 
-pub fn virtual_key(key: &str) -> Result<Vk, String> {
+/// Other names the brain accepts for a key (`ALIASES` in act/keys.py). The
+/// client parses the model's own line, so `press arrowdown` reaches here as
+/// written and must press Down, as it does on the Mac.
+const ALIASES: &[(&str, &str)] = &[
+    ("command", "cmd"),
+    ("meta", "cmd"),
+    ("super", "cmd"),
+    ("\u{2318}", "cmd"),
+    ("rightwin", "rightcmd"),
+    ("rightalt", "rightoption"),
+    ("rightctrl", "rightcontrol"),
+    ("opt", "option"),
+    ("\u{2325}", "option"),
+    ("ctl", "control"),
+    ("\u{2303}", "control"),
+    ("\u{21e7}", "shift"),
+    ("ret", "return"),
+    ("\u{21a9}", "return"),
+    ("bksp", "backspace"),
+    ("del", "forwarddelete"),
+    ("pgup", "pageup"),
+    ("pgdn", "pagedown"),
+    ("page_up", "pageup"),
+    ("page_down", "pagedown"),
+    ("arrowleft", "left"),
+    ("arrowright", "right"),
+    ("arrowup", "up"),
+    ("arrowdown", "down"),
+    ("spacebar", "space"),
+    ("minus", "-"),
+    ("equal", "="),
+    ("equals", "="),
+    ("comma", ","),
+    ("period", "."),
+    ("slash", "/"),
+    ("backslash", "\\"),
+    ("semicolon", ";"),
+    ("quote", "'"),
+    ("backtick", "`"),
+    ("grave", "`"),
+    ("plus", "+"),
+];
+
+/// The key's own name here: lower case, an alias replaced.
+fn canonical(key: &str) -> String {
     let k = key.to_ascii_lowercase();
+    ALIASES
+        .iter()
+        .find(|(a, _)| *a == k)
+        .map_or(k, |(_, v)| (*v).to_string())
+}
+
+pub fn virtual_key(key: &str) -> Result<Vk, String> {
+    let k = canonical(key);
     if let Some((_, vk)) = NAMED.iter().find(|(n, _)| *n == k) {
         return Ok(Vk::Code(*vk));
     }
@@ -124,7 +176,7 @@ pub const EXTENDED_VKS: [u16; 16] = [
 ];
 
 pub fn is_extended(key: &str) -> bool {
-    EXTENDED.contains(&key.to_ascii_lowercase().as_str())
+    EXTENDED.contains(&canonical(key).as_str())
 }
 
 /// A global pixel to SendInput's 0..65535 absolute space over the virtual
@@ -583,6 +635,46 @@ mod tests {
             };
             assert!(EXTENDED_VKS.contains(&vk), "{k} {vk:#x}");
         }
+    }
+
+    #[test]
+    fn the_brains_other_key_names_press_the_same_keys() {
+        for (alias, key) in [
+            ("arrowdown", "down"),
+            ("ArrowUp", "up"),
+            ("arrowleft", "left"),
+            ("arrowright", "right"),
+            ("pgdn", "pagedown"),
+            ("spacebar", "space"),
+            ("command", "cmd"),
+            ("ctl", "control"),
+            ("opt", "option"),
+            ("del", "forwarddelete"),
+            ("bksp", "backspace"),
+        ] {
+            assert_eq!(virtual_key(alias).unwrap(), virtual_key(key).unwrap(), "{alias}");
+            assert_eq!(is_extended(alias), is_extended(key), "{alias}");
+        }
+        assert!(is_extended("arrowdown"));
+        assert_eq!(virtual_key("minus").unwrap(), Vk::NeedsLayout('-'));
+        assert_eq!(virtual_key("plus").unwrap(), Vk::NeedsLayout('+'));
+        // A key planned from `press arrowdown` goes out as the extended Down key.
+        let screen = [0, 0, 1920, 1080];
+        let r = records(
+            &[PlannedEvent::KeyDown {
+                key: "arrowdown".into(),
+            }],
+            screen,
+        )
+        .unwrap();
+        assert_eq!(
+            r,
+            vec![Record::Key {
+                vk: 0x28,
+                scan: 0,
+                flags: KEYEVENTF_EXTENDEDKEY
+            }]
+        );
     }
 
     #[test]
