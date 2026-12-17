@@ -187,7 +187,7 @@ struct StripView: View {
     }
 
     var micButton: some View {
-        Button { state.listening ? state.stopListening() : state.startListening() } label: {
+        Button { state.micButtonTapped() } label: {
             Image(systemName: "mic.fill").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.Strip.text)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Color.white.opacity(0.08)))
@@ -195,8 +195,8 @@ struct StripView: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut("d", modifiers: .command)
-        .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-        .help("Talk (\u{2318}D), or hold \(state.companion.talk.display) from any app")
+        .accessibilityLabel(state.micActive ? "Stop listening" : "Talk")
+        .help("Talk (\u{2318}D), or \(state.listenHint.lowercasedFirst) from any app")
     }
 
     /// Speaking: a live waveform and the words as they come.
@@ -211,7 +211,7 @@ struct StripView: View {
                 Caret()
             }
             Spacer(minLength: 6)
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
+            Button { state.micButtonTapped() } label: {
                 Text("\u{2318}D type").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Strip.text3)
             }
             .buttonStyle(.plain)
@@ -363,6 +363,7 @@ struct StripView: View {
     var plainHeader: some View {
         HStack(spacing: 9) {
             markView
+            if state.handsFree { LiveDot(hearing: state.hearing) }
             Text(stripWord)
                 .font(Theme.Typography.strip)
                 .foregroundStyle(model.state == .idle ? Theme.Strip.text2 : Theme.Strip.text)
@@ -398,6 +399,7 @@ struct StripView: View {
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
                 markView
+                if state.handsFree { LiveDot(hearing: state.hearing) }
                 if open && state.fullAccess { FullAccessTag() }
             }
             .padding(.leading, open ? 16 : 12)
@@ -610,7 +612,7 @@ struct StripView: View {
         HStack(spacing: 8) {
             ZStack(alignment: .leading) {
                 if state.draft.isEmpty {
-                    Text(state.listening ? "Listening\u{2026}" : "Ask Flick")
+                    Text(state.micActive ? "Listening\u{2026}" : "Ask Flick")
                         .font(.system(size: 14)).foregroundStyle(Theme.Strip.text3).allowsHitTesting(false)
                 }
                 TextField("", text: $state.draft)
@@ -625,11 +627,11 @@ struct StripView: View {
             if !state.draft.isEmpty {
                 Keycap(text: "\u{21A9}", onInk: true).transition(.opacity)
             }
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
+            Button { state.micButtonTapped() } label: {
                 ZStack {
-                    Circle().fill(state.listening ? Theme.Strip.primary : Color.white.opacity(0.08))
-                    Circle().strokeBorder(state.listening ? Color.clear : Theme.Strip.lineStrong, lineWidth: 0.75)
-                    if state.listening {
+                    Circle().fill(state.micActive ? Theme.Strip.primary : Color.white.opacity(0.08))
+                    Circle().strokeBorder(state.micActive ? Color.clear : Theme.Strip.lineStrong, lineWidth: 0.75)
+                    if state.micActive {
                         LevelBars(level: model.micLevel, color: Theme.Strip.onPrimary).scaleEffect(0.8)
                     } else {
                         Image(systemName: "mic.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.Strip.text)
@@ -640,7 +642,7 @@ struct StripView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("d", modifiers: .command)
-            .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
+            .accessibilityLabel(state.micActive ? "Stop listening" : "Talk")
             .help("Talk (\u{2318}D), or hold \(state.companion.talk.display) from any app")
         }
         .padding(.leading, 14)
@@ -879,6 +881,22 @@ struct TaskSteps: View {
 }
 
 /// A small arc that turns (no system spinner on ink).
+/// Always listening is on: a small green dot beside the mark (green is the
+/// status colour for on). Brighter while it hears speech; no idle animation.
+struct LiveDot: View {
+    var hearing: Bool
+
+    var body: some View {
+        Circle().fill(Theme.Strip.go)
+            .frame(width: 6, height: 6)
+            .opacity(hearing ? 1 : 0.75)
+            .scaleEffect(hearing ? 1.25 : 1)
+            .animation(.easeOut(duration: 0.18), value: hearing)
+            .accessibilityElement()
+            .accessibilityLabel(hearing ? "Listening, hearing you" : "Listening")
+    }
+}
+
 struct Spinner: View {
     let time: Double
     var body: some View {

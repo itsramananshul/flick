@@ -70,6 +70,11 @@ _STOP_WORDS = {
     "never mind",
     "nevermind",
     "freeze",
+    # Always listening: said over a task to end it
+    "wait",
+    "wait a second",
+    "wait a moment",
+    "hold on",
     # French
     "arrête",
     "arrete",

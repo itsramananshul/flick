@@ -512,9 +512,21 @@ public final class ClientSession {
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
+    /// `handsFree`: always listening ended an utterance (voice activity
+    /// detection, not a key): the brain queues it and folds it into a running task.
+    public func endAudio(handsFree: Bool = false) {
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        let point = ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())
+        if handsFree {
+            send(EventType.inputAudioEnd, AudioEnd(pointer: point, hands_free: true))
+        } else {
+            send(EventType.inputAudioEnd, ["pointer": point])
+        }
+    }
+
+    struct AudioEnd: Encodable {
+        var pointer: ClientState.Point
+        var hands_free: Bool
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }

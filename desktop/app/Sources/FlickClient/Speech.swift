@@ -14,6 +14,13 @@ public protocol SpeechEngine: AnyObject {
     func speak(_ text: String)
     /// Stop now and drop everything queued.
     func stop()
+    /// Audio of a line is playing now (always listening asks for more before
+    /// speech counts as the user barging in, and stops this at once when it does).
+    var isSpeaking: Bool { get }
+}
+
+extension SpeechEngine {
+    public var isSpeaking: Bool { false }
 }
 
 /// What the user picked in Settings > Voice.
@@ -88,6 +95,8 @@ public final class SystemSpeech: SpeechEngine {
 
     public func stop() { synth.stopSpeaking(at: .immediate) }
 
+    public var isSpeaking: Bool { synth.isSpeaking }
+
     /// Installed voices for the Settings picker: (identifier, "Name (language)").
     public static var voices: [(id: String, name: String)] {
         AVSpeechSynthesisVoice.speechVoices()
@@ -129,6 +138,10 @@ public final class OpenAISpeech: SpeechEngine {
     private var queue: [String] = []
     private var worker: Task<Void, Never>?
     private var generation = 0
+    /// When the audio handed to the player so far ends (uptime seconds).
+    private var playingUntil: TimeInterval = 0
+    /// Uptime; replaced in tests.
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     public init(key: String, voice: String = "alloy", rate: Double = 0.5, sink: PCMSink = VoicePlayer(),
                 fallback: SpeechEngine? = nil, fetch: @escaping Fetch = OpenAISpeech.urlSessionFetch) {
@@ -170,9 +183,25 @@ public final class OpenAISpeech: SpeechEngine {
         queue.removeAll()
         worker?.cancel()
         worker = nil
+        playingUntil = 0
         lock.unlock()
         sink.flush()
         fallback?.stop()
+    }
+
+    public var isSpeaking: Bool {
+        lock.lock()
+        let busy = worker != nil || now() < playingUntil
+        lock.unlock()
+        return busy || (fallback?.isSpeaking ?? false)
+    }
+
+    /// Hands PCM16 24 kHz audio to the player and notes how long it plays.
+    func play(_ pcm: Data) {
+        sink.play(pcm)
+        lock.lock()
+        playingUntil = max(now(), playingUntil) + Double(pcm.count / 2) / 24_000
+        lock.unlock()
     }
 
     func next(_ gen: Int) -> String? {
@@ -202,14 +231,14 @@ public final class OpenAISpeech: SpeechEngine {
                     guard current(gen) else { return }
                     pending.append(bytes)
                     while pending.count >= Self.chunkBytes {
-                        sink.play(pending.prefix(Self.chunkBytes))
+                        play(pending.prefix(Self.chunkBytes))
                         pending.removeFirst(Self.chunkBytes)
                         played = true
                     }
                 }
                 guard current(gen) else { return }
                 let even = pending.count - pending.count % 2
-                if even > 0 { sink.play(pending.prefix(even)); played = true }
+                if even > 0 { play(pending.prefix(even)); played = true }
             } catch {
                 guard current(gen) else { return }
                 onError?("cloud voice failed: \(Self.describe(error)); using the on-device voice")

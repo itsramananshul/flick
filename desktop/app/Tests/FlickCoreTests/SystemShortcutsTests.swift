@@ -55,7 +55,7 @@ final class MemoryDefaults: UserDefaults {
         #expect(SystemShortcuts.keyboardSources(nil) == 0)
     }
 
-    @Test func oneKeyboardKeepsControlSpace() {
+    @Test func oneKeyboardKeepsTheDefault() {
         #expect(SystemShortcuts.defaultTalk(symbolicHotKeys: nil, keyboardSources: 1) == Shortcut.defaultTalk)
         #expect(!SystemShortcuts.holds(controlSpace, symbolicHotKeys: nil, keyboardSources: 1))
     }

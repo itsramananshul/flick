@@ -4,11 +4,15 @@ import Foundation
 /// value in UserDefaults so a new field never breaks older saved settings.
 /// Launch at login is not stored here: SMAppService is the source of truth.
 public struct CompanionSettings: Codable, Equatable, Sendable {
-    /// Hold to talk.
+    /// Always listening (the default) or push to talk.
+    public var listening = ListeningMode.always
+    /// Always listening: press once to start, again to stop (default ⌃⌘).
+    public var start = Shortcut.defaultStart
+    /// Push to talk: hold.
     public var talk = Shortcut.defaultTalk
     /// An extra stop shortcut. Esc twice always stops too and cannot be turned off.
     public var stop: Shortcut?
-    /// Opens Flick from any app (default ⌥Space; nil = none). It
+    /// Opens Flick from any app (default ⌥⇧Space; nil = none). It
     /// is how the box opens when the menu-bar icon hides behind the notch.
     public var open: Shortcut? = Shortcut.defaultOpen
     /// Core Audio device UID of the chosen microphone; nil = system default.
@@ -36,7 +40,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
     public static func load(from d: UserDefaults, symbolicHotKeys: [String: Any]?,
                             keyboardSources: Int) -> (settings: CompanionSettings, moved: Bool) {
         var s = load(from: d)
-        guard !d.bool(forKey: talkMovedKey), s.talk == Shortcut.defaultTalk,
+        guard !d.bool(forKey: talkMovedKey), s.talk == Shortcut.legacyTalk,
               SystemShortcuts.holds(s.talk, symbolicHotKeys: symbolicHotKeys, keyboardSources: keyboardSources)
         else { return (s, false) }
         let stored = d.data(forKey: defaultsKey) != nil
@@ -47,14 +51,42 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         return (s, stored)
     }
 
+    /// Set once a saved ⌥Space open shortcut was moved, so a user who then
+    /// picks ⌥Space on purpose keeps it.
+    public static let openMovedKey = "openMovedOffOptionSpace"
+
+    /// ⌥Space, the open default before 0.9, is taken by the Gemini and
+    /// ChatGPT apps, Raycast and Alfred: a saved ⌥Space becomes the new
+    /// default once. True when it was changed (the app says so).
+    public static func moveLegacyOpen(in d: UserDefaults) -> Bool {
+        guard !d.bool(forKey: openMovedKey) else { return false }
+        d.set(true, forKey: openMovedKey)
+        var s = load(from: d)
+        guard d.data(forKey: defaultsKey) != nil, s.open == Shortcut.legacyOpen,
+              ShortcutRules.allowed(Shortcut.defaultOpen, others: [s.talk, s.start, s.stop].compactMap { $0 })
+        else { return false }
+        s.open = Shortcut.defaultOpen
+        s.save(to: d)
+        return true
+    }
+
+    public static func openMovedNote(to new: Shortcut = Shortcut.defaultOpen) -> String {
+        "Open Flick is now \(new.display): other apps, such as Gemini, take \(Shortcut.legacyOpen.display). Change it in Settings > Shortcuts."
+    }
+
+    /// Every Flick shortcut but the one being changed, for the conflict rules.
+    public var all: [Shortcut] { [start, talk, stop, open].compactMap { $0 } }
+
     public func save(to d: UserDefaults) {
         if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
     }
 
-    enum CodingKeys: String, CodingKey { case talk, stop, open, microphoneUID, memoryEnabled }
+    enum CodingKeys: String, CodingKey { case listening, start, talk, stop, open, microphoneUID, memoryEnabled }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        listening = (try? c.decodeIfPresent(ListeningMode.self, forKey: .listening)) ?? .always
+        start = (try? c.decodeIfPresent(Shortcut.self, forKey: .start)) ?? Shortcut.defaultStart
         talk = (try? c.decodeIfPresent(Shortcut.self, forKey: .talk)) ?? Shortcut.defaultTalk
         stop = try? c.decodeIfPresent(Shortcut.self, forKey: .stop)
         // Settings saved before the open shortcut existed get the default;
@@ -64,12 +96,15 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         memoryEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .memoryEnabled)) ?? true
         // A saved shortcut that became unsafe (rules tightened) falls back.
         if !ShortcutRules.allowed(talk) { talk = Shortcut.defaultTalk }
-        if let s = stop, !ShortcutRules.allowed(s, other: talk) { stop = nil }
-        if let o = open, !ShortcutRules.allowed(o, others: [talk, stop].compactMap { $0 }) { open = nil }
+        if !ShortcutRules.allowed(start, others: [talk]) { start = Shortcut.defaultStart }
+        if let s = stop, !ShortcutRules.allowed(s, other: talk) || s == start { stop = nil }
+        if let o = open, !ShortcutRules.allowed(o, others: [talk, start, stop].compactMap { $0 }) { open = nil }
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(listening, forKey: .listening)
+        try c.encode(start, forKey: .start)
         try c.encode(talk, forKey: .talk)
         try c.encodeIfPresent(stop, forKey: .stop)
         try c.encode(open, forKey: .open)  // null when turned off, so it is not reset to the default

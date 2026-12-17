@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
+    /// The listening shortcut when it is modifier keys alone (⌃⌘).
+    var chordMonitor: ChordMonitor?
     lazy var strip = StripController(state: state)
     private var indicatorObserver: AnyCancellable?
     /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
@@ -74,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         strip.openHistory = { [weak self] in self?.show("history") }
         strip.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
-            .combineLatest(state.$label, state.$listening)
+            .combineLatest(state.$label, state.$listening, state.$handsFree)
             .sink { [weak self] _ in
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }
@@ -119,19 +121,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemShortcuts.holds(s, symbolicHotKeys: AppState.symbolicHotKeys, keyboardSources: AppState.keyboardSources)
     }
 
-    /// Talk (hold), open the Card, and the optional extra stop
-    /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
+    /// Listening (start/stop in always listening, hold in push to talk),
+    /// open the Card, and the optional extra stop shortcut, from Settings.
+    /// Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
         hotkey = nil
         stopHotkey = nil
         openHotkey = nil
+        chordMonitor = nil
         var taken: [String] = []
         let talk = state.companion.talk
         refreshIndicator()  // the tooltip names the chosen talk shortcut
-        let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
-                       down: { [weak self] in self?.state.startListening() },
-                       up: { [weak self] in self?.state.stopListening() })
-        if h.registered { hotkey = h } else { taken.append(talk.display) }
+        // Only the chosen mode's shortcut is live.
+        let listen = state.listenShortcut
+        let always = state.companion.listening == .always
+        if listen.isModifierOnly {
+            chordMonitor = ChordMonitor(listen.modifiers) { [weak self] e in
+                guard let self else { return }
+                switch (always, e) {
+                case (true, .released(clean: true)): self.state.toggleHandsFree()
+                case (false, .pressed): self.state.startListening()
+                case (false, .released), (false, .cancelled): self.state.stopListening()
+                default: break
+                }
+            }
+        } else {
+            let h = always
+                ? Hotkey(id: 1, keyCode: UInt32(listen.keyCode), modifiers: listen.carbonModifiers,
+                         down: { [weak self] in self?.state.toggleHandsFree() }, up: {})
+                : Hotkey(id: 1, keyCode: UInt32(listen.keyCode), modifiers: listen.carbonModifiers,
+                         down: { [weak self] in self?.state.startListening() },
+                         up: { [weak self] in self?.state.stopListening() })
+            if h.registered { hotkey = h } else { taken.append(listen.display) }
+        }
         if let stop = state.companion.stop {
             let s = Hotkey(id: 2, keyCode: UInt32(stop.keyCode), modifiers: stop.carbonModifiers,
                            down: { [weak self] in self?.state.stop() }, up: {})
@@ -142,21 +164,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let c = state.companion
         var openProblem = CommandBox.openShortcutProblem(open: c.open, talk: c.talk, stop: c.stop,
                                                          systemHeld: c.open.map(systemHolds) ?? false)
+        var movedOpen: Shortcut?
         if let open = c.open, openProblem == nil {
             let o = Hotkey(id: 3, keyCode: UInt32(open.keyCode), modifiers: open.carbonModifiers,
                            down: { [weak self] in self?.strip.toggle(focus: true) }, up: {})
             if o.registered {
                 openHotkey = o
+            } else if open == Shortcut.defaultOpen || open == Shortcut.legacyOpen,
+                      let (alt, hk) = registerFreeOpen(avoiding: [open] + c.all) {
+                // Another app holds the default (⌥Space: Gemini, ChatGPT):
+                // a free one is picked and saved, and Settings says so.
+                openHotkey = hk
+                movedOpen = alt
             } else {
                 openProblem = CommandBox.openShortcutProblem(open: open, talk: c.talk, stop: c.stop,
                                                              systemHeld: false, registered: false)
             }
         }
         state.openShortcutNote = openProblem
-        let held = systemHolds(talk)
+        let held = !always && systemHolds(talk)
         state.shortcutNote = !taken.isEmpty
             ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
             : (held ? SystemShortcuts.note(talk) : nil)
+        if let movedOpen {
+            state.openMovedNote = CompanionSettings.openMovedNote(to: movedOpen)
+            state.companion.open = movedOpen  // saved; registers again with it
+        }
+    }
+
+    /// The first open shortcut from `Shortcut.openFallbacks` that no app holds.
+    func registerFreeOpen(avoiding: [Shortcut]) -> (Shortcut, Hotkey)? {
+        for alt in Shortcut.openFallbacks where !avoiding.contains(alt) && !systemHolds(alt) {
+            let o = Hotkey(id: 3, keyCode: UInt32(alt.keyCode), modifiers: alt.carbonModifiers,
+                           down: { [weak self] in self?.strip.toggle(focus: true) }, up: {})
+            if o.registered { return (alt, o) }
+        }
+        return nil
     }
 
     func applicationWillTerminate(_ n: Notification) {
@@ -177,13 +220,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
             b.title = " " + state.menuBarTitle
-            b.toolTip = "\(state.sendingText). Hold \(state.companion.talk.display) to talk."
+            b.toolTip = "\(state.sendingText). \(state.listenHint)."
             b.setAccessibilityLabel("Flick\(word). \(state.sendingText)")
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""
             b.imagePosition = .imageOnly
-            b.toolTip = "Flick: hold \(state.companion.talk.display) to talk. Not sending anything."
+            b.toolTip = "Flick: \(state.listenHint.lowercasedFirst). Not sending anything."
             b.setAccessibilityLabel("Flick\(word)")
         }
     }
@@ -320,6 +363,43 @@ enum StatusIcon {
         image.isTemplate = true
         return image
     }
+}
+
+/// A shortcut of modifier keys alone (⌃⌘), which Carbon cannot register:
+/// watched with event monitors (flagsChanged, keys and clicks, in other apps
+/// and in Flick's own windows). The rules are `ModifierChord` (FlickCore).
+final class ChordMonitor {
+    private var chord: ModifierChord
+    private var monitors: [Any] = []
+    private let handle: (ModifierChord.Event) -> Void
+
+    init(_ modifiers: Set<Shortcut.Modifier>, handle: @escaping (ModifierChord.Event) -> Void) {
+        chord = ModifierChord(modifiers)
+        self.handle = handle
+        let mask: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] e in self?.see(e) }) {
+            monitors.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in
+            self?.see(e)
+            return e
+        }) {
+            monitors.append(l)
+        }
+    }
+
+    private func see(_ e: NSEvent) {
+        let event: ModifierChord.Event?
+        if e.type == .flagsChanged {
+            let mods = Shortcut.modifiers(fromFlags: UInt64(e.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue))
+            event = chord.flags(mods, at: ProcessInfo.processInfo.systemUptime)
+        } else {
+            event = chord.otherInput()
+        }
+        if let event { handle(event) }
+    }
+
+    deinit { monitors.forEach(NSEvent.removeMonitor) }
 }
 
 /// Global hotkey with press and release (push to talk), via Carbon.

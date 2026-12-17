@@ -117,9 +117,13 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
     #expect(!CommandBox.fits(box.offsetBy(dx: 0, dy: v.maxY - box.maxY + 2), in: v))
 }
 
-@Test func openShortcutDefaultsToShiftCommandSpaceAndKeepsAnExplicitNone() throws {
+@Test func openShortcutDefaultsToOptionShiftSpaceAndKeepsAnExplicitNone() throws {
     #expect(CompanionSettings().open == Shortcut.defaultOpen)
-    #expect(Shortcut.defaultOpen.display == "⌥Space")
+    #expect(Shortcut.defaultOpen.display == "⌥⇧Space")
+    // Not ⌥Space: the Gemini and ChatGPT apps, Raycast and Alfred take it.
+    #expect(Shortcut.defaultOpen != Shortcut.legacyOpen)
+    #expect(ShortcutRules.conflict(Shortcut.legacyOpen)?.blocking == false)
+    #expect(ShortcutRules.conflict(Shortcut.legacyOpen)?.message.contains("Gemini") == true)
     #expect(ShortcutRules.conflict(Shortcut.defaultOpen) == nil)
     // Never the talk shortcut on any Mac: ⌃Space, or ⌃⇧Space where macOS holds ⌃Space.
     #expect(Shortcut.defaultOpen != Shortcut.defaultTalk)

@@ -494,6 +494,9 @@ class Brain:
         self.confirmed: list[str] = []
         self.feedback: list[str] = []
         self.transcript: list[str] = []
+        # How much of `transcript` a prompt has carried: the rest arrived
+        # after the last turn was planned (see follow_up and unheard).
+        self.heard = 0
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
@@ -601,6 +604,20 @@ class Brain:
             if text.strip() != self.task.strip():
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
+
+    def follow_up(self, text: str) -> None:
+        """Always listening: the user spoke again while this task runs. The
+        next turn's prompt carries it (User said, and once as feedback), so
+        the model folds it into the task instead of a second task starting."""
+        self.transcript.append(text)
+        self.feedback.append(
+            f"The user just said: {text!r}. Fold it into the task now: it can add a step, "
+            "change what is left, or replace the rest of the task."
+        )
+
+    def unheard(self) -> list[str]:
+        """What the user said after the last prompt was built: no turn saw it."""
+        return self.transcript[self.heard :]
 
     def _cursor_px(self, frame: Frame) -> tuple[int, int] | None:
         if not self.cursor or frame.display is None:
@@ -1812,6 +1829,7 @@ class Brain:
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
         context = build_context(**parts)
+        self.heard = len(self.transcript)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}

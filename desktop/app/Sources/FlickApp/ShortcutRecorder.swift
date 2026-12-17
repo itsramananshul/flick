@@ -10,10 +10,15 @@ struct ShortcutRecorder: View {
     /// The other Flick shortcuts: a new one must differ from each.
     var others: [Shortcut?]
     var clearable: Bool
+    /// Also takes modifier keys pressed together and let go (⌃⌘).
+    var modifiersAlone = false
     var onSet: (Shortcut?) -> Void
 
     @ViewState private var recording = false
     @ViewState private var monitor: Any?
+    @ViewState private var flagsMonitor: Any?
+    /// Every modifier held at once since the last key, while recording.
+    @ViewState private var chord: Set<Shortcut.Modifier> = []
     @ViewState private var problem: ShortcutRules.Conflict?
 
     var body: some View {
@@ -39,23 +44,43 @@ struct ShortcutRecorder: View {
     func start() {
         problem = nil
         recording = true
+        chord = []
+        if modifiersAlone {
+            flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in
+                let held = Shortcut.modifiers(fromFlags: UInt64(e.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue))
+                if held.isEmpty {
+                    // All let go with no key between: the chord itself.
+                    if !chord.isEmpty { record(Shortcut.chord(chord)) }
+                } else {
+                    chord.formUnion(held)
+                }
+                return e
+            }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             let s = Shortcut(keyCode: e.keyCode, modifiers: Shortcut.modifiers(fromFlags: UInt64(e.modifierFlags.rawValue)))
             if s.keyCode == Shortcut.escapeKeyCode && s.modifiers.isEmpty {
                 stop()
                 return nil
             }
-            let c = ShortcutRules.conflict(s, others: others.compactMap { $0 })
-            problem = c
-            if !(c?.blocking ?? false) { onSet(s) }
-            stop()
+            record(s)
             return nil  // the recorded keys go nowhere else
         }
     }
 
+    func record(_ s: Shortcut) {
+        let c = ShortcutRules.conflict(s, others: others.compactMap { $0 })
+        problem = c
+        if !(c?.blocking ?? false) { onSet(s) }
+        stop()
+    }
+
     func stop() {
         recording = false
+        chord = []
         if let m = monitor { NSEvent.removeMonitor(m) }
+        if let m = flagsMonitor { NSEvent.removeMonitor(m) }
         monitor = nil
+        flagsMonitor = nil
     }
 }

@@ -219,6 +219,9 @@ LIVE_TOOL_STOP_WAIT_S = 2.0
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
+# Always listening: how long an utterance waits for a turn that is busy but
+# cannot take it (an instant command, a stop in progress, a Live act).
+HANDS_FREE_WAIT_S = 20.0
 
 
 class Session:
@@ -574,7 +577,54 @@ class Session:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
 
-    async def listen(self, pcm, early=None):
+    def queue_speech(self, work):
+        """Run `work()` after the speech already being handled, in order.
+        `transcription` is always the newest, so stop() cancels the chain."""
+        previous = self.transcription if self.transcription and not self.transcription.done() else None
+
+        async def run():
+            if previous is not None:
+                with suppress(Exception):
+                    await previous  # cancelled by stop(): this one ends too
+            await work()
+
+        self.transcription = asyncio.create_task(run())
+
+    async def hear(self, text):
+        """Always listening: one recognized utterance (not a stop word). While
+        a model task runs, it goes into that task's next turn; otherwise it
+        starts the next task, once the turn is free."""
+        b = self.planning
+        if b is not None and self.job is not None and not self.job.done() and not self.stopping:
+            b.follow_up(text)
+            if self.current is not None:
+                self.tasks.note_for(self.current, f"User added: {text}")
+            if self.telemetry:
+                self.telemetry.event("follow_up", task_id=self.current)
+            return
+        deadline = time.monotonic() + HANDS_FREE_WAIT_S
+        while self.turn_busy() and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        if not self.guard_tripped():
+            await self.start(text, user=True)  # spoken by the user
+
+    def follow_up_late(self, b, result):
+        """What the user said after the finished task's last turn was planned:
+        no turn saw it, so it becomes the next task (after this one ends)."""
+        late = b.unheard() if result.status in ("done", "asked") and hasattr(b, "unheard") else []
+        if not late:
+            return
+        job = asyncio.current_task()
+        text = " ".join(late)
+
+        async def after():
+            if job is not None and not job.done():
+                await asyncio.wait({job})
+            await self.hear(text)
+
+        self.queue_speech(after)
+
+    async def listen(self, pcm, early=None, hands_free=False):
         try:
             failure = None
             text = None
@@ -591,7 +641,8 @@ class Session:
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
             if not text:
-                await self.emit("error", code="audio", message="No speech heard")
+                if not hands_free:  # a cough or a click between utterances is not news
+                    await self.emit("error", code="audio", message="No speech heard")
                 return
             failure = "Speech recognized. Task did not start."
             if is_stop(text):
@@ -600,7 +651,9 @@ class Session:
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
                 return
-            if not self.guard_tripped():
+            if hands_free:
+                await self.hear(text)
+            elif not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
@@ -685,6 +738,12 @@ class Session:
                 # its capture time is known (_settle, ring.shows_after).
                 self.ring.notify()
             case "input.audio.end":
+                # Always listening (the app's own voice activity detection
+                # ends each utterance): queued behind one still transcribing,
+                # silent on noise, and folded into a task that is running.
+                hands_free = d.get("hands_free", False)
+                if not isinstance(hands_free, bool):
+                    raise ValueError("invalid hands_free flag")
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()
@@ -697,6 +756,16 @@ class Session:
                 # Both are ordinary at the talk keys, not protocol errors: a
                 # tap shorter than the mic's start-up sends no PCM, and a
                 # second utterance can end while the first is transcribing.
+                if hands_free:
+                    if not self.audio:
+                        self.drop_audio()
+                        return
+                    self.request_pointer = _point(d.get("pointer"))
+                    early, self.early = self.early, None
+                    pcm = bytes(self.audio)
+                    self.audio.clear()
+                    self.queue_speech(lambda: self.listen(pcm, early, hands_free=True))
+                    return
                 if self.transcription and not self.transcription.done():
                     self.drop_audio()  # never prepend it to the next utterance
                     await self.emit("error", code="audio_busy", message="Still transcribing, try again")
@@ -1151,6 +1220,7 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome)
+                self.follow_up_late(b, result)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):

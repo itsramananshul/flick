@@ -286,9 +286,11 @@ final class AppState: ObservableObject {
     @Published var companion: CompanionSettings {
         didSet {
             companion.save(to: defaults)
-            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open {
+            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open
+                || companion.start != oldValue.start || companion.listening != oldValue.listening {
                 shortcutsChanged?()
             }
+            if companion.listening != oldValue.listening, companion.listening == .pushToTalk { stopHandsFree() }
             if companion.memoryEnabled != oldValue.memoryEnabled { sendMemory() }
         }
     }
@@ -303,6 +305,9 @@ final class AppState: ObservableObject {
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
     /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
     @Published var talkMovedNote: String?
+    /// Set on the launch where a saved ⌥Space open shortcut was moved, or
+    /// when another app held the open shortcut and a free one was picked.
+    @Published var openMovedNote: String?
     /// The latest answer Flick gave in words (Copy / Insert).
     @Published var answer: String?
     @Published var answerNote: String?
@@ -324,6 +329,11 @@ final class AppState: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
+    /// Always listening is on: the microphone stays open and each utterance
+    /// (voice activity detection) is the next instruction.
+    @Published var handsFree = false
+    /// Always listening heard speech start and the utterance is not over yet.
+    @Published var hearing = false
     @Published var live = false
     @Published var liveDetail: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
@@ -406,8 +416,13 @@ final class AppState: ObservableObject {
         if d === UserDefaults.standard {
             let loaded = CompanionSettings.load(from: d, symbolicHotKeys: AppState.symbolicHotKeys,
                                                 keyboardSources: AppState.keyboardSources)
-            companion = loaded.settings
             talkMoved = loaded.moved
+            if CompanionSettings.moveLegacyOpen(in: d) {
+                companion = CompanionSettings.load(from: d)
+                openMovedNote = CompanionSettings.openMovedNote()
+            } else {
+                companion = loaded.settings
+            }
         } else {
             companion = CompanionSettings.load(from: d)
         }
@@ -528,7 +543,7 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: microphoneOpen)
     }
 
     /// The streaming indicator line, while connected.
@@ -834,7 +849,7 @@ final class AppState: ObservableObject {
         s.events.label = { [weak self] l in self?.label = FlickState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
-        s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
+        s.microphoneOpen = { [weak self] in self?.microphoneOpen ?? false }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
@@ -930,9 +945,14 @@ final class AppState: ObservableObject {
 
     // MARK: - Microphone audio arrival
 
+    /// Push to talk, Live or always listening has the microphone open.
+    var microphoneOpen: Bool { listening || live || handsFree }
+
     /// Starts the watchdog for one capture run and wires the mic callbacks to
     /// that run's generation, so a late callback from an earlier run is ignored.
-    private func beginAudioCapture(requiresLive: Bool) {
+    /// `handsFree`: chunks go through the utterance detector instead of
+    /// straight to the brain.
+    private func beginAudioCapture(requiresLive: Bool, handsFree: Bool = false) {
         audioWarningShowing = false
         audioWatchLock.lock()
         audioGeneration &+= 1
@@ -952,9 +972,13 @@ final class AppState: ObservableObject {
             self.audioWatchLock.unlock()
             guard current == gen else { return }
             if requiresLive && !self.live { return }
+            self.noteAudio(gen, at: self.audioClock())
+            if handsFree {
+                self.handsFreeChunk(c, gen: gen)
+                return
+            }
             self.audioSeq &+= 1
             self.session?.sendAudio(c, seq: self.audioSeq)
-            self.noteAudio(gen, at: self.audioClock())
         }
         stopAudioWatch?()
         stopAudioWatch = startAudioWatch { [weak self] in self?.checkMicrophoneAudio() }
@@ -994,8 +1018,10 @@ final class AppState: ObservableObject {
     private func clearAudioWarning() {
         guard audioWarningShowing else { return }
         audioWarningShowing = false
-        if listening || live, pillShowsMicState {
+        if listening || live || hearing, pillShowsMicState {
             overlay.model.set(state: .listening)
+        } else if handsFree, overlay.model.state == .error {
+            overlay.model.set(state: .idle)  // always listening: the live dot says the mic is on
         }
     }
 
@@ -1011,7 +1037,7 @@ final class AppState: ObservableObject {
     /// without PCM stops: Live ends, push to talk stops listening. Quiet
     /// audio still delivers PCM, so it stays healthy.
     func checkMicrophoneAudio() {
-        guard listening || live else { return }
+        guard microphoneOpen else { return }
         let now = audioClock()
         audioWatchLock.lock()
         let stalled = audioWatch.check(now: now)
@@ -1021,6 +1047,9 @@ final class AppState: ObservableObject {
             if live {
                 endLive(notify: true)
                 overlay.model.showError(Self.liveMicStopped)
+            } else if handsFree {
+                stopHandsFree()
+                overlay.model.showError(Self.talkMicStopped)
             } else {
                 stopListening()
                 overlay.model.showError(Self.talkMicStopped)
@@ -1059,7 +1088,9 @@ final class AppState: ObservableObject {
             return
         }
         if listening { stopListening() }
+        stopHandsFree()  // Live streams the microphone to its own model
         mic.deviceID = chosenMicrophone
+        mic.echoCancellation = false
         beginAudioCapture(requiresLive: true)
         do { try mic.start() } catch {
             endAudioCapture()
@@ -1086,11 +1117,12 @@ final class AppState: ObservableObject {
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Flick at once
-        guard !listening, !live else { return }
+        guard !listening, !live, !handsFree else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         mic.deviceID = chosenMicrophone
+        mic.echoCancellation = false
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
@@ -1109,6 +1141,159 @@ final class AppState: ObservableObject {
         listening = false
         session?.endAudio()
         overlay.model.set(state: .thinking)
+    }
+
+    // MARK: - Always listening
+
+    /// The utterance detector runs on the audio thread; this lock guards it.
+    private let detectorLock = NSLock()
+    private var detector = UtteranceDetector()
+    /// One utterance's PCM16 goes out in 40 ms chunks, like push to talk.
+    static let handsFreeChunkSamples = 960
+
+    /// Is Flick's own voice playing now (read on the audio thread).
+    lazy var flickSpeaking: () -> Bool = { [weak self] in self?.session?.speaker?.isSpeaking ?? false }
+    /// One chunk of an utterance to the brain.
+    lazy var sendUtteranceAudio: (Data) -> Void = { [weak self] d in
+        guard let self else { return }
+        self.audioSeq &+= 1
+        self.session?.sendAudio(d, seq: self.audioSeq)
+    }
+    /// The utterance is over: the brain transcribes it and runs it, or folds
+    /// it into the running task.
+    lazy var endUtterance: () -> Void = { [weak self] in self?.session?.endAudio(handsFree: true) }
+
+    /// The shortcut of the chosen listening mode: start (always listening) or talk (hold).
+    var listenShortcut: Shortcut {
+        companion.listening == .always ? companion.start : companion.talk
+    }
+
+    /// "Press ⌃⌘ to start listening", "Hold ⌃⇧Space to talk".
+    var listenHint: String {
+        companion.listening == .always
+            ? "Press \(companion.start.display) to \(handsFree ? "stop" : "start") listening"
+            : "Hold \(companion.talk.display) to talk"
+    }
+
+    /// The microphone is open for the user's voice (not Live).
+    var micActive: Bool { listening || handsFree }
+
+    /// The strip's mic button (and ⌘D): the chosen listening mode.
+    func micButtonTapped() {
+        if companion.listening == .always {
+            toggleHandsFree()
+        } else {
+            listening ? stopListening() : startListening()
+        }
+    }
+
+    /// The start shortcut and the strip's mic button in always listening.
+    func toggleHandsFree() {
+        handsFree ? stopHandsFree() : startHandsFree()
+    }
+
+    func startHandsFree() {
+        guard !handsFree else { return }
+        if live {
+            overlay.model.showError("Live is on: it is already listening")
+            return
+        }
+        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
+        if listening { stopListening() }
+        if session == nil || status != .connected { connect() }
+        session?.resumeInput()
+        detectorLock.lock()
+        detector.reset()
+        detectorLock.unlock()
+        // Made here, on the main thread: the audio thread only calls them.
+        _ = (flickSpeaking, sendUtteranceAudio, endUtterance)
+        mic.deviceID = chosenMicrophone
+        mic.echoCancellation = true
+        beginAudioCapture(requiresLive: false, handsFree: true)
+        do {
+            try mic.start()
+            handsFree = true
+        } catch {
+            endAudioCapture()
+            mic.echoCancellation = false
+            overlay.model.showError("Microphone unavailable")
+        }
+    }
+
+    func stopHandsFree() {
+        guard handsFree else { return }
+        handsFree = false
+        mic.stop()
+        endAudioCapture()
+        mic.echoCancellation = false
+        detectorLock.lock()
+        let midUtterance = detector.inSpeech
+        detector.reset()
+        detectorLock.unlock()
+        // Words already sent are not left in the brain's buffer, where they
+        // would be prepended to the next push to talk.
+        if midUtterance { endUtterance() }
+        hearing = false
+        overlay.model.setMicLevel(0)
+        if overlay.model.state == .listening { overlay.model.set(state: .idle) }
+    }
+
+    /// Audio thread (the tests' main thread): one microphone chunk.
+    func handsFreeChunk(_ chunk: Data, gen: Int) {
+        let samples = Self.samples(chunk)
+        let speaking = flickSpeaking()
+        detectorLock.lock()
+        let events = detector.push(samples, speaking: speaking)
+        detectorLock.unlock()
+        for e in events {
+            switch e {
+            case .started(let preroll):
+                onMain { [weak self] in self?.heardSpeechStart(gen) }
+                var rest = preroll[...]
+                while !rest.isEmpty {
+                    let part = rest.prefix(Self.handsFreeChunkSamples)
+                    rest = rest.dropFirst(part.count)
+                    sendUtteranceAudio(PCMChunker.littleEndian(Array(part)))
+                }
+            case .audio(let s):
+                sendUtteranceAudio(PCMChunker.littleEndian(s))
+            case .ended:
+                endUtterance()
+                onMain { [weak self] in self?.heardSpeechEnd(gen) }
+            }
+        }
+    }
+
+    /// Barge-in: the user spoke. Flick stops talking at once and listens;
+    /// the words go to the brain, which folds them into a running task.
+    private func heardSpeechStart(_ gen: Int) {
+        guard handsFree, audioGeneration == gen else { return }
+        session?.stopSpeaking()
+        session?.resumeInput()  // a new instruction after Esc Esc, like typed text
+        hearing = true
+        if pillShowsMicState { overlay.model.set(state: .listening) }
+    }
+
+    private func heardSpeechEnd(_ gen: Int) {
+        guard audioGeneration == gen else { return }
+        hearing = false
+        // The brain's own label (Thinking, Working) follows once it has the words.
+        if overlay.model.state == .listening { overlay.model.set(state: .idle) }
+    }
+
+    private func onMain(_ f: @escaping () -> Void) {
+        if Thread.isMainThread { f() } else { DispatchQueue.main.async(execute: f) }
+    }
+
+    /// Little-endian PCM16 back to samples.
+    static func samples(_ d: Data) -> [Int16] {
+        var out = [Int16](repeating: 0, count: d.count / 2)
+        d.withUnsafeBytes { raw in
+            for i in 0..<out.count {
+                out[i] = Int16(bitPattern: UInt16(raw[2 * i]) | UInt16(raw[2 * i + 1]) << 8)
+            }
+        }
+        return out
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -1346,4 +1531,9 @@ final class PermissionsModel: ObservableObject {
         }
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(u) }
     }
+}
+
+extension String {
+    /// "Press ⌃⌘" -> "press ⌃⌘".
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

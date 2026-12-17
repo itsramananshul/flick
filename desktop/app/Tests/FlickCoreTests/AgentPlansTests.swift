@@ -42,7 +42,7 @@ import Testing
     #expect(BrainLaunch.customCommandProblem("/usr/local/bin/mycli --prompt {prompt} --image {screenshot}") == nil)
 }
 
-@Test func theOpenShortcutIsOptionSpace() {
-    #expect(Shortcut.defaultOpen.display == "⌥Space")
+@Test func theOpenShortcutIsOptionShiftSpace() {
+    #expect(Shortcut.defaultOpen.display == "⌥⇧Space")
     #expect(Shortcut.defaultOpen != Shortcut.defaultTalk)
 }

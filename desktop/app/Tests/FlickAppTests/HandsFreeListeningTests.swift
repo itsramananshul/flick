@@ -1,0 +1,206 @@
+import Foundation
+import FlickClient
+import FlickCore
+import Testing
+@testable import FlickApp
+
+/// Always listening with a fake microphone fed synthetic PCM: no audio
+/// device is opened, nothing is spoken, no brain runs.
+private final class FakeMic: MicrophoneStreaming {
+    var onChunk: ((Data) -> Void)?
+    var onLevel: ((Double) -> Void)?
+    var deviceID: UInt32?
+    var echoCancellation = false
+    private(set) var starts = 0
+    private(set) var stops = 0
+    private(set) var echoAtStart: [Bool] = []
+
+    func start() throws {
+        starts += 1
+        echoAtStart.append(echoCancellation)
+    }
+
+    func stop() { stops += 1 }
+
+    /// Delivers samples in 40 ms chunks, as the real microphone does.
+    func say(_ samples: [Int16]) {
+        var rest = samples[...]
+        while !rest.isEmpty {
+            let c = Array(rest.prefix(960))
+            rest = rest.dropFirst(c.count)
+            onChunk?(PCMChunker.littleEndian(c))
+        }
+    }
+}
+
+private final class FakeVoice: SpeechEngine {
+    let name = "fake"
+    var speaking = false
+    private(set) var stops = 0
+    func speak(_ text: String) { speaking = true }
+    func stop() {
+        stops += 1
+        speaking = false
+    }
+    var isSpeaking: Bool { speaking }
+}
+
+private func tone(_ ms: Int, dbfs: Double) -> [Int16] {
+    let amp = pow(10, dbfs / 20) * 2.squareRoot() * 32768
+    return (0..<(24 * ms)).map { Int16(amp * sin(2 * Double.pi * 200 * Double($0) / 24_000)) }
+}
+
+private func quiet(_ ms: Int) -> [Int16] {
+    (0..<(24 * ms)).map { Int16(($0 * 7919) % 9) - 4 }  // about -75 dBFS
+}
+
+@MainActor
+private final class Rig {
+    let mic = FakeMic()
+    let voice = FakeVoice()
+    let state: AppState
+    var sent: [Data] = []
+    var ends = 0
+
+    init(mode: ListeningMode = .always) {
+        KeychainStore.service = "dev.flick.desktop.hands-free-tests"
+        let suite = "dev.flick.desktop.hands-free-tests"
+        let store = UserDefaults(suiteName: suite)!
+        store.removePersistentDomain(forName: suite)
+        let s = AppState(store: store, mic: mic)
+        s.keyIsSaved = { _ in false }
+        s.speechModel = ""
+        s.provider = "OpenAI"
+        s.model = "gpt-6-luna"
+        s.captureMode = .screen
+        s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
+        s.startAudioWatch = { _ in { } }
+        s.session = ClientSession(config: SessionConfig())
+        s.session?.speaker = voice
+        s.status = .connected
+        s.companion.listening = mode
+        state = s
+        s.sendUtteranceAudio = { [unowned self] in self.sent.append($0) }
+        s.endUtterance = { [unowned self] in self.ends += 1 }
+    }
+
+    var sentSamples: Int { sent.reduce(0) { $0 + $1.count / 2 } }
+}
+
+@MainActor @Test func startingAlwaysListeningOpensTheMicWithEchoCancellation() {
+    let r = Rig()
+    r.state.toggleHandsFree()
+    #expect(r.state.handsFree)
+    #expect(r.mic.starts == 1)
+    #expect(r.mic.echoAtStart == [true])
+    #expect(r.state.microphoneOpen)
+    #expect(r.state.menuBarActivity.isActive)
+    // Silence between utterances never leaves the Mac.
+    r.mic.say(quiet(3_000))
+    #expect(r.sent.isEmpty && r.ends == 0)
+    r.state.toggleHandsFree()
+    #expect(!r.state.handsFree)
+    #expect(r.mic.stops == 1)
+    #expect(!r.mic.echoCancellation)
+    #expect(r.ends == 0, "nothing was said: nothing to end")
+}
+
+@MainActor @Test func eachUtteranceIsSentAndEndedOnItsOwn() {
+    let r = Rig()
+    r.state.startHandsFree()
+    r.mic.say(quiet(500))
+    // "open Chrome"
+    r.mic.say(tone(900, dbfs: -20))
+    #expect(r.state.hearing)
+    #expect(r.ends == 0)
+    r.mic.say(quiet(1_000))
+    #expect(r.ends == 1)
+    #expect(!r.state.hearing)
+    let first = r.sentSamples
+    #expect(first >= 24 * 900, "the whole utterance, with its pre-roll")
+    #expect(first < 24 * (900 + 1_000 + 500), "not the silence before it")
+    // "open YouTube": no key press in between.
+    r.mic.say(tone(700, dbfs: -20))
+    r.mic.say(quiet(1_000))
+    #expect(r.ends == 2)
+    #expect(r.state.handsFree)
+    #expect(r.mic.starts == 1, "the microphone stayed open")
+}
+
+@MainActor @Test func speakingOverFlickStopsItsVoiceAtOnce() {
+    let r = Rig()
+    r.state.startHandsFree()
+    r.voice.speak("Opening YouTube now and searching for it")
+    // Its own voice after echo cancellation: quiet, no barge-in.
+    r.mic.say(tone(1_200, dbfs: -44))
+    #expect(r.voice.stops == 0)
+    #expect(r.sent.isEmpty)
+    // The user talks over it.
+    r.mic.say(tone(500, dbfs: -15))
+    #expect(r.voice.stops == 1)
+    #expect(!r.voice.speaking)
+    r.mic.say(quiet(1_000))
+    #expect(r.ends == 1)
+}
+
+@MainActor @Test func turningItOffMidSentenceSendsWhatWasSaid() {
+    let r = Rig()
+    r.state.startHandsFree()
+    r.mic.say(quiet(300))
+    r.mic.say(tone(600, dbfs: -20))
+    #expect(!r.sent.isEmpty)
+    r.state.stopHandsFree()
+    // Not left in the brain's buffer, where the next push to talk would pick it up.
+    #expect(r.ends == 1)
+    #expect(!r.state.hearing)
+}
+
+@MainActor @Test func theMicButtonFollowsTheChosenMode() {
+    let r = Rig()
+    r.state.micButtonTapped()
+    #expect(r.state.handsFree && !r.state.listening)
+    // Push to talk is refused while always listening has the mic.
+    r.state.startListening()
+    #expect(!r.state.listening)
+    r.state.micButtonTapped()
+    #expect(!r.state.handsFree)
+
+    let p = Rig(mode: .pushToTalk)
+    p.state.micButtonTapped()
+    #expect(p.state.listening && !p.state.handsFree)
+    #expect(p.mic.echoAtStart == [false])
+    p.state.micButtonTapped()
+    #expect(!p.state.listening)
+}
+
+@MainActor @Test func switchingToPushToTalkEndsAlwaysListening() {
+    let r = Rig()
+    r.state.startHandsFree()
+    #expect(r.state.handsFree)
+    r.state.companion.listening = .pushToTalk
+    #expect(!r.state.handsFree)
+    #expect(r.mic.stops == 1)
+}
+
+@MainActor @Test func theHintNamesTheChosenKeys() {
+    let r = Rig()
+    #expect(r.state.listenShortcut == Shortcut.defaultStart)
+    #expect(r.state.listenHint == "Press ⌃⌘ to start listening")
+    r.state.startHandsFree()
+    #expect(r.state.listenHint == "Press ⌃⌘ to stop listening")
+    r.state.companion.listening = .pushToTalk
+    #expect(r.state.listenShortcut == Shortcut.defaultTalk)
+    #expect(r.state.listenHint == "Hold ⌃⇧Space to talk")
+}
+
+@MainActor @Test func aMicThatStopsDeliveringEndsAlwaysListening() {
+    let r = Rig()
+    var now: TimeInterval = 0
+    r.state.audioClock = { now }
+    r.state.startHandsFree()
+    now = AppState.micStopAfter + 1
+    r.state.checkMicrophoneAudio()  // warns
+    r.state.checkMicrophoneAudio()  // and stops
+    #expect(!r.state.handsFree)
+    #expect(r.mic.stops == 1)
+}

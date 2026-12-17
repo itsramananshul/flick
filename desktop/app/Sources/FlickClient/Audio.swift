@@ -140,8 +140,19 @@ public protocol MicrophoneStreaming: AnyObject {
     var onChunk: ((Data) -> Void)? { get set }
     var onLevel: ((Double) -> Void)? { get set }
     var deviceID: UInt32? { get set }
+    /// Always listening: open the microphone with Apple's voice processing
+    /// (echo cancellation and noise suppression), so Flick does not hear
+    /// its own voice. Set before `start()`.
+    var echoCancellation: Bool { get set }
     func start() throws
     func stop()
+}
+
+extension MicrophoneStreaming {
+    public var echoCancellation: Bool {
+        get { false }
+        set {}
+    }
 }
 
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
@@ -155,6 +166,9 @@ public final class MicStreamer: MicrophoneStreaming {
     public private(set) var running = false
     /// Core Audio device to open; nil = the system default input.
     public var deviceID: UInt32?
+    public var echoCancellation = false
+    /// Whether voice processing is on in the running engine.
+    public private(set) var voiceProcessing = false
 
     public init() {}
 
@@ -168,7 +182,10 @@ public final class MicStreamer: MicrophoneStreaming {
             _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                      &id, UInt32(MemoryLayout<UInt32>.size))
         }
-        let fmt = Self.tapFormat(hardware: input.inputFormat(forBus: 0), node: input.outputFormat(forBus: 0))
+        setVoiceProcessing(echoCancellation)
+        // With voice processing the node delivers its own processed format.
+        let fmt = voiceProcessing ? input.outputFormat(forBus: 0)
+            : Self.tapFormat(hardware: input.inputFormat(forBus: 0), node: input.outputFormat(forBus: 0))
         converter = PCMConverter(from: fmt)
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
         do {
@@ -177,9 +194,31 @@ public final class MicStreamer: MicrophoneStreaming {
             // Left in place, this tap makes the next start install a second
             // one on bus 0, and AVAudioEngine raises an uncaught exception.
             input.removeTap(onBus: 0)
+            setVoiceProcessing(false)
             throw error
         }
         running = true
+    }
+
+    /// Apple's voice processing (AEC + noise suppression) on the input. Other
+    /// audio (a video the user plays) is ducked as little as macOS allows.
+    /// A Mac or device that refuses it keeps listening without it.
+    private func setVoiceProcessing(_ on: Bool) {
+        guard on != voiceProcessing else { return }
+        let input = engine.inputNode
+        do {
+            try input.setVoiceProcessingEnabled(on)
+            voiceProcessing = on
+        } catch {
+            voiceProcessing = false
+            return
+        }
+        guard on else { return }
+        // The processed graph needs the output side present.
+        _ = engine.mainMixerNode
+        input.isVoiceProcessingAGCEnabled = true
+        input.voiceProcessingOtherAudioDuckingConfiguration =
+            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
     }
 
     /// The format the microphone tap is installed with: the input hardware's
@@ -196,7 +235,9 @@ public final class MicStreamer: MicrophoneStreaming {
         guard running else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        setVoiceProcessing(false)
         running = false
+        converter = nil  // the next start may use another format
         if let tail = chunker.flush() { onChunk?(tail) }
     }
 

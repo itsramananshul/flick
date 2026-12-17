@@ -56,13 +56,41 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
         self.init(keyCode: key, modifiers: mods)
     }
 
-    /// Push to talk, unchanged since 0.1: hold ⌃Space.
-    public static let defaultTalk = Shortcut(keyCode: 49, modifiers: [.control])
-    /// Open Flick (the Strip's Card) from any app: ⌥Space (brand/DESIGN.md,
-    /// same on Windows as Ctrl+Alt+Space). Not ⌃⇧Space (the talk shortcut
-    /// where macOS holds ⌃Space for input sources), not ⌃⌥ (the VoiceOver
-    /// keys), and none of macOS's own Space shortcuts.
-    public static let defaultOpen = Shortcut(keyCode: 49, modifiers: [.option])
+    /// Stands in for the key of a shortcut made of modifiers alone (⌃⌘):
+    /// no real key has this code.
+    public static let modifierOnlyKeyCode: UInt16 = 0xFFFF
+
+    /// Modifier keys pressed together on their own, such as ⌃⌘.
+    public static func chord(_ modifiers: Set<Modifier>) -> Shortcut {
+        Shortcut(keyCode: modifierOnlyKeyCode, modifiers: modifiers)
+    }
+
+    public var isModifierOnly: Bool { keyCode == Self.modifierOnlyKeyCode }
+
+    /// Always listening: tap ⌃⌘ (Control and Command together, nothing
+    /// else) to start, and again to stop. A chord alone is no app's or
+    /// macOS's shortcut; ⌃⌘Space, ⌃⌘Q and ⌃⌘F stay theirs.
+    public static let defaultStart = Shortcut.chord([.control, .cmd])
+    /// Push to talk: hold ⌃⇧Space. ⌃Space, the talk keys before 0.9, is
+    /// another product's shortcut and switches the input source on a Mac
+    /// with more than one keyboard layout.
+    public static let defaultTalk = Shortcut(keyCode: 49, modifiers: [.control, .shift])
+    /// The talk default before 0.9.
+    public static let legacyTalk = Shortcut(keyCode: 49, modifiers: [.control])
+    /// Open Flick (the Strip's Card) from any app: ⌥⇧Space. Not ⌥Space, the
+    /// default before 0.9: the Gemini and ChatGPT apps, Raycast and Alfred
+    /// take it. Not the talk keys, not ⌃⌥ (the VoiceOver keys), and none of
+    /// macOS's own Space shortcuts.
+    public static let defaultOpen = Shortcut(keyCode: 49, modifiers: [.option, .shift])
+    /// The open default before 0.9.
+    public static let legacyOpen = Shortcut(keyCode: 49, modifiers: [.option])
+    /// Tried in order when another app already holds the default open
+    /// shortcut (registration fails): the first one that registers is kept.
+    public static let openFallbacks: [Shortcut] = [
+        defaultOpen,
+        Shortcut(keyCode: 49, modifiers: [.option, .cmd, .shift]),
+        Shortcut(keyCode: 49, modifiers: [.control, .cmd, .shift]),
+    ]
 
     public var carbonModifiers: UInt32 { modifiers.reduce(0) { $0 | $1.carbon } }
 
@@ -76,9 +104,9 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
         return m
     }
 
-    /// "⌃Space", "⌥⌘K".
+    /// "⌃Space", "⌥⌘K", "⌃⌘" (a chord of modifiers alone).
     public var display: String {
-        modifiers.sorted().map(\.symbol).joined() + Self.keyName(keyCode)
+        modifiers.sorted().map(\.symbol).joined() + (isModifierOnly ? "" : Self.keyName(keyCode))
     }
 
     /// For VoiceOver: "Control and Space", "Option, Command and K".
@@ -91,7 +119,7 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
             case .cmd: return "Command"
             }
         }
-        let parts = mods + [Self.keyName(keyCode)]
+        let parts = mods + (isModifierOnly ? [] : [Self.keyName(keyCode)])
         if parts.count == 1 { return parts[0] }
         return parts.dropLast().joined(separator: ", ") + " and " + parts.last!
     }
@@ -123,7 +151,8 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
 /// Flick's talk shortcut: holding it then changes the keyboard layout
 /// instead of talking. Pure: the caller reads the two preference values.
 public enum SystemShortcuts {
-    /// The talk shortcut on a Mac where macOS holds ⌃Space: hold ⌃⇧Space.
+    /// The talk shortcut on a Mac where macOS holds ⌃Space: hold ⌃⇧Space
+    /// (the default talk shortcut since 0.9).
     public static let fallbackTalk = Shortcut(keyCode: 49, modifiers: [.control, .shift])
 
     /// The enabled input-source shortcuts, from `AppleSymbolicHotKeys` in
@@ -170,7 +199,7 @@ public enum SystemShortcuts {
     }
 
     /// Shown in the popover on the launch where a saved ⌃Space was changed.
-    public static func movedNote(from old: Shortcut = Shortcut.defaultTalk, to new: Shortcut = fallbackTalk) -> String {
+    public static func movedNote(from old: Shortcut = Shortcut.legacyTalk, to new: Shortcut = fallbackTalk) -> String {
         "Your talk shortcut is now \(new.display). macOS uses \(old.display) to switch the keyboard input source on this Mac. Change it in Settings > Shortcuts."
     }
 
@@ -270,8 +299,26 @@ public enum ShortcutRules {
         return t
     }()
 
+    /// Shortcuts other apps commonly take for themselves: kept, with a warning.
+    static let takenByApps: [Shortcut: String] = [
+        Shortcut.legacyOpen: "the Gemini and ChatGPT apps, Raycast and Alfred",
+        Shortcut(keyCode: 49, modifiers: [.cmd, .shift]): "1Password",
+    ]
+
     /// Nil when `s` is fine. `other` is the other Flick shortcut (talk vs stop).
     public static func conflict(_ s: Shortcut, other: Shortcut? = nil) -> Conflict? {
+        if s.isModifierOnly {
+            if let other, other == s {
+                return Conflict(message: "Each Flick shortcut needs its own keys.", blocking: true)
+            }
+            if s.modifiers.count < 2 {
+                return Conflict(message: "Use two modifier keys together, such as ⌃⌘, so one key alone never triggers it.", blocking: true)
+            }
+            if s.modifiers == [.control, .option] {
+                return Conflict(message: "⌃⌥ is the VoiceOver key. Pick another pair, such as ⌃⌘.", blocking: true)
+            }
+            return nil
+        }
         if s.keyCode == Shortcut.escapeKeyCode {
             return Conflict(message: "Esc is kept for stopping: Esc twice always stops everything.", blocking: true)
         }
@@ -284,6 +331,9 @@ public enum ShortcutRules {
         }
         if let k = table[s] {
             return Conflict(message: "\(s.display) is used by macOS for \(k.name).", blocking: k.blocking)
+        }
+        if let apps = takenByApps[s] {
+            return Conflict(message: "\(s.display) is often taken by \(apps). If it does nothing, pick another.", blocking: false)
         }
         return nil
     }

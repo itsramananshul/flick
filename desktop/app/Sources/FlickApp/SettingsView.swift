@@ -385,23 +385,50 @@ struct SettingsView: View {
 
     var shortcuts: some View {
         Form {
-            Section(header: FormHeader("Keys")) {
-                LabeledContent("Push to talk (hold)") {
-                    ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
-                                     clearable: false) { s in
-                        if let s { state.companion.talk = s }
+            Section(header: FormHeader("Listening")) {
+                Picker("Listening", selection: $state.companion.listening) {
+                    ForEach(ListeningMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text(state.companion.listening.detail).font(T.callout).foregroundStyle(P.ink2)
+                if state.companion.listening == .always {
+                    LabeledContent("Start and stop listening") {
+                        ShortcutRecorder(current: state.companion.start,
+                                         others: [state.companion.talk, state.companion.stop, state.companion.open],
+                                         clearable: false, modifiersAlone: true) { s in
+                            if let s { state.companion.start = s }
+                        }
+                    }
+                    if state.companion.start != .defaultStart {
+                        Button("Restore \(Shortcut.defaultStart.display)") { state.companion.start = .defaultStart }.buttonStyle(LinkButton())
+                    }
+                } else {
+                    LabeledContent("Push to talk (hold)") {
+                        ShortcutRecorder(current: state.companion.talk,
+                                         others: [state.companion.start, state.companion.stop, state.companion.open],
+                                         clearable: false, modifiersAlone: true) { s in
+                            if let s { state.companion.talk = s }
+                        }
+                    }
+                    if state.companion.talk != .defaultTalk {
+                        Button("Restore \(Shortcut.defaultTalk.display)") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
                     }
                 }
+            }
+            Section(header: FormHeader("Keys")) {
                 LabeledContent("Open Flick") {
-                    ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
+                    ShortcutRecorder(current: state.companion.open,
+                                     others: [state.companion.start, state.companion.talk, state.companion.stop],
                                      clearable: true) { s in
                         state.companion.open = s
                     }
                 }
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.openMovedNote { Text(note).font(T.callout).foregroundStyle(P.ink2) }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
-                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
+                    ShortcutRecorder(current: state.companion.stop,
+                                     others: [state.companion.start, state.companion.talk, state.companion.open],
                                      clearable: true) { s in
                         state.companion.stop = s
                     }
@@ -412,9 +439,6 @@ struct SettingsView: View {
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
                     .font(T.callout).foregroundStyle(P.ink2)
-                if state.companion.talk != .defaultTalk {
-                    Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
-                }
             }
         }
     }
@@ -433,7 +457,7 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text("Always listening keeps the microphone open from the start keys until you press them again, with echo cancellation so Flick does not hear itself; only your speech is sent, never the silence between. Push to talk opens it while you hold the talk keys. It stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {

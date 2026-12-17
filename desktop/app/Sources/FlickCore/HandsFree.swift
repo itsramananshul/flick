@@ -1,0 +1,259 @@
+import Foundation
+
+/// How the microphone opens. Chosen in Settings > Shortcuts and in
+/// onboarding's voice step.
+public enum ListeningMode: String, Codable, CaseIterable, Sendable {
+    /// Press the start shortcut once: Flick listens until it is pressed
+    /// again, and every utterance is the next instruction (the default).
+    case always
+    /// Hold the talk shortcut while speaking.
+    case pushToTalk
+
+    public var title: String {
+        switch self {
+        case .always: return "Always listening"
+        case .pushToTalk: return "Push to talk"
+        }
+    }
+
+    public var detail: String {
+        switch self {
+        case .always:
+            return "Press the start keys once and just talk: each thing you say is the next instruction. Speak over Flick to interrupt it; say stop to end a task. Press the keys again to stop listening."
+        case .pushToTalk:
+            return "Hold the talk keys while you speak. The microphone is closed the rest of the time."
+        }
+    }
+}
+
+/// A shortcut made of modifier keys alone (⌃⌘), pressed together and let go.
+/// Carbon hot keys need a key, so the app feeds this from flagsChanged,
+/// keyDown and mouse-down monitors. Pure and clock-injected for tests.
+///
+/// - `pressed` when exactly the chord's modifiers become held.
+/// - `released(clean:)` when one of them is let go. Clean means nothing else
+///   happened while they were held: no other modifier, no key, no click,
+///   and not held longer than `maxTap` (a tap toggles; a slow hold does not).
+/// - `cancelled` once, as soon as the chord becomes part of something else
+///   (⌃⌘Q, ⌃⌘-click), so a hold-to-talk chord can drop what it recorded.
+public struct ModifierChord: Equatable, Sendable {
+    public enum Event: Equatable, Sendable {
+        case pressed
+        case released(clean: Bool)
+        case cancelled
+    }
+
+    public let modifiers: Set<Shortcut.Modifier>
+    public let maxTap: TimeInterval
+    private var down = false
+    private var tainted = false
+    private var downAt: TimeInterval = 0
+
+    public init(_ modifiers: Set<Shortcut.Modifier>, maxTap: TimeInterval = 1.0) {
+        self.modifiers = modifiers
+        self.maxTap = maxTap
+    }
+
+    public var isHeld: Bool { down }
+
+    /// The modifier state after a flagsChanged event.
+    public mutating func flags(_ now: Set<Shortcut.Modifier>, at t: TimeInterval) -> Event? {
+        if !down {
+            // Only the chord, from fewer keys: pressing ⌃ then ⌘ counts; a
+            // chord reached by letting go of ⇧ from ⌃⇧⌘ does not.
+            guard now == modifiers else { return nil }
+            down = true
+            tainted = false
+            downAt = t
+            return .pressed
+        }
+        if now == modifiers { return nil }
+        if now.isSuperset(of: modifiers) {
+            // Another modifier joined: this is some other shortcut.
+            return taint()
+        }
+        down = false
+        let clean = !tainted && t - downAt <= maxTap
+        return .released(clean: clean)
+    }
+
+    /// A key or a mouse button went down (anywhere).
+    public mutating func otherInput() -> Event? {
+        guard down else { return nil }
+        return taint()
+    }
+
+    private mutating func taint() -> Event? {
+        guard !tainted else { return nil }
+        tainted = true
+        return .cancelled
+    }
+}
+
+/// Always listening: splits the microphone stream into utterances with an
+/// energy voice-activity detector and an adaptive noise floor (the quietest
+/// frame of the last few seconds: speech always has gaps, a fan does not). Pure: feed it
+/// 24 kHz mono PCM16 samples; it says when speech starts (with a short
+/// pre-roll so the first syllable is kept), which samples belong to the
+/// utterance, and when it ended (silence for `endSilence`, or too long).
+///
+/// Silence between utterances is never emitted: only speech leaves the Mac.
+/// While Flick itself is speaking (`speaking: true`) speech has to be louder
+/// and longer before it counts, so the echo cancellation's residue of
+/// Flick's own voice does not barge in.
+public struct UtteranceDetector: Sendable {
+    public struct Tuning: Equatable, Sendable {
+        public var sampleRate = 24_000
+        public var frameMs = 20
+        /// Voiced this long, nearly without a gap, before speech counts.
+        public var onsetMs = 160
+        /// The same while Flick is speaking.
+        public var bargeInOnsetMs = 280
+        /// Kept from just before the onset.
+        public var prerollMs = 300
+        /// Quiet this long ends the utterance.
+        public var endSilenceMs = 800
+        /// An utterance is cut here (the brain transcribes up to 120 s).
+        public var maxUtteranceMs = 30_000
+        /// Above the noise floor by this much is voice.
+        public var marginDB = 10.0
+        /// The same while Flick is speaking.
+        public var bargeInMarginDB = 18.0
+        /// Never voice below this, however quiet the room.
+        public var minVoiceDBFS = -50.0
+        /// While Flick is speaking.
+        public var bargeInMinVoiceDBFS = -38.0
+        /// Within an utterance a frame this much under the onset threshold still counts as voice.
+        public var hangoverDB = 4.0
+        /// The noise floor is the quietest frame of this long.
+        public var floorWindowMs = 5_000
+        /// Heard this long before anything can count as speech (the floor has a first measure).
+        public var warmUpMs = 200
+        /// The floor never goes above this, so a long loud stretch cannot deafen it.
+        public var maxFloorDBFS = -30.0
+
+        public init() {}
+
+        var frameSamples: Int { sampleRate * frameMs / 1000 }
+    }
+
+    public enum Event: Equatable, Sendable {
+        /// Speech began; `preroll` is the audio just before and during the onset.
+        case started(preroll: [Int16])
+        /// More of the utterance.
+        case audio([Int16])
+        /// The utterance is over: send it for transcription.
+        case ended
+    }
+
+    public let tuning: Tuning
+    public private(set) var inSpeech = false
+    /// The running estimate of the room's noise, in dBFS.
+    public private(set) var noiseFloor: Double = -60
+    private var pending: [Int16] = []
+    private var history: [[Int16]] = []
+    /// Every frame's level over the floor window, oldest first (ring).
+    private var levels: [Double] = []
+    private var levelAt = 0
+    private var voicedRun = 0
+    private var silentRun = 0
+    private var utteranceMs = 0
+
+    public init(tuning: Tuning = Tuning()) {
+        self.tuning = tuning
+    }
+
+    /// Feed samples as they arrive. `speaking`: Flick's own voice is playing.
+    public mutating func push(_ samples: [Int16], speaking: Bool = false) -> [Event] {
+        pending += samples
+        var out: [Event] = []
+        let n = tuning.frameSamples
+        while pending.count >= n {
+            let frame = Array(pending.prefix(n))
+            pending.removeFirst(n)
+            out += step(frame, speaking: speaking)
+        }
+        return out
+    }
+
+    /// Drop everything (listening turned off, or the brain is stopping).
+    /// An utterance in progress ends without `ended`.
+    public mutating func reset() {
+        inSpeech = false
+        pending.removeAll()
+        history.removeAll()
+        voicedRun = 0
+        silentRun = 0
+        utteranceMs = 0
+        levels.removeAll()
+        levelAt = 0
+        noiseFloor = -60
+    }
+
+    private mutating func noteLevel(_ db: Double) {
+        let cap = max(1, tuning.floorWindowMs / tuning.frameMs)
+        if levels.count < cap {
+            levels.append(db)
+        } else {
+            levels[levelAt] = db
+            levelAt = (levelAt + 1) % cap
+        }
+        noiseFloor = min(max(levels.min() ?? db, -90), tuning.maxFloorDBFS)
+    }
+
+    public static func dbfs(_ s: [Int16]) -> Double {
+        let r = AudioLevelMath.rms(s)
+        return r > 0 ? 20 * log10(r) : -120
+    }
+
+    func threshold(speaking: Bool) -> Double {
+        let margin = speaking ? tuning.bargeInMarginDB : tuning.marginDB
+        let floor = speaking ? tuning.bargeInMinVoiceDBFS : tuning.minVoiceDBFS
+        return max(noiseFloor + margin, floor)
+    }
+
+    private mutating func step(_ frame: [Int16], speaking: Bool) -> [Event] {
+        let db = Self.dbfs(frame)
+        let ms = tuning.frameMs
+        noteLevel(db)
+        if inSpeech {
+            utteranceMs += ms
+            let voiced = db >= threshold(speaking: false) - tuning.hangoverDB
+            silentRun = voiced ? 0 : silentRun + ms
+            if silentRun >= tuning.endSilenceMs || utteranceMs >= tuning.maxUtteranceMs {
+                inSpeech = false
+                silentRun = 0
+                voicedRun = 0
+                history.removeAll()
+                return [.audio(frame), .ended]
+            }
+            return [.audio(frame)]
+        }
+        let voiced = db >= threshold(speaking: speaking) && levels.count * ms >= tuning.warmUpMs
+        history.append(frame)
+        let keep = max(1, (tuning.prerollMs + tuning.bargeInOnsetMs) / ms)
+        if history.count > keep { history.removeFirst(history.count - keep) }
+        // One quiet frame inside an onset is a gap between sounds, not the end.
+        voicedRun = voiced ? voicedRun + ms : max(0, voicedRun - ms)
+        let onset = speaking ? tuning.bargeInOnsetMs : tuning.onsetMs
+        guard voicedRun >= onset else { return [] }
+        inSpeech = true
+        voicedRun = 0
+        silentRun = 0
+        let prerollFrames = max(1, (tuning.prerollMs + onset) / ms)
+        let preroll = Array(history.suffix(prerollFrames).joined())
+        utteranceMs = preroll.count * 1000 / tuning.sampleRate
+        history.removeAll()
+        return [.started(preroll: preroll)]
+    }
+}
+
+/// RMS in 0...1 of PCM16 samples (FlickClient's AudioLevel shares the formula).
+public enum AudioLevelMath {
+    public static func rms(_ s: [Int16]) -> Double {
+        guard !s.isEmpty else { return 0 }
+        var sum = 0.0
+        for v in s { let f = Double(v) / 32768; sum += f * f }
+        return (sum / Double(s.count)).squareRoot()
+    }
+}
