@@ -31,15 +31,15 @@ Try a client against a local brain, with the fakes:
 cargo run --manifest-path clients/Cargo.toml -p flick-linux -- --fake --text "show me a dry run"
 ```
 
-Modes: dry-run (the default), background (needs `--private`: it acts only on
-the bound app), guide (explain, point and draw; the client refuses every
-acting command itself) and drive (needs the app's consent flow, so the
-headless binaries refuse it).
+Modes: dry-run (the default), guide (explain, point and draw; the client
+refuses every acting command itself) and drive (needs the app's consent flow,
+so the headless binaries refuse it). There is no background mode: Flick acts
+in the foreground, as a person does.
 
 ## Linux client
 
 ```
-flick-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME|pid:N]
+flick-linux [--brain URL] [--text TEXT] [--mode dry-run|guide] [--private NAME|pid:N]
 ```
 
 | Part | X11 | Wayland |
@@ -47,12 +47,11 @@ flick-linux [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--pri
 | Full screen (default) | root window, RandR monitors | ScreenCast portal, monitor source, PipeWire (`pipewire` feature) |
 | Private mode (fail closed) | the target's own window pixmaps (Composite) on a black frame; windows by `_NET_WM_PID` plus /proc start time; a window shows only after Damage reports the app redrew all of it since its pixmap was made (first redirect, map, resize) | ScreenCast portal, window source (the compositor streams that one window) |
 | Accessibility (Private mode only) | AT-SPI over zbus, only connections whose pid (and start time) is the target, checked again for every bus name met while walking; password text never read; full-screen runs never touch AT-SPI | same |
-| Background mode | AT-SPI Action (a press-like action only, never "action 0"), EditableText, Component.GrabFocus; pointer and keyboard untouched; coordinate input refused | same |
 | Drive mode | XTest (refused while the user holds a modifier) | RemoteDesktop portal |
 | Esc twice | XInput2 raw events; XTest input is tagged as the agent's | GlobalShortcuts portal stop shortcut (default Super+Esc), stops everything at once; counts only when the compositor reports the keys it bound |
 
-Background mode needs a working stop monitor: without one (no XInput2, or a
-stop shortcut the compositor did not bind) only dry-run and guide run.
+Acting needs a working stop monitor: without one (no XInput2, or a stop
+shortcut the compositor did not bind) only dry-run and guide run.
 Portal calls time out (10 s for a call, 120 s for a dialog answer).
 After the Wayland portal opens the stream, Flick waits up to 5 seconds
 for the first usable PipeWire frame. If the portal omits the stream size

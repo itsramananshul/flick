@@ -30,7 +30,7 @@ fn now() -> f64 {
 
 /// Key or button presses and scrolls by the user (not the agent's own
 /// tagged input), counted on the hook thread. Drive mode reads it between
-/// typed characters to stop a long line at once (`keys::TypingWatch`); the
+/// the chunks of a typed line to stop it at once (`input::type_line`); the
 /// events still go to the session, which decides Esc twice or a takeover.
 static USER_INPUT: AtomicU64 = AtomicU64::new(0);
 

@@ -6,15 +6,15 @@ WebSocket like the macOS app does.
 
 ```
 flick-windows [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-                 [--mode dry-run|background|guide] [--private APP] [--seconds N]
+                 [--mode dry-run|guide] [--private APP] [--seconds N]
 flick-windows --fake ...      # fake backends, any OS: nothing captured or touched
 ```
 
 Dry-run is the default. Full screen is the default capture scope; `--private
 APP` (the executable name, e.g. `notepad`) binds the session to the topmost
-running instance of that app (pid plus process creation time). Background
-mode needs `--private APP`: it only acts on the bound app, and a full-screen
-session binds none. The client prints what it shares before the first
+running instance of that app (pid plus process creation time). Flick on
+Windows acts only in the foreground, as a person does (Drive mode); there is
+no background mode. The client prints what it shares before the first
 frame, and Windows draws its yellow capture border around it while the run
 lasts. `--private WindowsTerminal` is refused: its tabs can hold other
 programs, so the agent could see or type into the wrong one. Start a shell in
@@ -46,15 +46,14 @@ $env:CARGO_TARGET_DIR = "C:\ft"
 | Capture, Private mode | one capture item per top-level window of the target, composited on black; no window or a failed window capture means no frame; `Frame.owner` is the target | `frame.rs` (composite), `winlist.rs` (paint order) |
 | Accessibility | `IUIAutomation`, `ElementFromHandleBuildCache` on the target's windows, one cache request (control view, subtree) | `uia.rs` (`to_ax`, rect mapping, re-locating an element) |
 | Secure fields | `IsPassword` cached; the value is never in the cache request and is read afterwards for plain fields only, never for a password field or under one; a password field is never acted on by element | `uia.rs` (`reads_value`, `plan_act`) |
-| Act, background | `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue`, `SetFocus`; raw lines as messages posted to the target's own windows (`WindowFromPoint` checked against the target; keys go to the target thread's focus window, or, when Windows reports none because the app is in the background, its caret window, active window, then topmost window). The pointer never moves. Shortcuts with modifiers need drive mode. | `uia.rs` (`plan_act`), `background.rs`, `winlist.rs` (`first_window`) |
-| Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`; typed text goes one character per call with a 15 ms pause at every length (one burst lost and repeated characters in Windows 11 Notepad, and squeezing long lines down to 6 ms still corrupted 2,000-character runs, public #939); the brain refuses a Drive `type` line over 1,000 characters (about 15 s) and tells the model to split it; before each character after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line and lets go of held keys; refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout | `keys.rs` (`drive`, `pace_typing`, `modifier_guard`, `require_on_target`) |
+| Act, drive | `SendInput`, every record tagged `EVENT_TAG` in `dwExtraInfo`, each key with its scan code on the foreground layout (`MapVirtualKeyExW`); in Private mode the bound app comes to the front first (`front::bring`). As a hand does it: the pointer glides in three hops, a drag moves in steps, the wheel turns a notch at a time. A typed line goes in chunks of 40 characters: after each one the caret of the target's focused field is read through UI Automation (text pattern, or `EM_GETSEL` and the value for a classic Edit control), and a chunk that lost or repeated characters (one burst in Windows 11 Notepad can, public #939) is taken back with Backspace, only what it put there, and typed again, at most twice; text the app rewrote is kept, and a field that cannot be read (a password field, another app's, full screen) gets one burst. Before each chunk after the first, a user key or button press, a scroll, lost hooks, a held modifier or another window in front stops the line. Refused while the user holds left or right Shift, Ctrl, Alt or Win (keys the agent holds itself are left out); in Private mode every point and press must be on the target's window and keys go out only while it is in front; punctuation through `VkKeyScanExW` on the foreground layout. Elements are pressed by `InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ExpandCollapsePattern`, `ValuePattern.SetValue` or `SetFocus`, and `type #N` focuses the field and types with the keyboard | `keys.rs` (`drive`, `humanize`, `modifier_guard`, `require_on_target`), `typing.rs` (`type_checked`), `uia.rs` (`plan_act`) |
 | Held keys and buttons | what the agent holds (`hold control`, `hold mouse`) is tracked and let go of on Esc twice, takeover, `release all`, a `SendInput` that Windows cuts short (including a character left half typed) and exit; `computer.input.nack` lists what was released | core `plan::Held`, `Input::release_all`; `keys.rs` |
 | Esc twice, takeover | `WH_KEYBOARD_LL` and `WH_MOUSE_LL` on their own thread, never swallowing input; the session polls them between brain messages and before every command; if the hook loop fails (`GetMessageW` returns -1) the session stops as if Esc was pressed twice | `hooks.rs`, core `safety.rs`, `session.rs` (`poll_user`) |
 
 Esc twice stops the session in every mode. Takeover (user input interrupting
 the agent) applies while commands run or the agent holds a key or button,
-and not in background or guide mode, as in the macOS app: the rest of the
-batch never runs and held keys are let go.
+and not in guide mode, as in the macOS app: the rest of the batch never runs
+and held keys are let go.
 
 Esc twice may not reach Flick while a window running as administrator
 has focus: Windows does not pass input meant for an elevated window to a
@@ -62,10 +61,9 @@ non-elevated process's hooks. Click a normal window first, or close the
 terminal running `flick-windows`. The client says so before the first frame.
 
 Drive mode needs a consent UI the headless binary does not have, so
-`flick-windows` refuses `--mode drive` today (TODO in
-`clients/core/src/runner.rs`). The drive fixes above are tested with fakes on
-any OS and, on the Windows runner, by `tests/e2e_windows.rs`; none has run on
-a real desktop yet.
+`flick-windows` refuses `--mode drive` (TODO in `clients/core/src/runner.rs`);
+the Flick app (`flick-windows-app`) acts in Drive. Drive is tested with fakes
+on any OS and, on a Windows desktop, by `tests/e2e_windows.rs`.
 
 The session sends `platform: "windows"` in `session.create`, so the brain plans
 ctrl shortcuts (`cmd` is the Windows key there), the safety gate confirms

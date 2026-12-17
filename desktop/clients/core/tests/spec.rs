@@ -61,8 +61,9 @@ fn same_events_media_header_and_modes() {
     assert_eq!(b2c, events(&s, "brain-to-client"));
     assert_eq!(s["x-media"]["header_bytes"], json!(HEADER_BYTES));
     assert_eq!(s["x-default-mode"], json!(Mode::default().as_str()));
-    // Every mode of the spec, guide included (the client refuses to act in guide).
-    let modes: Vec<String> = [Mode::DryRun, Mode::Background, Mode::Drive, Mode::Guide]
+    // Every mode of the spec, guide included (the client refuses to act in
+    // guide). Background is gone from the brain: Flick acts in the foreground.
+    let modes: Vec<String> = [Mode::DryRun, Mode::Drive, Mode::Guide]
         .iter()
         .map(|m| m.as_str().into())
         .collect();
