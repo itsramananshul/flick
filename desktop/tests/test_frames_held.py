@@ -30,6 +30,8 @@ def test_client_state_starts_and_ends_the_hold():
             assert s.frames_held == (NO_ACCESS, since)
             await state(ws)
             assert s.frames_held is None
+            # The planner reads the client state: an ended hold is not in it.
+            assert "frames_held" not in s.state and "frames_held_since" not in s.state
 
     asyncio.run(run())
 

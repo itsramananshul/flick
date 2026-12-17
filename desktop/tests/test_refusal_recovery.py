@@ -19,7 +19,7 @@ from flick.providers.fake import FakeProvider
 from flick.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
 from flick.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
 from brain_host import as_brain_host
-from test_server import ack, client, send, until
+from test_server import ack, client, frame, send, until
 
 import base64
 from io import BytesIO
@@ -76,6 +76,77 @@ def test_no_target_app_is_feedback_and_the_planner_recovers(monkeypatch):
     # The second turn was told what happened and what to do instead.
     feedback = seen[1][1]
     assert "press cmd+l did not run (no_target_app)" in feedback and 'open "App name"' in feedback
+
+
+def test_a_covered_element_is_feedback_and_the_turn_is_not_blamed_on_the_user(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+    seen = []
+    planner(monkeypatch, [["click 10 10", "click 20 20"], ['open "Notes"', 'done "opened Notes"']], seen)
+
+    async def run():
+        async with client("drive", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="press the button in Notes")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == "click 10 10"
+            # Another window is over the point: the client clicked nothing.
+            await refuse(ws, first, "covered_target")
+            second = (await until(ws, "computer.commands"))["cmds"][0]
+            assert second["line"] == 'open "Notes"'  # the rest of the refused turn never ran
+            await ack(ws, second)
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", state="done")
+            assert not s.stopped
+
+    asyncio.run(run())
+    feedback = seen[1][1]
+    assert "click 10 10 did not run (covered_target)" in feedback and "to the front first" in feedback
+    # The model is told a command failed, not that the user took over: it
+    # must not redo the steps of that turn that had already worked.
+    assert "That turn stopped at the failed command" in feedback and "The user interrupted" not in feedback
+
+
+def test_a_line_refused_by_a_frame_hold_is_planned_again_on_the_next_screen(monkeypatch):
+    """The app holds the screen for a moment (a field it cannot check for a
+    password) between the turn's frame and its line. The line is never sent,
+    and the task goes on from a frame taken after the hold: a live run lost
+    "open a YouTube video" and "next slide twice" to a 0.2 s hold."""
+    as_brain_host(monkeypatch, "macos")
+    seen, session = [], []
+
+    class Planner(FakeProvider):
+        async def stream(self, messages, *a, **kw):
+            seen.append(messages[-1].content)
+            if len(seen) == 1:
+                # The hold starts and ends while the model is answering.
+                session[0].note_frames_held("frame held: the focused field in a web page could not be checked")
+                session[0].note_frames_held(None)
+            yield ("click 10 10" if len(seen) < 3 else 'done "clicked"') + "\n"
+
+    monkeypatch.setattr("flick.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    async def run():
+        async with client("drive", platform="macos") as (ws, s):
+            session.append(s)
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="click the button")
+            # Nothing is sent for the held turn. Frames flow again: a new one arrives.
+            await asyncio.sleep(0.5)
+            await ws.send(frame(seq=18))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == "click 10 10" and len(seen) == 2
+            await ack(ws, first)
+            last = (await until(ws, "computer.commands"))["cmds"][0]
+            assert last["line"] == 'done "clicked"'
+            await ack(ws, last)
+            await until(ws, "task.updated", state="done")
+            assert not s.stopped
+
+    asyncio.run(run())
+    assert "click 10 10 did not run: the app could not show the screen for a moment" in seen[1]
+    assert "The user interrupted" not in seen[1]
 
 
 @pytest.mark.parametrize(
@@ -159,6 +230,7 @@ def test_recoverable_table_and_prompts():
     assert recoverable("no_target_app", "drive") == RECOVERY_HINTS["no_target_app"]
     assert recoverable("off_target_app", "drive") and recoverable("open_not_found", "dry-run")
     assert recoverable("element_disabled: Save", "drive") == RECOVERY_HINTS["element_disabled"]
+    assert recoverable("covered_target", "drive") == RECOVERY_HINTS["covered_target"]
     assert recoverable("no_target_app", "guide") is None
     for error in ("stale_target", "open_failed", "", None, "deny"):
         assert recoverable(error, "drive") is None

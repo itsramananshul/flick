@@ -608,6 +608,7 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        self._interrupt_reason = "user input"  # why `interrupted` was last set
         # Set by follow_up: the user spoke while this task runs (see _await_turn).
         self._steered = asyncio.Event()
         # The user asked to close or quit something (is_close_request), and
@@ -718,6 +719,7 @@ class Brain:
                 self._target_pending = False
                 self._refocus_target = None
                 self._log("refocus", line="", result="pending_cleared", reason=reason)
+        self._interrupt_reason = reason
         self.interrupted.set()
         self._log("interrupt", reason=reason)
 
@@ -2765,7 +2767,17 @@ class Brain:
                 while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
                     await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                # Say who stopped the turn. A refused or failed command stops
+                # it too, and calling that the user sent the model back to
+                # redo steps that had already worked (a live run swiped a
+                # carousel five times for "twice"). A re-plan has said why.
+                if self._interrupt_reason.startswith("user"):
+                    self.feedback.append("The user interrupted; re-check the screen before acting.")
+                elif self._interrupt_reason == "command rejected":
+                    self.feedback.append(
+                        "That turn stopped at the failed command: the lines after it did not run, and the ones "
+                        "marked (ok) did. Do not repeat those."
+                    )
                 self._want_picture = True
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"

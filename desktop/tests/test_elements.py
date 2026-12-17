@@ -18,6 +18,7 @@ from flick.elements import ElementStore, ElementTable, parse_table
 from flick.providers.fake import FakeProvider
 from flick.safety.gate import SafetyGate
 from flick.server import Hub
+from flick.server.dispatch import SAME_ELEMENT_GAP_S
 from flick.server.session import ACTION_TIMES_KEPT
 from flick.types import Frame
 
@@ -280,6 +281,30 @@ def test_element_command_reaches_the_client_with_its_table():
                 assert c["line"] == want and c["element"]["table"] == "t1" and c["mode"] == "drive"
                 await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             assert all("ok" in line for line in await work)
+
+    asyncio.run(run())
+
+
+def test_a_second_press_of_the_same_element_waits_for_the_first_to_show():
+    """`press #2` twice ("Next" twice): a page still animating the first
+    press merges the second, so it goes out a moment after the first was
+    acknowledged. A live carousel ended one slide short without this."""
+
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND, RESULT))
+            await asyncio.sleep(0.05)
+            loop = asyncio.get_running_loop()
+            work = asyncio.create_task(s.call("act", lines=["press #2", "press #2"]))
+            acked, sent = [], []
+            for _ in range(2):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == "press #2"
+                sent.append(loop.time())
+                await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+                acked.append(loop.time())
+            assert all("ok" in line for line in await work)
+            assert sent[1] - acked[0] >= SAME_ELEMENT_GAP_S - 0.05
 
     asyncio.run(run())
 

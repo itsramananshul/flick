@@ -383,8 +383,16 @@ RECOVERY_HINTS = {
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
+    "covered_target": "another window covers that element, so nothing was clicked. Bring its app or window to the "
+    "front first (press its Dock or taskbar item, or open it by name), then use the next list.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+# A second press of the same element straight after the first ("Next" twice,
+# a stepper's plus): a page still animating the first press merges or drops
+# it (a live carousel ended one slide short after two presses 0.1 s apart).
+# A person waits to see it move: the second press waits this long after the
+# first was acknowledged.
+SAME_ELEMENT_GAP_S = 0.4
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 BUNDLE_WAIT_S = 0.4  # how long a turn waits for the focus read that follows the last command
 
@@ -554,6 +562,10 @@ class SessionBrain(Brain):
             return  # too long for Windows Drive: no command id, the model splits it next turn
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
+        pressed = (cmd.args.get("table"), cmd.args.get("el")) if cmd.verb == "el_press" else None
+        last, self._last_press = getattr(self, "_last_press", None), None
+        if pressed is not None and last is not None and last[0] == pressed:
+            await asyncio.sleep(max(0.0, last[1] + SAME_ELEMENT_GAP_S - asyncio.get_running_loop().time()))
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
         # Where the line will act, so the overlay can fly there while the gate
@@ -575,6 +587,8 @@ class SessionBrain(Brain):
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
         timing.extra["cmd_id"] = s.cmd_id
+        if pressed is not None and not timing.extra.get("error"):
+            self._last_press = (pressed, asyncio.get_running_loop().time())
         await self.report(timing)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
@@ -600,6 +614,18 @@ class SessionBrain(Brain):
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
+            elif error and error.startswith("held:") and self._recoveries < MAX_RECOVERIES:
+                # The app held the screen back between this turn's frame and
+                # this line (a field it could not check for a password), so
+                # the line was never sent. That is not the task failing: the
+                # next turn waits for frames to flow (Brain._wait_frames, up
+                # to frames_held_max_s) and plans on a frame from after the
+                # hold. Twice in a row at most, like any refusal.
+                self._recoveries += 1
+                self.feedback.append(
+                    f"{cmd.raw} did not run: the app could not show the screen for a moment (it was checking a field "
+                    "for a password). Read this turn's screen and act again."
+                )
             elif (
                 (hint := recoverable(error, s.mode))
                 and self._recoveries < MAX_RECOVERIES

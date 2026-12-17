@@ -1031,6 +1031,11 @@ class Session:
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
                 self.state.pop("front_window", None)  # the same: absent is unknown
+                # A report without a hold means frames flow. Kept, the old
+                # reason stayed in the client state the planner reads, and
+                # half the turns of a live run were told the screen was held.
+                self.state.pop("frames_held", None)
+                self.state.pop("frames_held_since", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
