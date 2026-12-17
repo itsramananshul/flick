@@ -241,6 +241,10 @@ SCROLL_ON_SETTLE_S = 1.2
 SCROLL_ON_STILL_STEPS = 2
 
 
+# take_over: input that ended this long ago is a finished sentence (HeldSpeech.ready).
+HOLD_DONE_S = 60.0
+
+
 class Session:
     def __init__(self, cfg, ws=None, task_ids=None):
         self.ws = ws
@@ -659,6 +663,20 @@ class Session:
         self.resolve(key, answer)
         return True
 
+    async def take_over(self, text):
+        """Push to talk and typed text, said or typed by the user: started at
+        once when the turn is free; over a running task, the same as always
+        listening (hear): an answer to a confirmation, a new instruction that
+        replaces the task (or ends "keep scrolling"), else an addition folded
+        into it. Live, both were refused with "busy" instead. The user has
+        finished (key released, Return pressed), so nothing waits for more."""
+        if self.answer_confirm(text):
+            return
+        if not self.turn_busy() and not self.sentence:
+            await self.start(text, user=True)
+            return
+        await self.hear(text, ended=time.monotonic() - HOLD_DONE_S)
+
     def fold(self, text):
         """Into the running model task (its next turn), if there is one.
         Never while a confirmation is up: steering would cancel the turn that
@@ -797,7 +815,7 @@ class Session:
             if hands_free:
                 await self.hear(text, ended)
             elif not self.guard_tripped():
-                await self.start(text, user=True)  # spoken by the user
+                await self.take_over(text)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -935,7 +953,10 @@ class Session:
                     raise ValueError("unknown routine")
                 # Typed by the user, unless it is a History replay: a replayed
                 # title may be model text, so it never becomes a user task.
-                await self.start(d["text"], user=not replay)
+                if replay:
+                    await self.start(d["text"], user=False)
+                else:
+                    await self.take_over(d["text"])
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
