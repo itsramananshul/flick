@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
-use super::{front, monitor, probe};
+use super::{front, probe};
 use crate::keys::{self, EXTRA_INFO, Record};
 use crate::winlist;
 
@@ -152,6 +152,11 @@ impl WinInput {
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
             &keys::held_vks(&self.held),
         )?;
+        let mut cursor = POINT::default();
+        // SAFETY: a plain read; on failure the glide starts at 0, 0.
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+        }
         if let Some(target) = target {
             // Private mode: the bound app comes to the front first, as a
             // person clicks a window before typing there; then the pointer
@@ -159,12 +164,8 @@ impl WinInput {
             if acts(events) {
                 front::bring(target)?;
             }
-            let mut cursor = POINT::default();
-            // SAFETY: plain reads; results are checked before use.
-            let (cursor, front) = unsafe {
-                let _ = GetCursorPos(&mut cursor);
-                (cursor, GetForegroundWindow())
-            };
+            // SAFETY: a plain read.
+            let front = unsafe { GetForegroundWindow() };
             let on_target = |x: f64, y: f64| {
                 // SAFETY: a plain query; the window is checked against the target.
                 owned_by(
@@ -184,29 +185,18 @@ impl WinInput {
                 owned_by(front, target),
             )?;
         }
+        // As a hand does it: the pointer glides, a drag moves in steps, the
+        // wheel turns a notch at a time; a typed line goes in one burst.
+        let dragging = self.held.names().iter().any(|n| n.starts_with("mouse_"));
+        let events = keys::humanize(events, (cursor.x as f64, cursor.y as f64), dragging);
         let (screen, layout) = screen_and_layout();
-        // Checked again before each typed character after the first (#939
-        // review): Esc, a takeover, a held modifier or another window in
-        // front stops the line within one pause.
-        let user_input = monitor::user_input_count;
-        // SAFETY: GetAsyncKeyState only reads key state.
-        let modifiers =
-            |held: &Held| keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &keys::held_vks(held));
-        // SAFETY: a plain read.
-        let front = || unsafe { GetForegroundWindow() }.0 as isize;
-        let on_target = |w: isize| target.is_none_or(|t| owned_by(HWND(w as *mut _), t));
-        let mut watch = keys::TypingWatch::new(&user_input, &modifiers, &front, &on_target);
         keys::drive(
-            events,
+            &events,
             screen,
             &layout_fn(layout),
             &mut self.held,
             &mut send,
             &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
-            &mut |ms, held| {
-                std::thread::sleep(Duration::from_millis(ms));
-                watch.check(held)
-            },
         )?;
         Ok("hid-events")
     }
