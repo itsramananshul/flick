@@ -134,6 +134,23 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
     }
 }
 
+/// Type `text` with the keyboard in one SendInput burst, into whatever has
+/// the keyboard focus (`type #N` after the field is focused). Refused while
+/// the user holds a modifier.
+pub(crate) fn type_burst(text: &str) -> Result<(), String> {
+    // SAFETY: GetAsyncKeyState only reads key state.
+    keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &[])?;
+    let (screen, layout) = screen_and_layout();
+    keys::drive(
+        &[PlannedEvent::Unicode { text: text.into() }],
+        screen,
+        &layout_fn(layout),
+        &mut Held::default(),
+        &mut send,
+        &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
+    )
+}
+
 /// The batch presses, moves, scrolls or types something (not only sleeps
 /// and releases): the target must be in front for it.
 fn acts(events: &[PlannedEvent]) -> bool {

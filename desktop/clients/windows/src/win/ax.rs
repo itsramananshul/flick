@@ -29,7 +29,6 @@ use windows::Win32::UI::Accessibility::{
     UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
     UIA_TextPatternId, UIA_ValuePatternId,
 };
-use windows::core::BSTR;
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -250,25 +249,32 @@ impl Accessibility for WinAx {
         let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
         let mut e = found;
         e.patterns = Self::patterns(&live);
-        // The current text, to append to (never read for a password field:
+        // A read-only field takes no text (never asked of a password field:
         // plan_act refuses those before anything is read or written).
-        let current = if matches!(action, AxAction::Insert(_)) && !e.is_password {
+        if matches!(action, AxAction::Insert(_)) && !e.is_password {
             // SAFETY: ValuePattern on a live, non-password element of the target.
-            unsafe {
-                let p = live
-                    .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-                    .ok();
-                if let Some(p) = &p
-                    && p.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true)
-                {
-                    return Err("bad_command: the field is read-only".into());
-                }
-                p.and_then(|p| p.CurrentValue().ok()).map(|v| v.to_string())
+            let read_only = unsafe {
+                live.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .ok()
+                    .map(|p| p.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true))
+            };
+            if read_only == Some(true) {
+                return Err("bad_command: the field is read-only".into());
             }
-        } else {
-            None
-        };
-        let act = uia::plan_act(&e, action, current.as_deref())?;
+        }
+        let act = uia::plan_act(&e, action)?;
+        if let UiaAct::Type(text) = &act {
+            // As a person does it: the app to the front, the field focused,
+            // then the keyboard. Keys go only to the target in front.
+            super::front::bring(target)?;
+            // SAFETY: SetFocus on a live element of the bound target.
+            unsafe { live.SetFocus() }.map_err(err("focus"))?;
+            if !super::front::in_front(target) {
+                return Err("off_target_window: the target app is not in front".into());
+            }
+            super::input::type_burst(text)?;
+            return Ok(act.via());
+        }
         // SAFETY: pattern calls on a live element of the bound target.
         unsafe {
             match &act {
@@ -288,9 +294,7 @@ impl Accessibility for WinAx {
                     .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)
                     .and_then(|p| p.DoDefaultAction()),
                 UiaAct::Focus => live.SetFocus(),
-                UiaAct::SetValue(v) => live
-                    .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-                    .and_then(|p| p.SetValue(&BSTR::from(v.as_str()))),
+                UiaAct::Type(_) => unreachable!("typed above"),
             }
         }
         .map_err(err("act"))?;

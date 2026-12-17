@@ -296,7 +296,7 @@ fn private_drive_session_types_and_presses_through_ui_automation() {
         .map(|r| r.observed.as_ref().map(|o| o["via"].to_string()).unwrap_or_default())
         .collect();
     assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
-    assert!(via.iter().any(|v| v.contains("ax-value")), "{via:?}");
+    assert!(via.iter().any(|v| v.contains("ax-type")), "{via:?}");
     assert!(via.iter().any(|v| v.contains("ax-press")), "{via:?}");
     let pressed = fx
         .out
