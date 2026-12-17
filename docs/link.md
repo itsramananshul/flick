@@ -235,10 +235,18 @@ devices).
 1. On the Mac: Settings → Link → turn on **Flick Link**, then **Pair new
    device**. Flick shows a QR code, the pairing code and its addresses. Allow
    incoming connections if macOS asks (the brain's Python).
-2. On Windows: Settings → Link → turn on Link → **Join**. The Mac appears under
-   **Nearby**; pick it (or type the Mac's Wi-Fi address) and type the code. Mac
-   and Windows are now paired both ways. Allow Flick on **private** networks if
-   Windows Firewall asks.
+2. On Windows (no Settings page yet; use the brain's command line while Flick
+   runs). In a terminal, from the Flick install folder:
+
+       brain\python\python.exe -m flick.link nearby
+       brain\python\python.exe -m flick.link join <Mac address> <CODE>
+
+   `nearby` lists the Mac's address; or use the Mac's Wi-Fi address from its
+   Link page. Mac and Windows are now paired both ways. Allow Flick on
+   **private** networks if Windows Firewall asks. `invite` opens an invitation
+   on Windows, `status` lists paired devices, `remove <id>` forgets one and
+   `default <id>|local` sets the default target. The same commands work on the
+   Mac (`.venv/bin/python -m flick.link …` in `desktop/`).
 3. On the iPhone: Flick → Settings → Link → **Pair with a computer**. Allow
    Local Network access when iOS asks. Pick the Mac under Nearby, or scan the QR
    code with the Camera app, or type the address; then type the code.
