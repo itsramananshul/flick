@@ -8,6 +8,16 @@ stdin. Only a complete, tool-free answer reaches Flick's command parser: a tool
 event, an error, a non-zero exit, partial or oversized output all fail closed.
 Never give a CLI an executor or trust partial stdout. Flick never reads another
 tool's credential files.
+
+Two things of the user's own come along, and nothing else:
+- OpenCode's provider definitions (`provider` / `providers` from their
+  opencode.json), so a model such as `litellm/...` resolves inside Flick's empty
+  config. Their MCP servers, plugins, agents and instructions stay out. Only the
+  environment variables those providers name with `{env:NAME}` are passed on.
+- When the user keeps keys in varlock and a proxy session is unlocked, the CLI
+  runs under `varlock proxy run`: it holds placeholder keys and the proxy swaps
+  in the real ones on the wire. Flick only reads the session list; it never
+  decrypts anything.
 """
 from __future__ import annotations
 
@@ -17,6 +27,7 @@ import os
 import re
 import shlex
 import signal
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import AsyncIterator, Sequence
@@ -27,6 +38,54 @@ from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 LIMIT = 1024 * 1024
 REFUSED = "No complete, tool-free planner answer. Check the CLI version, sign-in and model access."
+
+
+ENV_REF = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]{0,127})\}")
+SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def opencode_providers(env: dict[str, str], home: Path) -> dict:
+    """The user's own OpenCode provider definitions, and nothing else of their config."""
+    base = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+    try:
+        config = json.loads((base / "opencode" / "opencode.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(config, dict):
+        return {}
+    return {k: config[k] for k in ("provider", "providers") if isinstance(config.get(k), dict)}
+
+
+def varlock_prefix(env: dict[str, str], home: Path) -> list[str]:
+    """`varlock proxy run --session ID --` while an unlocked varlock proxy session is
+    running, else []. Reads the session list only (no decrypt, so no Touch ID prompt)."""
+    exe = None
+    for folder in [*chatgpt._candidate_dirs(home), *chatgpt._path_dirs(env)]:
+        if chatgpt._safe_owner(Path(folder)) and (exe := chatgpt.trusted_executable(os.path.join(folder, "varlock"))):
+            break
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, "proxy", "status", "--format", "json"], stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=5, cwd=home, env=chatgpt.child_env(exe, env, home))
+        sessions = json.loads(out.stdout or b"[]") if out.returncode == 0 else []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    for session in sessions if isinstance(sessions, list) else []:
+        if not isinstance(session, dict):
+            continue
+        sid, owner = session.get("id"), session.get("ownerPid")
+        if not isinstance(sid, str) or not SESSION_ID.fullmatch(sid):
+            continue
+        if isinstance(owner, int) and owner > 0:
+            try:
+                os.kill(owner, 0)
+            except ProcessLookupError:
+                continue  # a stale session left by a proxy that is gone
+            except PermissionError:
+                pass
+        return [exe, "proxy", "run", "--session", sid, "--"]
+    return []
 
 
 def reply(vendor: str, raw: bytes) -> str:
@@ -118,6 +177,15 @@ class CLIPlanner:
                 files.append(str(path))
         request = prompt.encode()
         if vendor == "opencode":
+            providers = opencode_providers(dict(os.environ), Path.home())
+            if providers:
+                own = folder / "opencode"
+                own.mkdir(mode=0o700)
+                (own / "opencode.json").write_text(json.dumps(providers))
+                (own / "opencode.json").chmod(0o600)
+                for name in set(ENV_REF.findall(json.dumps(providers))):
+                    if name in os.environ:
+                        env[name] = os.environ[name]
             env.update(XDG_CONFIG_HOME=str(folder), OPENCODE_DISABLE_PROJECT_CONFIG="1",
                        OPENCODE_DISABLE_CLAUDE_CODE="1", OPENCODE_DISABLE_DEFAULT_PLUGINS="1",
                        OPENCODE_CONFIG_CONTENT=json.dumps({"permission": {"*": "deny"}, "snapshot": False,
@@ -155,7 +223,15 @@ class CLIPlanner:
             values = {"{prompt}": prompt, "{screenshot}": files[-1] if files else ""}
             args = [values.get(arg, arg) for arg in template[1:]]
             request = b""
-        return [exe, *args], env, request
+        prefix = varlock_prefix(dict(os.environ), Path.home())
+        if prefix and "XDG_CONFIG_HOME" in env:
+            # varlock finds its sessions under the user's own config folder; only the
+            # CLI itself gets Flick's private one.
+            private = env.pop("XDG_CONFIG_HOME")
+            if os.environ.get("XDG_CONFIG_HOME"):
+                env["XDG_CONFIG_HOME"] = os.environ["XDG_CONFIG_HOME"]
+            prefix += ["/usr/bin/env", f"XDG_CONFIG_HOME={private}"]
+        return [*prefix, exe, *args], env, request
 
     async def _turn(self, messages, images):
         with tempfile.TemporaryDirectory(prefix="flick-plan-") as root:

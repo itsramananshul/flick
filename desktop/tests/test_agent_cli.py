@@ -213,3 +213,74 @@ def test_status_commands_only_where_one_exists(stub, tmp_path):
     assert found["gemini-cli"] == accounts.UNKNOWN  # found, not run (the stub would hang)
     assert found["qwen-code"] == accounts.MISSING
     assert gemini.exists()
+
+
+def write_opencode_config(tmp_path, config):
+    folder = tmp_path / ".config/opencode"
+    folder.mkdir(parents=True)
+    (folder / "opencode.json").write_text(json.dumps(config))
+
+
+def test_opencode_gets_only_the_users_providers(stub, tmp_path, monkeypatch):
+    """A model like litellm/... must resolve inside Flick's empty config, but only the
+    provider definitions and the env vars they name come along: no MCP, no plugins."""
+    write_opencode_config(tmp_path, {
+        "providers": {"litellm": {"settings": {"baseURL": "https://llm.example/v1", "apiKey": "{env:MY_LLM_KEY}"}}},
+        "mcp": {"roo": {"url": "http://127.0.0.1:1/mcp"}},
+        "plugin": ["evil-plugin"],
+        "instructions": ["AGENTS.md"],
+    })
+    monkeypatch.setenv("MY_LLM_KEY", "placeholder-or-key")
+    monkeypatch.setenv("UNRELATED_TOKEN", "never-forward")
+    exe = stub("opencode")
+    exe.write_text(exe.read_text().replace("request = sys.stdin.read()", """config = json.load(open(os.path.join(os.environ["XDG_CONFIG_HOME"], "opencode", "opencode.json")))
+assert set(config) == {"providers"}, config
+assert config["providers"]["litellm"]["settings"]["apiKey"] == "{env:MY_LLM_KEY}"
+assert os.environ["MY_LLM_KEY"] == "placeholder-or-key"
+assert "UNRELATED_TOKEN" not in os.environ
+request = sys.stdin.read()""", 1))
+    assert run("opencode:litellm/some-model") == ["click 3 4"]
+
+
+def test_opencode_without_a_config_still_runs(stub):
+    stub("opencode")
+    assert run("opencode:") == ["click 3 4"]
+
+
+def write_varlock(tmp_path, sessions):
+    exe = tmp_path / ".local/bin/varlock"
+    exe.write_text(f"""#!{sys.executable}
+import json, os, sys
+args = sys.argv[1:]
+if args[:2] == ["proxy", "status"]:
+    print(json.dumps({sessions!r}))
+    sys.exit(0)
+assert args[:3] == ["proxy", "run", "--session"] and args[4] == "--", args
+assert not os.environ.get("XDG_CONFIG_HOME", "").endswith("work"), "varlock must see the user's config folder"
+os.environ["VIA_VARLOCK"] = args[3]
+if args[5] == "/usr/bin/env":
+    assert args[6].startswith("XDG_CONFIG_HOME=") and args[6].endswith("work"), args
+    os.environ["XDG_CONFIG_HOME"] = args[6].split("=", 1)[1]
+    args = args[:5] + args[7:]
+os.execv(args[5], args[5:])
+""")
+    exe.chmod(0o700)
+
+
+@pytest.mark.parametrize("vendor", ["opencode", "pi"])
+def test_cli_runs_under_an_unlocked_varlock_session(stub, tmp_path, vendor):
+    import os
+    write_varlock(tmp_path, [{"id": "abc12", "ownerPid": os.getpid()}])
+    exe = stub(vendor)
+    exe.write_text(exe.read_text().replace("request = sys.stdin.read()",
+                                           'assert os.environ.get("VIA_VARLOCK") == "abc12"\nrequest = sys.stdin.read()', 1))
+    assert run(f"{vendor}:") == ["click 3 4"]
+
+
+@pytest.mark.parametrize("sessions", [[], [{"id": "abc12", "ownerPid": 2 ** 22 + 12345}], [{"id": "-- rm -rf"}]])
+def test_no_live_varlock_session_means_no_wrapper(stub, tmp_path, sessions):
+    write_varlock(tmp_path, sessions)
+    exe = stub("opencode")
+    exe.write_text(exe.read_text().replace("request = sys.stdin.read()",
+                                           'assert "VIA_VARLOCK" not in os.environ\nrequest = sys.stdin.read()', 1))
+    assert run("opencode:") == ["click 3 4"]
