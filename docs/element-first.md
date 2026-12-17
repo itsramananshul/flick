@@ -87,6 +87,29 @@ short "unchanged" message.
 The password mask shares the walk: a complete element walk is also the
 mask's scan of the app, so the screen is not read twice.
 
+### The password mask, made fast
+
+The mask holds every frame while it cannot tell whether a password field is
+focused. In a browser, with the keyboard on the page itself, that needs a
+check of the page under a second old. On a busy Mac (builds on every core)
+that check ran at background priority, gave the browser 80 ms to answer and
+waited half a second after each failure: frames were held most of the time,
+with or without the element list. The brain refuses any line planned before
+a hold, so tasks died on a hold of 0.2 s.
+
+| On an idle page, 30 s watched | Frames held |
+|---|---|
+| Before (load average about 18) | 61% of the time |
+| Checks at the priority of work the user waits for (load 77 to 90) | 27% |
+| And 0.5 s for the page check's answer, retry 0.1 s after a failure (load 61 to 72) | 0% |
+
+Nothing about what is masked or held changed: the same checks, the same
+fail-closed rules. The page check runs beside the frames, so its longer
+answer time delays no frame. Over the final live passes (activity, load 12
+to 36) frames were held 4 to 6% of the time, against 24 to 40% before. What
+is left is mostly the focus probe, which a frame waits on and so keeps its
+80 ms.
+
 ### Acting by id
 
     press #N "name"     click the element (a text field gets the keyboard)
@@ -106,6 +129,22 @@ mask's scan of the app, so the screen is not read twice.
   press is used only for an element a click cannot reach (covered by another
   window) that offers a press action. There is no background mode.
 - After typing, the field is read back and the model is told what it holds.
+- **Is the element covered?** First the window list: is the top window at
+  the element's centre the app's own? If another process has a window
+  there, Flick asks the system what is under the point
+  (`AXUIElementCopyElementAtPosition`). A see-through window that passes
+  clicks on (a screen pen, a recorder's frame, a second Flick's overlay)
+  does not count; a real window over the element still refuses the line
+  with `covered_target`, and the model is told to bring the app forward.
+- The same element pressed twice in a row ("Next" twice) waits 0.4 s
+  between the presses. A page still animating the first press merged the
+  second, and a carousel ended one slide short.
+- The client keeps the last 64 tables (8 before). A turn writes up to 20
+  lines against one table, and every key of a calculator publishes a new
+  one: with 8 kept, the 13th key named a table that was gone.
+- Whole-screen acting is a switch on the executor (`screenElements`), set by
+  the session when the whole screen is shared. Without it an element line
+  with no target app is refused as before.
 
 ### The prompt and the screenshot
 
@@ -116,6 +155,26 @@ mask's scan of the app, so the screen is not read twice.
   20 on controls that stay put (a calculator's keys).
 - A task ends in the turn that completes it when the last step is certain,
   instead of one more turn to look.
+- A listed control beats a gesture: the carousel's own Next button, pressed
+  by id once per slide in one turn, instead of two pixel swipes (the second
+  pixel line on a spot that just changed is refused as stale).
+- A step marked (ok) has run and is never done again. The model counts what
+  the task asked for against what ran.
+
+### When a line is refused
+
+A refused line used to end the task, or send the model back to redo steps
+that had worked. Now:
+
+- The feedback says who stopped the turn. "The user interrupted" is said
+  only when the user did; after a failed line the model is told that the
+  lines after it did not run and the ones marked (ok) did.
+- `covered_target` and a line refused because the app held the screen for a
+  moment are feedback, twice in a row at most. After a hold the next turn
+  waits for frames and plans on one taken after it. The refused line itself
+  never runs.
+- An ended hold is no longer shown to the model: the old reason stayed in
+  the client state it reads, in half the turns of a live run.
 - The screenshot is secondary. When the list names at least 6 controls of
   the app, the turn goes without a picture unless it needs to see: the task
   is visual (a game, a video, a drawing, a swipe, "what colour..."), a line
@@ -138,20 +197,34 @@ out, quitting and closing.
 |---|---|
 | Tree walk, ranking, press choice (pure, tested) | `desktop/app/Sources/FlickCore/ElementScan.swift` |
 | Batched AX reads, app and system bars | `desktop/app/Sources/FlickClient/ScreenElements.swift` |
-| Acting on an element with the real pointer | `desktop/app/Sources/FlickClient/ElementDrive.swift` |
+| Acting on an element with the real pointer, the cover check | `desktop/app/Sources/FlickClient/ElementDrive.swift` |
+| Password mask: priority, page check | `desktop/app/Sources/FlickClient/SecureFieldMask.swift` |
+| Refusals as feedback, the gap between two presses | `desktop/src/flick/server/dispatch.py` |
 | Table lines, states, `rich` | `desktop/src/flick/elements.py` |
 | Grammar: name check, `select`, `scroll #N` | `desktop/src/flick/commands.py` |
 | Element-first prompt | `desktop/src/flick/brain/prompt.py` |
 | Picture policy | `desktop/src/flick/brain/loop.py` (`_picture`, `lighter`) |
 | Session accepts whole-screen tables | `desktop/src/flick/server/session.py` (`element_tables`) |
 | Windows: whole-screen table, acting by id | `desktop/clients/core/src/privacy.rs`, `session.rs`, `desktop/clients/windows/src/win/ax.rs` |
-| Tests | `desktop/tests/test_element_first.py`, `test_elements.py`, `desktop/app/Tests/FlickCoreTests/ElementScanTests.swift` |
+| Tests | `desktop/tests/test_element_first.py`, `test_elements.py`, `test_refusal_recovery.py`, `test_frames_held.py`, `desktop/app/Tests/FlickCoreTests/ElementScanTests.swift`, `FlickClientTests/ClientTests.swift` |
+
+Tools for looking at it, none of which act:
+
+    flick-client elements --screen --rows     the table a whole-screen session sends, and its read time
+    flick-client hit --app NAME X Y           what is under a point, and whether a click there is the app's
+    flick-client connect ... --screen-elements off    a session without the table, to compare
+
+`flick-client connect` logs every new table: `ax.elements e12: 113 elements in 64 ms`.
 
 ## Windows: notes for whoever builds it
 
-None of the Rust in this change has been compiled: there is no Rust
-toolchain on the Mac it was written on. Build and test on Windows first, and
-expect small compile fixes.
+The Rust was written on a Mac with no Rust toolchain. It has since been
+built on Windows and run end to end there (the commits "Windows e2e: a
+whole-screen session types and presses by element number" and "an open
+classic menu is listed first and picked by number"): the window in front
+and the taskbar are read in 146 ms with the frame, the password field is
+never listed, and `type #N` and `press #N` land with real input. The one
+Rust change made after that, `KEEP_TABLES` = 64, is not compiled yet.
 
     cd desktop/clients
     cargo fmt --all
@@ -205,6 +278,19 @@ expect small compile fixes.
   is enough, and that ctrl+a only ever runs in a one-line `field`.
 - Run the same task list as on the Mac (below) and compare per-step times.
 
+### Changed after the live runs on the Mac
+
+- `KEEP_TABLES` in `clients/core/src/session.rs` is 64, for the reason
+  above. Not compiled.
+- The brain side is shared, so Windows gets it as is: refusals as feedback,
+  the 0.4 s between two presses of one element, the two prompt rules.
+- `covered_target` is now a refusal the model recovers from. If the Windows
+  client checks for a covering window before a whole-screen click, return
+  that error. Ask UI Automation what is at the point
+  (`IUIAutomation::ElementFromPoint`, then the element's process id) instead
+  of trusting window rectangles: a layered click-through window is in the
+  window list too.
+
 ### Not done on Windows
 
 - `selected` and on/off state. `to_ax` sets `selected: false, on: None`.
@@ -222,9 +308,88 @@ expect small compile fixes.
   round trip each; measure before adding threads.
 - Linux: `Accessibility::screen` has a default that returns `None`.
 
-## Live task list
+## Live results (Mac, 17 December 2026)
 
-Run in a throwaway browser profile and a throwaway Safari window only:
-open a website; search; open a YouTube video; lower the volume; keep
-scrolling; swipe a carousel; 2048 for 30 moves; Calculator
-8+7+6+4+3+2+1; "close Safari" in Auto, then in Full access.
+Both columns are the same build and the same brain, each from a clean
+throwaway browser profile; the only difference is the element list
+(`--screen-elements off` for the left column). Headless client, whole
+screen, Full access unless the row says Auto, the default ChatGPT planner.
+Other projects' builds had the Mac at a load average of 12 to 36 during the
+runs. One run per cell, so small differences mean nothing.
+
+| Task | Screenshot only | Element list |
+|---|---|---|
+| Open wikipedia.org (instant) | done, 31 to 99 ms to the command | the same path |
+| Search for mechanical keyboards | done, 2 turns, 9.3 s, 2 pictures | done, 1 turn, 6.2 s, no picture |
+| Open a YouTube video about how bridges are built | done, 5 turns, 25.1 s, a pixel click | done, 3 turns, 18.4 s, `press #89` |
+| Lower the volume (instant) | done, 4 to 9 ms | the same path |
+| Keep scrolling (instant, stopped after 14 s) | 12 scrolls, first after 0.2 s, then every 1.2 s | the same path |
+| Carousel: next slide twice | done, 3 turns, 10.5 s, one pixel swipe per turn | done, 2 turns, 8.1 s, Next by id twice in one turn |
+| 2048, 30 moves | done, 4 turns, 15.5 s, 0.52 s a move | done, 4 turns, 18.4 s, 0.61 s a move |
+| Calculator: 8+7+6+4+3+2+1 | 31, 8 turns, 38.7 s, 22 actions (typed it, then did it again by key) | 31, 5 turns, 25.0 s, 16 of 18 actions by id |
+| Close Calculator, Full access | closed, 4.1 s, not asked | closed, 4.1 s, not asked |
+| Close Calculator, Auto, answer No | asked ("quits or closes"), left open | asked, left open |
+| Close Calculator, Auto, answer Yes | asked, closed, 3.8 s | asked, closed, 4.1 s |
+
+Reading the table:
+
+- **Per step.** A step the model has to think about costs its first token:
+  2.1 to 4.6 s in these runs, in both columns. Nothing on the client changes
+  that. The list wins by needing fewer turns and by doing many actions per
+  turn: calculator keys go out about 0.17 s apart, 2048 moves 0.5 to 0.6 s.
+  "Under 2 s per step" holds for instant commands and inside a turn, not
+  for a turn that waits on the model.
+- **Instant commands** take 4 to 99 ms from the request to the command, and
+  do not use the list.
+- **2048** is a game board: the list has nothing to add, the picture goes
+  every turn, and the larger prompt cost a little.
+- The Calculator run in the right column was made before the client kept 64
+  tables: its one failed line (`stale_target`) is that limit. It was not run
+  again, because the owner came back to the Mac.
+- "Close Safari" was run on Calculator. The owner's Safari was open, and a
+  close test never runs on an app that holds his data.
+- The volume cannot be read back on this Mac, so that row is checked by the
+  media keys that were posted.
+- The headless client has no confirmation dialog: its `--confirm` policy
+  answered the Auto question. The question itself comes from the brain's
+  gate, the same one the app shows.
+
+### What the live runs found, now fixed
+
+Earlier passes of the right column failed in ways the unit tests had not
+shown:
+
+1. Every element was refused as covered: another Flick's see-through
+   overlay was in the window list. Fixed by asking what is under the point.
+2. The carousel went to slide 6, then to 4, instead of 3: after a refused
+   second swipe the model was told "the user interrupted" and redid the
+   steps. Fixed by the feedback and the two prompt rules.
+3. "Open a YouTube video" and the carousel stopped on a frame hold of a
+   fraction of a second. Fixed by the mask's speed and by re-planning after
+   a hold.
+4. Two presses 0.1 s apart were merged by the page. Fixed by the 0.4 s gap.
+5. A 13-key sum outlived its table. Fixed by keeping 64.
+6. Calculator reopened showing the last sum and the model reported it
+   without pressing a key. Not a bug, but it voided two runs: the task now
+   starts from another sum.
+
+## Open
+
+- **Table reads are not paced.** A read follows every changed frame, one at
+  a time. While a video plays or a page scrolls that is continuous, and on a
+  very long page under load one read took 400 to 800 ms (60 to 200 ms
+  otherwise). Reads should back off while nothing is being planned and run
+  at once when a task starts.
+- **The strip's window is not registered with `OwnWindows`.** Flick's own
+  windows never count as a cover, so an element under the visible pill is
+  clicked through to the pill. The strip should register the part that
+  takes clicks.
+- **Two pixel lines on one spot in one turn**: the second is refused as
+  stale by the client's frame check. The prompt now says so; the check is
+  unchanged.
+- **Live runs used the headless client**, with its own test brain, not the
+  app: the app that was running belonged to another test, and two Flicks
+  cannot share the screen. The strip, speech and takeover were not part of
+  these runs.
+- **Windows**: the live task list above has not been run on Windows, and
+  the items under "Not done on Windows" still stand.
