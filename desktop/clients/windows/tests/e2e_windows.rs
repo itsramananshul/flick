@@ -435,3 +435,54 @@ fn drive_holds_are_tracked_released_and_kept_on_the_target() {
     );
     assert!(b.input.held().is_empty(), "nothing went down");
 }
+
+/// A long typed line arrives whole (public #939): it goes in chunks, each
+/// read back from the field's caret through UI Automation.
+#[test]
+fn a_long_typed_line_arrives_whole_and_is_read_back_as_it_goes() {
+    if !enabled() {
+        return;
+    }
+    use flick_client_core::lines::Button;
+    use flick_client_core::plan::PlannedEvent;
+    win::init().unwrap();
+    let fx = fixture();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let target = loop {
+        match win::find_target("flick-fixture") {
+            Ok(t) => break t,
+            Err(e) if Instant::now() > deadline => panic!("{e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let mut b = win::backends(Some(target)).unwrap();
+    let click = |x: f64, y: f64| {
+        [
+            PlannedEvent::MouseMove { x, y },
+            PlannedEvent::MouseDown { button: Button::Left },
+            PlannedEvent::MouseUp { button: Button::Left },
+        ]
+    };
+    // The Name field (the fixture sits at 120,120; the field at 100,12, 300x26).
+    b.input.post(&click(371.0, 146.0), Mode::Drive, Some(target)).unwrap();
+    let reader = win::caret::CaretReader::new(target).unwrap();
+    let start = reader.read(8).expect("the Name field's caret can be read");
+    assert_eq!((start.at, start.before.as_str()), (0, ""));
+    let line: String = (0..6)
+        .map(|i| format!("line {i}: the quick brown fox jumps over the lazy dog. "))
+        .collect();
+    let line = line.trim_end();
+    b.input
+        .post(
+            &[PlannedEvent::Unicode { text: line.into() }],
+            Mode::Drive,
+            Some(target),
+        )
+        .unwrap();
+    let end = reader.read(12).unwrap();
+    assert_eq!(end.at, line.chars().count());
+    // The button reports the field's text.
+    b.input.post(&click(290.0, 247.0), Mode::Drive, Some(target)).unwrap();
+    let pressed = fx.out.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(pressed, format!("pressed name={line}"));
+}

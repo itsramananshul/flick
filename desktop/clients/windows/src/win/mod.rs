@@ -3,6 +3,7 @@
 
 pub mod ax;
 pub mod capture;
+pub mod caret;
 pub mod front;
 pub mod input;
 pub mod jpeg;

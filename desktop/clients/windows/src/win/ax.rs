@@ -272,7 +272,7 @@ impl Accessibility for WinAx {
             if !super::front::in_front(target) {
                 return Err("off_target_window: the target app is not in front".into());
             }
-            super::input::type_burst(text)?;
+            super::input::type_burst(text, target)?;
             return Ok(act.via());
         }
         // SAFETY: pattern calls on a live element of the bound target.

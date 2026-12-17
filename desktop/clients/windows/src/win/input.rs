@@ -21,8 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WindowFromPoint,
 };
 
-use super::{front, probe};
+use super::{caret, front, monitor, probe};
 use crate::keys::{self, EXTRA_INFO, Record};
+use crate::typing::{self, Piece};
 use crate::winlist;
 
 /// Holds what the agent holds down, so the modifier guard
@@ -142,21 +143,58 @@ fn layout_fn(layout: HKL) -> impl Fn(char) -> Option<i16> {
     }
 }
 
-/// Type `text` with the keyboard in one SendInput burst, into whatever has
-/// the keyboard focus (`type #N` after the field is focused). Refused while
-/// the user holds a modifier.
-pub(crate) fn type_burst(text: &str) -> Result<(), String> {
+/// Type `text` with the keyboard into whatever has the keyboard focus
+/// (`type #N` after the field is focused): checked in chunks when the
+/// target's field can be read (`type_line`). Refused while the user holds a
+/// modifier.
+pub(crate) fn type_burst(text: &str, target: TargetBinding) -> Result<(), String> {
     // SAFETY: GetAsyncKeyState only reads key state.
     keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &[])?;
+    type_line(text, target, &mut Held::default())
+}
+
+fn sleep_ms(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}
+
+/// A typed line that arrives whole (`crate::typing`): chunks read back from
+/// the target's focused field, a garbled chunk taken back and typed again;
+/// one burst when the field cannot be read. Before each chunk after the
+/// first, a user key or button press or scroll, lost hooks, a held modifier
+/// or another window in front stops the line (the session then takes over
+/// or reports it).
+fn type_line(text: &str, target: TargetBinding, held: &mut Held) -> Result<(), String> {
     let (screen, layout) = screen_and_layout();
-    keys::drive(
-        &[PlannedEvent::Unicode { text: text.into() }],
-        screen,
-        &layout_fn(layout),
-        &mut Held::default(),
-        &mut send,
-        &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
+    let layout = layout_fn(layout);
+    let reader = caret::CaretReader::new(target);
+    let user = monitor::user_input_count();
+    let mut piece = |p: Piece| {
+        if monitor::user_input_count() != user {
+            return Err("takeover: you used the keyboard or mouse, so Flick stopped typing".to_string());
+        }
+        // SAFETY: GetAsyncKeyState only reads key state.
+        keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &keys::held_vks(held))?;
+        if !front::in_front(target) {
+            return Err("off_target_window: the target app is not in front".to_string());
+        }
+        let events: Vec<PlannedEvent> = match p {
+            Piece::Text(text) => vec![PlannedEvent::Unicode { text }],
+            Piece::Backspace(n) => (0..n)
+                .flat_map(|_| {
+                    let key = "backspace".to_string();
+                    [PlannedEvent::KeyDown { key: key.clone() }, PlannedEvent::KeyUp { key }]
+                })
+                .collect(),
+        };
+        keys::drive(&events, screen, &layout, held, &mut send, &mut sleep_ms)
+    };
+    typing::type_checked(
+        text,
+        &mut |n| reader.as_ref().and_then(|r| r.read(n)),
+        &mut piece,
+        &mut sleep_ms,
     )
+    .map(|_| ())
 }
 
 /// The batch presses, moves, scrolls or types something (not only sleeps
@@ -211,19 +249,36 @@ impl WinInput {
             )?;
         }
         // As a hand does it: the pointer glides, a drag moves in steps, the
-        // wheel turns a notch at a time; a typed line goes in one burst.
+        // wheel turns a notch at a time; a typed line goes in checked chunks.
         let dragging = self.held.names().iter().any(|n| n.starts_with("mouse_"));
         let events = keys::humanize(events, (cursor.x as f64, cursor.y as f64), dragging);
+        // A typed line into the bound target is checked as it lands; the
+        // events around it go as they are.
+        let mut rest = 0;
+        for (i, e) in events.iter().enumerate() {
+            if let (PlannedEvent::Unicode { text }, Some(target)) = (e, target) {
+                self.send_events(&events[rest..i])?;
+                type_line(text, target, &mut self.held)?;
+                rest = i + 1;
+            }
+        }
+        self.send_events(&events[rest..])?;
+        Ok("hid-events")
+    }
+
+    fn send_events(&mut self, events: &[PlannedEvent]) -> Result<(), String> {
+        if events.is_empty() {
+            return Ok(());
+        }
         let (screen, layout) = screen_and_layout();
         keys::drive(
-            &events,
+            events,
             screen,
             &layout_fn(layout),
             &mut self.held,
             &mut send,
-            &mut |ms| std::thread::sleep(Duration::from_millis(ms)),
-        )?;
-        Ok("hid-events")
+            &mut sleep_ms,
+        )
     }
 }
 
