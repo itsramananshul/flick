@@ -47,6 +47,9 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import dev.flick.android.link.LinkDiscovery
+import dev.flick.android.link.LinkNode
+import dev.flick.android.link.LinkStore
 
 /**
  * Flick's brain while it is switched on. It is the Android counterpart of
@@ -100,6 +103,9 @@ class FlickOverlayService : Service() {
     /** Touches Flick itself injects also reach the bubble as "outside" touches; this filters them out. */
     private var ignoreOutsideTouchesUntilUptimeMillis = 0L
 
+    /** Flick Link: tasks to and from paired computers (docs/link.md). */
+    private lateinit var linkNode: LinkNode
+
     private var buddyVoiceState: BuddyVoiceState = BuddyVoiceState.Idle
         set(value) {
             field = value
@@ -133,6 +139,7 @@ class FlickOverlayService : Service() {
         typeQuestionPanel = TypeQuestionPanel(overlayContext, windowManager, ::setStripStandingIn)
         actionConfirmationPanel = ActionConfirmationPanel(overlayContext, windowManager, ::setStripStandingIn)
         appLauncher = AppLauncher(this)
+        linkNode = LinkNode(LinkStore(this), LinkDiscovery(this), serviceScope, linkHost)
         // Flick's own app is the control while it's open: the Strip would only cover its header.
         serviceScope.launch { mutableFlickAppIsInFront.collect { applyStripVisibility() } }
     }
@@ -170,6 +177,7 @@ class FlickOverlayService : Service() {
 
         if (buddyBubbleView == null) addOverlayWindows()
         mutableIsRunning.value = true
+        linkNode.start()
 
         voiceInput.setAlwaysListening(shouldAlwaysListen())
         if (stopObservingAlwaysListening == null) {
@@ -473,10 +481,12 @@ class FlickOverlayService : Service() {
     }
 
     private fun flickHasSomethingToStop(): Boolean =
-        activeTask != null || buddyVoiceState != BuddyVoiceState.Idle || cursorOverlayView?.isPointing == true
+        activeTask != null || buddyVoiceState != BuddyVoiceState.Idle || cursorOverlayView?.isPointing == true ||
+            linkNode.isRelaying
 
     private fun stopBecauseUserSaidSo() {
         stopCurrentWork(endTask = true)
+        linkNode.userStopped() // and the tasks this phone sent, wherever they run
         showCaptionForAWhile("okay, stopped.", visibleMillis = 2_000)
     }
 
@@ -486,7 +496,28 @@ class FlickOverlayService : Service() {
 
     /** A typed or spoken request: starts a task, or is feedback on the one in progress. */
     private fun askFlick(userRequest: String) {
-        launchSteps { runSteps(firstStepFor(userRequest)) }
+        // A new request may name another device ("on my Mac, ..."), or go to the default one.
+        val request = if (activeTask == null) linkNode.route(userRequest) ?: return else userRequest
+        launchSteps { runSteps(firstStepFor(request)) }
+    }
+
+    /** What Flick Link asks of this service. Called on the main thread. */
+    private val linkHost = object : LinkNode.Host {
+        override fun caption(text: String) = showCaptionForAWhile(text)
+        override fun speak(text: String) =
+            this@FlickOverlayService.speak(text) { scheduleCaptionHide(afterMillis = 3_000) }
+        override suspend fun confirm(summary: String): Boolean = actionConfirmationPanel.askToConfirm(summary)
+        override fun runHere(text: String): Boolean {
+            if (activeTask != null) return false
+            flickVoice.stopSpeaking()
+            launchSteps { runSteps(firstStepFor(text)) }
+            return true
+        }
+        override fun stopHere() {
+            // Stopped from another device: end it here without sending the stop on again.
+            stopCurrentWork(endTask = true)
+            showCaptionForAWhile("okay, stopped.", visibleMillis = 2_000)
+        }
     }
 
     private fun firstStepFor(userRequest: String): StepRequest {
@@ -642,6 +673,7 @@ class FlickOverlayService : Service() {
     private suspend fun handleReplyLine(replyLine: ReplyLine, turn: TaskTurn, task: FlickTask) {
         when (replyLine) {
             is ReplyLine.Speech -> {
+                linkNode.progress(replyLine.text)
                 turn.spokenLines += replyLine.text
                 turn.writtenLines += replyLine.text
                 // Shown at once: the user sees the reply start while Flick works.
@@ -793,6 +825,7 @@ class FlickOverlayService : Service() {
 
     /** Ends the task and says [replyText]. Always null: there is no next step. */
     private fun finishTask(replyText: String): StepRequest? {
+        linkNode.finished(replyText)
         endTask()
         returnCursorToBubble()
         speak(replyText) { scheduleCaptionHide(afterMillis = 3_000) }
@@ -853,7 +886,10 @@ class FlickOverlayService : Service() {
 
         override suspend fun askToConfirm(actionDescription: String): Boolean {
             Log.i(LOG_TAG, "Asking the user before: $actionDescription")
-            return actionConfirmationPanel.askToConfirm(actionDescription)
+            // For a task a paired computer sent, that computer is asked too: the first answer counts.
+            return linkNode.confirmAlongside(actionDescription) {
+                actionConfirmationPanel.askToConfirm(actionDescription)
+            }
         }
     }
 
@@ -908,6 +944,7 @@ class FlickOverlayService : Service() {
     }
 
     private fun endTask() {
+        linkNode.ended()
         activeTask = null
         taskIdleTimeoutJob?.cancel()
         taskIdleTimeoutJob = null
@@ -1020,6 +1057,7 @@ class FlickOverlayService : Service() {
     }
 
     private fun showCaptionForAWhile(captionText: String, visibleMillis: Long = 4_500) {
+        linkNode.captioned(captionText)
         showStatusLine(captionText)
         scheduleCaptionHide(visibleMillis)
     }
@@ -1082,6 +1120,7 @@ class FlickOverlayService : Service() {
 
     override fun onDestroy() {
         mutableIsRunning.value = false
+        if (::linkNode.isInitialized) linkNode.stop()
         serviceScope.cancel()
         stopObservingAlwaysListening?.invoke()
         voiceInput.destroy()
