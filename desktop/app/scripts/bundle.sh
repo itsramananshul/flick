@@ -11,14 +11,22 @@
 #                                      local-identity.sh, so macOS keeps the app's
 #                                      privacy permissions across rebuilds (this Mac only)
 #
+# The app's version is the repository's VERSION file (FLICK_VERSION overrides it).
+#
 # Notarization is a separate, manual step (xcrun notarytool); this script never
 # uploads anything.
 set -eu
 cd "$(dirname "$0")/.."
 
 CONFIG="${FLICK_CONFIG:-release}"
+VERSION="${FLICK_VERSION:-$(tr -d ' \n\r' < ../../VERSION)}"
+case "$VERSION" in
+  [0-9]*.[0-9]*.[0-9]*) ;;
+  *) echo "error: VERSION must be MAJOR.MINOR.PATCH, found '$VERSION'" >&2; exit 1 ;;
+esac
 SIGN_ID="${FLICK_SIGN_ID:-}"
-OUT="build"
+# FLICK_BUILD_OUT puts the apps elsewhere (a release build beside the installed one).
+OUT="${FLICK_BUILD_OUT:-build}"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
 SIGN_KC=""
@@ -62,6 +70,10 @@ make_app() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
+  # The repository's VERSION is the app's version (Windows reads the same file).
+  if [ "$name" = Flick ]; then
+    plutil -replace CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"
+  fi
   if [ -n "$icon" ]; then
     cp Resources/Flick-white.svg "$app/Contents/Resources/"
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"

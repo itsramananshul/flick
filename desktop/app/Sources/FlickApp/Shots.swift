@@ -19,6 +19,8 @@ import SwiftUI
 ///   answer      the Card with an answer
 ///   cursor      the logo cursor pointing at a target, with its tag and ring
 ///   onboarding[-STEP], settings[-PAGE], history, disclosure: the windows
+///   settings-updates-STATE  Updates in one state: uptodate, checking, available,
+///                           downloading, ready, installing, failed
 enum Shots {
     static var keep: [AnyObject] = []
     static let suite = "dev.flick.desktop.shots"
@@ -58,7 +60,13 @@ enum Shots {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
         } else if name.hasPrefix("settings-") {
-            let page = SettingsView.Page(rawValue: String(name.dropFirst("settings-".count))) ?? .general
+            var pageName = String(name.dropFirst("settings-".count))
+            if pageName.hasPrefix("updates-") {
+                // settings-updates-STATE: the Updates page in one state, without the network.
+                previewUpdate(String(pageName.dropFirst("updates-".count)))
+                pageName = "updates"
+            }
+            let page = SettingsView.Page(rawValue: pageName) ?? .general
             w = AppWindows.make("settings", state: state)
             let host = NSHostingController(rootView: SettingsView(state: state, page: page))
             host.sizingOptions = []
@@ -85,6 +93,25 @@ enum Shots {
         let seconds = argv.firstIndex(of: "--seconds").flatMap { Double(argv[$0 + 1]) } ?? 5
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { exit(0) }
         app.run()
+    }
+
+    /// The Updates page states for `settings-updates-STATE`.
+    static func previewUpdate(_ state: String) {
+        MainActor.assumeIsolated { previewUpdateOnMain(state) }
+    }
+
+    @MainActor static func previewUpdateOnMain(_ state: String) {
+        let u = Updater.shared
+        let at = Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date())
+        switch state {
+        case "checking": u.preview(.checking)
+        case "available": u.preview(.available("0.2.1"), checked: at)
+        case "downloading": u.preview(.downloading("0.2.1"), checked: at)
+        case "ready": u.preview(.ready("0.2.1"), checked: at)
+        case "installing": u.preview(.installing("0.2.1"), checked: at)
+        case "failed": u.preview(.failed("Update not installed: Flick-mac-0.2.1.zip doesn't match its SHA-256 in SHA256SUMS.txt."), checked: at)
+        default: u.preview(.upToDate(u.current), checked: at)
+        }
     }
 
     // MARK: - The stage

@@ -8,7 +8,7 @@ import SwiftUI
 /// two plan cards first, then every other agent CLI on this Mac.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case general, agent, voice, safety, privacy, shortcuts, link, about
+        case general, agent, voice, safety, privacy, shortcuts, link, updates, about
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -19,6 +19,7 @@ struct SettingsView: View {
             case .privacy: return "Privacy"
             case .shortcuts: return "Shortcuts"
             case .link: return "Link"
+            case .updates: return "Updates"
             case .about: return "About"
             }
         }
@@ -31,6 +32,7 @@ struct SettingsView: View {
             case .privacy: return "eye.slash"
             case .shortcuts: return "command"
             case .link: return "link"
+            case .updates: return "arrow.down.circle"
             case .about: return "info.circle"
             }
         }
@@ -70,6 +72,7 @@ struct SettingsView: View {
                     case .shortcuts: shortcuts
                     case .voice: voice
                     case .link: LinkSettingsPage(link: LinkModel.shared)
+                    case .updates: UpdatesPage(updater: Updater.shared)
                     case .about: about
                     }
                 }

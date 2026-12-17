@@ -637,6 +637,11 @@ final class AppState: ObservableObject {
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }
+    /// Nothing running, queued, heard or said: an update may restart Flick now.
+    var quiet: Bool {
+        !tasks.contains { $0.state == "active" || $0.state == "queued" } && !hearing && !flickSpeaking()
+            && ![.thinking, .working, .waiting].contains(label)
+    }
     var recent: [TaskRecord] { Array(tasks.filter { $0.state != "active" }.prefix(3)) }
 
     // MARK: - Session

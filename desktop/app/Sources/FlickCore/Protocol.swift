@@ -694,7 +694,13 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Flick {
-    public static let version = "0.2.0"
+    /// The app's version (bundle.sh stamps the repository's VERSION into
+    /// Info.plist); the fallback is for tests and the headless client.
+    public static let version: String = {
+        guard Bundle.main.bundleIdentifier == "dev.flick.desktop",
+              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.2.0" }
+        return v
+    }()
     public static let clientName = "Flick.app/0.2"
     /// Value put in kCGEventSourceUserData on every event Flick posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.

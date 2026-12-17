@@ -1,0 +1,310 @@
+import AppKit
+import Combine
+import CoreGraphics
+import FlickCore
+import Foundation
+import Security
+import SwiftUI
+
+/// Settings > Updates: checks GitHub Releases on launch, every 6 hours and on
+/// "Check now"; Install downloads the Mac build, checks its SHA-256, its bundle
+/// and its signer, and hands over to a detached helper that swaps the app and
+/// starts the new one, keeping the old copy until the new one runs.
+@MainActor
+final class Updater: ObservableObject {
+    static let shared = Updater()
+
+    enum Phase: Equatable {
+        case idle
+        case checking
+        case upToDate(String)
+        case available(String)
+        case downloading(String)
+        /// Downloaded and checked; restarts when Flick and the user are idle.
+        case ready(String)
+        case installing(String)
+        case failed(String)
+    }
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var lastChecked: Date?
+    /// Install a checked update by itself, restarting only while idle.
+    @Published var automatic: Bool { didSet { UserDefaults.standard.set(automatic, forKey: "autoUpdate") } }
+
+    /// True when no task runs and Flick isn't hearing or speaking; AppState sets it.
+    var flickIdle: () -> Bool = { true }
+    /// How long the user must have left the keyboard and pointer alone before
+    /// an automatic restart.
+    static let userIdleBeforeRestart: TimeInterval = 120
+
+    let current: String
+    let appURL: URL
+    private var offer: (version: String, app: GitHubRelease.Asset, sums: GitHubRelease.Asset)?
+    private var staged: (version: String, app: URL)?
+    private var timer: Timer?
+    private var idleTimer: Timer?
+    private var working = false
+
+    init(bundle: Bundle = .main) {
+        current = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? Flick.version
+        appURL = bundle.bundleURL
+        automatic = UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
+    }
+
+    /// Checks 5 s after launch, then every 6 hours.
+    func start() {
+        guard timer == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in Task { await self?.check() } }
+        timer = Timer.scheduledTimer(withTimeInterval: Updates.interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.check() }
+        }
+    }
+
+    var statusLine: String {
+        switch phase {
+        case .idle: return "Flick \(current)"
+        case .checking: return "Checking for updates…"
+        case let .upToDate(v): return "Flick is up to date (v\(v))"
+        case let .available(v): return "Version \(v) is available"
+        case let .downloading(v): return "Downloading version \(v)…"
+        case let .ready(v): return "Version \(v) is ready; Flick restarts when you're away"
+        case let .installing(v): return "Installing version \(v)…"
+        case let .failed(why): return why
+        }
+    }
+
+    func check() async {
+        guard !working else { return }
+        if case .ready = phase { return }
+        phase = .checking
+        do {
+            var req = URLRequest(url: Updates.latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("Flick-updater", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: req)
+            lastChecked = Date()
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 404 { phase = .upToDate(current); return }  // no release yet
+            guard code == 200 else { throw UpdateError("GitHub answered \(code)") }
+            let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+            switch try Updates.check(current: current, release: release) {
+            case let .upToDate(v):
+                offer = nil
+                phase = .upToDate(v)
+            case let .noMacBuild(v):
+                offer = nil
+                phase = .upToDate(current)
+                NSLog("update: \(v) has no Mac build yet")
+            case let .available(v, app, sums):
+                offer = (v, app, sums)
+                phase = .available(v)
+                if automatic { await install(now: false) }
+            }
+        } catch {
+            lastChecked = Date()
+            phase = .failed("Couldn't check for updates: \(Self.describe(error))")
+        }
+    }
+
+    /// Install: download and check now; restart at once when `now` (the button)
+    /// and no task runs, else when Flick and the user are idle.
+    func install(now: Bool) async {
+        guard !working else { return }
+        if staged == nil {
+            guard let offer else { return }
+            working = true
+            defer { working = false }
+            phase = .downloading(offer.version)
+            do {
+                staged = (offer.version, try await download(offer))
+            } catch {
+                phase = .failed("Update not installed: \(Self.describe(error))")
+                return
+            }
+        }
+        guard let staged else { return }
+        phase = .ready(staged.version)
+        if now && flickIdle() { restart(into: staged.app, version: staged.version); return }
+        waitForIdle()
+    }
+
+    private func waitForIdle() {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let staged = self.staged else { return }
+                let away = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+                guard self.flickIdle(), away >= Self.userIdleBeforeRestart else { return }
+                self.idleTimer?.invalidate()
+                self.restart(into: staged.app, version: staged.version)
+            }
+        }
+    }
+
+    /// Where a download unpacks: beside the app, so the swap is a rename on one volume.
+    var stagingDir: URL { appURL.deletingLastPathComponent().appendingPathComponent(".Flick-update", isDirectory: true) }
+
+    private func download(_ offer: (version: String, app: GitHubRelease.Asset, sums: GitHubRelease.Asset)) async throws -> URL {
+        let fm = FileManager.default
+        guard fm.isWritableFile(atPath: appURL.deletingLastPathComponent().path) else {
+            throw UpdateError("Flick can't write to \(appURL.deletingLastPathComponent().path)")
+        }
+        guard offer.app.size <= Updates.maxDownload else { throw Updates.Problem.tooLarge(offer.app.size) }
+        try? fm.removeItem(at: stagingDir)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        let (sumsData, sumsResponse) = try await URLSession.shared.data(from: offer.sums.url)
+        guard (sumsResponse as? HTTPURLResponse)?.statusCode == 200, let sums = String(data: sumsData, encoding: .utf8) else {
+            throw UpdateError("couldn't download SHA256SUMS.txt")
+        }
+        let (tmp, response) = try await URLSession.shared.download(from: offer.app.url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError("couldn't download \(offer.app.name)") }
+        let zip = stagingDir.appendingPathComponent(offer.app.name)
+        try fm.moveItem(at: tmp, to: zip)
+        try Updates.verify(zip, named: offer.app.name, sums: sums)
+        let unpacked = stagingDir.appendingPathComponent("unpacked", isDirectory: true)
+        try Self.run("/usr/bin/ditto", ["-x", "-k", zip.path, unpacked.path])
+        try? fm.removeItem(at: zip)
+        let app = unpacked.appendingPathComponent("Flick.app", isDirectory: true)
+        try Updates.checkBundle(app, version: offer.version)
+        try Self.sameSigner(app, as: appURL)
+        _ = try? Self.run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", app.path])
+        return app
+    }
+
+    /// Starts the detached helper, then quits; the helper waits for this
+    /// process to exit before it touches the app.
+    private func restart(into app: URL, version: String) {
+        phase = .installing(version)
+        let script = stagingDir.appendingPathComponent("swap.sh")
+        let backup = appURL.deletingLastPathComponent().appendingPathComponent(".Flick-backup.app", isDirectory: true)
+        let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flick/logs/flick-app.log")
+        do {
+            try Updates.swapScript.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            // `sh -c '... &'` exits at once, so the helper belongs to launchd, not to Flick.
+            try Self.run("/bin/sh", ["-c", "nohup /bin/sh \"$0\" \"$@\" >/dev/null 2>&1 &", script.path,
+                                     String(getpid()), appURL.path, app.path, backup.path, log.path])
+        } catch {
+            phase = .failed("Update not installed: \(Self.describe(error))")
+            return
+        }
+        NSLog("update: restarting into \(version)")
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - checks
+
+    /// Throws unless both apps are validly signed with the same leaf certificate.
+    static func sameSigner(_ candidate: URL, as running: URL) throws {
+        guard let mine = try leafCertificate(running) else { throw Updates.Problem.unsigned }
+        guard let theirs = try leafCertificate(candidate, validate: true), theirs == mine else {
+            throw Updates.Problem.wrongSigner
+        }
+    }
+
+    static func leafCertificate(_ app: URL, validate: Bool = false) throws -> Data? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else {
+            throw Updates.Problem.notFound("a code signature")
+        }
+        if validate {
+            let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+            guard SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess else { throw Updates.Problem.wrongSigner }
+        }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let certs = dict[kSecCodeInfoCertificates as String] as? [SecCertificate], let leaf = certs.first else {
+            return nil  // ad-hoc: no certificate
+        }
+        return SecCertificateCopyData(leaf) as Data
+    }
+
+    @discardableResult
+    static func run(_ tool: String, _ args: [String]) throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
+        guard p.terminationStatus == 0 else {
+            throw UpdateError("\(URL(fileURLWithPath: tool).lastPathComponent) failed: \(text.prefix(200))")
+        }
+        return text
+    }
+
+    /// For `--shot`: show a state without the network.
+    func preview(_ p: Phase, checked: Date? = nil) {
+        phase = p
+        lastChecked = checked
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let p = error as? Updates.Problem { return p.description }
+        if let e = error as? UpdateError { return e.message }
+        return error.localizedDescription
+    }
+}
+
+struct UpdateError: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+/// Settings > Updates.
+struct UpdatesPage: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        Form {
+            Section(header: FormHeader("This Mac")) {
+                LabeledContent {
+                    switch updater.phase {
+                    case .available:
+                        Button("Install") { Task { await updater.install(now: true) } }
+                    case .checking, .downloading, .installing:
+                        ProgressView().controlSize(.small)
+                    default:
+                        Button("Check now") { Task { await updater.check() } }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(updater.statusLine)
+                            .foregroundStyle(isProblem ? P.cutaway : P.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(detail).font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+                Toggle(isOn: $updater.automatic) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Install updates automatically")
+                        Text("Flick checks when it starts and every 6 hours. A new version is downloaded and checked, then Flick restarts once nothing is running and you've been away for 2 minutes.")
+                            .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            Section(header: FormHeader("How updates are checked")) {
+                Text("Updates come from Flick's GitHub releases. Each download must match its SHA-256 in the release's SHA256SUMS.txt and be signed with the same certificate as this copy of Flick; otherwise nothing changes. The old version is kept until the new one starts.")
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                Link("Flick releases", destination: URL(string: "https://github.com/\(Updates.repository)/releases")!)
+                    .font(T.callout)
+            }
+        }
+    }
+
+    private var isProblem: Bool { if case .failed = updater.phase { return true } else { return false } }
+
+    private var detail: String {
+        let version = "This is version \(updater.current)."
+        guard let at = updater.lastChecked else { return version }
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return "\(version) Last checked at \(f.string(from: at))."
+    }
+}

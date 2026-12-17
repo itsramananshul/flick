@@ -93,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // or without a key is offered the ChatGPT plan without opening Settings.
         if state.modelOffer != nil { state.checkChatGPTPlan() }
         if !state.onboarded { show("onboarding") } else { state.connect() }
+        Updater.shared.flickIdle = { [weak self] in self?.state.quiet ?? true }
+        Updater.shared.start()
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.

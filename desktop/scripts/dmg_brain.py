@@ -651,9 +651,14 @@ def brain_entitlements(adhoc: bool, out_dir: Path) -> Path:
     return path
 
 
-def codesign_args(identity: str | None, entitlements: Path | None = None) -> list[str]:
+def codesign_args(identity: str | None, entitlements: Path | None = None, keychain: Path | None = None) -> list[str]:
+    """codesign for a Developer ID (secure timestamp), ad-hoc (no identity), or
+    the local self-signed identity in its own keychain (no timestamp: Apple's
+    server only stamps its own certificates)."""
     args = ["codesign", "--force", "--options", "runtime"]
-    if identity:
+    if identity and keychain:
+        args += ["--timestamp=none", "--keychain", str(keychain), "--sign", identity]
+    elif identity:
         args += ["--timestamp", "--sign", identity]
     else:
         args += ["--sign", "-"]
@@ -662,25 +667,25 @@ def codesign_args(identity: str | None, entitlements: Path | None = None) -> lis
     return args
 
 
-def sign(app: Path, identity: str | None, work: Path) -> None:
+def sign(app: Path, identity: str | None, work: Path, keychain: Path | None = None) -> None:
     brain = app / BRAIN_DIR
     libs, exes = macho_files(brain)
-    ents = brain_entitlements(identity is None, work)
+    # A self-signed certificate has no team ID either, so library validation
+    # is off for the brain as with an ad-hoc signature.
+    ents = brain_entitlements(identity is None or keychain is not None, work)
     for chunk in range(0, len(libs), 64):
         subprocess.run(
-            codesign_args(identity) + [str(p) for p in libs[chunk : chunk + 64]],
+            codesign_args(identity, keychain=keychain) + [str(p) for p in libs[chunk : chunk + 64]],
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-    subprocess.run(codesign_args(identity, ents) + [str(p) for p in exes], check=True, stderr=subprocess.DEVNULL)
+    subprocess.run(codesign_args(identity, ents, keychain) + [str(p) for p in exes], check=True, stderr=subprocess.DEVNULL)
     app_ents = ROOT / "app/Resources/Flick.entitlements"
-    subprocess.run(codesign_args(identity, app_ents) + [str(app)], check=True, stderr=subprocess.DEVNULL)
+    subprocess.run(codesign_args(identity, app_ents, keychain) + [str(app)], check=True, stderr=subprocess.DEVNULL)
     subprocess.run(["codesign", "--verify", "--strict", "--deep", str(app)], check=True)
-    log(
-        f"signed {len(libs)} libraries, {len(exes)} brain executables and the app "
-        f"({'Developer ID' if identity else 'ad-hoc'}, hardened runtime)"
-    )
+    kind = "local identity" if keychain else "Developer ID" if identity else "ad-hoc"
+    log(f"signed {len(libs)} libraries, {len(exes)} brain executables and the app ({kind}, hardened runtime)")
 
 
 # ---------------------------------------------------------------- plan
@@ -747,6 +752,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--app", type=Path, required=True)
     g.add_argument("--identity", default="")
     g.add_argument("--work", type=Path, required=True)
+    g.add_argument("--keychain", type=Path, help="the local identity's keychain (scripts/release-mac.sh)")
     p = sub.add_parser("plan")
     p.add_argument("--field", choices=["mode", "identity", "notary", "why"])
     sub.add_parser("lock")
@@ -766,7 +772,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "stage":
         stage(a.app, a.cache)
     elif a.cmd == "sign":
-        sign(a.app, a.identity or None, a.work)
+        sign(a.app, a.identity or None, a.work, a.keychain)
     elif a.cmd == "lock":
         for target in TARGETS:
             write_lock(target=target)
