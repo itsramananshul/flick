@@ -70,6 +70,54 @@ _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _POLITE = re.compile(
     r"^(?:please\s+|hey\s+flick[,\s]+|flick[,\s]+|can you\s+|could you\s+|let['’]?s\s+|let us\s+|go ahead and\s+)+", re.I
 )
+# Spoken filler around a request: "bro open Safari", "can you like search
+# for shoes", "close Safari man", "open fucking Notes". Said fast, with
+# filler and swearing, the request is still the same one (plain()).
+_FILLER_WORDS = r"bro|bruh|brother|dude|man|yo|yaar|bhai|buddy|mate|boss|like|just|um+|uh+|er+|hmm*|so|ok|okay|alright"
+_LEAD_FILL = re.compile(
+    rf"^(?:(?:{_FILLER_WORDS}|hey|hi|now|please|kindly|listen|actually|basically|you\s+know"
+    r"|(?:can|could|would|will)\s+you|(?:i\s+)?(?:want|need)\s+you\s+to|go\s+ahead\s+and|let['’]?s|let\s+us"
+    r"|hey\s+flick|flick)[,.!]?\s+)+",
+    re.I,
+)
+# Tags at the end, matched word by word from the end (never a regex over
+# the whole request: pasted text can carry long runs of spaces).
+_TRAIL_FILL = {
+    tuple(p.split())
+    for p in (
+        "bro bruh brother dude man yo yaar bhai buddy mate boss like just um uh er hmm so ok okay alright please now "
+        "quickly quick already yeah na dammit thanks"
+    ).split()
+} | {("right", "now"), ("for", "me"), ("real", "quick"), ("you", "know"), ("or", "something"), ("damn", "it"), ("thank", "you")}
+_SWEARING = re.compile(r"\b(?:the\s+fuck|fucking|fuckin'?|freaking|frickin'?|effing|goddamn|goddamned|damn|bloody)\b\s*", re.I)
+# Requests whose words are the text itself: nothing in them is filler.
+_VERBATIM = re.compile(r"^(?:type|write|enter|dictate|say)\b", re.I)
+
+
+def plain(text: str) -> str:
+    """`text` without spoken filler: lead-ins ("bro", "can you like"), tags
+    at the end ("dude", "for me", "please") and swearing. A request to type
+    or say something keeps its words."""
+    s = (text or "").strip()
+    previous = None
+    while s != previous:
+        previous = s
+        s = _LEAD_FILL.sub("", s).strip()
+    if _VERBATIM.match(s):
+        return s
+    s = _SWEARING.sub("", s).strip()
+    while True:
+        body = s.rstrip(".!?")
+        for n in (2, 1):
+            parts = body.rsplit(None, n)
+            if len(parts) == n + 1 and tuple(w.strip(",").lower() for w in parts[1:]) in _TRAIL_FILL:
+                break
+        else:
+            return s
+        rest = parts[0].rstrip()
+        s = rest[:-1].rstrip() if rest.endswith(",") else rest
+
+
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
@@ -244,7 +292,7 @@ def match(
         return None
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
-    request = _POLITE.sub("", text.strip())
+    request = _POLITE.sub("", plain(text))
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
     # "go to", "visit" and the like open only a web address: "go to Settings"

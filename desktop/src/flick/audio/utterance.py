@@ -260,6 +260,7 @@ _COMMAND_VERBS = set(
 # replaces the running task like it.
 _LEAD_FILLER = re.compile(
     r"^(?:(?:hey|hi|ok|okay|now|please|flick|so|alright|right|actually|instead"
+    r"|bro|bruh|dude|man|yo|yaar|bhai|buddy|like|just|um+|uh+"
     r"|(?:can|could|would|will)\s+you|i\s+want\s+you\s+to|let'?s|let\s+us|go\s+ahead\s+and)\s+)+"
 )
 _ADDITIVE = re.compile(r"^(?:and|also|then|too|plus|but|after that|or|no|not|don't|dont)\b")
@@ -278,10 +279,10 @@ def is_stray_word(text: str) -> bool:
     instruction: the recognizer turns a click, a cough or a word from the
     speakers into one word, and folded into the task it made the model ask
     "What would you like me to click?". Polite lead words do not count."""
-    s = _LEAD_FILLER.sub("", _norm(clean_transcript(text)) + " ").strip()
-    if len(s.split()) != 1:
+    if is_stop(text) or confirm_answer(text) is not None:
         return False
-    return not is_stop(s) and confirm_answer(s) is None
+    s = _LEAD_FILLER.sub("", _norm(clean_transcript(text)) + " ").strip()
+    return len(s.split()) <= 1 and not is_stop(s) and confirm_answer(s) is None
 
 
 _CLOSE_VERBS = {"close", "quit", "exit", "shut"}

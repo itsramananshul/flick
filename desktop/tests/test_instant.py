@@ -638,3 +638,31 @@ def test_on_the_mac_a_shared_browser_opens_a_web_address_at_once(monkeypatch, re
 
     asyncio.run(run())
     assert bool(built) is (instant_line is None)
+
+
+@pytest.mark.parametrize(
+    "text, intent",
+    [
+        ("bro open Safari", instant.Intent("open", text="Safari")),
+        ("Open Safari dude.", instant.Intent("open", text="Safari")),
+        ("open fucking Notes please", instant.Intent("open", text="Notes")),
+        ("okay so like open YouTube yaar", instant.Intent("open", text="YouTube")),
+        ("can you like scroll down bro", instant.Intent("scroll", dy=360)),
+        ("now open Mail for me", instant.Intent("open", text="Mail")),
+    ],
+)
+def test_spoken_filler_does_not_change_the_request(text, intent):
+    # Live: "Open Safari dude" looked for an app named "Safari dude" (3 s)
+    # and then went to the model.
+    assert instant.match(text, platform="macos") == intent
+
+
+def test_a_request_to_type_keeps_its_words():
+    assert instant.plain("type fuck you bro") == "type fuck you bro"
+    assert instant.match("bro type hello man") == instant.Intent("type", text="hello man")
+
+
+@pytest.mark.parametrize("text", ["right click", "scroll right", "like this post", "hi how are you"])
+def test_words_that_are_not_filler_here_stay(text):
+    assert instant.plain(text) in (text, "this post", "how are you")
+    assert instant.plain("right click") == "right click" and instant.plain("scroll right") == "scroll right"
