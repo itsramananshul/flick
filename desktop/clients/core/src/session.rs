@@ -64,7 +64,9 @@ fn drive_consent(mode: Mode) -> Option<bool> {
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 
-const KEEP_FRAMES: usize = 16;
+/// Frames whose mapping a command may still name: 16 s at 4 frames a
+/// second, longer than a slow model turn (a turn names the frame it saw).
+const KEEP_FRAMES: usize = 64;
 const KEEP_TABLES: usize = 8;
 
 /// The element table is read again for a changed frame while the agent is

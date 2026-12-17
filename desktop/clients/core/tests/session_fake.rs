@@ -1100,3 +1100,21 @@ fn the_element_table_is_read_when_the_screen_changed_and_paced_otherwise() {
     assert!(!read_table(false, false, None, Some(s(999))));
     assert!(read_table(false, false, None, Some(s(1000))));
 }
+
+#[test]
+fn a_command_names_a_frame_from_ten_seconds_of_four_frames_a_second_ago() {
+    // Live: with frames at 4 a second, the 16 kept mappings covered 4 s,
+    // and a typed URL from an 11 s first turn failed with no_frame_mapping.
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    for _ in 0..40 {
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+    }
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c1", "line": "click 640 360", "frame_seq": 1, "mode": "dry-run"}]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+}
