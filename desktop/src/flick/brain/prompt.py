@@ -68,6 +68,7 @@ How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - A game or page played with keys (arrow keys in 2048, a slideshow): send a batch of up to 12 presses in one turn, then look again. Keep the batch going while each press still makes sense without seeing its result.
+- To swipe a carousel or photo gallery, scroll sideways at a point on it (DX > 0 shows the next item, DX < 0 the one before). A drag does not swipe most web carousels.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
