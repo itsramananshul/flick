@@ -328,6 +328,49 @@ def language(supported: tuple[str, ...]) -> str:
     return supported[0]
 
 
+# Audio preparation before the model (prepare). Windows of 20 ms.
+PREP_WINDOW_S = 0.02
+VOICE_OVER_FLOOR_DB = 12.0  # a window this far above the quietest ones is voice
+EDGE_KEEP_S = 0.3  # quiet kept before the first and after the last voiced window
+PAD_S = 0.25  # silence added at both ends: the model's last word needs some after it
+TARGET_DBFS = -20.0  # the loud part of the speech is brought to about this level
+MAX_GAIN = 10.0
+
+
+def prepare(np, wave, rate: int):
+    """The utterance as the model hears it best: resampled to 16 kHz without
+    aliasing (band-limited, through the FFT, where linear interpolation folded
+    8-12 kHz into the speech band), the DC offset removed, long quiet at the
+    ends trimmed without touching the edges of words (EDGE_KEEP_S of it
+    stays), the voice brought to a steady level (a quiet mic or a far
+    speaker gets up to MAX_GAIN), and a short silence at both ends so the
+    first and last words are never cut."""
+    if not len(wave):
+        return wave.astype(np.float32)
+    if rate != RATE:
+        n = max(1, int(round(len(wave) * RATE / rate)))
+        spectrum = np.fft.rfft(wave)
+        wave = np.fft.irfft(spectrum[: n // 2 + 1], n) * (n / len(wave))
+    wave = wave - float(np.mean(wave))
+    step = max(1, int(RATE * PREP_WINDOW_S))
+    count = len(wave) // step
+    if count >= 3:
+        frames = wave[: count * step].reshape(count, step)
+        db = 20 * np.log10(np.sqrt(np.mean(frames**2, axis=1)) + 1e-9)
+        floor = float(np.percentile(db, 10))
+        voiced = np.flatnonzero(db > floor + VOICE_OVER_FLOOR_DB)
+        if len(voiced):
+            keep = int(EDGE_KEEP_S / PREP_WINDOW_S)
+            first, last = max(0, voiced[0] - keep), min(count, voiced[-1] + 1 + keep)
+            wave = wave[first * step : last * step if last < count else len(wave)]
+            loud = float(np.percentile(db[voiced], 90))
+            gain = min(MAX_GAIN, 10 ** ((TARGET_DBFS - loud) / 20))
+            peak = float(np.max(np.abs(wave))) or 1.0
+            wave = wave * min(gain, 0.98 / peak)
+    pad = np.zeros(int(RATE * PAD_S), np.float32)
+    return np.concatenate([pad, wave.astype(np.float32), pad])
+
+
 class Model:
     def __init__(self, spec: str):
         import numpy as np
@@ -343,21 +386,38 @@ class Model:
         self.asr = onnx_asr.load_model(
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
+        # The same model with token log-probabilities: the confidence heard.log keeps.
+        try:
+            self.timed = self.asr.with_timestamps()
+        except Exception:
+            self.timed = None
 
     def transcribe(self, pcm: bytes, rate: int, language_hint: str = "") -> str:
         np = self.np
         wave = np.frombuffer(pcm[: len(pcm) // 2 * 2], np.int16).astype(np.float32) / 32768
-        if rate != RATE and len(wave):
+        if os.environ.get("FLICK_STT_PREP", "1") != "0":
+            wave = prepare(np, wave, rate)
+        elif rate != RATE and len(wave):
             at = np.arange(int(len(wave) * RATE / rate)) * rate / RATE
             wave = np.interp(at, np.arange(len(wave)), wave).astype(np.float32)
         if len(wave) < RATE // 10:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
         options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
+        global last_confidence
+        last_confidence = None
+        if self.timed is not None:
+            result = self.timed.recognize(wave, sample_rate=RATE, **options)
+            probs = getattr(result, "logprobs", None)
+            if probs:
+                last_confidence = round(float(np.exp(np.mean(probs))), 3)
+            return str(getattr(result, "text", "")).strip()
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 
 _model: Model | None = None
+# The last utterance's confidence (mean token probability), when the model gave one.
+last_confidence: float | None = None
 _lock = threading.Lock()  # one load, and one utterance at a time
 
 
