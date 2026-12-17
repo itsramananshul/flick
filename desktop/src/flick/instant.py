@@ -370,7 +370,7 @@ def match(
         return Intent("scroll_on", pages=-1.0 if way == "up" else 1.0)
 
     m = _VOLUME.match(low)
-    if m and resolve_platform(platform) != "windows":  # the Windows client has no volume keys yet
+    if m:  # the system volume keys: every client has them
         word = next(m.group(k) for k in "abcde" if m.group(k)).lower()
         up = word in ("up", "raise", "increase", "louder")
         amount = (m.group("amount") or "").lower()

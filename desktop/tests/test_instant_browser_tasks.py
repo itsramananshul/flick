@@ -66,13 +66,22 @@ def test_volume_phrases_press_the_volume_keys(text, key, count):
     assert all(isinstance(parse_line(line, width=1280, height=800), Command) for line in lines)
 
 
-def test_volume_phrases_go_to_the_model_on_windows():
-    assert instant.match("lower the volume", platform="windows") is None
+def test_volume_phrases_press_the_volume_keys_on_windows_too():
+    # The Windows client has VK_VOLUME_DOWN and VK_VOLUME_UP (keys.rs).
+    intent = instant.match("lower the volume", platform="windows")
+    assert intent is not None and intent.keys == ("volumedown",) and intent.count == 2
+    assert instant.match("turn the volume up", platform="windows").keys == ("volumeup",)
 
 
 @pytest.mark.parametrize(
     "text",
-    ["turn the volume down in Spotify", "lower the volume of the video", "mute", "turn it down", "swipe left on the photo"],
+    [
+        "turn the volume down in Spotify",
+        "lower the volume of the video",
+        "mute",
+        "turn it down",
+        "swipe left on the photo",
+    ],
 )
 def test_longer_volume_and_swipe_requests_go_to_the_model(text):
     assert instant.match(text, platform="macos") is None
@@ -202,10 +211,11 @@ def test_the_planner_may_batch_key_presses_in_a_game():
         assert "(at most 6)" in prompt, platform  # everything else still stops early
 
 
-def test_lower_the_volume_runs_two_presses_through_the_gate_without_asking(monkeypatch):
+@pytest.mark.parametrize("platform", ["macos", "windows"])
+def test_lower_the_volume_runs_two_presses_through_the_gate_without_asking(monkeypatch, platform):
     NoNetwork(monkeypatch)
-    # The session names no platform, so the host's counts: pin the Mac's.
-    monkeypatch.setattr(instant, "resolve_platform", lambda p: p or "macos")
+    # The session names no platform, so the host's counts: pin each in turn.
+    monkeypatch.setattr(instant, "resolve_platform", lambda p: p or platform)
 
     async def run():
         async with client("drive") as (ws, s):  # Auto: confirmations on
@@ -250,7 +260,9 @@ def test_go_to_a_web_address_opens_it_at_once(text, link):
     assert intent is not None and intent.kind == "open" and intent.text == link
 
 
-@pytest.mark.parametrize("text", ["go to Settings", "go to the inbox", "visit Notes", "go to back", "go to mailto:a@b.co"])
+@pytest.mark.parametrize(
+    "text", ["go to Settings", "go to the inbox", "visit Notes", "go to back", "go to mailto:a@b.co"]
+)
 def test_go_to_anything_but_a_web_address_is_for_the_model(text):
     intent = instant.match(text, platform="macos")
     assert intent is None or intent.kind != "open"
@@ -267,12 +279,14 @@ def test_the_planner_sees_how_many_key_presses_ran_past_its_last_batch():
     keys = ["up", "down", "left", "right"]
     confirmed = ["press #21 (ok)"] + [f"press {keys[i % 4]} (ok)" for i in range(31)]
     confirmed += ["press up (error: off_target_window)", 'note "17 presses" (ok)']
-    ctx = build_context(task="play 2048: 30 moves", frame=frame, turn=4, max_turns=40, held="none",
-                        confirmed=confirmed, feedback=[])
+    ctx = build_context(
+        task="play 2048: 30 moves", frame=frame, turn=4, max_turns=40, held="none", confirmed=confirmed, feedback=[]
+    )
     assert "Key presses that ran in this task: 31 (down 8, left 8, up 8, right 7)" in ctx
     # A short task shows its commands in full and needs no count.
-    short = build_context(task="t", frame=frame, turn=2, max_turns=40, held="none",
-                          confirmed=["press up (ok)"] * 5, feedback=[])
+    short = build_context(
+        task="t", frame=frame, turn=2, max_turns=40, held="none", confirmed=["press up (ok)"] * 5, feedback=[]
+    )
     assert "Key presses that ran" not in short
     from flick.brain.prompt import _PROMPTS
 
