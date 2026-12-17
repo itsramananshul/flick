@@ -55,8 +55,7 @@ CLOSERS = [WIN_CLOSE, WIN_CLOSE_TAB, WIN_EXIT, MAC_RED, MAC_QUIT, MAC_CLOSE_WIND
         "Close All",
         "Close all tabs",
         "Close other tabs",
-        "close button",
-        "close_button",
+        "close button",  # how macOS describes the red button
         "_XCUI:CloseWindow",
         "Quit",
         "Quit TextEdit",
@@ -78,6 +77,7 @@ def test_close_names(name):
     "name",
     [
         "Closed captions",
+        "close_button",  # an id; web pages use it to dismiss a banner (test_risk_word_forms)
         "Close sidebar",
         "Close search",
         "Closet",

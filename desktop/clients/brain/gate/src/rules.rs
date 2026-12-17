@@ -204,7 +204,7 @@ pub const CLOSE_NAME: &str = concat!(
     r"^(?:(?:close|quit|exit|schließen|schliessen|beenden|fermer|quitter|cerrar|salir|chiudi|esci|fechar|sair",
     r"|sluiten|afsluiten|закрыть|выход|выйти|閉じる|終了|关闭|關閉|退出|닫기|종료)",
     r"(?:[\s_-]+(?:all[\s_-]+)?(?:window|windows|tab|tabs|document|documents|file|files|editor|editors",
-    r"|app|application|program|button|all|others|other[\s_-]+tabs))?(?:\s*\([^()]*\))?",
+    r"|app|application|program|all|others|other[\s_-]+tabs)|\s+button)?(?:\s*\([^()]*\))?",
     r"|_xcui:closewindow)$"
 );
 pub const QUIT_APP_NAME: &str = r"^(?:quit|exit)\s+\S";
@@ -788,7 +788,6 @@ mod tests {
             "Close all tabs",
             "Close other tabs",
             "close button",
-            "close_button",
             "_XCUI:CloseWindow",
             "Quit",
             "Quit TextEdit",
@@ -805,6 +804,7 @@ mod tests {
         }
         for name in [
             "Closed captions",
+            "close_button",
             "Close sidebar",
             "Close search",
             "Closet",
