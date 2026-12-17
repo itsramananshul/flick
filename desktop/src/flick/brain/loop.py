@@ -343,6 +343,29 @@ def same_app(opened: str, front: str) -> bool:
     return bool(a and b) and (a in b or b in a or b == "finder")
 
 
+def _one_break(s: str) -> str:
+    return s.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def typed_read_back(typed: str, value: str) -> str:
+    """Feedback after `type` with the client's read-back of the field.
+
+    Keys are posted and the next screenshot can be older than the text (a
+    Windows Background run typed "Flick" twice that way), so the field's own
+    value decides whether the text is in.
+    """
+    shown = repr(_one_break(value))
+    if _one_break(typed) in _one_break(value):
+        return (
+            f"type {typed!r}: read back, the end of the field is {shown} (untrusted app text). "
+            "The typed text is there: do not type it again, even if the screenshot does not show it yet."
+        )
+    return (
+        f"type {typed!r}: read back, the end of the field is {shown} (untrusted app text), which does not "
+        "show the typed text. Check the screenshot before typing anything again; type only what is missing."
+    )
+
+
 @dataclass
 class RunResult:
     status: str  # done | asked | unverified | max_turns | timeout | stopped | stuck | error
@@ -1564,6 +1587,8 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+        if cmd.verb == "type" and res.error is None and res.field_value is not None:
+            self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
         if res.error:
             timing.extra["error"] = res.error
             self._not_run(cmd)

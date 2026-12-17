@@ -48,6 +48,13 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// After `type "text"` went to the bound target: the value of the field
+    /// that has the keyboard there, read back once it holds `typed` or a
+    /// short wait ran out. None when there is no such field, it is a secure
+    /// (password) field, or the client cannot read values.
+    fn read_back(&mut self, _target: TargetBinding, _typed: &str) -> Option<String> {
+        None
+    }
 }
 
 pub trait Input {

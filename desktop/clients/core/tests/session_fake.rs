@@ -267,6 +267,38 @@ fn private_background_session_acts_on_the_target_without_the_pointer() {
 }
 
 #[test]
+fn typed_text_comes_back_with_the_field_value() {
+    // Background keys are posted, not waited for; a frame taken right after
+    // can still show the field without them. The read-back says what it holds.
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    brain.expect("ax.elements");
+    *h.field.borrow_mut() = Some(format!("{}Hello from Flick", "x".repeat(300)));
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "type \"Hello from Flick\"", "frame_seq": 1, "mode": "background"},
+            {"cmd_id": "c2", "line": "click 10 10", "frame_seq": 1, "mode": "background"},
+        ]),
+    );
+    let value = r[0]["observed"]["field_value"].as_str().unwrap();
+    assert!(value.ends_with("Hello from Flick"), "{value}");
+    assert_eq!(value.chars().count(), 200 + "Hello from Flick".len());
+    assert!(r[1]["observed"].get("field_value").is_none());
+    // No field to read: nothing is added.
+    *h.field.borrow_mut() = None;
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([{"cmd_id": "c3", "line": "type \"x\"", "frame_seq": 1, "mode": "background"}]),
+    );
+    assert!(r[0]["observed"].get("field_value").is_none());
+}
+
+#[test]
 fn background_refuses_focus_stealing_element_lines_and_says_why() {
     // #747: in Background mode a focus line, or a press on a text field (which
     // focuses it), would pull the target to the front. The client refuses it

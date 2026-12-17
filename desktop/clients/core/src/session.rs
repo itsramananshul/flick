@@ -70,6 +70,16 @@ struct InputRefusal {
     hint: &'static str,
 }
 
+/// How much of a read-back field value goes on the wire besides the text
+/// just typed: its end, where that text is (at most 2000 characters).
+pub const FIELD_TAIL: usize = 200;
+
+fn field_tail(value: &str, typed: &str) -> String {
+    let keep = (typed.chars().count() + FIELD_TAIL).min(2000);
+    let n = value.chars().count();
+    value.chars().skip(n.saturating_sub(keep)).collect()
+}
+
 /// Only attribute refusals when the plan identifies exactly one input family.
 fn refusal_hint(events: &[plan::PlannedEvent]) -> Option<&'static str> {
     let (mut pointer, mut keys) = (false, false);
@@ -599,7 +609,17 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "dry-run", "planned": planned }));
         }
         match self.b.input.post(&events, self.cfg.mode, target) {
-            Ok(via) => Ok(json!({ "via": via })),
+            Ok(via) => {
+                let mut observed = json!({ "via": via });
+                // Typed text is posted, not waited for: read the field back so
+                // the brain sees what it holds now, not an older frame.
+                if let (Line::Type { text }, Some(t)) = (&line, target)
+                    && let Some(value) = self.b.ax.read_back(t, text)
+                {
+                    observed["field_value"] = json!(field_tail(&value, text));
+                }
+                Ok(observed)
+            }
             Err(e) => {
                 // Part of the events may have gone out: let go of anything
                 // the agent still holds before reporting the failure.

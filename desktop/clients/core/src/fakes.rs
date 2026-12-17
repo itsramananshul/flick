@@ -80,6 +80,8 @@ pub struct FakeAccessibility {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
+    /// What the focused field holds; `read_back` answers with it.
+    pub field: Rc<RefCell<Option<String>>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -95,6 +97,9 @@ impl Accessibility for FakeAccessibility {
             AxAction::Focus => "ax-focus",
             AxAction::Insert(_) => "ax-insert",
         })
+    }
+    fn read_back(&mut self, _target: TargetBinding, _typed: &str) -> Option<String> {
+        self.field.borrow().clone()
     }
 }
 
@@ -218,6 +223,7 @@ pub struct FakeHandles {
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
+    pub field: Rc<RefCell<Option<String>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -250,6 +256,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),
+        field: ax.field.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

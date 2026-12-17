@@ -350,7 +350,16 @@ class WireSink(Executor):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
+        if cmd.verb == "type" and isinstance(observed, dict):
+            value = observed.get("field_value")
+            if isinstance(value, str) and len(value) <= MAX_FIELD_VALUE:
+                result.field_value = value
         return result
+
+
+# The longest field read-back taken from a client (it sends at most 2000
+# characters: the typed text and 200 more).
+MAX_FIELD_VALUE = 2000
 
 
 # Client refusals the planner can work around. Nothing was posted for any of

@@ -13,6 +13,8 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
+use std::time::{Duration, Instant};
+
 use flick_client_core::backend::{Accessibility, AxAction};
 use flick_client_core::privacy::{AxNode, TargetBinding};
 use flick_client_core::protocol::AxElement;
@@ -20,11 +22,12 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, IUIAutomationValuePattern, TreeScope_Subtree, UIA_AutomationIdPropertyId,
+    IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Subtree, UIA_AutomationIdPropertyId,
     UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId,
     UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
     UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
-    UIA_ValuePatternId,
+    UIA_TextPatternId, UIA_ValuePatternId,
 };
 use windows::core::BSTR;
 
@@ -43,6 +46,11 @@ const _: () = {
     assert!(UIA_HelpTextPropertyId.0 == property::HELP_TEXT);
     assert!(UIA_IsPasswordPropertyId.0 == property::IS_PASSWORD);
 };
+
+/// How long `read_back` waits for posted keys to land in the field.
+const READ_BACK_WAIT: Duration = Duration::from_millis(1500);
+/// Characters read from the end of a document besides the typed text.
+const READ_BACK_EXTRA: i32 = 400;
 
 /// Bounds of one read, so a huge app cannot stall the session.
 const MAX_NODES: usize = 3000;
@@ -134,6 +142,41 @@ impl WinAx {
                 }
             }
             Ok(out)
+        }
+    }
+
+    /// The text of the target's field that takes keys (input::focus_window),
+    /// for a document only its end. None: no such field, a password field,
+    /// or it cannot be read.
+    fn field_text(&self, target: TargetBinding, typed: &str) -> Option<String> {
+        if probe::start_time(target.pid) != Some(target.start_time) {
+            return None;
+        }
+        let h = super::input::focus_window(target).ok()?;
+        // SAFETY: plain UIA reads of a window of the target (focus_window
+        // checked its owner); never a password field.
+        unsafe {
+            let e = self.uia.ElementFromHandle(h).ok()?;
+            if e.CurrentProcessId().ok()? as u32 != target.pid {
+                return None;
+            }
+            let is_password = e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true); // unknown: treat as secret
+            if !uia::reads_back(e.CurrentControlType().ok()?.0, is_password) {
+                return None;
+            }
+            if let Ok(p) = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+                // Only the end, where the keys went: start moved to the end,
+                // then back by the typed text and some more.
+                let r = p.DocumentRange().ok()?;
+                r.MoveEndpointByRange(TextPatternRangeEndpoint_Start, &r, TextPatternRangeEndpoint_End)
+                    .ok()?;
+                let back = typed.chars().count() as i32 + READ_BACK_EXTRA;
+                r.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -back)
+                    .ok()?;
+                return Some(r.GetText(-1).ok()?.to_string());
+            }
+            let p = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?;
+            Some(p.CurrentValue().ok()?.to_string())
         }
     }
 
@@ -255,5 +298,18 @@ impl Accessibility for WinAx {
         }
         .map_err(err("act"))?;
         Ok(act.via())
+    }
+
+    /// Keys were posted, not waited for: read the field until it holds the
+    /// typed text or READ_BACK_WAIT runs out, then report what it holds.
+    fn read_back(&mut self, target: TargetBinding, typed: &str) -> Option<String> {
+        let deadline = Instant::now() + READ_BACK_WAIT;
+        loop {
+            let value = self.field_text(target, typed)?;
+            if uia::holds_typed(&value, typed) || Instant::now() >= deadline {
+                return Some(uia::unify_breaks(&value));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }

@@ -90,6 +90,22 @@ pub fn clip_value(v: &str) -> String {
     v.chars().take(MAX_VALUE_CHARS).collect()
 }
 
+/// Can the field that has the keys be read back after `type`? Text fields,
+/// combo boxes and documents (Notepad's text area), never a password field.
+pub fn reads_back(control_type: i32, is_password: bool) -> bool {
+    !is_password && matches!(control_type, control::EDIT | control::COMBO_BOX | control::DOCUMENT)
+}
+
+/// Line breaks as one `\n`, so typed text and a field's text compare.
+pub fn unify_breaks(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The field holds the typed text, whichever line breaks either uses.
+pub fn holds_typed(value: &str, typed: &str) -> bool {
+    unify_breaks(value).contains(&unify_breaks(typed))
+}
+
 /// The control patterns an element supports, asked at act time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Patterns {
@@ -284,6 +300,18 @@ pub fn plan_act(e: &UiaElement, action: &AxAction, current: Option<&str>, backgr
 mod tests {
     use super::*;
     use flick_client_core::privacy::element_table;
+
+    #[test]
+    fn read_back_takes_text_fields_and_documents_but_never_passwords() {
+        assert!(reads_back(control::DOCUMENT, false));
+        assert!(reads_back(control::EDIT, false));
+        assert!(!reads_back(control::EDIT, true));
+        assert!(!reads_back(control::DOCUMENT, true));
+        assert!(!reads_back(50032, false)); // a window
+        assert!(holds_typed("x\r\nHello from Flick", "Hello from Flick"));
+        assert!(holds_typed("a\rb", "a\nb"));
+        assert!(!holds_typed("Hello from Fli", "Hello from Flick"));
+    }
 
     #[test]
     fn a_document_is_not_a_text_field() {

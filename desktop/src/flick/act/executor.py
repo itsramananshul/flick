@@ -28,6 +28,9 @@ class ExecResult:
     injected: bool = False
     error: str | None = None
     opened_app: str | None = None
+    # After `type`: the end of the field the keys went to, read back by the
+    # client once the text landed (untrusted app text); None when not read.
+    field_value: str | None = None
 
 
 class Executor:
