@@ -232,6 +232,7 @@ async def running(hub, home: Home | None = None, **kwargs):
     rt = LinkRuntime(hub, home, **kwargs)
     _current = rt
     supervisor = asyncio.create_task(rt.supervise())
+    rt.spawn(rt.server.keeper.watch())  # local USB/Wi-Fi checks also work with Link off
     try:
         yield rt
     finally:

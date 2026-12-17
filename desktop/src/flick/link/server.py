@@ -14,6 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from . import VERSION, codes
+from .keeper import PhoneKeeper
 from .state import KINDS, MAX_PEERS, PHONES, clean_name
 from .wire import LinkError, valid_host
 
@@ -114,6 +115,7 @@ def public_node(node: dict) -> dict:
 class LinkServer:
     def __init__(self, home, runner, *, clock=time.monotonic, wall=time.time):
         self.home = home
+        self.keeper = PhoneKeeper(home.folder)
         self.runner = runner
         self.clock = clock
         self.wall = wall
@@ -184,6 +186,14 @@ class LinkServer:
                 return await self.stop(body)
             case "confirm":
                 return await self.confirm(sender, body)
+            case "runner/start" if role == "phone" and peer.get("kind") == "iphone":
+                if body:
+                    raise LinkError(400, "runner/start takes no arguments")
+                # A Link node ID is not a device UDID. Never guess which of
+                # multiple paired iPhones owns the locally configured runner.
+                if sum(p.get("kind") == "iphone" for p in self.phones().values()) != 1:
+                    raise LinkError(409, "ambiguous iPhone")
+                return dict(ok=await self.keeper.ensure())
             case "inbox" if role == "phone":
                 return await self.inbox(sender, body)
             case "report" if role == "phone":
