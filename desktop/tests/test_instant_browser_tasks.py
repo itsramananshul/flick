@@ -231,3 +231,26 @@ def test_lets_open_an_app_is_instant(text):
 def test_go_ahead_and_is_only_a_prefix():
     assert instant.match("go ahead and scroll down", platform="macos").kind == "scroll"
     assert instant.match("Let it be", platform="macos") is None
+
+
+@pytest.mark.parametrize(
+    "text, link",
+    [
+        ("go to en.wikipedia.org/wiki/Mount_Everest", "https://en.wikipedia.org/wiki/Mount_Everest"),
+        ("Go to youtube.com", "https://youtube.com"),
+        ("visit https://example.org/a?b=1", "https://example.org/a?b=1"),
+        ("navigate to github.com", "https://github.com"),
+        ("let's head over to wikipedia.org", "https://wikipedia.org"),
+    ],
+)
+def test_go_to_a_web_address_opens_it_at_once(text, link):
+    # Live: "go to en.wikipedia.org/wiki/Mount_Everest" waited 3.5 s for a
+    # model turn that wrote the same `open` line.
+    intent = instant.match(text, platform="macos")
+    assert intent is not None and intent.kind == "open" and intent.text == link
+
+
+@pytest.mark.parametrize("text", ["go to Settings", "go to the inbox", "visit Notes", "go to back", "go to mailto:a@b.co"])
+def test_go_to_anything_but_a_web_address_is_for_the_model(text):
+    intent = instant.match(text, platform="macos")
+    assert intent is None or intent.kind != "open"

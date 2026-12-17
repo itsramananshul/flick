@@ -1,6 +1,8 @@
 """Instant commands: a small English grammar matched before any model call.
 
     open <app or folder>       -> open "<name>"
+    go to | visit | navigate to <web address>
+                               -> open "https://<address>"
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
@@ -244,8 +246,11 @@ def match(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
-    if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
-        rest = match_open[1]
+    # "go to", "visit" and the like open only a web address: "go to Settings"
+    # or "go to the inbox" is a task for the model.
+    if match_open := re.fullmatch(r"(open|go\s+to|visit|navigate\s+to|head\s+(?:over\s+)?to)\s+(.+)", request, re.I):
+        web_only = not match_open[1].lower().startswith("open")
+        rest = match_open[2]
         quoted = _quoted(rest)
         if quoted is not None or not any(c.isspace() for c in rest):
             link = instant_link(quoted or rest)
@@ -266,7 +271,7 @@ def match(
                 retry = instant_link(rest[:-1])
                 if retry is not None and retry.startswith("https://"):
                     link = retry
-            if link:
+            if link and (not web_only or link.lower().startswith(("https://", "http://"))):
                 return Intent("open", text=link)
     s = request.replace("’", "'").rstrip(" .!").strip()
     if not s:
