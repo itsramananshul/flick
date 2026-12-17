@@ -111,11 +111,12 @@ public struct UtteranceDetector: Sendable {
         public var bargeInOnsetMs = 280
         /// Kept from just before the onset.
         public var prerollMs = 300
-        /// Quiet this long ends the utterance. Long enough for the natural
-        /// pauses inside one sentence ("8 plus 7 … plus 6"); the brain, which
-        /// has the words, waits longer still when they stop on "plus" or
-        /// "and", and joins pieces that follow before a task starts.
-        public var endSilenceMs = 1_200
+        /// Quiet this long ends the utterance. Every millisecond here comes
+        /// before anything happens ("open Safari" waited 1.2 s for it). The
+        /// brain, which has the words, joins the pieces of a sentence said
+        /// with pauses ("8 plus 7 … plus 6") and waits longer when they stop
+        /// on "plus" or "and" (HeldSpeech).
+        public var endSilenceMs = 700
         /// An utterance is cut here (the brain transcribes up to 120 s).
         public var maxUtteranceMs = 30_000
         /// Above the noise floor by this much is voice.

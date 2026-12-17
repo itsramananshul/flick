@@ -458,7 +458,7 @@ def test_held_speech_waits_longer_after_an_operator():
     assert h.ready(10.0 + speech.CONTINUE_HOLD_S)
     h.clear()
     h.add("open Chrome", ended=10.0)
-    assert h.ready(10.0)  # a complete sentence: the Mac's 1.2 s was enough
+    assert h.ready(10.0)  # a complete sentence: the Mac's 0.7 s was enough
     # Speech that began within 2 s of the last piece, or one being transcribed, joins it.
     assert not h.ready(10.1, speaking_since=11.5)
     assert h.ready(10.1, speaking_since=12.5)

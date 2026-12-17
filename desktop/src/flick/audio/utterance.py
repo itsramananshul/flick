@@ -158,10 +158,10 @@ def is_stop(text: str) -> bool:
     return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
 
 
-# Always listening (the Mac's detector ends an utterance after 1.2 s of quiet):
+# Always listening (the Mac's detector ends an utterance after 0.7 s of quiet):
 # words that stop mid-sentence wait this much longer for the rest, about 1.8 s
 # of quiet in all once the next words take time to arrive.
-CONTINUE_HOLD_S = 1.0
+CONTINUE_HOLD_S = 1.1
 # The next piece starts within this of the last one ending: one instruction.
 MERGE_S = 2.0
 # However the pieces keep coming, a held sentence is acted on after this.

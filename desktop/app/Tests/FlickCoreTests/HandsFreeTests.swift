@@ -96,13 +96,15 @@ func audioSamples(_ events: [UtteranceDetector.Event]) -> Int {
     #expect(feed(&d, noise(1000)).isEmpty)
 }
 
-@Test func aLongSentenceWithNaturalPausesIsOneUtterance() {
+@Test func aLongSentenceWithShortPausesIsOneUtterance() {
     // "open calculator and type 8 + 7 + 6 + 4 + 3 + 2 + one": each number
-    // a short burst, with up to a second between them.
+    // a short burst, with up to 0.6 s between them. Longer pauses end the
+    // utterance; the brain joins the pieces of one sentence (HeldSpeech,
+    // tests/test_hands_free_listening.py).
     var d = UtteranceDetector()
     _ = feed(&d, noise(500))
     var events = feed(&d, tone(1_400, dbfs: -22))
-    for (i, gap) in [600, 900, 1_000, 700, 1_000, 900, 1_000].enumerated() {
+    for (i, gap) in [400, 600, 500, 300, 600, 450, 600].enumerated() {
         events += feed(&d, noise(gap, seed: UInt64(10 + i)))
         events += feed(&d, tone(350, dbfs: -22, seed: UInt64(20 + i)))
     }
@@ -113,11 +115,11 @@ func audioSamples(_ events: [UtteranceDetector.Event]) -> Int {
 }
 
 @Test func aShortStopEndsAfterTheBaseSilence() {
-    // "stop" waits no longer than any other utterance: 1.2 s of quiet.
+    // "stop" waits no longer than any other utterance: 0.7 s of quiet.
     var d = UtteranceDetector()
     _ = feed(&d, noise(500))
     #expect(summary(feed(&d, tone(400, dbfs: -20))) == ["started", "audio"])
-    #expect(!feed(&d, noise(1_100)).contains(.ended))
+    #expect(!feed(&d, noise(600)).contains(.ended))
     #expect(feed(&d, noise(200)).contains(.ended))
 }
 
