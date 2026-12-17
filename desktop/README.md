@@ -404,6 +404,6 @@ make test                     # Python tests, then Swift tests (CI runs the same
 
 ## License
 
-Flick desktop is based on Freefall, copyright (c) 2026 Freefall contributors. The companion flight takes inspiration from Clicky, copyright (c) 2026 Farza. Both are MIT licensed. See [LICENSE](LICENSE).
+Flick desktop is built on MIT-licensed open source work. The required copyright notices are in [LICENSE](LICENSE).
 
 The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter) are licensed under Apache 2.0. Neither is bundled; you run the server yourself.

@@ -32,7 +32,7 @@ import kotlin.math.sqrt
  * flies out of the bubble and points at something in another app, plus the
  * label next to it and a caption of what Flick is saying.
  *
- * Ported from Clicky's Mac app's BlueCursorView: the same curved flight that
+ * Matches the Mac app's cursor: the same curved flight that
  * grows mid-air and turns to face where it is going. Every position passed
  * in is in real screen pixels.
  */
@@ -208,7 +208,7 @@ class CursorOverlayView(context: Context) : View(context) {
     ) {
         cursorMotionAnimator?.cancel()
         val flightDistance = hypot(endScreenPoint.x - startScreenPoint.x, endScreenPoint.y - startScreenPoint.y)
-        // Bow the path sideways by a quarter of its length so it flicks like Clicky's Mac buddy.
+        // Bow the path sideways by a quarter of its length so it flicks like the Mac cursor.
         val midpointX = (startScreenPoint.x + endScreenPoint.x) / 2f
         val midpointY = (startScreenPoint.y + endScreenPoint.y) / 2f
         val perpendicularX = if (flightDistance > 0f) -(endScreenPoint.y - startScreenPoint.y) / flightDistance else 0f
@@ -413,7 +413,7 @@ class CursorOverlayView(context: Context) : View(context) {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
 
     private companion object {
-        // Same phrases Clicky's Mac buddy uses when the model gives no label.
+        // Same phrases the Mac cursor uses when the model gives no label.
         val NAVIGATION_POINTER_PHRASES = listOf("right here!", "this one!", "over here!", "tap this!", "here it is!")
     }
 }

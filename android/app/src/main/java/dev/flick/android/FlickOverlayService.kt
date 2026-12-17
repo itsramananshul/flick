@@ -53,12 +53,12 @@ import dev.flick.android.link.LinkStore
 
 /**
  * Flick's brain while it is switched on. It is the Android counterpart of
- * Clicky's Mac app's CompanionManager: it owns the bubble, the cursor overlay,
+ * the Mac app's companion manager: it owns the bubble, the cursor overlay,
  * screen sharing, voice in and out, and the conversation, and runs the
  * listen -> screenshot -> AI -> point or act + speak loop.
  *
  * Everything the user asks starts a task, and a task doesn't stop after one
- * step. Each step is a turn on Freefall's model: one screenshot plus the
+ * step. Each step is a turn on the desktop agent's model: one screenshot plus the
  * element table, and a streamed reply whose command lines run as they
  * arrive (see [StreamingReplyParser] and [PhoneCommandRunner]). When the AI points,
  * Flick waits for the user to tap, then looks again. When it acts and "tap
@@ -190,7 +190,7 @@ class FlickOverlayService : Service() {
             }
         }
 
-        // Greets like Clicky's Mac buddy, and says how to talk to it.
+        // Greets like the Mac companion, and says how to talk to it.
         val greeting = if (shouldAlwaysListen()) {
             "hey! i'm flick. just talk to me, or tap me to type."
         } else {
@@ -581,7 +581,7 @@ class FlickOverlayService : Service() {
     }
 
     /**
-     * One turn, like a Freefall planner turn: hide Flick -> grab one screen
+     * One turn, like a desktop planner turn: hide Flick -> grab one screen
      * frame and its element table -> stream the AI's reply and run each
      * command line the moment it is complete. Returns the next step when
      * Flick should keep going by itself.
@@ -693,7 +693,7 @@ class FlickOverlayService : Service() {
     private suspend fun runCommand(command: FlickCommand, writtenLine: String, turn: TaskTurn, task: FlickTask) {
         when (command) {
             FlickCommand.Ignore -> turn.close(TurnEnding.Ignore)
-            // Freefall's rule: a done right after an action that changed nothing is not done.
+            // Desktop rule: a done right after an action that changed nothing is not done.
             FlickCommand.Done -> turn.close(if (turn.lastActionChangedNothing) TurnEnding.DoneRefused else TurnEnding.Done)
             is FlickCommand.Point -> {
                 turn.pointTarget = pointTargetFor(command, turn.context)
@@ -758,7 +758,7 @@ class FlickOverlayService : Service() {
             return null
         }
 
-        // Text-only history of the last ten exchanges, like Clicky's Mac app, with the command lines kept:
+        // Text-only history of the last ten exchanges, like the Mac app, with the command lines kept:
         // models copy the format of their own earlier replies, and without commands they stop acting.
         conversationHistory.addLast(ConversationExchange(step.rememberedUserText, turn.writtenLines.joinToString("\n")))
         while (conversationHistory.size > MAXIMUM_REMEMBERED_EXCHANGES) conversationHistory.removeFirst()
@@ -1205,7 +1205,7 @@ class FlickOverlayService : Service() {
         private const val TASK_IDLE_TIMEOUT_MILLIS = 120_000L
         // A loop guard: every action is another AI request, and a confused model could otherwise go on forever.
         private const val MAXIMUM_ACTIONS_PER_TASK = 30
-        // Freefall's limit: a few confident commands, then look again.
+        // Desktop limit: a few confident commands, then look again.
         private const val MAXIMUM_COMMANDS_PER_TURN = 6
         private const val BUBBLE_STEP_ASIDE_MILLIS = 32L
         private const val OWN_GESTURE_ECHO_MILLIS = 400L

@@ -16,7 +16,7 @@ import kotlinx.coroutines.ensureActive
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** One finished back-and-forth, kept as text only (like Clicky's Mac app, only the newest turn carries a screenshot). */
+/** One finished back-and-forth, kept as text only (like the Mac app, only the newest turn carries a screenshot). */
 data class ConversationExchange(val userQuestion: String, val assistantReply: String)
 
 /** Its message is already scrubbed of the API key, so it is safe to show and log. */

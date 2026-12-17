@@ -96,8 +96,8 @@ object ScreenChange {
 }
 
 /**
- * Stops Flick from going round in circles, like Freefall's repeat guard
- * (src/freefall/brain/loop.py, _repeats): when a turn does exactly what the
+ * Stops Flick from going round in circles, like the desktop repeat guard
+ * (src/flick/brain/loop.py, _repeats): when a turn does exactly what the
  * turn before it did and the screen didn't change, the model is warned; a
  * third identical attempt is skipped, and a turn that only repeats itself
  * means Flick is stuck. Doing the same thing while the screen keeps changing

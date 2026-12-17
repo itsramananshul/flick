@@ -2,7 +2,7 @@ package dev.flick.android
 
 /**
  * The phone's accessibility tree as a numbered table the model can act on
- * ("tap #12"), modelled on Freefall's element tables (src/freefall/elements.py).
+ * ("tap #12"), modelled on the desktop element tables (src/flick/elements.py).
  * The model gets the table next to the screenshot; Flick acts on the real
  * node, so a small, packed key is hit exactly instead of one key over.
  *

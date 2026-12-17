@@ -1,7 +1,7 @@
 package dev.flick.android
 
 /**
- * Scrubs credentials from text before Flick shows or logs it, like Freefall's
+ * Scrubs credentials from text before Flick shows or logs it, like the desktop
  * redact.py. Proxies sometimes echo the request back in an error, key
  * included; the rest of the message (status, error type) stays readable.
  */

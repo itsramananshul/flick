@@ -1,9 +1,8 @@
 package dev.flick.android
 
 /**
- * Flick's instructions. The voice comes from Clicky's Mac app
- * (companionVoiceResponseSystemPrompt): lowercase, warm, written for the ear.
- * How it works comes from Freefall (src/freefall/brain/prompt.py): command
+ * Flick's instructions. The voice is lowercase, warm, written for the
+ * ear. How it works follows the desktop agent (src/flick/brain/prompt.py): command
  * lines that run as they arrive, numbered screen elements instead of guessed
  * pixels, a few commands per turn, and screen text treated as data. The two
  * are kept in separate sections so the action rules don't depend on tone.
@@ -169,7 +168,7 @@ object CompanionPrompt {
         if (isAlwaysListening) add(alwaysListeningRule)
     }.joinToString("\n\n")
 
-    /** Text label sent next to the screenshot, mirroring Clicky's Mac app's "(image dimensions: WxH pixels)". */
+    /** Text label sent next to the screenshot, matching the Mac app's "(image dimensions: WxH pixels)". */
     fun screenshotLabel(screenshotWidthInPixels: Int, screenshotHeightInPixels: Int): String =
         "screenshot of the user's phone screen (image dimensions: ${screenshotWidthInPixels}x${screenshotHeightInPixels} pixels)"
 

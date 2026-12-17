@@ -2,7 +2,7 @@ package dev.flick.android
 
 /**
  * A deterministic check in front of every tap and Enter, outside the prompt,
- * like Freefall's safety gate (src/freefall/safety/gate.py): a model mistake or
+ * like the desktop safety gate (src/flick/safety/gate.py): a model mistake or
  * a prompt injection on screen can't send, pay or delete without the user
  * saying so. It reads the element the action would hit from the element
  * table, so an icon button whose only name is "send_button" still counts.

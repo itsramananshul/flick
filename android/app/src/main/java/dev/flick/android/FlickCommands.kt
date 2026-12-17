@@ -4,8 +4,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * Flick's reply grammar, modelled on Freefall's command lines
- * (src/freefall/brain/prompt.py, commands.py): the model writes one command
+ * Flick's reply grammar, modelled on the desktop agent's command lines
+ * (src/flick/brain/prompt.py, src/flick/commands.py): the model writes one command
  * per line, and each line runs the moment it is complete while the model
  * keeps writing. Any other line is what Flick says.
  *

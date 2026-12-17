@@ -1,6 +1,6 @@
 # Flick design language
 
-Flick must not look like Clicky or Freefall, on any platform. Same capabilities, its own look: black and white, smoked glass, the curved-sail mark. **The Mac app is the master.** Windows copies it 1:1 (sizes in pt = DIP on Windows). Reference screenshots: `shots/mac/`.
+Flick has its own look on every platform. Same capabilities, its own look: black and white, smoked glass, the curved-sail mark. **The Mac app is the master.** Windows copies it 1:1 (sizes in pt = DIP on Windows). Reference screenshots: `shots/mac/`.
 
 ## Where Flick lives
 
@@ -103,7 +103,7 @@ Step list (on click): rows 28 high, mono number 11.5 medium (active `#4C82F7` wi
 - **Agent page**: intro line, then the two **plan cards** side by side (`Use my ChatGPT plan` / `Use my Claude plan`): 168 min high, radius 16, padding 16, glyph tile 32 (radius 9), title 15 semibold, status 12 (`Signed in on this Mac`, `Installed`, `Not signed in. Run codex and sign in`, `Not installed`), recipients 12 (`Sends to OpenAI`), button `Use ChatGPT` / `Use Claude`; selected: 1.5 pt white border and `✓ In use`. Then `Other agents on this Mac` + `Scan again`, one row per installed CLI (glyph 28, name 13 semibold + status 12, one-line note, `Use`), then `Also works with …` for the missing ones, then **Custom command** (mono field, must be an absolute path with `{prompt}` and `{screenshot}` as their own arguments), then API keys and Model and brain.
 - **Safety page**: Mode segmented `Auto | Full access` with its one-line note, countdown stepper, Allow Drive mode, `Stop: Esc twice, always on`, pointer tolerance.
 - **Shortcuts page**: Listening (`Always listening` default, or `Push to talk`) with its keys: Start and stop listening (press, default `⌃⌘` alone) or Push to talk (hold, default `⌃⇧Space`); Open Flick (default ⌥⇧Space / Ctrl+Alt+Space; ⌥Space is taken by Gemini and ChatGPT), Stop everything `Esc Esc`, Also stop with, Switch typing and voice `⌘D`, Cancel a confirmation `Esc`, and the line `Do it is a click only: no key confirms a risky step.`
-- **About**: mark 40, `Flick`, version, releases link, and the MIT credits for the Freefall contributors and Farza (Clicky).
+- **About**: mark 40, `Flick`, version, releases link, and a pointer to the LICENSE file for the open-source notices.
 
 ### Setup (onboarding)
 
@@ -114,4 +114,4 @@ Step list (on click): rows 28 high, mono number 11.5 medium (active `#4C82F7` wi
 
 ## Words
 
-Sentence case. Short. "Ask Flick", "Working", "Paused", "Your turn", "Waiting for you", "Done", "Do it", "Cancel", "Full access", "Scan again". No mention of Clicky or Freefall in the UI (the MIT credits stay in LICENSE, README and About).
+Sentence case. Short. "Ask Flick", "Working", "Paused", "Your turn", "Waiting for you", "Done", "Do it", "Cancel", "Full access", "Scan again". No mention of other projects in the UI (the required licence notices stay in the LICENSE files).

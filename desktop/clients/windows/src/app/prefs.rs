@@ -450,7 +450,7 @@ impl Page {
                 let head = g.text("Credits", style::SECTION, gw, false)?;
                 cv.text(&head, gx + 10., y, style::TEXT_3);
                 y += head.h + 8.;
-                let words = "Flick for Windows is based on Freefall, copyright (c) 2026 Freefall contributors. The Android app is based on Clicky, copyright (c) 2026 Farza. Both are MIT licensed; the full notices are in the LICENSE file.";
+                let words = "Flick is built on MIT-licensed open source work; the full notices are in the LICENSE file.";
                 let t = g.text(words, style::ROW, gw - 20., true)?;
                 let card = Rect::new(gx, y, gw, t.h + 22.);
                 cv.fill_round(card, style::CARD_RADIUS, style::CARD_FILL);

@@ -1,10 +1,10 @@
 # How Flick Android works
 
-Flick is a voice and screen agent: you talk (or type), and it uses your phone for you, or shows you where to tap. The companion parts come from Clicky (the floating bubble, the cursor that flies to its target with a label, spoken replies, always-listening voice with no wake word, the type panel, the setup screen). The agent core follows Freefall's architecture (`desktop/src/flick`, MIT).
+Flick is a voice and screen agent: you talk (or type), and it uses your phone for you, or shows you where to tap. The companion parts are the floating bubble, the cursor that flies to its target with a label, spoken replies, always-listening voice with no wake word, the type panel and the setup screen. The agent core follows the same architecture as the desktop agent (`desktop/src/flick`).
 
 ## One task, turn by turn
 
-Everything the user asks starts a task in `FlickOverlayService`. A task runs in turns, like a Freefall planner turn:
+Everything the user asks starts a task in `FlickOverlayService`. A task runs in turns, like a desktop planner turn:
 
 1. **Look.** Flick hides its own windows for an instant and takes one frame from `ScreenCaptureSession` (longest side 1280 px). If "tap for you" is on, `FlickAccessibilityService.readScreenElements` walks every window on screen into a numbered **element table** (`ScreenElements.kt`): role, name, value, on/off, focused, disabled, "in dialog", and bounds mapped into screenshot pixels. Dialogs come first, then actionable elements, then plain text, at most 150 rows. Password fields and everything inside them are skipped; Flick's own windows are left out; elements covered by a window above them are dropped.
 2. **Ask.** `VisionChatClient` sends the system prompt (`CompanionPrompt`), the last ten exchanges as text, the screenshot, the element table and the user's words to the configured OpenAI-compatible `/chat/completions` endpoint with `stream: true`. Endpoints that reject `stream` (or `reasoning_effort`) are remembered and asked without it; an endpoint that ignores `stream` and answers with one JSON body works too.
@@ -26,4 +26,4 @@ Everything the user asks starts a task in `FlickOverlayService`. A task runs in 
 
 ## Not here
 
-No Shizuku, virtual displays or OpenAI Skydive, and no permissions beyond the existing ones (overlay, microphone, screen sharing, the accessibility service, notifications).
+No Shizuku or virtual displays, and no permissions beyond the existing ones (overlay, microphone, screen sharing, the accessibility service, notifications).
