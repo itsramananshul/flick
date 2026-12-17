@@ -434,11 +434,11 @@ mod tests {
         assert_eq!(
             t.lines("pixels", MAX_ELEMENTS),
             vec![
-                "#1 button \"Send\" @30,20".to_string(),
-                "#3 textfield = \"a b\" (disabled) (in open sheet) @100,110".to_string(),
+                "#1 button \"Send\" @30,20 40x20".to_string(),
+                "#3 textfield = \"a b\" (disabled) (in open sheet) @100,110 200x20".to_string(),
             ]
         );
-        assert_eq!(t.lines("norm1000", 1), vec!["#1 button \"Send\" @75,67".to_string()]);
+        assert_eq!(t.lines("norm1000", 1), vec!["#1 button \"Send\" @75,67 100x67".to_string()]);
         assert_eq!(t.state_text(40), "button \"Send\"; textfield = \"a b\"");
     }
 
