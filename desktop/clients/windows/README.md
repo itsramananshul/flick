@@ -126,6 +126,22 @@ release's `SHA256SUMS.txt` (the Mac line stays) and uploads both with
 `gh release upload --clobber`, creating release `v<ver>` if the Mac side
 has not.
 
+## Start menu and desktop
+
+The copy installed in `%LOCALAPPDATA%\Flick\app` makes `Flick.lnk` in the
+Start menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`, so Start
+search finds "Flick") and on the desktop (the real one, which may be in
+OneDrive), both pointing at `app\bin\flick-windows-app.exe` with
+`flick.ico`. Updates swap that folder in place, so they keep working. At
+every start Flick puts back a missing or broken Start menu entry. The
+desktop shortcut is made once: if the user deletes it, Flick remembers
+that in `%LOCALAPPDATA%\Flick\desktop-shortcut.txt` and never makes it
+again. A `Flick.lnk` pointing at another file that exists is left alone, and
+a copy run from anywhere else makes no shortcuts. The rules are in
+`src/shortcut.rs`, the files in `src/win/shortcut.rs`. The portable install
+has no uninstaller; deleting `%LOCALAPPDATA%\Flick` and the two shortcuts
+removes it.
+
 ## Packaging
 
 `packaging/build-msi.ps1` builds `Flick-<version>-x64.msi` (WiX 5, pinned):

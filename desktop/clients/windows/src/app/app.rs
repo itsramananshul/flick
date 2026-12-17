@@ -198,6 +198,12 @@ fn run(args: Args) -> Result<(), String> {
         other => other,
     };
     log(&format!("Flick {} starting", updates::running()));
+    // The Start menu entry and desktop shortcut of the installed copy, made
+    // or repaired off the UI thread (shortcut.rs has the rules).
+    std::thread::spawn(|| match flick_windows::win::shortcut::ensure() {
+        Ok(done) => log(&format!("shortcuts: {done}")),
+        Err(e) => log(&format!("shortcuts: {e}")),
+    });
     let queue = comp::ui_thread().map_err(|e| e.to_string())?;
     let g = Gfx::new().map_err(|e| e.to_string())?;
     wnd::register()?;

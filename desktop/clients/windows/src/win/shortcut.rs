@@ -1,0 +1,145 @@
+//! The Start menu entry and the desktop shortcut on disk (`crate::shortcut`
+//! has the rules). Shell links through COM; the desktop is the real one
+//! (`FOLDERID_Desktop`), which may be redirected to OneDrive.
+
+use std::path::{Path, PathBuf};
+
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    IPersistFile, STGM_READ,
+};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
+};
+use windows::core::{GUID, HSTRING, Interface};
+
+use crate::shortcut::{self, Desktop, Found, NAME};
+
+const DESCRIPTION: &str = "Flick: tell your computer what to do";
+
+fn known(id: &GUID) -> Option<PathBuf> {
+    // SAFETY: the shell allocates the string; it is copied, then freed.
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as *const _));
+        path
+    }
+}
+
+fn link() -> windows::core::Result<IShellLinkW> {
+    // SAFETY: an in-process COM object on this (initialised) thread.
+    unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }
+}
+
+/// Where the shortcut at `lnk` points, if it is a readable link.
+pub fn target(lnk: &Path) -> Option<PathBuf> {
+    let l = link().ok()?;
+    let mut buf = [0u16; 1024];
+    // SAFETY: reads a link file into our own object; the buffer outlives the call.
+    unsafe {
+        l.cast::<IPersistFile>()
+            .ok()?
+            .Load(&HSTRING::from(lnk), STGM_READ)
+            .ok()?;
+        l.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+    }
+    let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    (n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
+}
+
+fn found(lnk: &Path, exe: &Path) -> Found {
+    if !lnk.exists() {
+        return Found::Missing;
+    }
+    match target(lnk) {
+        Some(t) if shortcut::same(&t, exe) => Found::Right,
+        Some(t) if t.exists() => Found::Other,
+        _ => Found::Broken,
+    }
+}
+
+fn write(lnk: &Path, exe: &Path, icon: &Path) -> Result<(), String> {
+    let l = link().map_err(|e| e.to_string())?;
+    // SAFETY: sets fields of our own link object, then saves it to `lnk`.
+    unsafe {
+        l.SetPath(&HSTRING::from(exe)).map_err(|e| e.to_string())?;
+        if let Some(dir) = exe.parent() {
+            l.SetWorkingDirectory(&HSTRING::from(dir)).map_err(|e| e.to_string())?;
+        }
+        l.SetIconLocation(&HSTRING::from(icon), 0).map_err(|e| e.to_string())?;
+        l.SetDescription(&HSTRING::from(DESCRIPTION))
+            .map_err(|e| e.to_string())?;
+        l.cast::<IPersistFile>()
+            .and_then(|f| f.Save(&HSTRING::from(lnk), true))
+            .map_err(|e| format!("could not save {}: {e}", lnk.display()))
+    }
+}
+
+/// Make or repair the shortcuts when this is the installed app. Returns
+/// what it did, for the log.
+pub fn ensure() -> Result<String, String> {
+    let lad = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or("LOCALAPPDATA is missing")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let Some((exe, icon)) = shortcut::installed(&exe, &lad) else {
+        return Ok("not the installed copy; shortcuts left alone".into());
+    };
+    // SAFETY: COM for this thread only, undone below.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let done = (|| {
+        let start = known(&FOLDERID_Programs).ok_or("no Start menu folder")?.join(NAME);
+        let desktop = known(&FOLDERID_Desktop).ok_or("no desktop folder")?.join(NAME);
+        let memory_file = lad.join("Flick").join(shortcut::MEMORY);
+        let memory = Desktop::parse(&std::fs::read_to_string(&memory_file).unwrap_or_default());
+        let (s, d) = (found(&start, &exe), found(&desktop, &exe));
+        let plan = shortcut::plan(s, d, memory);
+        let mut notes = vec![format!("start {s:?}, desktop {d:?}, remembered {}", memory.as_str())];
+        if plan.write_start {
+            write(&start, &exe, &icon)?;
+            notes.push(format!("wrote {}", start.display()));
+        }
+        if plan.write_desktop {
+            write(&desktop, &exe, &icon)?;
+            notes.push("wrote the desktop shortcut".into());
+        }
+        if plan.desktop != memory {
+            std::fs::write(&memory_file, plan.desktop.as_str()).map_err(|e| e.to_string())?;
+            notes.push(format!("remembered {}", plan.desktop.as_str()));
+        }
+        Ok(notes.join("; "))
+    })();
+    if com {
+        // SAFETY: pairs the CoInitializeEx above on this thread.
+        unsafe { CoUninitialize() };
+    }
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_written_link_reads_back_and_is_judged_by_its_target() {
+        // SAFETY: COM for this test thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let dir = std::env::temp_dir().join(format!("flick-shortcut-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lnk = dir.join(NAME);
+        let exe = std::env::current_exe().unwrap();
+        let gone = dir.join("gone.exe");
+        let other = dir.join("other.exe");
+        std::fs::write(&other, b"").unwrap();
+        assert_eq!(found(&lnk, &exe), Found::Missing);
+        write(&lnk, &exe, &exe).unwrap();
+        assert!(shortcut::same(&target(&lnk).unwrap(), &exe));
+        assert_eq!(found(&lnk, &exe), Found::Right);
+        write(&lnk, &other, &exe).unwrap();
+        assert_eq!(found(&lnk, &exe), Found::Other);
+        write(&lnk, &gone, &exe).unwrap();
+        assert_eq!(found(&lnk, &exe), Found::Broken);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
