@@ -212,7 +212,7 @@ private final class Rig {
     let r = Rig()
     var now: TimeInterval = 100
     r.state.replyClock = { now }
-    #expect(AppState.replyReadTime("Hi!") + AppState.replyLinger >= 5, "a reply nobody hears stays at least 5 s")
+    #expect(AppState.replyReadTime("Hi!") + AppState.replyLinger >= 6, "a reply nobody hears stays at least 6 s")
     r.state.startHandsFree()
     r.state.showReply("  Hi! How can I help?  ")
     #expect(r.state.reply == "Hi! How can I help?")
@@ -227,6 +227,19 @@ private final class Rig {
     now += 1
     r.state.checkReply()
     #expect(r.state.reply == nil, "gone 3 s after it was spoken")
+
+    // Spoken in a second: still in sight for 6 s in all.
+    r.state.showReply("Hi!")
+    r.voice.speak("Hi!")
+    now += 1
+    r.state.checkReply()
+    r.voice.speaking = false
+    now += AppState.replyLinger + 1  // 5 s after it appeared
+    r.state.checkReply()
+    #expect(r.state.reply == "Hi!", "a short spoken reply stays at least 6 s")
+    now += 1.1
+    r.state.checkReply()
+    #expect(r.state.reply == nil)
 
     // Never spoken (voice off): it stays for its reading time plus 3 s.
     r.state.showReply("I'm good, thanks for asking!")

@@ -319,9 +319,13 @@ final class AppState: ObservableObject {
     /// in the island instead of Listening or the ask field. Live on the Mac
     /// it was never seen: always listening went straight back to Listening.
     /// It stays while it is spoken and `replyLinger` after (at least its
-    /// reading time when nothing speaks), and goes once the user speaks again.
+    /// reading time when nothing speaks), never less than `replyMinimum` in
+    /// all, and goes once the user speaks again.
     @Published var reply: String?
     static let replyLinger: TimeInterval = 3
+    /// No reply is shown for less: a short "Hi!" said in a second was gone
+    /// after about 4 s, before it could be read.
+    static let replyMinimum: TimeInterval = 6
     var replyClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private var replySince: TimeInterval = 0
     private var replyLastSpoke: TimeInterval = 0
@@ -1331,9 +1335,9 @@ final class AppState: ObservableObject {
     }
 
     /// Reading time for a reply nobody hears: about 2.5 words a second, and
-    /// with `replyLinger` never under 5 s in sight (a short "Hi!" too).
+    /// with `replyLinger` never under `replyMinimum` in sight (a short "Hi!" too).
     static func replyReadTime(_ text: String) -> TimeInterval {
-        max(2.5, Double(text.split(whereSeparator: \.isWhitespace).count) / 2.5)
+        max(replyMinimum - replyLinger, Double(text.split(whereSeparator: \.isWhitespace).count) / 2.5)
     }
 
     /// Ends the reply once it has been spoken (or read) and `replyLinger` has passed.
@@ -1351,7 +1355,8 @@ final class AppState: ObservableObject {
             replyLastSpoke = now
             return
         }
-        let shownUntil = max(replyLastSpoke, replySince + Self.replyReadTime(r)) + Self.replyLinger
+        let shownUntil = max(max(replyLastSpoke, replySince + Self.replyReadTime(r)) + Self.replyLinger,
+                             replySince + Self.replyMinimum)
         if now >= shownUntil { endReply() }
     }
 
