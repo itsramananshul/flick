@@ -5,7 +5,7 @@ import FlickCore
 import SwiftUI
 
 /// Owns the Strip's window: places it at the top centre of the main
-/// screen, in the notch on a notched Mac (like an island), else just under the menu bar,
+/// screen, just under the menu bar (on a notched Mac, just under the camera),
 /// lets clicks through everywhere but the visible shape, tells the cursor
 /// where home is, and opens the Card when there is something to see.
 final class StripController {
@@ -45,14 +45,15 @@ final class StripController {
         observe()
     }
 
-    /// Top centre of the screen with the menu bar: in the notch, flush with
-    /// the top edge, on a Mac that has one; else hanging under the menu bar.
+    /// Top centre of the screen with the menu bar, hanging just under it.
+    /// On a notched Mac too: in the notch, the Strip's words sat under the
+    /// camera housing where nobody could read them. Below the camera's inset
+    /// even when the menu bar hides itself.
     func place() {
         guard let p = panel, let screen = NSScreen.screens.first else { return }
         let size = StripMetrics.panelSize
-        let notch = NotchGeometry.of(screen)
-        if presenter.notch != notch { presenter.notch = notch }
-        let top = notch.present ? screen.frame.maxY : screen.visibleFrame.maxY
+        if presenter.notch != .none { presenter.notch = .none }
+        let top = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
         p.setFrame(NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: top - size.height,
                           width: size.width, height: size.height), display: true)
         updateGeometry()

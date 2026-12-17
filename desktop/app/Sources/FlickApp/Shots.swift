@@ -96,7 +96,7 @@ enum Shots {
         let presenter = StripPresenter()
         let notched = full.hasPrefix("notch-")
         var name = notched ? String(full.dropFirst("notch-".count)) : full
-        if notched { presenter.notch = NotchGeometry(width: 186, height: 32) }
+        // Notched: the camera housing sits in the menu bar and the Strip hangs under it.
         if name == "full" { state.fullAccess = true; name = "steps" }
         if name == "full-card" { state.fullAccess = true; name = "card" }  // the ask island in Full access
         if name == "working" {  // idle shape in the notch while a task runs
@@ -278,15 +278,12 @@ struct StageView: View {
                 .offset(x: 170, y: 190)
             if showCursor { cursorScene }
             VStack(spacing: 0) {
-                menuBar
-                if !notched { strip }
-                Spacer(minLength: 0)
-            }
-            if notched {
-                // The camera housing, then the Strip over it, flush with the top edge.
-                NotchShape(bottomRadius: 10).fill(Color.black)
-                    .frame(width: presenter.notch.width, height: presenter.notch.height)
+                menuBar.overlay(alignment: .top) {
+                    // The camera housing: nothing of the Strip goes under it.
+                    if notched { NotchShape(bottomRadius: 10).fill(Color.black).frame(width: 186, height: 32) }
+                }
                 strip
+                Spacer(minLength: 0)
             }
         }
         .environment(\.colorScheme, .light)
