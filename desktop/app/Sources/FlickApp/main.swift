@@ -451,6 +451,8 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-link"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { LinkRender.run(to: argv[i + 1]) } ? 0 : 1)
+} else if let i = argv.firstIndex(of: "--render-updates"), i + 1 < argv.count {
+    exit(MainActor.assumeIsolated { UpdatesRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {

@@ -269,6 +269,8 @@ struct UpdatesPage: View {
                     switch updater.phase {
                     case .available:
                         Button("Install") { Task { await updater.install(now: true) } }
+                    case .ready:
+                        Button("Restart now") { Task { await updater.install(now: true) } }
                     case .checking, .downloading, .installing:
                         ProgressView().controlSize(.small)
                     default:
@@ -308,5 +310,31 @@ struct UpdatesPage: View {
         f.dateStyle = .none
         f.timeStyle = .short
         return "\(version) Last checked at \(f.string(from: at))."
+    }
+}
+
+/// `FlickApp --render-updates DIR`: Settings > Updates in each state, to PNG,
+/// drawn offscreen like --render-link (nothing on screen, no network).
+@MainActor
+enum UpdatesRender {
+    static let states = ["uptodate", "checking", "available", "downloading", "ready", "installing", "failed"]
+
+    static func run(to dir: String) -> Bool {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let out = URL(fileURLWithPath: dir)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        guard let store = UserDefaults(suiteName: Shots.suite) else { return false }
+        store.removePersistentDomain(forName: Shots.suite)
+        defer { store.removePersistentDomain(forName: Shots.suite) }
+        Shots.isolateSettings(store: store)
+        let state = Shots.sample()
+        var ok = true
+        for name in states {
+            Shots.previewUpdateOnMain(name)
+            ok = LinkRender.png(SettingsView(state: state, page: .updates), size: SettingsView.size,
+                                to: out.appendingPathComponent("mac-settings-updates-\(name).png")) && ok
+        }
+        return ok
     }
 }

@@ -103,13 +103,15 @@ enum Shots {
     @MainActor static func previewUpdateOnMain(_ state: String) {
         let u = Updater.shared
         let at = Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date())
+        // The version offered: one patch past this one.
+        let v = ReleaseVersion(u.current).map { "\($0.major).\($0.minor).\($0.patch + 1)" } ?? "0.2.1"
         switch state {
         case "checking": u.preview(.checking)
-        case "available": u.preview(.available("0.2.1"), checked: at)
-        case "downloading": u.preview(.downloading("0.2.1"), checked: at)
-        case "ready": u.preview(.ready("0.2.1"), checked: at)
-        case "installing": u.preview(.installing("0.2.1"), checked: at)
-        case "failed": u.preview(.failed("Update not installed: Flick-mac-0.2.1.zip doesn't match its SHA-256 in SHA256SUMS.txt."), checked: at)
+        case "available": u.preview(.available(v), checked: at)
+        case "downloading": u.preview(.downloading(v), checked: at)
+        case "ready": u.preview(.ready(v), checked: at)
+        case "installing": u.preview(.installing(v), checked: at)
+        case "failed": u.preview(.failed("Update not installed: Flick-mac-\(v).zip doesn't match its SHA-256 in SHA256SUMS.txt."), checked: at)
         default: u.preview(.upToDate(u.current), checked: at)
         }
     }
