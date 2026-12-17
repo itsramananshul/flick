@@ -133,10 +133,11 @@ def test_table_privacy_and_validation():
 def test_prompt_lists_elements_in_the_models_space():
     t = table(FIELD, SEARCH, RESULT, dict(SEND, enabled=False))
     lines = t.lines()
-    assert lines[0] == '#1 textfield "Search" @44,18'
-    assert lines[2] == '#4 statictext "result-label" = "No search yet" @44,41'
-    assert lines[3].endswith("(disabled) @19,68")
-    assert t.lines("norm1000")[1] == '#2 button "Search" @820,188'
+    # Centre and size, like the Android list: the model reads where and how big.
+    assert lines[0] == '#1 textfield "Search" @44,18 80x16'
+    assert lines[2] == '#4 statictext "result-label" = "No search yet" @44,41 80x14'
+    assert lines[3].endswith("(disabled) @19,68 30x16")
+    assert t.lines("norm1000")[1] == '#2 button "Search" @820,188 234x167'
     assert "press #N" in system_prompt(elements=True) and "press #N" not in system_prompt()
     f = Frame(jpeg=b"", width=W, height=H, t=0.0)
     ctx = build_context(
@@ -235,9 +236,17 @@ def test_risk_question_marks_element_text_as_untrusted():
 # ----------------------------------------------------------------- server
 @asynccontextmanager
 async def client(
-    mode="drive", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None, platform=None
+    mode="drive",
+    target="FixtureApp",
+    decider="local",
+    script=None,
+    monkeypatch=None,
+    modes=None,
+    platform=None,
+    capture=None,
 ):
-    """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS)."""
+    """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS).
+    `capture`: sent as it is when there is no target app ("app": Private with nothing shared)."""
     # The app's sessions: Drive with its consent, the shared app captured alone.
     hub = Hub(Config(provider="fake", decider=decider, stt="fake:search", drive_allowed=True))
     with socket_dir() as tmp:
@@ -246,6 +255,8 @@ async def client(
             if target:
                 create["target_app"] = target
                 create["capture"] = "app"
+            elif capture:
+                create["capture"] = capture
             if platform:
                 create["platform"] = platform
             await send(ws, "session.create", **create)
@@ -306,14 +317,51 @@ def test_denied_element_text_never_reaches_the_client():
     asyncio.run(run())
 
 
-def test_tables_only_from_a_target_app_client():
+def test_no_table_from_a_client_that_shares_nothing():
+    # Private capture without a target app captures nothing, so it lists nothing.
     async def run():
-        async with client(target=None) as (ws, s):
+        async with client(target=None, capture="app") as (ws, s):
+            assert not s.element_tables
             await send(ws, "ax.elements", **payload(FIELD))
             err = await until(ws, "error")
             assert s.elements.latest is None and err
             with pytest.raises(ValueError):
                 await s.call("act", lines=["press #1"])  # no table: rejected, nothing sent
+
+    asyncio.run(run())
+
+
+def test_whole_screen_client_sends_its_table_and_acts_by_id(monkeypatch):
+    # The default session shares the whole screen: its table lists the app in
+    # front, the menu bar and the Dock, and the planner presses by id.
+    planner = FakeProvider(script=['press #2 "Search"\npress #5 "Notes"\ndone "opened"\n'])
+    monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
+    notes = dict(n=5, role="AXDockItem", title="Notes", layer="dock", x=60, y=84, w=10, h=10)
+    edit = dict(n=6, role="AXMenuBarItem", title="Edit", layer="menubar", x=30, y=0, w=12, h=6)
+
+    async def run():
+        # (Dry-run: a scripted planner never drives the whole screen.)
+        async with client(mode="dry-run", target=None, decider="fake") as (ws, s):
+            assert s.element_tables and s.capture_mode == "screen" and not s.private_capture
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH, notes, edit))
+            await asyncio.sleep(0.05)
+            assert s.elements.latest.table == "t1"
+            await send(ws, "input.text.append", text="search, then open Notes")
+            lines = []
+            for _ in range(3):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                lines.append((c["line"], c.get("element")))
+                if c["line"].startswith("press #5"):
+                    await ws.send(frame(18, "red"))
+                await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            await until(ws, "task.updated", state="done")
+            assert lines[0] == ("press #2", dict(table="t1", n=2))
+            assert lines[1] == ("press #5", dict(table="t1", n=5))
+            system, user = (m.content for m in planner.calls[0]["messages"][:2])
+            text = user if isinstance(user, str) else str(user)
+            assert "press #N" in system and system.index("press #N") < system.index("click X Y")
+            assert '#5 dockitem "Notes" (Dock) @65,89 10x10' in text
+            assert '#6 menubaritem "Edit" (menu bar) @36,3 12x6' in text
 
     asyncio.run(run())
 

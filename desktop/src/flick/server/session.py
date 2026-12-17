@@ -1091,10 +1091,14 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
-                    raise ValueError("element tables need a client with a target app")
+                # From a client bound to one target app (its tables hold that
+                # app's elements and nothing else), or from one that shares
+                # the whole screen (the table then lists what that screen
+                # shows: the app in front, its menu bar, the Dock or
+                # taskbar). Never in Private mode without a target, and
+                # never from the brain's own capture (PROTOCOL.md).
+                if not self.element_tables:
+                    raise ValueError("element tables need a client with a target app or the whole screen shared")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
                 key = int(d["task_id"])
@@ -1174,6 +1178,15 @@ class Session:
         """Frames show only the target app's windows (Private mode)."""
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
 
+    @property
+    def element_tables(self):
+        """This session takes element tables: a client with a target app, or
+        one that shares the whole screen. With the whole screen shared the
+        model sees everything on it anyway; the table says the same in
+        words. Private capture without a target app captures nothing, so it
+        lists nothing."""
+        return not self.local and (bool(self.target_app) or self.capture_mode == "screen")
+
     def pointer(self):
         """The pointer lane, only for a remote client capturing one target app
         (Private mode). Screen capture and local sessions never get one.
@@ -1208,7 +1221,7 @@ class Session:
             gate=WireGate(self, decision),
             printer=lambda _: None,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=self.elements if self.element_tables else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
@@ -1221,6 +1234,7 @@ class Session:
                 frames_per_turn=cfg.frames_per_turn,
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
+                picture=cfg.picture,
                 language=cfg.stt_language,
                 guide=guide,
                 platform=self.platform,

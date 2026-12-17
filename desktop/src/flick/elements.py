@@ -35,7 +35,25 @@ TEXT_KEYS = ("title", "label", "placeholder", "id", "value", "help", "ancestor",
 # layer: the open menu, popover, sheet or dialog an element sits in. The
 # client lists those elements first; the prompt marks them, so the model
 # targets what is on top instead of a control behind it with the same name.
-LAYERS = ("menu", "popover", "sheet", "dialog")
+# A whole-screen table (the app in front, its menu bar and the Dock or
+# taskbar) also marks what belongs to the system's own bars.
+ON_TOP_LAYERS = ("menu", "popover", "sheet", "dialog")
+SYSTEM_LAYERS = ("menubar", "dock", "taskbar")
+LAYERS = ON_TOP_LAYERS + SYSTEM_LAYERS
+LAYER_MARKS = {"menubar": "menu bar", "dock": "Dock", "taskbar": "taskbar"}
+# A table with at least this many named controls of the app itself describes
+# the screen well enough to act on without a picture (brain/loop.py).
+RICH_CONTROLS = 6
+# On-off controls say their state in words. macOS reports 0, 1 or 2 (mixed);
+# other clients may send the word itself.
+# (AX names on macOS; "checkbox", "radio" and the like from the other clients.)
+TOGGLE_ROLES = frozenset({"AXCheckBox", "AXSwitch", "AXToggle", "checkbox", "switch"})
+CHOICE_ROLES = frozenset({"AXRadioButton", "AXTab", "radio", "tab"})  # one of a set: on reads "selected"
+# The controls the Windows and Linux clients list, by their role words.
+CLIENT_CONTROLS = frozenset(
+    {"button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider"}
+)
+TOGGLE_STATES = {"0": "off", "1": "on", "2": "mixed", "off": "off", "on": "on", "mixed": "mixed"}
 ACTIONABLE = {
     "AXButton",
     "AXCheckBox",
@@ -55,6 +73,11 @@ ACTIONABLE = {
     "AXSlider",
     "AXIncrementor",
     "AXColorWell",
+    "AXMenuBarItem",
+    "AXDockItem",
+    "AXSwitch",
+    "AXToggle",
+    "AXStepper",
 }
 
 
@@ -112,21 +135,52 @@ class ElementTable:
         out = []
         for n, el in list(self.elements.items())[:limit]:
             cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+            w, h = el["w"], el["h"]
             if space == "norm1000":
                 cx, cy = round(cx * 1000 / max(1, self.width)), round(cy * 1000 / max(1, self.height))
+                w, h = max(1, round(w * 1000 / max(1, self.width))), max(1, round(h * 1000 / max(1, self.height)))
             name = element_name(el)
             line = f"#{n} {element_role(el)}"
             if name:
                 line += " " + quote(name[:PROMPT_VALUE_CHARS])
             value = el.get("value")
-            if value and value != name:
+            role = el.get("role")
+            selected = el.get("selected") is True
+            if role in TOGGLE_ROLES and value in TOGGLE_STATES:
+                # A switch reads on or off, not 1 or 0.
+                line += f" ({TOGGLE_STATES[value]})"
+            elif role in CHOICE_ROLES and value in TOGGLE_STATES:
+                selected = selected or TOGGLE_STATES[value] == "on"
+            elif value and value != name:
                 line += " = " + quote(value[:PROMPT_VALUE_CHARS])
+            if el.get("focused") is True:
+                line += " (focused)"
+            if selected:
+                line += " (selected)"
             if el.get("enabled") is False:
                 line += " (disabled)"
-            if el.get("layer"):
-                line += f" (in open {el['layer']})"
-            out.append(f"{line} @{cx},{cy}")
+            if layer := el.get("layer"):
+                line += f" ({LAYER_MARKS[layer]})" if layer in LAYER_MARKS else f" (in open {layer})"
+            out.append(f"{line} @{cx},{cy} {w}x{h}")
         return out
+
+    def controls(self) -> int:
+        """How many named, enabled controls of the app itself (not the menu
+        bar, Dock or taskbar) the table lists: what the model can act on by
+        id without seeing the screen."""
+        return sum(
+            1
+            for el in self.elements.values()
+            if (el.get("role") in ACTIONABLE or el.get("role") in CLIENT_CONTROLS)
+            and el.get("enabled") is not False
+            and el.get("layer") not in SYSTEM_LAYERS
+            and element_name(el)
+        )
+
+    @property
+    def rich(self) -> bool:
+        """The table alone describes the screen well enough to act on."""
+        return self.controls() >= RICH_CONTROLS
 
     def state_text(self, limit: int = 40) -> str:
         """Names and values for a decision question ("App state ...")."""
@@ -176,6 +230,9 @@ def parse_table(data: dict) -> ElementTable:
                 el[k] = v
         if e.get("enabled") is False:
             el["enabled"] = False
+        for state in ("focused", "selected"):
+            if e.get(state) is True:
+                el[state] = True
         if e.get("layer") in LAYERS:
             el["layer"] = e["layer"]
         out[n] = el

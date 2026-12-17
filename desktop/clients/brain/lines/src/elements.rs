@@ -33,8 +33,71 @@ pub const TEXT_KEYS: &[&str] = &[
     "ancestor",
     "dialog",
 ];
-/// The open menu, popover, sheet or dialog an element sits in.
-pub const LAYERS: &[&str] = &["menu", "popover", "sheet", "dialog"];
+/// The open menu, popover, sheet or dialog an element sits in, or the
+/// system bar it belongs to in a whole-screen table (the menu bar, the Dock
+/// or the taskbar).
+pub const LAYERS: &[&str] = &["menu", "popover", "sheet", "dialog", "menubar", "dock", "taskbar"];
+/// The system's own bars, outside the app's windows.
+pub const SYSTEM_LAYERS: &[&str] = &["menubar", "dock", "taskbar"];
+/// A table with at least this many named controls of the app itself
+/// describes the screen well enough to act on without a picture.
+pub const RICH_CONTROLS: usize = 6;
+/// On-off controls say their state in words.
+/// (AX names on macOS; "checkbox", "radio" and the like from the other clients.)
+pub const TOGGLE_ROLES: &[&str] = &["AXCheckBox", "AXSwitch", "AXToggle", "checkbox", "switch"];
+/// One of a set: on reads "selected".
+pub const CHOICE_ROLES: &[&str] = &["AXRadioButton", "AXTab", "radio", "tab"];
+/// The controls the Windows and Linux clients list, by their role words.
+pub const CLIENT_CONTROLS: &[&str] = &[
+    "button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider",
+];
+/// `ACTIONABLE`: the roles a user presses, picks or types into.
+pub const ACTIONABLE: &[&str] = &[
+    "AXButton",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXMenuItem",
+    "AXMenuButton",
+    "AXPopUpButton",
+    "AXLink",
+    "AXDisclosureTriangle",
+    "AXTab",
+    "AXTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "AXCell",
+    "AXRow",
+    "AXSlider",
+    "AXIncrementor",
+    "AXColorWell",
+    "AXMenuBarItem",
+    "AXDockItem",
+    "AXSwitch",
+    "AXToggle",
+    "AXStepper",
+];
+
+/// `TOGGLE_STATES`: macOS reports 0, 1 or 2 (mixed); other clients may send
+/// the word itself.
+fn toggle_state(value: &str) -> Option<&'static str> {
+    match value {
+        "0" | "off" => Some("off"),
+        "1" | "on" => Some("on"),
+        "2" | "mixed" => Some("mixed"),
+        _ => None,
+    }
+}
+
+/// `LAYER_MARKS`: how a system layer reads in a prompt line.
+fn layer_mark(layer: &str) -> Option<&'static str> {
+    match layer {
+        "menubar" => Some("menu bar"),
+        "dock" => Some("Dock"),
+        "taskbar" => Some("taskbar"),
+        _ => None,
+    }
+}
 
 /// `_clean_text`: one line of printable text, at most 200 characters, or
 /// None when empty or not a string. Format characters (zero-width space
@@ -111,9 +174,11 @@ impl ElementTable {
         (self.width, self.height) == (width, height)
     }
 
-    /// `lines`: compact prompt lines, `#2 button "Search" @734,144`. The
-    /// point is the element's centre in the space the model writes
-    /// (`pixels`, or `norm1000` for the 0-1000 grid).
+    /// `lines`: compact prompt lines,
+    /// `#2 button "Search" (selected) @734,144 68x28`: role, name, value or
+    /// on-off state, focused, selected, disabled, layer, then the centre and
+    /// the size in the space the model writes (`pixels`, or `norm1000` for
+    /// the 0-1000 grid).
     pub fn lines(&self, space: &str, limit: usize) -> Vec<String> {
         let mut out = vec![];
         for (n, el) in self.elements.iter().take(limit) {
@@ -121,20 +186,35 @@ impl ElementTable {
                 get_int(el, "x") + get_int(el, "w").div_euclid(2),
                 get_int(el, "y") + get_int(el, "h").div_euclid(2),
             );
+            let (mut w, mut h) = (get_int(el, "w"), get_int(el, "h"));
             if space == "norm1000" {
                 cx = round(cx as f64 * 1000.0 / self.width.max(1) as f64);
                 cy = round(cy as f64 * 1000.0 / self.height.max(1) as f64);
+                w = round(w as f64 * 1000.0 / self.width.max(1) as f64).max(1);
+                h = round(h as f64 * 1000.0 / self.height.max(1) as f64).max(1);
             }
             let name = element_name(&Value::Object(el.clone()));
             let mut line = format!("#{n} {}", element_role(el));
             if !name.is_empty() {
                 line += &format!(" {}", quote(prefix(&name, PROMPT_VALUE_CHARS)));
             }
-            if let Some(value) = el.get("value").and_then(Value::as_str)
-                && !value.is_empty()
-                && value != name
-            {
+            let value = el.get("value").and_then(Value::as_str).unwrap_or("");
+            let role = el.get("role").and_then(Value::as_str).unwrap_or("");
+            let state = toggle_state(value);
+            let mut selected = el.get("selected") == Some(&Value::Bool(true));
+            if let Some(state) = state.filter(|_| TOGGLE_ROLES.contains(&role)) {
+                // A switch reads on or off, not 1 or 0.
+                line += &format!(" ({state})");
+            } else if let Some(state) = state.filter(|_| CHOICE_ROLES.contains(&role)) {
+                selected = selected || state == "on";
+            } else if !value.is_empty() && value != name {
                 line += &format!(" = {}", quote(prefix(value, PROMPT_VALUE_CHARS)));
+            }
+            if el.get("focused") == Some(&Value::Bool(true)) {
+                line += " (focused)";
+            }
+            if selected {
+                line += " (selected)";
             }
             if el.get("enabled") == Some(&Value::Bool(false)) {
                 line += " (disabled)";
@@ -142,11 +222,35 @@ impl ElementTable {
             if let Some(layer) = el.get("layer").and_then(Value::as_str)
                 && !layer.is_empty()
             {
-                line += &format!(" (in open {layer})");
+                line += &match layer_mark(layer) {
+                    Some(mark) => format!(" ({mark})"),
+                    None => format!(" (in open {layer})"),
+                };
             }
-            out.push(format!("{line} @{cx},{cy}"));
+            out.push(format!("{line} @{cx},{cy} {w}x{h}"));
         }
         out
+    }
+
+    /// `controls`: how many named, enabled controls of the app itself (not
+    /// the menu bar, Dock or taskbar) the table lists.
+    pub fn controls(&self) -> usize {
+        self.elements
+            .iter()
+            .filter(|(_, el)| {
+                let role = el.get("role").and_then(Value::as_str).unwrap_or("");
+                let layer = el.get("layer").and_then(Value::as_str).unwrap_or("");
+                (ACTIONABLE.contains(&role) || CLIENT_CONTROLS.contains(&role))
+                    && el.get("enabled") != Some(&Value::Bool(false))
+                    && !SYSTEM_LAYERS.contains(&layer)
+                    && !element_name(&Value::Object((*el).clone())).is_empty()
+            })
+            .count()
+    }
+
+    /// `rich`: the table alone describes the screen well enough to act on.
+    pub fn rich(&self) -> bool {
+        self.controls() >= RICH_CONTROLS
     }
 
     /// `state_text`: names and values for a decision question.
@@ -224,6 +328,11 @@ pub fn parse_table(data: &Map<String, Value>) -> Result<ElementTable, &'static s
         }
         if e.get("enabled") == Some(&Value::Bool(false)) {
             el.insert("enabled".into(), Value::Bool(false));
+        }
+        for state in ["focused", "selected"] {
+            if e.get(state) == Some(&Value::Bool(true)) {
+                el.insert(state.into(), Value::Bool(true));
+            }
         }
         if let Some(Value::String(layer)) = e.get("layer")
             && LAYERS.contains(&layer.as_str())

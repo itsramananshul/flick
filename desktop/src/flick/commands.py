@@ -16,6 +16,12 @@ One command per line; a line is executed as soon as its newline arrives.
                          puts the picture on the clipboard)
     press #N | click #N  type #N "text"  focus #N   (act on element N of the
                                                      accessibility table)
+    press #N "name"     (the name the table shows for #N, as a check: a
+                         slipped id is caught, or put right when exactly one
+                         element has that name)
+    select #N           (the same as press #N: a row, tab or option)
+    scroll #N DX DY | scroll #N down|up|left|right [PIXELS]
+                        (scroll at element N's centre)
     point X Y ["label"] | point #N ["label"]        (Guide: show, never act)
     circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear
     box, ellipse, line, stroke, step, label, card, text, pen, marker, erase,
@@ -66,6 +72,7 @@ VERBS = {
     "quit",
     "ink",
     "copy",
+    "select",
 } | INK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double",
@@ -81,6 +88,7 @@ VERB_ALIASES = {
     "sleep": "wait",
     "finish": "done",
     "write": "type",
+    "tap": "click",
 } | draw.DRAW_ALIASES
 # Commands that change the outside world (used by safety and timing).
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
@@ -117,6 +125,39 @@ MAX_OPEN_CHARS = 200
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
+# `press #3 (button "Send")`: the role words before the quoted name, at most.
+ECHO_ROLE_CHARS = 41
+# `scroll #N down`: how far a direction word scrolls, in pixels.
+SCROLL_STEP_PX = 600
+MAX_SCROLL_PX = 10_000
+_SCROLL_WORDS = {"down": (0, 1), "up": (0, -1), "right": (1, 0), "left": (-1, 0)}
+# The table shows at most this much of a name (elements.PROMPT_VALUE_CHARS).
+SHOWN_NAME_CHARS = 60
+
+
+def _echo_name(tail: str) -> str | None:
+    """`(button "Send")`: how the brain itself describes an element line
+    (describe_command); models copy it back. The quoted name, quotes
+    included, or None when the tail is not that form."""
+    if not (tail.startswith("(") and tail.endswith(")")):
+        return None
+    inner = tail[1:-1].strip()
+    start = inner.find('"')
+    role = inner[:start].strip() if start > 0 else ""
+    if not role or len(role) > ECHO_ROLE_CHARS:
+        return None
+    if not all(c == " " or (c.isascii() and c.isalpha()) for c in role):
+        return None
+    quoted = inner[start:]
+    i = 1
+    while i < len(quoted):  # the name closes at its first unescaped quote: the last character
+        if quoted[i] == "\\":
+            i += 2
+            continue
+        if quoted[i] == '"':
+            break
+        i += 1
+    return quoted if i == len(quoted) - 1 else None
 
 
 def quote(text: str) -> str:
@@ -165,6 +206,38 @@ def element_names(el: dict) -> list[str]:
     if not out and isinstance(a := el.get("ancestor"), str) and a.strip():
         out.append(a.strip())
     return out
+
+
+def _same_name(a: str) -> str:
+    return " ".join(a.split()).lower()
+
+
+def element_is_named(el: dict, name: str) -> bool:
+    """Is `name` what the table shows for this element? Any of its names,
+    whole or as far as the table's line shows it, letter case and spacing
+    aside."""
+    want = _same_name(name)
+    if not want:
+        return False
+    for own in element_names(el):
+        have = _same_name(own)
+        if want == have or want == _same_name(own[:SHOWN_NAME_CHARS]):
+            return True
+    return False
+
+
+def element_by_name(elements, name: str) -> int | None:
+    """The id of the one enabled element the table shows under `name`, or
+    None when no element or more than one has it."""
+    items = getattr(elements, "elements", elements)
+    if not isinstance(items, dict):
+        return None
+    found = [
+        n
+        for n, el in items.items()
+        if isinstance(el, dict) and el.get("enabled") is not False and element_is_named(el, name)
+    ]
+    return found[0] if len(found) == 1 else None
 
 
 def element_dialog(el: dict) -> str:
@@ -312,12 +385,21 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         return bad(f"no element #{n} in the table")
     text = None
     label = None
+    named = None  # the name written after `press #N`, as a check on the id
     if verb == "point":
         label = _label(tail)
         if label is None:
             return bad('point #N takes an optional quoted label: point #N "label"')
         kind = "el_point"
-    elif verb in {"press", "click"}:
+    elif verb == "scroll":
+        return _element_scroll(n, tail, raw, index, elements)
+    elif verb in {"press", "click", "select"}:
+        if tail and verb_raw not in {"rightclick", "right_click"}:
+            echo = _echo_name(tail)
+            quoted = tail if echo is None else echo
+            if len(quoted) >= 2 and quoted[0] in "\"'" and quoted[-1] == quoted[0] and not _unterminated_quote(quoted):
+                named = " ".join(_unquote(quoted).split())
+                tail = "" if named else tail
         if verb_raw in {"rightclick", "right_click"} or tail:
             return bad("press #N takes no options; use coordinates for right or multiple clicks")
         kind = "el_press"
@@ -339,6 +421,18 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     if elements is None:
         return bad("no element table this turn; use coordinates")
     el = elements.get(n)
+    if named and not (isinstance(el, dict) and element_is_named(el, named)):
+        # The id and the name disagree. The name is what the model read off
+        # the table; when exactly one element has it, that is the one meant.
+        other = element_by_name(elements, named)
+        if other is None:
+            if not isinstance(el, dict):
+                return bad(f"no element #{n} in the table")
+            return bad(
+                f"wrong_element: #{n} is {element_describe(el)}, not {quote(named[:80])}; "
+                "use the id of the line that shows that name"
+            )
+        n, el = other, elements.get(other)
     if not isinstance(el, dict):
         return bad(f"no element #{n} in the table")
     if kind not in {"el_focus", "el_point"} and el.get("enabled") is False:
@@ -353,6 +447,42 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         args["text"] = text
         line = f"type #{n} {quote(text)}"
     return Command(kind, args, line, index, source=raw if raw != line else None)
+
+
+def _element_scroll(n: int, tail: str, raw: str, index: int, elements) -> Parsed:
+    """`scroll #N DX DY` or `scroll #N down|up|left|right [PIXELS]`: a scroll
+    at the centre of element N, as the pixel line it stands for. The point
+    is in frame pixels whatever space the model writes (`el_at` says so)."""
+
+    def bad(reason: str) -> Rejected:
+        return Rejected(raw=raw, reason=reason, index=index)
+
+    usage = "scroll #N needs DX DY or a direction: scroll #N 0 600, scroll #N down"
+    tokens = [t for t in re.split(r"[\s,]+", tail) if t]
+    if tokens and tokens[0].lower() in _SCROLL_WORDS:
+        amount = SCROLL_STEP_PX
+        if len(tokens) > 1:
+            v = _nums(tokens[1:], 1)
+            if v is None or len(tokens) > 2 or v[0] <= 0:
+                return bad(usage)
+            amount = v[0]
+        sx, sy = _SCROLL_WORDS[tokens[0].lower()]
+        dx, dy = sx * amount, sy * amount
+    else:
+        v = _nums(tokens, 2)
+        if v is None or len(tokens) > 2:
+            return bad(usage)
+        dx, dy = v
+    if abs(dx) > MAX_SCROLL_PX or abs(dy) > MAX_SCROLL_PX:
+        return bad(f"scroll amount over {MAX_SCROLL_PX} pixels")
+    if elements is None:
+        return bad("no element table this turn; use coordinates")
+    el = elements.get(n)
+    if not isinstance(el, dict):
+        return bad(f"no element #{n} in the table")
+    x, y = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
+    line = f"scroll {x} {y} {dx} {dy}"
+    return Command("scroll", {"x": x, "y": y, "dx": dx, "dy": dy, "el_at": n}, line, index, source=raw)
 
 
 def parse_line(
@@ -396,7 +526,9 @@ def parse_line(
             return None if verb_word[0].isupper() else bad("ink needs a shape: box, circle, arrow, line, pen, clear...")
         verb, rest = sub_verb, sub.group(2).strip()
 
-    if verb == "focus" or (verb in {"press", "click", "type", "point"} and rest.startswith("#")):
+    if verb == "select" and not rest.startswith("#"):
+        return None  # "select the file..." is prose; only `select #N` is a command
+    if verb == "focus" or (verb in {"press", "click", "type", "point", "select", "scroll"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)
 
     if verb == "point" and re.match(_NUM, rest):
@@ -616,8 +748,8 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Parsed:
     """
     if cmd.verb in draw.ALL_DRAW_VERBS:
         return draw.to_frame(cmd, width, height)
-    if cmd.verb not in COORD_VERBS:
-        return cmd
+    if cmd.verb not in COORD_VERBS or "el_at" in cmd.args:
+        return cmd  # `scroll #N`: its point is the element's, already in frame pixels
     a = dict(cmd.args)
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
         if kx in a:

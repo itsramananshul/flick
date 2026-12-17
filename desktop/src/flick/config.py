@@ -202,6 +202,10 @@ class Config:
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
+    # The screenshot next to a rich element list. auto: only on turns that
+    # need to see (a visual task, a failed line, pixel commands, `inspect`).
+    # always: every turn.
+    picture: str = "auto"
 
     # safety
     risk_threshold: float = 0.6  # normalized 0..1; at or above needs confirmation
@@ -533,6 +537,10 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
         )
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check FLICK_FRAMES_PER_TURN or the config file)")
+    if cfg.picture not in ("auto", "always"):
+        raise ConfigError(
+            f"picture must be auto or always, not {cfg.picture!r} (check FLICK_PICTURE or the config file)"
+        )
     early = str(cfg.stt_early or "auto").strip().lower()
     if early not in ("auto", "on", "off"):
         raise ConfigError(

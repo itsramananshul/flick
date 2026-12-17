@@ -15,12 +15,13 @@ use flick_pycompat::text::{self, is_printable, len, lower, prefix, repr, round, 
 use serde_json::{Map, Value, json};
 
 use crate::draw;
+use crate::elements::element_role;
 use crate::keys::{is_modifier, normalize_key, parse_combo};
 use crate::links::link_error;
 
 pub const VERBS: &[&str] = &[
     "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait", "inspect", "say", "done",
-    "task", "note", "point", "focus", "open", "ink", "copy",
+    "task", "note", "point", "focus", "open", "ink", "copy", "select",
 ];
 pub const VERB_ALIASES: &[(&str, &str)] = &[
     ("doubleclick", "double"),
@@ -36,6 +37,7 @@ pub const VERB_ALIASES: &[(&str, &str)] = &[
     ("sleep", "wait"),
     ("finish", "done"),
     ("write", "type"),
+    ("tap", "click"),
 ];
 pub const ELEMENT_VERBS: &[&str] = &["el_press", "el_type", "el_focus"];
 pub const POINTER: &[&str] = &["move", "click", "double", "drag", "scroll", "inspect"];
@@ -48,6 +50,13 @@ pub const MAX_POINT_CHARS: usize = 200;
 pub const MAX_OPEN_CHARS: usize = 200;
 pub const MAX_LABEL_CHARS: usize = 120;
 pub const MAX_ELEMENT_ID: i64 = 100_000;
+/// `press #3 (button "Send")`: the role words before the quoted name, at most.
+pub const ECHO_ROLE_CHARS: usize = 41;
+/// `scroll #N down`: how far a direction word scrolls, in pixels.
+pub const SCROLL_STEP_PX: i64 = 600;
+pub const MAX_SCROLL_PX: i64 = 10_000;
+/// The table shows at most this much of a name (`elements::PROMPT_VALUE_CHARS`).
+pub const SHOWN_NAME_CHARS: usize = 60;
 pub const GRID: i64 = 1000;
 pub const NAME_KEYS: &[&str] = &["title", "label", "placeholder", "help", "id"];
 
@@ -334,6 +343,161 @@ pub fn element_name(el: &Value) -> String {
     String::new()
 }
 
+/// `element_describe`: `button "Send"`; an unnamed element by its nearest
+/// named ancestor (`button in "Message actions"`). Name capped at 80.
+pub fn element_describe(el: &Value) -> String {
+    let role = el.as_object().map_or_else(|| "element".to_string(), element_role);
+    let name = element_name(el);
+    if !name.is_empty() {
+        return format!("{role} {}", quote(prefix(&name, 80)));
+    }
+    if let Some(Value::String(a)) = el.get("ancestor") {
+        let a = strip(a);
+        if !a.is_empty() {
+            return format!("{role} in {}", quote(prefix(a, 80)));
+        }
+    }
+    role
+}
+
+/// `element_names`: every name the element goes by (title, label,
+/// placeholder, help and id), and the nearest named ancestor when it has no
+/// name of its own.
+pub fn element_names(el: &Value) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for k in NAME_KEYS {
+        if let Some(Value::String(v)) = el.get(*k) {
+            let v = strip(v);
+            if !v.is_empty() {
+                out.push(v.to_string());
+            }
+        }
+    }
+    if out.is_empty()
+        && let Some(Value::String(a)) = el.get("ancestor")
+    {
+        let a = strip(a);
+        if !a.is_empty() {
+            out.push(a.to_string());
+        }
+    }
+    out
+}
+
+/// `_same_name`: letter case and spacing aside.
+fn same_name(a: &str) -> String {
+    lower(&text::squash(a))
+}
+
+/// `element_is_named`: is `name` what the table shows for this element? Any
+/// of its names, whole or as far as the table's line shows it.
+pub fn element_is_named(el: &Value, name: &str) -> bool {
+    let want = same_name(name);
+    if want.is_empty() {
+        return false;
+    }
+    element_names(el)
+        .iter()
+        .any(|own| want == same_name(own) || want == same_name(prefix(own, SHOWN_NAME_CHARS)))
+}
+
+/// `element_by_name`: the id of the one enabled element the table shows
+/// under `name`, or None when no element or more than one has it.
+pub fn element_by_name(elements: &Elements, name: &str) -> Option<i64> {
+    let mut found = elements
+        .items
+        .iter()
+        .filter(|(_, el)| {
+            el.is_object() && el.get("enabled") != Some(&Value::Bool(false)) && element_is_named(el, name)
+        })
+        .map(|(n, _)| *n);
+    match (found.next(), found.next()) {
+        (Some(n), None) => Some(n),
+        _ => None,
+    }
+}
+
+/// `_echo_name`: `(button "Send")`, how the brain itself describes an
+/// element line; models copy it back. The quoted name, quotes included, or
+/// None when the tail is not that form.
+fn echo_name(tail: &str) -> Option<String> {
+    let inner = strip(tail.strip_prefix('(')?.strip_suffix(')')?);
+    let start = inner.find('"')?;
+    let role = strip(&inner[..start]);
+    if role.is_empty() || len(role) > ECHO_ROLE_CHARS {
+        return None;
+    }
+    if !role.chars().all(|c| c == ' ' || c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let quoted: Vec<char> = inner[start..].chars().collect();
+    let mut i = 1;
+    // The name closes at its first unescaped quote: the last character.
+    while i < quoted.len() {
+        if quoted[i] == '\\' {
+            i += 2;
+            continue;
+        }
+        if quoted[i] == '"' {
+            break;
+        }
+        i += 1;
+    }
+    (i + 1 == quoted.len()).then(|| inner[start..].to_string())
+}
+
+/// `_SCROLL_WORDS`: the way a direction word scrolls, as (dx, dy) signs.
+fn scroll_word(word: &str) -> Option<(i64, i64)> {
+    match word {
+        "down" => Some((0, 1)),
+        "up" => Some((0, -1)),
+        "right" => Some((1, 0)),
+        "left" => Some((-1, 0)),
+        _ => None,
+    }
+}
+
+/// `_element_scroll`: `scroll #N DX DY` or `scroll #N down|up|left|right
+/// [PIXELS]`, a scroll at the centre of element N, as the pixel line it
+/// stands for. The point is in frame pixels whatever space the model writes
+/// (`el_at` says so).
+fn element_scroll(n: i64, tail: &str, raw: &str, index: i64, elements: Option<&Elements>) -> Option<Parsed> {
+    let bad = |reason: String| rejected(raw, reason, index);
+    let usage = "scroll #N needs DX DY or a direction: scroll #N 0 600, scroll #N down";
+    let tokens: Vec<&str> = res().sep.split(tail).into_iter().filter(|t| !t.is_empty()).collect();
+    let (dx, dy) = if let Some((sx, sy)) = tokens.first().and_then(|t| scroll_word(&lower(t))) {
+        let mut amount = SCROLL_STEP_PX;
+        if tokens.len() > 1 {
+            match nums(&tokens[1..], 1) {
+                Some(v) if tokens.len() <= 2 && v[0] > 0 => amount = v[0],
+                _ => return bad(usage.into()),
+            }
+        }
+        (sx * amount, sy * amount)
+    } else {
+        match nums(&tokens, 2) {
+            Some(v) if tokens.len() <= 2 => (v[0], v[1]),
+            _ => return bad(usage.into()),
+        }
+    };
+    if dx.abs() > MAX_SCROLL_PX || dy.abs() > MAX_SCROLL_PX {
+        return bad(format!("scroll amount over {MAX_SCROLL_PX} pixels"));
+    }
+    let Some(elements) = elements else {
+        return bad("no element table this turn; use coordinates".into());
+    };
+    let Some(el) = elements.get(n).filter(|el| el.is_object()) else {
+        return bad(format!("no element #{n} in the table"));
+    };
+    let side = |k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let (x, y) = (side("x") + side("w").div_euclid(2), side("y") + side("h").div_euclid(2));
+    let line = format!("scroll {x} {y} {dx} {dy}");
+    let a = args! {"x" => x, "y" => y, "dx" => dx, "dy" => dy, "el_at" => n};
+    let mut cmd = Command::new("scroll", a, &line, index);
+    cmd.source = Some(raw.into());
+    Some(Parsed::Command(cmd))
+}
+
 fn first_upper(word: &str) -> bool {
     word.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
@@ -363,6 +527,8 @@ fn element_line(
     }
     let mut text_arg = None;
     let mut point_label = None;
+    // The name written after `press #N`, as a check on the id.
+    let mut named: Option<String> = None;
     let kind;
     if verb == "point" {
         match label(tail) {
@@ -370,8 +536,23 @@ fn element_line(
             None => return bad("point #N takes an optional quoted label: point #N \"label\"".into()),
         }
         kind = "el_point";
-    } else if verb == "press" || verb == "click" {
-        if verb_raw == "rightclick" || verb_raw == "right_click" || !tail.is_empty() {
+    } else if verb == "scroll" {
+        return element_scroll(n, tail, raw, index, elements);
+    } else if verb == "press" || verb == "click" || verb == "select" {
+        let right = verb_raw == "rightclick" || verb_raw == "right_click";
+        let mut tail = tail;
+        if !tail.is_empty() && !right {
+            let echo = echo_name(tail);
+            let q = echo.as_deref().unwrap_or(tail);
+            if quoted(q) && !unterminated_quote(q) {
+                let name = text::squash(&unquote(q));
+                if !name.is_empty() {
+                    named = Some(name);
+                    tail = "";
+                }
+            }
+        }
+        if right || !tail.is_empty() {
             return bad("press #N takes no options; use coordinates for right or multiple clicks".into());
         }
         kind = "el_press";
@@ -401,9 +582,32 @@ fn element_line(
     let Some(elements) = elements else {
         return bad("no element table this turn; use coordinates".into());
     };
-    let el = match elements.get(n) {
-        Some(el @ Value::Object(_)) => el.clone(),
-        _ => return bad(format!("no element #{n} in the table")),
+    let mut n = n;
+    let mut found = elements.get(n).filter(|el| el.is_object());
+    if let Some(name) = &named
+        && !found.is_some_and(|el| element_is_named(el, name))
+    {
+        // The id and the name disagree. The name is what the model read off
+        // the table; when exactly one element has it, that is the one meant.
+        match element_by_name(elements, name) {
+            Some(other) => {
+                n = other;
+                found = elements.get(other).filter(|el| el.is_object());
+            }
+            None => {
+                return match found {
+                    None => bad(format!("no element #{n} in the table")),
+                    Some(el) => bad(format!(
+                        "wrong_element: #{n} is {}, not {}; use the id of the line that shows that name",
+                        element_describe(el),
+                        quote(prefix(name, 80))
+                    )),
+                };
+            }
+        }
+    }
+    let Some(el) = found.cloned() else {
+        return bad(format!("no element #{n} in the table"));
     };
     if kind != "el_focus" && kind != "el_point" && el.get("enabled") == Some(&Value::Bool(false)) {
         return bad(format!("element #{n} is disabled"));
@@ -499,7 +703,12 @@ pub fn parse_line(
         rest = new_rest;
     }
 
-    if verb == "focus" || (["press", "click", "type", "point"].contains(&verb.as_str()) && rest.starts_with('#')) {
+    if verb == "select" && !rest.starts_with('#') {
+        return None; // "select the file..." is prose; only `select #N` is a command
+    }
+    if verb == "focus"
+        || (["press", "click", "type", "point", "select", "scroll"].contains(&verb.as_str()) && rest.starts_with('#'))
+    {
         return element_line(&verb, &verb_raw, &verb_word, &rest, raw, index, elements);
     }
 
@@ -775,7 +984,8 @@ pub fn grid_to_frame(cmd: Command, width: i64, height: i64) -> Parsed {
     if draw::is_any_draw_verb(&cmd.verb) {
         return draw::to_frame(cmd, width, height);
     }
-    if !is_coord_verb(&cmd.verb) {
+    if !is_coord_verb(&cmd.verb) || cmd.args.contains_key("el_at") {
+        // `scroll #N`: its point is the element's, already in frame pixels.
         return Parsed::Command(cmd);
     }
     let mut a = cmd.args.clone();

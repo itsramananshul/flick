@@ -28,6 +28,7 @@ from ..commands import (
     MAX_LABEL_CHARS,
     MAX_STROKE_POINTS,
     MAX_STROKES_PER_TURN,
+    POINTER,
     MUTATING,
     NORM1000,
     Command,
@@ -112,6 +113,39 @@ SHORTCUT_POLL_S = 0.03
 # opens nothing. Return waits until the screen has been still this long,
 TYPED_QUIET_S = 0.45
 # and never longer than this after the text was sent.
+# Tasks that are about what the screen looks like: the screenshot goes with
+# the element list even when the list is rich (`SessionBrain._picture`).
+VISUAL_TASK = re.compile(
+    r"\b(?:games?|play(?:ing|s)?|2048|chess|sudoku|puzzle|draw(?:ing|s)?|sketch|paint|canvas|whiteboard|diagram|"
+    r"pictures?|photos?|images?|screenshot|colou?rs?|looks?|see|describe|watch|videos?|maps?|charts?|graphs?|"
+    r"drag|swipe|carousel|gallery)\b",
+    re.I,
+)
+# The screenshot that goes with a rich element list is context, not the
+# source of coordinates' precision: the same size in pixels (so coordinates
+# still hold), encoded lighter.
+LIGHT_JPEG_QUALITY = 40
+LIGHT_JPEG_MIN_BYTES = 60_000
+
+
+def lighter(frame: Frame) -> Frame:
+    """The frame at the same pixel size in a lighter JPEG; the frame itself
+    when it is small already or cannot be read."""
+    if len(frame.jpeg) < LIGHT_JPEG_MIN_BYTES:
+        return frame
+    try:
+        import io
+
+        from PIL import Image
+
+        out = io.BytesIO()
+        with Image.open(io.BytesIO(frame.jpeg)) as image:
+            image.convert("RGB").save(out, "JPEG", quality=LIGHT_JPEG_QUALITY)
+    except Exception:
+        return frame
+    return replace(frame, jpeg=out.getvalue()) if out.tell() < len(frame.jpeg) else frame
+
+
 TYPED_SETTLE_MAX_S = 1.5
 # A Return or a click that changed the screen may be loading a page, and a
 # scroll glides on for a moment: the next observation waits until the screen
@@ -281,6 +315,9 @@ class BrainConfig:
     # cannot hide a password field, or Accessibility is off) before it stops
     # and names the cause.
     frames_held_max_s: float = 30.0
+    # "auto": the screenshot goes with a rich element list only when the turn
+    # needs it (`_picture`); "always": every turn, as before element first.
+    picture: str = "auto"
     # Drive in Private mode (one shared app): keys go to that app's pid, so
     # system shortcuts and screenshot chords would do nothing or, posted to
     # the system, reach another app or copy the whole screen. Refused here
@@ -626,6 +663,11 @@ class Brain:
         self._unverified_dones = 0  # done refused this many turns in a row (UNVERIFIED_DONE_MAX)
         self._windows_at_turn: int | None = None  # the window count when the turn's actions began
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
+        # Element first (`_picture`): the next turn gets the screenshot
+        # because a line failed or the model asked to look; from then on in
+        # this task because it wrote pixel commands.
+        self._want_picture = False
+        self._pixels_used = False
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
@@ -1684,6 +1726,10 @@ class Brain:
         if verdict.action == "confirm":
             status += ", would ask user" if self.cfg.dry_run else ""
         self.confirmed.append(f"{cmd.as_written} ({status})")
+        if res.error is not None or cmd.verb == "inspect":
+            self._want_picture = True  # something went wrong, or the model asked to look
+        if cmd.verb in POINTER and cmd.verb != "inspect" and "el_at" not in cmd.args:
+            self._pixels_used = True  # the model works by pixels here: it needs the picture
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
@@ -1931,6 +1977,23 @@ class Brain:
             or (self.frame_ready and frame is not None and not self.frame_ready(frame))
         )
 
+    def _picture(self, table) -> bool:
+        """Does this turn send the screenshot next to the element list?
+
+        Without a table, or with a thin one (a canvas, a game, an app that
+        tells accessibility little), always. With a rich table the list is
+        the screen and the picture is left out, unless the turn needs to
+        see: the task is about something visual, the last turn went wrong
+        (a failed, rejected or refused line, an interruption) or wrote
+        pixels, a zoom is coming back, or the model asked to look
+        (`inspect`). Guide always shows the screen it explains."""
+        if table is None or not table.rich or self.cfg.guide or self.cfg.picture == "always":
+            return True
+        if self._want_picture or self._pixels_used or self.extra_images:
+            return True
+        words = " ".join([self.task, *self.transcript[-3:]])
+        return bool(VISUAL_TASK.search(words))
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -1946,6 +2009,8 @@ class Brain:
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         table = self.table
+        picture = self._picture(table)
+        self._want_picture = False
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -1986,6 +2051,7 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            picture=picture,
         )
         context = build_context(**parts)
         self.heard = len(self.transcript)
@@ -1994,7 +2060,10 @@ class Brain:
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         )
         self.feedback = []
-        images = list(frames) + self.extra_images
+        # Element first: a rich list is the screen, and the screenshot goes
+        # along only when the turn needs it (`_picture`), as a lighter copy.
+        shots = [lighter(f) for f in frames] if table is not None and table.rich else list(frames)
+        images = (shots if picture else []) + self.extra_images
         self.extra_images = []
         prompt = system_prompt(
             self.space,
@@ -2006,6 +2075,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),
         )
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -2020,6 +2090,8 @@ class Brain:
             request_t=request_t,
             context=logged,
             elements=len(table) if table else 0,
+            controls=table.controls() if table else 0,
+            picture=picture,
         )
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
@@ -2071,6 +2143,7 @@ class Brain:
                 if isinstance(p, Rejected):
                     self.print(f"rejected: {p.raw!r} ({p.reason})")
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
+                    self._want_picture = True
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
                 n_cmds += 1
@@ -2181,6 +2254,7 @@ class Brain:
         )
         if n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
+            self._want_picture = True
             if parser.prose:
                 self.print(f"model prose (ignored): {parser.prose[-1][:160]!r}")
         # App-response watchers keep running into the next turn: they only
@@ -2357,6 +2431,7 @@ class Brain:
             if answers and (answers[0].probability or 0) >= 0.6:
                 self.print(f"needs_replan p={answers[0].probability:.2f}: stopping this turn")
                 self.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+                self._want_picture = True
                 self.interrupt("needs_replan")
                 return
 
@@ -2579,6 +2654,7 @@ class Brain:
             self.print(f"done refused: {why}")
             self._log("done_check", ok=False, reason=why)
             self.feedback.append(f"You wrote done, but {why}. Check the screen and continue, or say what went wrong.")
+            self._want_picture = True
             return 0.0
         self._verify_held = None
         if self._frames_held_now() and (why := await self._wait_frames()) is not None:
@@ -2662,6 +2738,7 @@ class Brain:
                     await asyncio.sleep(0.1)
                 self.interrupted.clear()
                 self.feedback.append("The user interrupted; re-check the screen before acting.")
+                self._want_picture = True
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")

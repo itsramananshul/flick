@@ -52,7 +52,8 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     "tests/test_elements.py::test_element_command_reaches_the_client_with_its_table": TMP_PATH,
     "tests/test_elements.py::test_planner_gets_the_table_and_acts_by_id": TMP_PATH,
     "tests/test_elements.py::test_stale_element_result_replans_on_a_newer_frame": TMP_PATH,
-    "tests/test_elements.py::test_tables_only_from_a_target_app_client": TMP_PATH,
+    "tests/test_elements.py::test_no_table_from_a_client_that_shares_nothing": TMP_PATH,
+    "tests/test_elements.py::test_whole_screen_client_sends_its_table_and_acts_by_id": TMP_PATH,
     # tests/test_safety_tasks_capture.py
     "tests/test_safety_tasks_capture.py::test_run_logs_are_owner_only": POSIX_MODES,
 }
