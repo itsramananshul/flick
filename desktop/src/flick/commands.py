@@ -40,7 +40,7 @@ from typing import Any, Union
 
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
-from .open_links import link_error
+from .open_links import SCHEME, link_error
 
 # Every drawing verb (draw.py); the `ink ` prefix takes any of them.
 INK_VERBS = draw.DRAW_VERBS
@@ -63,6 +63,7 @@ VERBS = {
     "point",
     "focus",
     "open",
+    "quit",
     "ink",
     "copy",
 } | INK_VERBS
@@ -85,7 +86,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -107,7 +108,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit"}
 MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
@@ -434,6 +435,10 @@ def parse_line(
                 return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable chars)")
             if error := link_error(text):
                 return bad(error)
+        if verb == "quit" and not (
+            text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable() and not SCHEME.match(text.strip())
+        ):
+            return bad(f"quit needs an app name (1-{MAX_OPEN_CHARS} printable chars)")
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]

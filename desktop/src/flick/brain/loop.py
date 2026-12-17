@@ -39,10 +39,11 @@ from ..commands import (
     parse_line,
     quote,
 )
+from ..audio.utterance import is_close_request
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..open_links import SCHEME
-from ..providers.base import Message, Provider, ProviderError, unreadable_reply
+from ..providers.base import Message, Provider, ProviderError, busy_reply, unreadable_reply
 from ..redact import error_text
 from ..safety.gate import (
     AX_FOCUS_FAILED,
@@ -192,6 +193,14 @@ def sends_keys(cmd: Command) -> bool:
     return cmd.verb == "hold" and cmd.args.get("key") != "mouse"
 
 
+# Same kind of action, no visible change, this many turns in a row: tell the
+# model to change approach (WARN), then stop and say why (STOP).
+STALL_WARN = 3
+# The longest wait a busy service may ask for before the turn is planned again.
+BUSY_WAIT_MAX_S = 8.0
+STALL_STOP = 5
+
+
 @dataclass
 class BrainConfig:
     max_turns: int = 6
@@ -206,6 +215,9 @@ class BrainConfig:
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
     early_done_threshold: float | None = 0.8
+    # The model service said it was overloaded before any line of a turn ran
+    # (ProviderBusy): wait this long, then plan that turn once more.
+    busy_retry_s: float = 1.0
     replan_check: bool | None = None  # default: on in live mode only
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -526,6 +538,13 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        # Set by follow_up: the user spoke while this task runs (see _await_turn).
+        self._steered = asyncio.Event()
+        # The user asked to close or quit something (is_close_request), and
+        # the line that did it once it ran: the task ends there and no other
+        # line of the turn runs (it must never close the next tab or window).
+        self._close_task = False
+        self._closed: str | None = None
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
         self._answering = False
@@ -568,6 +587,11 @@ class Brain:
         self._turn_actions: list[str] = []
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
+        # Turns in a row whose actions had the same shape (stall_shape) and
+        # changed nothing on screen: scroll 920 650 0 650, then 0 700, then
+        # 0 550 ... is one stalled action, whatever the amounts.
+        self._stall_shape: tuple[str, ...] = ()
+        self._stall_streak = 0
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
@@ -634,9 +658,38 @@ class Brain:
         the model folds it into the task instead of a second task starting."""
         self.transcript.append(text)
         self.feedback.append(
-            f"The user just said: {text!r}. Fold it into the task now: it can add a step, "
-            "change what is left, or replace the rest of the task."
+            f"The user just said: {text!r}. It is their latest instruction and wins over the task line: "
+            "if it asks for something else, drop the old goal and do only this; if it adds or changes a "
+            "step, fold it in. Ignore it only when it is clearly not meant for you."
         )
+        # Steer: a turn planned before this was said is cancelled (its model
+        # call and the lines it has not run yet), and the next turn plans
+        # from the newest instruction (run, _await_turn).
+        self._steered.set()
+
+    async def _await_turn(self, turn_task: asyncio.Task):
+        """The turn's (commands, stopped), or None when the user spoke after
+        its prompt was built: then the turn is cancelled (the model call ends
+        and its queued lines never run) so the next one acts on what they
+        said. A follow-up the prompt already carried leaves the turn alone."""
+        try:
+            while True:
+                steer = asyncio.create_task(self._steered.wait())
+                try:
+                    await asyncio.wait({turn_task, steer}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    steer.cancel()
+                if turn_task.done():
+                    return turn_task.result()
+                self._steered.clear()
+                if self.unheard() and not self.killswitch.stopped:
+                    turn_task.cancel()
+                    await asyncio.gather(turn_task, return_exceptions=True)
+                    return None
+        except asyncio.CancelledError:
+            turn_task.cancel()
+            await asyncio.gather(turn_task, return_exceptions=True)
+            raise
 
     def unheard(self) -> list[str]:
         """What the user said after the last prompt was built: no turn saw it."""
@@ -1401,6 +1454,16 @@ class Brain:
             if assessment is not None:
                 assessment.cancel()
             return
+        if self._closed is not None and cmd.verb not in ("say", "done", "note"):
+            # The close the user asked for already ran: nothing else runs.
+            self._not_run(cmd)
+            timing.dispatched_t = self.clock.now()
+            timing.extra["skipped"] = "closed"
+            self.confirmed.append(f"{cmd.as_written} (skipped: the close the user asked for already ran)")
+            self._log("close_skipped", line=cmd.raw)
+            if assessment is not None:
+                assessment.cancel()
+            return
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
@@ -1581,6 +1644,9 @@ class Brain:
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
+        if res.error is None and self._close_task and self._closer(cmd):
+            self._closed = cmd.as_written
+            self._log("close_ran", line=cmd.raw)
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
             if SCHEME.match(cmd.args["text"].strip()):
@@ -1589,7 +1655,18 @@ class Brain:
                 self._opened = res.opened_app or cmd.args["text"]
         if cmd.verb == "type" and res.error is None and res.field_value is not None:
             self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
-        if res.error:
+        if res.error and cmd.verb == "quit" and res.error.startswith("quit_blocked"):
+            # The app asked something before quitting (unsaved changes): it
+            # is never forced. Escape once dismisses the dialog and keeps the
+            # work; the model tells the user.
+            # The Mac client pressed Escape once on that app's dialog.
+            timing.extra["error"] = res.error
+            self.feedback.append(
+                f"{cmd.as_written} did not finish: {cmd.args['text']} showed a dialog (most likely unsaved "
+                "changes). Flick pressed Escape once and left the app open. Do not quit it another way: "
+                "say so to the user in one short say line, then done."
+            )
+        elif res.error:
             timing.extra["error"] = res.error
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
@@ -1597,6 +1674,16 @@ class Brain:
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
+
+    def _closer(self, cmd: Command) -> bool:
+        """The line quits an app or closes a window or tab: `quit`, or a
+        close shortcut (cmd+w, cmd+q; ctrl+w, alt+f4 on Windows)."""
+        if cmd.verb == "quit":
+            return True
+        if cmd.verb != "press":
+            return False
+        keys = {str(k) for k in cmd.args.get("keys", [])}
+        return any(c <= keys for c in self.gate.close_combos)
 
     def _stop_on_refused(self, cmd: Command, why: str) -> None:
         # A release counts too: a declined `release mouse` lets go where the
@@ -2084,6 +2171,8 @@ class Brain:
         else:
             self._repeat_streak = 0
         self._prev_actions = list(acts)
+        if self._stalled(acts, moved, result):
+            return True
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
             result.error = ("skipped a third attempt at the same actions: " + "; ".join(self._repeat_blocked))[:300]
@@ -2093,6 +2182,59 @@ class Brain:
                 "You wrote exactly the same actions as last turn: " + "; ".join(acts) + ". They did not finish "
                 "the task. Do something different, or say what is blocking you. The same actions again will be "
                 "skipped."
+            )
+        return False
+
+    @staticmethod
+    def action_shape(acts: list[str]) -> tuple[str, ...]:
+        """What kind of actions a turn ran, without amounts: the verb, the
+        place on a 100 px grid for pointer verbs, the key for press. Typed
+        text never appears (it may be private)."""
+        shape = set()
+        for line in acts:
+            parts = line.split()
+            if not parts:
+                continue
+            verb = parts[0]
+            if verb in ("click", "double", "move", "scroll", "drag") and len(parts) >= 3:
+                try:
+                    verb += f"@{int(float(parts[1])) // 100},{int(float(parts[2])) // 100}"
+                except ValueError:
+                    pass
+            elif verb == "press" and len(parts) >= 2:
+                verb += " " + parts[1]
+            shape.add(verb)
+        return tuple(sorted(shape))
+
+    def _stalled(self, acts: list[str], moved: bool, result: RunResult) -> bool:
+        """Count turns of the same kind of action that changed nothing. At
+        STALL_WARN in a row the model is told to change approach; at
+        STALL_STOP the run stops and says why. The turn count stays as set."""
+        shape = self.action_shape(acts)
+        if moved or not shape:
+            self._stall_shape, self._stall_streak = (), 0
+            return False
+        if shape == self._stall_shape:
+            self._stall_streak += 1
+        else:
+            self._stall_shape, self._stall_streak = shape, 1
+        what = ", ".join(v.split("@")[0] for v in shape)
+        if self._stall_streak >= STALL_STOP:
+            result.status = "stuck"
+            result.summary = (
+                f"Stopped: {what} changed nothing on screen {self._stall_streak} turns in a row, "
+                "also after trying another way"
+            )
+            result.error = result.summary
+            self._log("stalled", turns=self._stall_streak, shape=list(shape))
+            return True
+        if self._stall_streak == STALL_WARN:
+            self._log("stall_warning", turns=self._stall_streak, shape=list(shape))
+            self.feedback.append(
+                f"Your last {STALL_WARN} turns did the same kind of action ({what}) and the screen did not change "
+                "at all. It is not working: change approach now (another control, the keyboard instead of the "
+                "mouse or the other way round, click into the page or window first, another route to the same "
+                "goal). If nothing can work, say what is blocking you and write done."
             )
         return False
 
@@ -2387,10 +2529,12 @@ class Brain:
                 error="no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)",
             )
         utterance = self.transcript[-1] if self.transcript else task
+        self._close_task, self._closed = is_close_request(utterance) or is_close_request(task), None
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
+        rebusy = False  # this turn was already planned again after the service said it was busy
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -2456,7 +2600,21 @@ class Brain:
                 self._hold.set()
                 self._hold = None
             try:
-                n, stopped = await turn_task
+                got = await self._await_turn(turn_task)
+                if got is None:
+                    # Steered: the user's newest words win. The cancelled
+                    # turn does not count, and the time budget starts again.
+                    self.print("steered: the user spoke; planning again from what they said")
+                    self._log("steered", turn=turn, said=self.unheard()[-1][:200])
+                    await self._let_go_before_exit("steered")
+                    self.executor.release_all()
+                    self._stall_shape, self._stall_streak = (), 0
+                    self._done_summary = None
+                    self._close_task = is_close_request(self.transcript[-1]) if self.transcript else self._close_task
+                    start = self.clock.now()
+                    turn -= 1
+                    continue
+                n, stopped = got
             except Exception as exc:
                 unreadable = self._model_failed and unreadable_reply(exc)
                 if unreadable and not reread and self._turn_commands == 0 and not self.killswitch.stopped:
@@ -2473,7 +2631,26 @@ class Brain:
                     )
                     turn -= 1  # the same turn again
                     continue
+                busy = self._model_failed and busy_reply(exc)
+                if busy and (getattr(exc, "retry_after", None) or 0) > BUSY_WAIT_MAX_S:
+                    busy = False  # it asked for a longer wait than a turn should hang on
+                if busy and not rebusy and self._turn_commands == 0 and not self.killswitch.stopped:
+                    # The service was overloaded and nothing of this turn ran:
+                    # after a short pause, plan the same turn once more. Once
+                    # per turn; a second refusal ends the run below.
+                    rebusy = True
+                    self.print(f"model service busy ({error_text(exc, limit=200)}); planning this turn once more")
+                    self._log("turn_retry", turn=turn, error=error_text(exc, limit=500), reason="busy")
+                    wait = getattr(exc, "retry_after", None)
+                    await asyncio.sleep(max(0.0, self.cfg.busy_retry_s if wait is None else min(wait, BUSY_WAIT_MAX_S)))
+                    turn -= 1  # the same turn again
+                    continue
                 result.status, result.error = "error", error_text(exc)
+                if busy and rebusy:
+                    result.error = (
+                        f"{error_text(exc, limit=200)}, also when Flick asked again. Try again in a few "
+                        "minutes, or pick another model."
+                    )
                 if unreadable and reread:
                     result.error = (
                         "the model server could not read the model's reply twice in a row, so the task "
@@ -2482,8 +2659,15 @@ class Brain:
                 if self._model_failed:
                     result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
                 break
-            reread = False
+            reread = rebusy = False
             result.commands += n
+            if self._closed is not None and not self.killswitch.stopped:
+                # What the user asked to close is closed: the task is done.
+                # Never on to the next window or tab.
+                result.status = "done"
+                result.summary = self._done_summary or f"Closed ({self._closed})"
+                self._log("close_done", turn=turn, line=self._closed)
+                break
             if self.killswitch.stopped:  # also when a line stopped it after the stream ended
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break

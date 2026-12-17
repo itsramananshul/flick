@@ -23,6 +23,8 @@ Adapter conventions (all providers, including the OpenAI ones):
 
 from __future__ import annotations
 
+import re
+
 import time
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Protocol, Sequence, runtime_checkable
@@ -65,6 +67,39 @@ class ProviderError(RuntimeError):
         from ..redact import redact
 
         super().__init__(*(redact(a) if isinstance(a, str) else a for a in args))
+
+
+class ProviderBusy(ProviderError):
+    """The model service said it is overloaded before any line of the reply
+    went out. Nothing of the turn ran, so planning it again after a short
+    pause is safe and often works; the brain does that once per turn.
+    `retry_after`: the wait the service asked for (seconds), when it said."""
+
+    def __init__(self, message: str = "", retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+# HTTP statuses that mean "busy, ask again later": rate limit and overload.
+BUSY_STATUSES = frozenset({429, 502, 503})
+
+
+def retry_after_s(header: str | None, body: str = "") -> float | None:
+    """The wait a busy service asked for: Retry-After in seconds, else
+    Google's "retryDelay": "Ns" in the body. None when it did not say."""
+    for raw in (header, (re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body or "") or [None, None])[1]):
+        try:
+            s = float(raw) if raw is not None else None
+        except ValueError:
+            s = None
+        if s is not None and s >= 0:
+            return s
+    return None
+
+
+def busy_reply(exc: BaseException) -> bool:
+    """The model call failed because the service was overloaded (ProviderBusy)."""
+    return isinstance(exc, ProviderBusy)
 
 
 def unreadable_reply(exc: BaseException) -> bool:

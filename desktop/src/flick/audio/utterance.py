@@ -13,6 +13,12 @@
                             waits longer for the rest before acting
   HeldSpeech                always listening: the pieces of one sentence said
                             with pauses, held until the user is done
+  is_fragment(text)         True for a lone letter or filler sound ("S.", "uh"):
+                            not an instruction, never planned or folded in
+  is_new_instruction(text)  True when an utterance said over a running task
+                            is a command of its own ("close Safari", "open
+                            Mail"): it replaces that task instead of being
+                            folded into it ("and faster", "the second one")
 
 Stop words are whole utterances only, so "stop the timer" stays a task.
 """
@@ -235,3 +241,52 @@ class HeldSpeech:
     def clear(self) -> None:
         self.parts.clear()
         self.first = self.ended = 0.0
+
+
+# Said over a running task: an utterance that starts with one of these verbs
+# (after "hey Flick", "okay", "now" ...) is a new command that replaces the
+# task. Anything else ("faster", "the second one", "and also Mail", "no, the
+# blue one") still goes into the running task. English only: other languages
+# keep folding, and the prompt tells the model that the latest instruction
+# replaces the task where they differ (brain/loop.py follow_up).
+_COMMAND_VERBS = set(
+    "open close quit exit launch start go search find google play pause resume show hide "
+    "type write send reply forward click press select scroll switch create make delete remove call "
+    "read tell turn set put take copy paste save download upload check log sign buy order book "
+    "navigate visit watch compose email text message mute unmute minimize maximize zoom shut lock".split()
+)
+_LEAD_FILLER = re.compile(r"^(?:(?:hey|hi|ok|okay|now|please|flick|so|alright|right|actually|instead)\s+)+")
+_ADDITIVE = re.compile(r"^(?:and|also|then|too|plus|but|after that|or|no|not|don't|dont)\b")
+_FILLER_SOUNDS = {"uh", "um", "hm", "hmm", "er", "ah", "oh", "mm", "huh"}
+
+
+def is_fragment(text: str) -> bool:
+    """A lone letter or a filler sound: "S.", "uh", "hm". Never an instruction."""
+    s = _norm(clean_transcript(text))
+    return len(s.replace(" ", "")) <= 1 or s in _FILLER_SOUNDS
+
+
+_CLOSE_LEAD = re.compile(r"^(?:(?:can|could|would|will)\s+you\s+|i\s+want\s+you\s+to\s+|go\s+ahead\s+and\s+)")
+_CLOSE_VERBS = {"close", "quit", "exit", "shut"}
+
+
+def is_close_request(text: str) -> bool:
+    """The instruction is to close or quit something ("close Safari", "can
+    you quit Calculator"). Such a task ends once that one close ran: it never
+    goes on to close the next window or tab (brain/loop.py)."""
+    s = _norm(clean_transcript(text or ""))
+    s = _CLOSE_LEAD.sub("", _LEAD_FILLER.sub("", s))
+    words = s.split()
+    return bool(words) and words[0] in _CLOSE_VERBS
+
+
+def is_new_instruction(text: str) -> bool:
+    """A command of its own, said while a task runs ("close Safari", "now
+    open Mail"): it replaces that task. Additions, corrections and anything
+    that is not a verb-led command stay with the running task."""
+    s = _norm(clean_transcript(text))
+    if _ADDITIVE.match(s):
+        return False
+    words = _LEAD_FILLER.sub("", s).split()
+    # "open" or "close" alone is too little to replace a task.
+    return len(words) >= 2 and words[0] in _COMMAND_VERBS

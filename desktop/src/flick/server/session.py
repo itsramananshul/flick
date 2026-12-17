@@ -20,7 +20,7 @@ from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import HeldSpeech, clean_transcript, heard_speech, is_stop
+from ..audio.utterance import HeldSpeech, clean_transcript, heard_speech, is_fragment, is_new_instruction, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT, WINDOWS_BACKGROUND_HINT
 from ..commands import PIXELS
@@ -191,7 +191,9 @@ def failure_message(result) -> str:
     elif result.status == "stuck":
         # The repeat guard's reason quotes the repeated lines, which can hold
         # text the model typed: never echoed to the overlay, History or log.
-        text = "Stopped: the same actions kept repeating without progress"
+        # The stall guard's summary names verbs only (brain/loop.py _stalled).
+        stall = result.summary if (result.summary or "").startswith("Stopped: ") else ""
+        text = stall or "Stopped: the same actions kept repeating without progress"
     elif result.status == "stopped":
         text = "Task stopped" + (f": {result.summary}" if result.summary and result.summary != "stopped" else "")
     else:
@@ -610,7 +612,11 @@ class Session:
         a model task runs, it goes into that task's next turn. Otherwise it is
         held with the pieces before it (a sentence said with pauses is one
         instruction) and starts the next task once the user is done and the
-        turn is free. `ended`: when its audio ended (monotonic)."""
+        turn is free. `ended`: when its audio ended (monotonic).
+        A lone letter or filler sound ("S.", "uh") is dropped: it is not an
+        instruction, and planning it only asks "What would you like?"."""
+        if is_fragment(text):
+            return
         if not self.sentence and self.fold(text):
             return
         self.sentence.add(text, time.monotonic() if ended is None else ended)
@@ -624,6 +630,8 @@ class Session:
             b = self.planning_next[1]  # started, not planning yet
         if b is None or self.job is None or self.job.done() or self.stopping:
             return False
+        if is_new_instruction(text):
+            return False  # a command of its own: it replaces the task (act_on_sentence)
         b.follow_up(text)
         if self.current is not None:
             self.tasks.note_for(self.current, f"User added: {text}")
@@ -645,6 +653,9 @@ class Session:
             if self.fold(self.sentence.text):
                 self.sentence.clear()
                 continue
+            if self.replaceable() and is_new_instruction(self.sentence.text):
+                await self.replace_task(self.sentence.take())
+                continue
             if self.turn_busy():
                 busy_until = busy_until or now + HANDS_FREE_WAIT_S
                 if now < busy_until:
@@ -661,6 +672,35 @@ class Session:
                 await self.emit("error", code="missing_key", message=str(exc))
             except Exception as exc:
                 await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
+
+    def replaceable(self):
+        """A planner task runs (as for fold) and no stop or Live act is under
+        way. An instant command is not replaced: it ends in a moment and the
+        next instruction waits for it."""
+        b = self.planning
+        if b is None and self.planning_next is not None and self.planning_next[0] is self.job:
+            b = self.planning_next[1]
+        return b is not None and self.job is not None and not self.job.done() and not self.stopping and not self.acting
+
+    async def replace_task(self, text):
+        """Always listening: a new command said over a running task ("close
+        Safari" while it scrolls) ends that task and starts the new one. The
+        running task never sees it as a follow-up, so it cannot go back to
+        its old goal on the next turn."""
+        if self.current is not None:
+            self.tasks.note_for(self.current, f"Replaced by: {text}")
+        if self.telemetry:
+            self.telemetry.event("task_replaced", task_id=self.current)
+        await self.stop(notify=False)
+        if self.guard_tripped():
+            return
+        try:
+            await self.start(text, user=True)  # spoken by the user
+        except MissingKey as exc:
+            self.last_error = str(exc)
+            await self.emit("error", code="missing_key", message=str(exc))
+        except Exception as exc:
+            await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
 
     def follow_up_late(self, b, result):
         """What the user said after the finished task's last turn was planned:

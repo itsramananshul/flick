@@ -38,9 +38,16 @@ public struct SpeechSettings: Equatable, Sendable {
     public var voice: String?
     /// 0...1, 0.5 is normal speed.
     public var rate: Double = 0.5
+    /// Reply in kind: with `enabled` off, still speak the replies to what the
+    /// user said aloud (push to talk or always listening), on this Mac's own
+    /// voice. Set while the user has not chosen spoken replies either way; a
+    /// user who turned them off hears nothing (AppState.speechSettings).
+    public var spokenRequests = false
 
-    public init(enabled: Bool = false, engine: Engine = .system, voice: String? = nil, rate: Double = 0.5) {
+    public init(enabled: Bool = false, engine: Engine = .system, voice: String? = nil, rate: Double = 0.5,
+                spokenRequests: Bool = false) {
         self.enabled = enabled
+        self.spokenRequests = spokenRequests
         self.engine = engine
         self.voice = voice
         self.rate = rate
@@ -53,9 +60,9 @@ public enum Speech {
     /// The engine for these settings, or nil when voice is off. The cloud
     /// voice needs an OpenAI key; without one the on-device voice speaks.
     public static func make(_ s: SpeechSettings, openAIKey: () -> String?) -> SpeechEngine? {
-        guard s.enabled else { return nil }
+        guard s.enabled || s.spokenRequests else { return nil }
         let local = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
-        if s.engine == .openai, let key = openAIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+        if s.enabled, s.engine == .openai, let key = openAIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             let voice = s.voice.flatMap { SpeechSettings.cloudVoices.contains($0) ? $0 : nil } ?? "alloy"
             return OpenAISpeech(key: key, voice: voice, rate: s.rate, fallback: local)
         }

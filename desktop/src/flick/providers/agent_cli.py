@@ -199,7 +199,7 @@ def reply(vendor: str, raw: bytes) -> str:
 class CLIPlanner:
     supports_audio_in = False
     coordinate_space = "pixels"
-    timeout = 90.0
+    timeout = 45.0
 
     def __init__(self, vendor: str, model: str):
         self.vendor = vendor

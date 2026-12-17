@@ -1482,6 +1482,11 @@ class SafetyGate:
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        if cmd.verb == "quit":
+            # Quitting an app asks in Auto; with confirmations off (Full
+            # access) it runs. It is never forced: an app with unsaved work
+            # asks the user itself.
+            return Verdict("confirm", f"{CLOSE_REASON}: quit {cmd.args['text']}")
         if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             v = self.text_rules(text)

@@ -592,6 +592,10 @@ class SessionBrain(Brain):
             # the model gets the feedback line, nothing was acted on, the run
             # goes on. Interrupting here dropped the turn's `done` (public #938).
             return
+        if error and cmd.verb == "quit" and error.startswith("quit_blocked"):
+            # The app asked about unsaved work and was left open (Escape
+            # once): the model tells the user next turn (Brain._dispatch).
+            return
         if error or timing.extra.get("verdict") == "deny":
             self._done_summary = None
             # A previous click may have succeeded. Its screen cannot verify the refused step.

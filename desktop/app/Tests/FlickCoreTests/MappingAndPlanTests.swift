@@ -97,8 +97,14 @@ import Testing
         var held = HeldState()
         let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
         let evs = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: 0, dy: 120), mapping: m, held: &held)
-        #expect(evs[1].dy == -3)
+        #expect(evs[1].dy == -120)  // pixel units, down is negative
         let small = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: 0, dy: -5), mapping: m, held: &held)
-        #expect(small[1].dy == 1)
+        #expect(small[1].dy == 5)
+        // Screenshot pixels become points: a 2x shot scrolls half as many points.
+        let retina = Mapping(shotW: 200, shotH: 200, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 2))
+        let r = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: 30, dy: 650), mapping: retina, held: &held)
+        #expect(r[1].dy == -325 && r[1].dx == -15)
+        let tiny = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: 0, dy: 1), mapping: retina, held: &held)
+        #expect(tiny[1].dy == -1)  // never rounded to nothing
     }
 }

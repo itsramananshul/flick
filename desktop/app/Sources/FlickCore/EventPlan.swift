@@ -75,7 +75,6 @@ public struct HeldState: Equatable, Sendable {
 }
 
 public enum EventPlanner {
-    public static let scrollPxPerLine = 40
     public static let typeChunk = 20  // CGEventKeyboardSetUnicodeString takes up to 20 UTF-16 units
 
     public enum PlanError: Error, Equatable { case noMapping }
@@ -117,12 +116,20 @@ public enum EventPlanner {
             return evs
         case .scroll(let x, let y, let dx, let dy):
             let (gx, gy) = try g(x, y)
-            func lines(_ d: Int) -> Int {
+            // The command's DX DY are screenshot pixels, DY > 0 down. The OS
+            // event is a pixel-unit wheel event in points, positive up: the
+            // sign flips once here, nothing is rounded to wheel lines (a line
+            // is an app's own amount, and a background WebKit view ignored
+            // the line events while the same pixels scroll it).
+            func points(_ d: Int, _ ptPerPx: Double) -> Int {
                 guard d != 0 else { return 0 }
-                let l = -Int((Double(d) / Double(scrollPxPerLine)).rounded())
-                return l != 0 ? l : (d > 0 ? -1 : 1)
+                let v = -Int((Double(d) * ptPerPx).rounded())
+                return v != 0 ? v : (d > 0 ? -1 : 1)
             }
-            return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
+            guard let m = mapping else { throw PlanError.noMapping }
+            let sx = m.display.widthPt / Double(m.shotW), sy = m.display.heightPt / Double(m.shotH)
+            return [OSEvent(.mouseMove, x: gx, y: gy, flags: f),
+                    OSEvent(.scroll, x: gx, y: gy, flags: f, dx: points(dx, sx), dy: points(dy, sy))]
         case .type(let text):
             var evs: [OSEvent] = []
             var chunk = ""
@@ -181,7 +188,7 @@ public enum EventPlanner {
             return []
         case .pressElement, .typeElement, .focusElement:
             return []  // acted on through accessibility, not planned as OS events
-        case .open:
+        case .open, .quit:
             return []  // done through NSWorkspace, not OS input events
         case .copyRegion:
             return []  // writes the clipboard, not OS input events

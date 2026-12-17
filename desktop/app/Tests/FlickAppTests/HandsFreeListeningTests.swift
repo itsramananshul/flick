@@ -204,3 +204,58 @@ private final class Rig {
     #expect(!r.state.handsFree)
     #expect(r.mic.stops == 1)
 }
+
+/// Live on the Mac: "Hi flick" got say "Hi! How can I help?" and the island
+/// went straight back to Listening, so the reply was never seen. A reply now
+/// stays while it is spoken and 3 s after, and the user speaking ends it.
+@MainActor @Test func aReplyStaysWhileSpokenAndThreeSecondsAfter() {
+    let r = Rig()
+    var now: TimeInterval = 100
+    r.state.replyClock = { now }
+    #expect(AppState.replyReadTime("Hi!") + AppState.replyLinger >= 5, "a reply nobody hears stays at least 5 s")
+    r.state.startHandsFree()
+    r.state.showReply("  Hi! How can I help?  ")
+    #expect(r.state.reply == "Hi! How can I help?")
+    r.voice.speak("Hi! How can I help?")
+    now += 20  // a long reply, still being spoken
+    r.state.checkReply()
+    #expect(r.state.reply != nil, "never cut off while Flick is still saying it")
+    r.voice.speaking = false
+    now += AppState.replyLinger - 0.5
+    r.state.checkReply()
+    #expect(r.state.reply != nil, "still shown just after the voice ends")
+    now += 1
+    r.state.checkReply()
+    #expect(r.state.reply == nil, "gone 3 s after it was spoken")
+
+    // Never spoken (voice off): it stays for its reading time plus 3 s.
+    r.state.showReply("I'm good, thanks for asking!")
+    now += AppState.replyReadTime("I'm good, thanks for asking!") + AppState.replyLinger - 0.5
+    r.state.checkReply()
+    #expect(r.state.reply != nil)
+    now += 1
+    r.state.checkReply()
+    #expect(r.state.reply == nil)
+
+    // Said mid-task: its time starts when the task ends and it is in sight.
+    r.state.showReply("Found it.")
+    r.state.overlay.model.set(state: .working)
+    now += 30
+    r.state.checkReply()
+    #expect(r.state.reply == "Found it.")
+    r.state.overlay.model.set(state: .done)
+    r.state.checkReply()
+    now += AppState.replyReadTime("Found it.") + AppState.replyLinger - 0.5
+    r.state.checkReply()
+    #expect(r.state.reply != nil, "the full time after the task ended")
+    now += 1
+    r.state.checkReply()
+    #expect(r.state.reply == nil)
+
+    // The user talks again: their words take the island at once.
+    r.state.showReply("What would you like me to open?")
+    r.mic.say(quiet(300))
+    r.mic.say(tone(500, dbfs: -15))
+    #expect(r.state.hearing)
+    #expect(r.state.reply == nil)
+}

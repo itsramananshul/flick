@@ -255,8 +255,14 @@ final class AppState: ObservableObject {
     /// default) and never in a quiet session.
     var liveVoice: Bool { voiceOn && !quietSessions }
 
+    /// Replies to what the user said aloud are spoken on this Mac's voice
+    /// until they choose Speak replies either way (no "voiceOn" saved yet):
+    /// a spoken "hi, how are you?" gets a spoken answer. Turned off, nothing
+    /// is spoken; turned on, every reply is, in the chosen voice.
     var speechSettings: SpeechSettings {
-        SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate)
+        let undecided = defaults.object(forKey: "voiceOn") == nil
+        return SpeechSettings(enabled: voiceOn, engine: voiceEngine, voice: voiceName.isEmpty ? nil : voiceName, rate: voiceRate,
+                              spokenRequests: !voiceOn && undecided)
     }
 
     /// The running session keeps its engine; swap it for the new settings.
@@ -310,6 +316,17 @@ final class AppState: ObservableObject {
     @Published var openMovedNote: String?
     /// The latest answer Flick gave in words (Copy / Insert).
     @Published var answer: String?
+    /// A reply Flick just gave (a `say` line: "Hi! How can I help?"), shown
+    /// in the island instead of Listening or the ask field. Live on the Mac
+    /// it was never seen: always listening went straight back to Listening.
+    /// It stays while it is spoken and `replyLinger` after (at least its
+    /// reading time when nothing speaks), and goes once the user speaks again.
+    @Published var reply: String?
+    static let replyLinger: TimeInterval = 3
+    var replyClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private var replySince: TimeInterval = 0
+    private var replyLastSpoke: TimeInterval = 0
+    private var replyTimer: Timer?
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
@@ -845,6 +862,7 @@ final class AppState: ObservableObject {
         s.events.say = { [weak self] text in
             self?.demoSaid = text
             self?.showAnswer(text)
+            self?.showReply(text)
         }
         s.events.label = { [weak self] l in self?.label = FlickState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
@@ -1269,6 +1287,7 @@ final class AppState: ObservableObject {
     private func heardSpeechStart(_ gen: Int) {
         guard handsFree, audioGeneration == gen else { return }
         session?.stopSpeaking()
+        endReply()  // the user is talking: their words take the island
         session?.resumeInput()  // a new instruction after Esc Esc, like typed text
         hearing = true
         if pillShowsMicState { overlay.model.set(state: .listening) }
@@ -1302,6 +1321,47 @@ final class AppState: ObservableObject {
     var chosenMicrophone: UInt32? {
         guard companion.microphoneUID != nil else { return nil }
         return MicrophoneChoice.resolve(uid: companion.microphoneUID, in: microphones.inputDevices())?.id
+    }
+
+    func showReply(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, forcedMode == nil else { return }
+        reply = t
+        replySince = replyClock()
+        replyLastSpoke = replySince
+        replyTimer?.invalidate()
+        replyTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.checkReply() }
+    }
+
+    /// Reading time for a reply nobody hears: about 2.5 words a second, and
+    /// with `replyLinger` never under 5 s in sight (a short "Hi!" too).
+    static func replyReadTime(_ text: String) -> TimeInterval {
+        max(2.5, Double(text.split(whereSeparator: \.isWhitespace).count) / 2.5)
+    }
+
+    /// Ends the reply once it has been spoken (or read) and `replyLinger` has passed.
+    func checkReply() {
+        guard let r = reply else { return endReply() }
+        let now = replyClock()
+        let st = overlay.model.state
+        if st.busy && st != .listening {
+            // Said mid-task: the island shows the step until the task ends,
+            // so the reply's time starts once it is in sight.
+            replySince = now
+            return
+        }
+        if session?.speaker?.isSpeaking == true {
+            replyLastSpoke = now
+            return
+        }
+        let shownUntil = max(replyLastSpoke, replySince + Self.replyReadTime(r)) + Self.replyLinger
+        if now >= shownUntil { endReply() }
+    }
+
+    func endReply() {
+        replyTimer?.invalidate()
+        replyTimer = nil
+        if reply != nil { reply = nil }
     }
 
     func showAnswer(_ text: String) {
@@ -1462,6 +1522,7 @@ extension Step {
         case .typeElement(_, let t): return "Typed \"\(t)\""
         case .focusElement: return "Focused"
         case .open(let name): return "Opened \(name)"
+        case .quit(let name): return "Quit \(name)"
         case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
         case .draw(let d): return DrawWords.done(d)
         case .clearInk: return "Cleared the drawings"

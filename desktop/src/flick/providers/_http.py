@@ -10,7 +10,7 @@ import httpx
 
 from ..config import _is_loopback
 from ..redact import redact_provider_text
-from .base import ProviderError, StreamTiming
+from .base import BUSY_STATUSES, ProviderBusy, ProviderError, StreamTiming, retry_after_s
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
 USER_AGENT = "flick/0.1"
@@ -112,7 +112,13 @@ async def sse_json(
             timing.mark_headers()
         if resp.status_code >= 400:
             body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+            text = f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}"
+            if resp.status_code in BUSY_STATUSES:
+                # Rate limited or overloaded before any of the reply: the
+                # brain asks again after the wait the service named.
+                wait = retry_after_s(resp.headers.get("retry-after"), body.decode("utf-8", "replace"))
+                raise ProviderBusy(text, retry_after=wait)
+            raise ProviderError(text)
         pending: list[str] = []
         async for data in _sse_data(resp):
             if data is None:

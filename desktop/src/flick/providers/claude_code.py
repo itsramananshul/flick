@@ -13,6 +13,7 @@ import re
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import AsyncIterator, Sequence
 
@@ -87,11 +88,17 @@ async def _reply(reader: asyncio.StreamReader) -> str:
     return result
 
 
+# A signed-in check holds this long (s) for the same CLI: asking
+# `claude auth status` before every turn added its run time to each turn.
+AUTH_FRESH_S = 300.0
+_signed_in: dict[str, float] = {}  # CLI path -> monotonic time it said signed in
+
+
 class ClaudeCodeProvider:
     supports_images = True
     supports_audio_in = False
     coordinate_space = "pixels"
-    timeout = 90.0
+    timeout = 45.0
 
     def __init__(self, model: str):
         self.model = model or "default"
@@ -107,11 +114,15 @@ class ClaudeCodeProvider:
         if not exe:
             raise ProviderError("No trusted Claude Code CLI found. Install Claude Code and sign in first.")
         child = accounts.child_env(cli, exe, env, home)
-        with tempfile.TemporaryDirectory(prefix="flick-auth-") as cwd:
-            status = await asyncio.to_thread(accounts.run_status, [exe, *cli.args], child, cwd)
-        if not status or cli.classify(*status) != accounts.SIGNED_IN:
-            raise ProviderError("Sign in with your Claude account, then check claude auth status in Terminal.")
-        del status
+        checked = _signed_in.get(str(exe))
+        if checked is None or time.monotonic() - checked > AUTH_FRESH_S:
+            _signed_in.pop(str(exe), None)
+            with tempfile.TemporaryDirectory(prefix="flick-auth-") as cwd:
+                status = await asyncio.to_thread(accounts.run_status, [exe, *cli.args], child, cwd)
+            if not status or cli.classify(*status) != accounts.SIGNED_IN:
+                raise ProviderError("Sign in with your Claude account, then check claude auth status in Terminal.")
+            del status
+            _signed_in[str(exe)] = time.monotonic()
         args = [] if self.model == "default" else ["--model", self.model]
         with tempfile.TemporaryDirectory(prefix="flick-claude-") as cwd:
             proc = await asyncio.create_subprocess_exec(
@@ -127,6 +138,7 @@ class ClaudeCodeProvider:
                 proc.stdin.close()
                 text = await _reply(proc.stdout)
                 if await proc.wait() != 0:
+                    _signed_in.pop(str(exe), None)  # signed out since? check again next turn
                     raise ProviderError(REFUSED)
                 return text
             finally:

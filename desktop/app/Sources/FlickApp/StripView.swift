@@ -143,11 +143,11 @@ struct StripView: View {
 
     @ViewBuilder var islandRow: some View {
         switch island {
-        case .ask: askRow
-        case .listen: listenRow
+        case .ask: if let r = shownReply { replyRow(r) } else { askRow }
+        case .listen: if let r = shownReply { replyRow(r) } else { listenRow }
         case .step: stepRow
         case .confirm: confirmRow
-        case .done: doneRow
+        case .done: if let r = shownReply, model.state != .error { replyRow(r) } else { doneRow }
         case .details, .idle: EmptyView()
         }
     }
@@ -220,6 +220,30 @@ struct StripView: View {
             if !notch.present { trailingControls }
         }
         .frame(height: 34)
+    }
+
+    /// Flick's reply (AppState.reply) takes the island's line until the user
+    /// types or speaks again: then their words come first.
+    var shownReply: String? {
+        guard let r = state.reply, state.draft.isEmpty, heardWords.isEmpty, !state.hearing else { return nil }
+        return r
+    }
+
+    func replyRow(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "text.bubble.fill").font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.Strip.signal)
+                .frame(width: 14)
+            Text(text).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.Strip.text)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if !notch.present { trailingControls }
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 34)
+        .transition(.opacity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Flick says: \(text)")
     }
 
     var heardWords: String {
@@ -323,7 +347,6 @@ struct StripView: View {
     /// Without a notch the row holds its own controls at the end.
     @ViewBuilder var trailingControls: some View {
         HStack(spacing: 4) {
-            if state.fullAccess && island != .ask { FullAccessTag() }
             if model.state.busy && model.state != .listening { stopButton }
             if island == .ask { LinkTargetChip(); AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) }
             if island == .ask || island == .done { iconButton("gearshape", help: "Settings", action: openSettings) }
@@ -371,7 +394,8 @@ struct StripView: View {
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.updatesFrequently)
             stateAccessory
-            if state.fullAccess { FullAccessTag() }
+            // The ask island has its own Auto | Full access chip: show one label, not two.
+            if state.fullAccess && island != .ask { FullAccessTag() }
             if expanded {
                 Spacer(minLength: 6)
                 headerTrailing
@@ -400,7 +424,7 @@ struct StripView: View {
             HStack(spacing: 8) {
                 markView
                 if state.handsFree { LiveDot(hearing: state.hearing) }
-                if open && state.fullAccess { FullAccessTag() }
+                if open && state.fullAccess && island != .ask { FullAccessTag() }
             }
             .padding(.leading, open ? 16 : 12)
             .frame(width: side, alignment: .leading)

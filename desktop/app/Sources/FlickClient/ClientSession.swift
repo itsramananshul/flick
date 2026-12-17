@@ -190,6 +190,11 @@ public final class ClientSession {
 
     /// Speaks `say` lines; nil = silent. Replaceable (tests use a fake).
     public var speaker: SpeechEngine?
+    /// Every `say` line is spoken (Speak replies on). Off: only the replies
+    /// to a spoken request, when the settings allow that (spokenRequests).
+    public var speakAll = true
+    /// The latest request was said aloud (audio ended), not typed.
+    public private(set) var lastRequestSpoken = false
 
     /// For a drawing at a point: the window under it (the drawing follows it)
     /// and the password fields of the app to check (frames only). Tests
@@ -237,6 +242,7 @@ public final class ClientSession {
     public func setSpeech(_ settings: SpeechSettings?, key: () -> String?) {
         speaker?.stop()
         speaker = settings.flatMap { Speech.make($0, openAIKey: key) }
+        speakAll = settings?.enabled ?? false
         if let cloud = speaker as? OpenAISpeech {
             cloud.onError = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         }
@@ -500,6 +506,7 @@ public final class ClientSession {
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
+        lastRequestSpoken = false
         resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
@@ -515,6 +522,7 @@ public final class ClientSession {
     /// `handsFree`: always listening ended an utterance (voice activity
     /// detection, not a key): the brain queues it and folds it into a running task.
     public func endAudio(handsFree: Bool = false) {
+        lastRequestSpoken = true
         let p = Displays.pointer
         let point = ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())
         if handsFree {
@@ -976,7 +984,7 @@ public final class ClientSession {
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        if live == nil, !stopped, speakAll || lastRequestSpoken { speaker?.speak(text) }
         events.say(text)
     }
 

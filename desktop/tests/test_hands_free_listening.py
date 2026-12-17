@@ -170,7 +170,9 @@ def test_hands_free_flag_must_be_a_bool(monkeypatch):
 
 def test_speech_while_a_task_runs_is_folded_into_it(monkeypatch):
     async def run():
-        session, events = make_session(monkeypatch, ["search for lo-fi beats"])
+        # An addition to the running task, not a command of its own (a new
+        # command replaces the task: tests/test_spoken_takeover.py).
+        session, events = make_session(monkeypatch, ["and pick the lo-fi one"])
         said = []
         started = []
         session.start = lambda text, **kw: started.append(text) or asyncio.sleep(0)
@@ -181,9 +183,9 @@ def test_speech_while_a_task_runs_is_folded_into_it(monkeypatch):
         try:
             await utterance(session)
             await settle(session)
-            assert said == ["search for lo-fi beats"]
+            assert said == ["and pick the lo-fi one"]
             assert not started, "no second task: the running one takes it"
-            assert "User added: search for lo-fi beats" in session.tasks.notes(task.id)
+            assert "User added: and pick the lo-fi one" in session.tasks.notes(task.id)
             assert not errors(events)
         finally:
             session.job.cancel()
@@ -283,10 +285,11 @@ def test_late_speech_after_the_last_turn_becomes_the_next_task(monkeypatch):
 def test_brain_follow_up_reaches_the_next_prompt_once():
     b = Brain.__new__(Brain)
     b.transcript, b.feedback, b.heard = [], [], 0
+    b._steered = asyncio.Event()
     b.follow_up("search for X")
     assert b.unheard() == ["search for X"]
     assert b.transcript == ["search for X"]
-    assert any("search for X" in f and "Fold it into the task" in f for f in b.feedback)
+    assert any("search for X" in f and "latest instruction and wins" in f for f in b.feedback)
     b.heard = len(b.transcript)  # what building the next prompt records
     assert b.unheard() == []
 

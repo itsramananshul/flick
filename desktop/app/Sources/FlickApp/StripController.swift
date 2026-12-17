@@ -116,7 +116,9 @@ final class StripController {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let typing = !finished && self.panel?.isKeyWindow == true
-            if self.presenter.hovering || self.presenter.details || typing || self.model.state.busy || self.model.confirm != nil {
+            // A reply (AppState.reply) stays in sight until it has been spoken and read.
+            if self.presenter.hovering || self.presenter.details || typing || self.model.state.busy || self.model.confirm != nil
+                || self.state.reply != nil {
                 self.collapseLater(3, finished: finished)
                 return
             }
@@ -162,6 +164,14 @@ final class StripController {
                 default:
                     break
                 }
+            }
+            .store(in: &bag)
+        // A reply opens the island so it is read; it closes again by itself.
+        state.$reply.map { $0 != nil }.removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] shown in
+                guard let self else { return }
+                if shown { self.expand(focus: false, byUser: false) } else if !self.openedByUser { self.collapseLater(1.5) }
             }
             .store(in: &bag)
         state.$letModelSeeFlick.removeDuplicates()

@@ -213,6 +213,30 @@ final class FakeSink: PCMSink {
         #expect(ClientSession(config: SessionConfig()).speaker == nil)
     }
 
+    /// Live on the Mac: "Hi flick" was answered with say "Hi! How can I help?"
+    /// and nothing was heard, because spoken replies were never turned on.
+    /// Until the user chooses, a reply to a spoken request is spoken; a typed
+    /// request stays quiet, and a user who turned replies off hears nothing.
+    @MainActor @Test func repliesToSpokenRequestsAreSpokenUntilTheUserChooses() {
+        var cfg = SessionConfig()
+        cfg.mode = .background
+        cfg.speech = SpeechSettings(enabled: false, engine: .openai, spokenRequests: true)
+        cfg.speechKey = { "k" }
+        let s = ClientSession(config: cfg)
+        #expect(s.speaker is SystemSpeech, "this Mac's voice, never the cloud one the user did not turn on")
+        let fake = FakeSpeech()
+        s.speaker = fake
+        s.speakAll = false
+        s.sendText("what time is it")
+        s.handle(sayEnvelope("typed answer"))
+        #expect(fake.spoken.isEmpty)
+        s.endAudio(handsFree: true)
+        s.handle(sayEnvelope("I'm good, thanks!"))
+        #expect(fake.spoken == ["I'm good, thanks!"])
+        // Turned off on purpose: no engine at all.
+        #expect(Speech.make(SpeechSettings(enabled: false, spokenRequests: false), openAIKey: { "k" }) == nil)
+    }
+
     @MainActor @Test func liveSessionsDoNotDoubleSpeak() throws {
         let s = ClientSession(config: SessionConfig())
         let fake = FakeSpeech()

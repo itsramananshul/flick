@@ -43,10 +43,11 @@ enum Connect {
         switch args.options["tts"] {
         case nil, "off": break
         case "system": cfg.speech = SpeechSettings(enabled: true, engine: .system)
+        case "spoken": cfg.speech = SpeechSettings(enabled: false, spokenRequests: true)  // the app's default: replies to speech only
         case "openai":
             cfg.speech = SpeechSettings(enabled: true, engine: .openai)
             cfg.speechKey = { ProcessInfo.processInfo.environment["OPENAI_API_KEY"] }
-        case let t?: fail("unknown --tts '\(t)' (system|openai|off)")
+        case let t?: fail("unknown --tts '\(t)' (system|spoken|openai|off)")
         }
         if args.flags.contains("overlay") {
             let o = OverlayController()
@@ -65,6 +66,12 @@ enum Connect {
         }
         s.events.connected = { c in
             log("session.created \(c.session) brain=\(c.brain ?? "?") provider=\(c.provider ?? "?") decider=\(c.decider ?? "?")")
+            if let script = args.options["utterances"] {
+                // Always listening, from recordings: each line "DELAY_S file.wav"
+                // (24 kHz mono 16-bit) is sent as microphone audio DELAY_S after
+                // the previous one, then ended like the app's detector does.
+                Utterances.play(script: script, session: s, log: log)
+            }
             if let text = args.options["text"] {
                 // Give capture a moment so the brain has a frame to plan on.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { log("input.text.append \"\(text)\""); s.sendText(text) }
@@ -80,7 +87,10 @@ enum Connect {
         s.events.axQuery = { _, n, ms in log(String(format: "ax.query -> %d elements in %.0f ms", n, ms)) }
         s.events.disconnected = { why in log("disconnected: \(why)"); exit(why.contains("1000") ? 0 : 3) }
         s.events.label = { l in log("label \(l.label)\(l.detail.map { " (\($0))" } ?? "")") }
-        s.events.say = { log("say \"\($0)\"") }
+        s.events.say = { text in
+            log("say \"\(text)\"")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { log("speaking=\(s.speaker?.isSpeaking ?? false)") }
+        }
         s.events.guide = { m in
             func f(_ v: CGFloat) -> String { String(format: "%.1f", Double(v)) }
             var line = "guide \(m.kind)"
@@ -141,5 +151,44 @@ enum Doctor {
             print("     display \(d.id): \(Int(d.widthPt))x\(Int(d.heightPt)) pt @\(d.scale)x origin \(Int(d.x)),\(Int(d.y)) -> frames \(m.shotW)x\(m.shotH)")
         }
         print("     keyboard layout: \(KeyboardLayout.shared.currentLayoutID)  'a' -> key \(KeyboardLayout.shared.keyCode(for: "a").map(String.init) ?? "?")")
+    }
+}
+
+/// `connect --utterances FILE`: hands-free speech from WAV files, through the
+/// same input.audio.end path as the app's always-listening microphone.
+enum Utterances {
+    static func pcm(_ path: String) -> Data? {
+        guard let d = FileManager.default.contents(atPath: path), d.count > 12 else { return nil }
+        var i = 12
+        while i + 8 <= d.count {
+            let id = String(decoding: d[i..<i + 4], as: UTF8.self)
+            let n = Int(d[i + 4]) | Int(d[i + 5]) << 8 | Int(d[i + 6]) << 16 | Int(d[i + 7]) << 24
+            if id == "data" { return d.subdata(in: i + 8..<min(d.count, i + 8 + n)) }
+            i += 8 + n + (n & 1)
+        }
+        return nil
+    }
+
+    static func play(script: String, session s: ClientSession, log: @escaping (String) -> Void) {
+        guard let text = try? String(contentsOfFile: script, encoding: .utf8) else { fail("cannot read \(script)") }
+        let lines = text.split(separator: "\n").map { $0.split(separator: " ", maxSplits: 1).map(String.init) }.filter { $0.count == 2 }
+        var at = 0.0
+        var seq: UInt32 = 0
+        for parts in lines {
+            at += Double(parts[0]) ?? 0
+            let path = parts[1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                guard let audio = pcm(path) else { log("utterance: no audio in \(path)"); return }
+                log("utterance \(URL(fileURLWithPath: path).lastPathComponent) (\(audio.count / 48000) s)")
+                let chunk = 1920  // 40 ms at 24 kHz, 16-bit
+                var o = 0
+                while o < audio.count {
+                    seq += 1
+                    s.sendAudio(audio.subdata(in: o..<min(audio.count, o + chunk)), seq: seq)
+                    o += chunk
+                }
+                s.endAudio(handsFree: true)
+            }
+        }
     }
 }

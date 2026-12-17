@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
-from .base import Delta, Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .base import Delta, Frame, Message, ProviderBusy, ProviderError, StreamTiming, ToolSpec
 
 TOOL_NAME = "flick_commands"
 MAX_LINES_PER_CALL = 24
@@ -718,6 +718,16 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     return TOOL_PREAMBLE + system, items
 
 
+# codexErrorInfo values (app-server v2 TurnError) that mean the service is
+# busy, not that this request or account is at fault: a fresh turn can work.
+_BUSY_KINDS = {"serverOverloaded"}
+
+
+def _busy(err: dict) -> bool:
+    info = err.get("codexErrorInfo")
+    return isinstance(info, str) and info in _BUSY_KINDS
+
+
 class ChatGPTProvider:
     """Plans with the user's ChatGPT plan through their own Codex CLI."""
 
@@ -734,7 +744,9 @@ class ChatGPTProvider:
         effort: str = "low",
         argv: list[str] | None = None,
         transport_factory: Callable[[list[str], str | None], Transport] | None = None,
-        turn_timeout_s: float = 90.0,
+        turn_timeout_s: float = 45.0,
+        first_line_s: float = 8.0,
+        idle_gap_s: float = 15.0,
     ):
         self.model = "" if model in ("", "default") else model
         self.name = f"chatgpt:{self.model or 'default'}"
@@ -744,6 +756,11 @@ class ChatGPTProvider:
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
+        # Voice is interactive: a turn that has written nothing at all after
+        # this long (2 to 4 s is usual) is abandoned before any effect and
+        # planned once more (ProviderBusy), instead of a silent wait.
+        self.first_line_s = first_line_s
+        self.idle_gap_s = idle_gap_s
         self.timing = StreamTiming()
 
     def _launch(self) -> list[str]:
@@ -824,12 +841,32 @@ class ChatGPTProvider:
             # wait_for: on Python 3.11, wait_for drops a cancel that lands as
             # the message arrives, and the brain then waits forever for a
             # turn it cancelled (an early done during the Codex turn).
-            deadline = asyncio.get_running_loop().time() + self.turn_timeout_s
+            now = asyncio.get_running_loop().time()
+            deadline = now + self.turn_timeout_s
+            first_by = now + self.first_line_s if self.first_line_s else deadline
             while True:
-                if deadline - asyncio.get_running_loop().time() <= 0:
+                silent = not sent_lines and not "".join(text).strip()
+                until = min(deadline, first_by) if silent else deadline
+                gap_by = None
+                if sent_lines and self.idle_gap_s:
+                    # Lines went out and then Codex went quiet: those lines
+                    # are the turn. End it (the finally stops Codex) rather
+                    # than wait out the turn deadline.
+                    gap_by = asyncio.get_running_loop().time() + self.idle_gap_s
+                    until = min(until, gap_by)
+                if until - asyncio.get_running_loop().time() <= 0:
+                    if silent and until == first_by:
+                        raise ProviderBusy(f"ChatGPT wrote nothing within {self.first_line_s:.0f} s")
                     raise TimeoutError
-                async with asyncio.timeout_at(deadline):
-                    msg = await queue.get()
+                try:
+                    async with asyncio.timeout_at(until):
+                        msg = await queue.get()
+                except TimeoutError:
+                    if gap_by is not None and until == gap_by and until < deadline:
+                        break
+                    if silent and until == first_by and until < deadline:
+                        raise ProviderBusy(f"ChatGPT wrote nothing within {self.first_line_s:.0f} s") from None
+                    raise
                 if msg is None:
                     raise ProviderError(
                         "the Codex CLI stopped mid-turn"
@@ -884,6 +921,17 @@ class ChatGPTProvider:
                 elif method == "error" and not params.get("willRetry"):
                     err = params.get("error") or {}
                     raise ProviderError(f"Codex error: {str(err.get('message') or 'unknown')[:200]}")
+                elif method == "error" and not sent_lines and _busy(params.get("error") or {}):
+                    # The ChatGPT service is overloaded and Codex would retry
+                    # after the wait it was told, minutes at times (373 s seen
+                    # live), long past this turn's deadline. Nothing of the
+                    # reply ran: stop now and let the brain plan the turn
+                    # again (brain/loop.py), instead of a silent timeout.
+                    err = params.get("error") or {}
+                    raise ProviderBusy(
+                        "the ChatGPT service is overloaded right now"
+                        + (f" ({str(err.get('message'))[:120]})" if err.get("message") else "")
+                    )
                 elif method == "error":
                     # Codex retries the request but continues the reply: a
                     # tool call it finished was saved before it ran, so the

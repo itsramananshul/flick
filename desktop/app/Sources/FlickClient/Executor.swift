@@ -269,6 +269,7 @@ public final class Executor {
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
         if case .open(let name) = cmd { return open(name) }
+        if case .quit(let name) = cmd { return quit(name) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -449,6 +450,27 @@ public final class Executor {
             }
         case .press(let keys) where keys.count == 1:
             if let out = axPress(keys[0], app: app, planned: planned) { return out }
+        case .scroll:
+            // Wheel events posted to a process are dropped (macOS 27): scroll
+            // the scroll area under the point through accessibility.
+            if let p = cursor, let wheel = planned.first(where: { $0.kind == .scroll }),
+               let observed = AXScroll.scroll(pid: pid, at: p, dx: wheel.dx, dy: wheel.dy) {
+                return ExecOutcome(ok: true, via: "ax-scroll", postedAt: clock.now(), observed: observed, planned: planned, cursor: cursor)
+            }
+            // A page that does not show its content to accessibility (a
+            // Chromium browser): Page Down / Page Up keys to the app scroll
+            // it, unless a text field has focus (there they move the caret).
+            if let wheel = planned.first(where: { $0.kind == .scroll }), wheel.dy != 0, wheel.dx == 0,
+               let f = app.focused, !f.isText, !f.isSecure {
+                let key = wheel.dy < 0 ? "pagedown" : "pageup"
+                let n = ScrollPick.pages(points: Double(wheel.dy), extent: 600)
+                let keys = (0..<n).flatMap { _ in [OSEvent(.keyDown, key: key), OSEvent(.keyUp, key: key)] }
+                let t = clock.now()
+                if (try? postAll(keys, to: .process(pid))) != nil {
+                    return ExecOutcome(ok: true, via: "pid-pagekeys", postedAt: t,
+                                       observed: ["pid": String(pid), "keys": "\(key) x\(n)"], planned: keys, cursor: cursor)
+                }
+            }
         default:
             break
         }
@@ -845,8 +867,16 @@ public final class Executor {
 
     /// The running process for an app bundle path. Replaceable in tests.
     public var runningPID: (String) -> pid_t? = { path in
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == url }?.processIdentifier
+        // Resolved, and by bundle id as a fallback: Safari opened as
+        // /Applications/Safari.app runs from the system cryptex path.
+        let url = URL(fileURLWithPath: path)
+        let want = url.resolvingSymlinksInPath().standardizedFileURL
+        let apps = NSWorkspace.shared.runningApplications
+        if let a = apps.first(where: { $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == want }) {
+            return a.processIdentifier
+        }
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return nil }
+        return apps.first(where: { $0.bundleIdentifier == id && $0.activationPolicy == .regular })?.processIdentifier
     }
 
     // MARK: element commands (press #N, type #N "...", focus #N)

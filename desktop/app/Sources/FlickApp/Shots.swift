@@ -35,7 +35,7 @@ enum Shots {
 
     static let stageNames: Set<String> = ["strip", "card", "steps", "confirm", "listening", "answer", "cursor", "full",
                                           "notch-strip", "notch-card", "notch-steps", "notch-working", "notch-confirm", "notch-full",
-                                          "notch-listening", "notch-answer"]
+                                          "notch-listening", "notch-answer", "full-card", "notch-full-card"]
 
     static func run(name: String, argv: [String]) {
         isolateSettings()
@@ -98,6 +98,7 @@ enum Shots {
         var name = notched ? String(full.dropFirst("notch-".count)) : full
         if notched { presenter.notch = NotchGeometry(width: 186, height: 32) }
         if name == "full" { state.fullAccess = true; name = "steps" }
+        if name == "full-card" { state.fullAccess = true; name = "card" }  // the ask island in Full access
         if name == "working" {  // idle shape in the notch while a task runs
             presenter.expanded = false
             name = "steps"

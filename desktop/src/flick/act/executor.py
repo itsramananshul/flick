@@ -52,9 +52,9 @@ class Executor:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
             return res
-        if cmd.verb == "open" and self.live:
-            # Opening apps and folders is done by the Flick app client.
-            res.error = "open needs the Flick app client"
+        if cmd.verb in ("open", "quit") and self.live:
+            # Opening and quitting apps is done by the Flick app client.
+            res.error = f"{cmd.verb} needs the Flick app client"
             return res
         if cmd.verb == "copy" and self.live:
             res.error = "copy needs the Flick app client"
