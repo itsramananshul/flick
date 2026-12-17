@@ -129,3 +129,18 @@ def test_a_stalled_run_says_why_it_stopped():
     assert failure_message(result).startswith("Stopped: scroll changed nothing")
     other = SimpleNamespace(status="stuck", summary="", error='typed "secret"', turns=3)
     assert "secret" not in failure_message(other)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Can you close Safari?", "could you please open Mail", "Let's open YouTube.", "let us quit Notes",
+     "go ahead and search for shoes", "I want you to open Notes", "please, can you scroll down"],
+)
+def test_polite_commands_replace_the_task_like_plain_ones(text):
+    # Live: "Can you close Safari?" over a scroll task was folded into it.
+    assert is_new_instruction(text)
+
+
+@pytest.mark.parametrize("text", ["can you", "let's", "could you please"])
+def test_polite_words_alone_are_not_a_new_command(text):
+    assert not is_new_instruction(text)

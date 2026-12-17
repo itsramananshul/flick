@@ -255,7 +255,13 @@ _COMMAND_VERBS = set(
     "read tell turn set put take copy paste save download upload check log sign buy order book "
     "navigate visit watch compose email text message mute unmute minimize maximize zoom shut lock".split()
 )
-_LEAD_FILLER = re.compile(r"^(?:(?:hey|hi|ok|okay|now|please|flick|so|alright|right|actually|instead)\s+)+")
+# Leading words that do not change what is asked, polite ones included (the
+# same as instant._POLITE): "can you close Safari" is "close Safari", and
+# replaces the running task like it.
+_LEAD_FILLER = re.compile(
+    r"^(?:(?:hey|hi|ok|okay|now|please|flick|so|alright|right|actually|instead"
+    r"|(?:can|could|would|will)\s+you|i\s+want\s+you\s+to|let'?s|let\s+us|go\s+ahead\s+and)\s+)+"
+)
 _ADDITIVE = re.compile(r"^(?:and|also|then|too|plus|but|after that|or|no|not|don't|dont)\b")
 _FILLER_SOUNDS = {"uh", "um", "hm", "hmm", "er", "ah", "oh", "mm", "huh"}
 
@@ -266,7 +272,6 @@ def is_fragment(text: str) -> bool:
     return len(s.replace(" ", "")) <= 1 or s in _FILLER_SOUNDS
 
 
-_CLOSE_LEAD = re.compile(r"^(?:(?:can|could|would|will)\s+you\s+|i\s+want\s+you\s+to\s+|go\s+ahead\s+and\s+)")
 _CLOSE_VERBS = {"close", "quit", "exit", "shut"}
 
 
@@ -275,7 +280,7 @@ def is_close_request(text: str) -> bool:
     you quit Calculator"). Such a task ends once that one close ran: it never
     goes on to close the next window or tab (brain/loop.py)."""
     s = _norm(clean_transcript(text or ""))
-    s = _CLOSE_LEAD.sub("", _LEAD_FILLER.sub("", s))
+    s = _LEAD_FILLER.sub("", s)
     words = s.split()
     return bool(words) and words[0] in _CLOSE_VERBS
 
