@@ -1,0 +1,219 @@
+"""Browser tasks said in a few words run with no model call: sideways
+scrolling and swipes, the system volume, and "keep scrolling", which goes on
+a page at a time until the page ends or the user says something else.
+
+Live on the Mac, "keep scrolling" scrolled once (a repeat of the last scroll)
+or, with no scroll just before, went to the model, which took a 3 to 5 s turn
+per page. "Swipe left" and "lower the volume" went to the model too.
+"""
+
+import asyncio
+
+import pytest
+
+from flick import instant
+from flick.commands import Command, parse_line
+from flick.server import session as session_mod
+from test_hands_free_listening import errors, make_session, settle, utterance
+from test_instant import NoNetwork, ack, client, send, until
+
+
+@pytest.mark.parametrize(
+    "text, extra",
+    [
+        ("scroll right", dict(dx=360, dy=0)),
+        ("scroll left 2", dict(dx=-240)),
+        ("scroll to the right a bit", dict(dx=120)),
+        ("Scroll left a lot.", dict(dx=-960)),
+        # A swipe moves the content with the finger, as on a phone.
+        ("swipe left", dict(hpages=0.5)),
+        ("Swipe right.", dict(hpages=-0.5)),
+        ("slide to the left", dict(hpages=0.5)),
+        ("slide right 3 times", dict(dx=-360)),
+    ],
+)
+def test_sideways_scrolls_and_swipes(text, extra):
+    m = instant.match(text, platform="macos")
+    assert m is not None and m.kind == "scroll"
+    for k, v in extra.items():
+        assert getattr(m, k) == v
+
+
+def test_a_swipe_plans_half_the_frame_width():
+    assert instant.plan(instant.match("swipe left"), 1280, 800) == ["scroll 640 400 640 0"]
+    assert instant.plan(instant.match("swipe right"), 1280, 800) == ["scroll 640 400 -640 0"]
+
+
+@pytest.mark.parametrize(
+    "text, key, count",
+    [
+        ("lower the volume", "volumedown", 2),
+        ("Turn the volume down.", "volumedown", 2),
+        ("turn down the sound", "volumedown", 2),
+        ("volume down a little", "volumedown", 1),
+        ("make it quieter", "volumedown", 2),
+        ("raise the volume", "volumeup", 2),
+        ("turn the volume up a lot", "volumeup", 4),
+        ("louder", "volumeup", 2),
+        ("please increase the volume", "volumeup", 2),
+    ],
+)
+def test_volume_phrases_press_the_volume_keys(text, key, count):
+    m = instant.match(text, platform="macos")
+    assert m == instant.Intent("press", keys=(key,), count=count)
+    lines = instant.plan(m, 1280, 800)
+    assert lines == [f"press {key}"] * count
+    assert all(isinstance(parse_line(line, width=1280, height=800), Command) for line in lines)
+
+
+def test_volume_phrases_go_to_the_model_on_windows():
+    assert instant.match("lower the volume", platform="windows") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["turn the volume down in Spotify", "lower the volume of the video", "mute", "turn it down", "swipe left on the photo"],
+)
+def test_longer_volume_and_swipe_requests_go_to_the_model(text):
+    assert instant.match(text, platform="macos") is None
+
+
+@pytest.mark.parametrize(
+    "text, pages",
+    [
+        ("keep scrolling", 1.0),
+        ("Keep scrolling.", 1.0),
+        ("keep scrolling up", -1.0),
+        ("scroll down and keep scrolling", 1.0),
+        ("scroll up and keep scrolling", -1.0),
+        ("scroll down continuously", 1.0),
+        ("scroll down until the end", 1.0),
+        ("scroll down all the way to the bottom of the page", None),  # "to": the model
+        ("scroll down till the bottom", 1.0),
+    ],
+)
+def test_keep_scrolling_is_a_scroll_that_goes_on(text, pages):
+    m = instant.match(text, platform="macos")
+    if pages is None:
+        assert m is None
+    else:
+        assert m == instant.Intent("scroll_on", pages=pages)
+
+
+def test_keep_scrolling_follows_the_direction_of_the_scroll_just_before():
+    up = (10.0, 0, -360)
+    assert instant.match("keep scrolling", last_scroll=up, now=12.0).pages == -1.0
+    assert instant.match("keep scrolling", last_scroll=up, now=40.0).pages == 1.0  # long ago: down
+    assert instant.match("keep scrolling down", last_scroll=up, now=12.0).pages == 1.0
+
+
+def _scrolled(changes):
+    """wait_change_after stand-in: a frame for each True, None for each False."""
+    seen = iter(changes)
+
+    async def wait_change_after(self_or_t, *args, **kw):
+        await asyncio.sleep(0)
+        return object() if next(seen, False) else None
+
+    return wait_change_after
+
+
+def test_keep_scrolling_stops_where_the_page_stops_moving(monkeypatch):
+    NoNetwork(monkeypatch)
+    monkeypatch.setattr(session_mod, "SCROLL_ON_PAUSE_S", 0.01)
+
+    async def run():
+        async with client("background") as (ws, s):
+            # Two pages move the screen, then two steps change nothing: the end.
+            monkeypatch.setattr(s.ring, "wait_change_after", _scrolled([True, True, False, False]))
+            await send(ws, "input.text.append", text="keep scrolling")
+            lines = []
+            for _ in range(4):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                lines.append(c["line"])
+                assert c["mode"] == "background"
+                await ack(ws, c)
+            done = await until(ws, "task.updated", state="done")
+            assert done["title"] == "keep scrolling"
+            await asyncio.wait_for(s.job, 1)
+            assert lines == ["scroll 64 48 0 120"] * 4  # a page (at least a notch), from the frame centre
+            assert s.scroll_job is not None and s.scroll_job.done()
+            assert not s.scrolling_on()
+
+    asyncio.run(run())
+
+
+def test_keep_scrolling_stops_on_a_refused_step(monkeypatch):
+    NoNetwork(monkeypatch)
+    monkeypatch.setattr(session_mod, "SCROLL_ON_PAUSE_S", 0.01)
+
+    async def run():
+        async with client("background") as (ws, s):
+            monkeypatch.setattr(s.ring, "wait_change_after", _scrolled([True] * 50))
+            await send(ws, "input.text.append", text="scroll down continuously")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, c)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, c, ok=False, error="no_target_app")
+            await until(ws, "error", code="instant")
+            await asyncio.wait_for(s.job, 1)
+
+    asyncio.run(run())
+
+
+def test_anything_said_while_it_scrolls_replaces_the_scrolling(monkeypatch):
+    """Not only a verb-led command: "that one" or "wait" ends the scrolling
+    too, because nothing else would (an instant command never takes a
+    follow-up, and the next sentence would wait up to 20 s for the turn)."""
+
+    async def run():
+        session, events = make_session(monkeypatch, ["the video about cats"])
+        started = []
+
+        async def start(text, **kw):
+            assert not session.turn_busy(), "the scrolling is stopped first"
+            started.append(text)
+
+        session.start = start
+        task = session.tasks.add("keep scrolling", activate=True)
+        session.current = task.id
+        session.job = session.scroll_job = asyncio.create_task(asyncio.sleep(30))
+        old = session.job
+        try:
+            assert session.scrolling_on()
+            await utterance(session)
+            await settle(session)
+            assert old.cancelled()
+            assert started == ["the video about cats"]
+            assert not errors(events)
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_the_planner_may_batch_key_presses_in_a_game():
+    """2048 at 4 s a turn and 6 lines a turn was slow: a key-driven game gets
+    batches of up to 12 presses before the next look."""
+    from flick.brain.prompt import _PROMPTS
+
+    for platform, prompt in _PROMPTS.items():
+        assert "up to 12 presses in one turn" in prompt, platform
+        assert "(at most 6)" in prompt, platform  # everything else still stops early
+
+
+def test_lower_the_volume_runs_two_presses_through_the_gate_without_asking(monkeypatch):
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background") as (ws, s):  # Auto: confirmations on
+            await send(ws, "input.text.append", text="lower the volume")
+            for _ in range(2):
+                assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == "press volumedown"
+                await ack(ws, c)
+            await until(ws, "task.updated", title="lower the volume", state="done")
+            await asyncio.wait_for(s.job, 1)
+
+    asyncio.run(run())

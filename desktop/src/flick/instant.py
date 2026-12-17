@@ -4,6 +4,15 @@
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
+    scroll left|right [N]      -> scroll X Y DX 0   (N notches, default 3)
+    swipe|slide left|right     -> scroll X Y DX 0   (half the frame width; swiping
+                                  left brings in what is on the right, as on a phone)
+    keep scrolling [up|down] | scroll down continuously | scroll down until the end
+                               -> a page at a time until the page stops moving,
+                                  the user says something else, or 60 s pass
+    turn the volume down | lower the volume | volume up | louder | quieter
+                               -> press volumedown|volumeup (twice; once for
+                                  "a little", four times for "a lot")
     next tab | previous tab    -> press control+tab | press control+shift+tab
     zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
     find | open the find bar | go back | go forward | reload | new tab | undo
@@ -46,6 +55,8 @@ MAX_NOTCHES = 30
 MAX_OPEN_CHARS = 60
 PAGE_FRACTION = 0.85  # a page: this much of the frame height, so a little context stays
 MAX_PAGES = 10
+SWIPE_FRACTION = 0.5  # a swipe: half the frame width
+VOLUME_PRESSES = 2  # one press is 1/16 of the range: two are a step the ear notices
 
 # Words that make a phrase a task for the model rather than an instant command.
 _TASKY = re.compile(
@@ -59,6 +70,27 @@ _POLITE = re.compile(r"^(?:please\s+|hey\s+flick[,\s]+|flick[,\s]+|can you\s+|co
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    re.I,
+)
+_SIDE_SCROLL = re.compile(
+    r"^(scroll|swipe|slide)\s+(?:to\s+the\s+)?(left|right)"
+    r"(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    re.I,
+)
+# Scrolling that goes on until the page ends or the user says something else.
+_SCROLL_ON = re.compile(
+    r"^(?:(?:scroll\s+(up|down)\s+and\s+)?keep\s+(?:on\s+)?scrolling(?:\s+(up|down))?"
+    r"|scroll\s+(up|down)\s+(?:continuously|non-?stop|forever"
+    r"|(?:all\s+the\s+way\s+)?(?:un)?till?\s+(?:the\s+)?(?:end|bottom|top)(?:\s+of\s+(?:the|this)\s+page)?))$",
+    re.I,
+)
+_VOLUME = re.compile(
+    r"^(?:(?:turn|put)\s+(?:the\s+)?(?:volume|sound)\s+(?P<a>down|up)"
+    r"|(?:turn|put)\s+(?P<b>down|up)\s+(?:the\s+)?(?:volume|sound)"
+    r"|(?P<c>lower|raise|reduce|decrease|increase)\s+(?:the\s+)?(?:volume|sound)"
+    r"|(?:volume|sound)\s+(?P<d>down|up)"
+    r"|(?:make\s+it\s+)?(?P<e>quieter|louder))"
+    r"(?:\s+(?P<amount>a\s+(?:little\s+)?bit|a\s+little|a\s+lot))?$",
     re.I,
 )
 _NUM = {"a": 1, "one": 1, "1": 1, "two": 2, "three": 3, "four": 4, "five": 5}
@@ -153,7 +185,7 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
 
 
 _REPEAT = re.compile(
-    r"^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)"
+    r"^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|scroll\s+more|more)"
     r"|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
     re.I,
 )
@@ -165,7 +197,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
+    kind: str  # open | scroll | scroll_on | press | click | type | repeat
     text: str = ""  # open: the name; type: the text
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -174,6 +206,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    hpages: float = 0.0  # scroll: signed frame widths (right > 0)
 
 
 def _quoted(s: str) -> str | None:
@@ -302,6 +335,41 @@ def match(
             notches = 8 if "lot" in word else DEFAULT_NOTCHES if word == "more" else 1
         return Intent("scroll", dy=sign * notches * NOTCH_PX)
 
+    m = _SIDE_SCROLL.match(low)
+    if m:
+        verb, side = m.group(1), m.group(2)
+        if verb == "scroll":
+            sign = 1 if side == "right" else -1
+        else:
+            # A swipe moves the content with the finger: swiping left brings
+            # in what is on the right (the next photo, the next card).
+            sign = 1 if side == "left" else -1
+        if m.group(3):
+            notches = int(m.group(3))
+            if not 1 <= notches <= MAX_NOTCHES:
+                return None
+            return Intent("scroll", dx=sign * notches * NOTCH_PX)
+        if verb != "scroll" and not m.group(4):
+            return Intent("scroll", hpages=sign * SWIPE_FRACTION)
+        word = m.group(4) or ""
+        notches = 8 if "lot" in word else 1 if word.startswith("a") else DEFAULT_NOTCHES
+        return Intent("scroll", dx=sign * notches * NOTCH_PX)
+
+    m = _SCROLL_ON.match(low)
+    if m:
+        way = m.group(1) or m.group(2) or m.group(3)
+        if way is None and last_scroll is not None and now is not None and 0 <= now - last_scroll[0] <= REPEAT_WINDOW_S:
+            way = "up" if last_scroll[2] < 0 else "down"
+        return Intent("scroll_on", pages=-1.0 if way == "up" else 1.0)
+
+    m = _VOLUME.match(low)
+    if m and resolve_platform(platform) != "windows":  # the Windows client has no volume keys yet
+        word = next(m.group(k) for k in "abcde" if m.group(k)).lower()
+        up = word in ("up", "raise", "increase", "louder")
+        amount = (m.group("amount") or "").lower()
+        count = 4 if "lot" in amount else 1 if amount else VOLUME_PRESSES
+        return Intent("press", keys=("volumeup" if up else "volumedown",), count=count)
+
     m = _PAGE_SCROLL.match(low)
     if m:
         sign = 1 if m.group(1) == "down" else -1
@@ -384,15 +452,17 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         pointer = None
     x, y = pointer if pointer is not None else (width // 2, height // 2)
     k = intent.kind
-    if k == "scroll":
-        dy = intent.dy
+    if k in ("scroll", "scroll_on"):
+        dx, dy = intent.dx, intent.dy
         if intent.pages:
             dy = int(math.copysign(max(NOTCH_PX, round(abs(intent.pages) * height * PAGE_FRACTION)), intent.pages))
-        return [f"scroll {x} {y} {intent.dx} {dy}"]
+        if intent.hpages:
+            dx = int(math.copysign(max(NOTCH_PX, round(abs(intent.hpages) * width)), intent.hpages))
+        return [f"scroll {x} {y} {dx} {dy}"]
     if k == "repeat":
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
-        return ["press " + "+".join(intent.keys)]
+        return ["press " + "+".join(intent.keys)] * max(1, intent.count)
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":

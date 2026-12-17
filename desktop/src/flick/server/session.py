@@ -225,6 +225,13 @@ MAX_TALK_S = 120
 # Always listening: how long an utterance waits for a turn that is busy but
 # cannot take it (an instant command, a stop in progress, a Live act).
 HANDS_FREE_WAIT_S = 20.0
+# "keep scrolling": a page at a time, this long apart, until the page stops
+# moving (two steps with no change on screen), the user says anything else,
+# or the time is up.
+SCROLL_ON_PAUSE_S = 1.0
+SCROLL_ON_MAX_S = 60.0
+SCROLL_ON_SETTLE_S = 1.2
+SCROLL_ON_STILL_STEPS = 2
 
 
 class Session:
@@ -357,6 +364,7 @@ class Session:
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
+        self.scroll_job = None  # the job of a running "keep scrolling"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
         if getattr(cfg, "log_sessions", False):
@@ -653,7 +661,8 @@ class Session:
             if self.fold(self.sentence.text):
                 self.sentence.clear()
                 continue
-            if self.replaceable() and is_new_instruction(self.sentence.text):
+            if self.replaceable() and is_new_instruction(self.sentence.text) or self.scrolling_on():
+                # Scrolling that goes on by itself ends on anything new said.
                 await self.replace_task(self.sentence.take())
                 continue
             if self.turn_busy():
@@ -681,6 +690,10 @@ class Session:
         if b is None and self.planning_next is not None and self.planning_next[0] is self.job:
             b = self.planning_next[1]
         return b is not None and self.job is not None and not self.job.done() and not self.stopping and not self.acting
+
+    def scrolling_on(self):
+        """A "keep scrolling" instant command is running."""
+        return self.scroll_job is not None and self.scroll_job is self.job and not self.job.done() and not self.stopping
 
     async def replace_task(self, text):
         """Always listening: a new command said over a running task ("close
@@ -1413,6 +1426,7 @@ class Session:
         self.stopped.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
+        self.scroll_job = self.job if intent.kind == "scroll_on" else None
         return self.describe(t)
 
     def pointer_px(self, frame):
@@ -1439,7 +1453,10 @@ class Session:
                     raise instant.InstantError("No screen frame yet: Flick needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
-                await b.raw(lines)
+                if intent.kind == "scroll_on":
+                    lines = await self.scroll_on(b, intent)
+                else:
+                    await b.raw(lines)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):
@@ -1486,6 +1503,31 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+
+    async def scroll_on(self, b, intent):
+        """ "keep scrolling": one page at a time until two steps in a row change
+        nothing on screen (the end of the page), a step fails, the task is
+        stopped or replaced, or SCROLL_ON_MAX_S pass. Returns the lines run."""
+        lines = []
+        still = 0
+        end = self.clock.now() + SCROLL_ON_MAX_S
+        while self.clock.now() < end:
+            frame = self.ring.newest()
+            line = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))[0]
+            before = self.clock.now()
+            await b.raw([line])
+            lines.append(line)
+            last = b.timings[-1].extra if b.timings else {}
+            if b.interrupted.is_set() or last.get("error") or last.get("verdict") == "deny":
+                break
+            if await self.ring.wait_change_after(before, SCROLL_ON_SETTLE_S) is None:
+                still += 1
+                if still >= SCROLL_ON_STILL_STEPS:
+                    break  # the page ends here
+                continue
+            still = 0
+            await asyncio.sleep(SCROLL_ON_PAUSE_S)
+        return lines
 
     def _log_instant(self, kind, status, timings):
         # Omit arguments, client errors and the placeholder model timestamps from raw().
