@@ -48,6 +48,7 @@ from ..redact import error_text
 from ..safety.gate import (
     AX_FOCUS_FAILED,
     CHORD_MODIFIERS,
+    CLOSE_REASON,
     FOCUS_KEYS,
     MODIFIER_KEYS,
     SafetyGate,
@@ -1644,7 +1645,7 @@ class Brain:
         self._report(cmd, res.events, verdict, timing)
         if cmd.verb == "note" and res.error is None:
             self.tasks.note_for(note_task_id, cmd.args["text"])
-        if res.error is None and self._close_task and self._closer(cmd):
+        if res.error is None and self._close_task and self._closer(cmd, verdict):
             self._closed = cmd.as_written
             self._log("close_ran", line=cmd.raw)
         if cmd.verb == "open" and res.error is None:
@@ -1675,10 +1676,14 @@ class Brain:
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
 
-    def _closer(self, cmd: Command) -> bool:
-        """The line quits an app or closes a window or tab: `quit`, or a
-        close shortcut (cmd+w, cmd+q; ctrl+w, alt+f4 on Windows)."""
+    def _closer(self, cmd: Command, verdict: Verdict | None = None) -> bool:
+        """The line quits an app or closes a window or tab: `quit`, a close
+        shortcut (cmd+w, cmd+q; ctrl+w, alt+f4 on Windows), or a press or
+        click on a Close, Close Tab, Quit or Exit button or menu item (the
+        gate named it: `closing_target`, in Auto and in Full access)."""
         if cmd.verb == "quit":
+            return True
+        if verdict is not None and verdict.reason.startswith(f"{CLOSE_REASON}: "):
             return True
         if cmd.verb != "press":
             return False

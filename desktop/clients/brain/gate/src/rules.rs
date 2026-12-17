@@ -182,8 +182,8 @@ const CONFIRM_COMBOS: &[&[&str]] = &[
 // Windows: Shift+Delete deletes files without the Recycle Bin.
 const WINDOWS_CONFIRM_COMBOS: &[&[&str]] = &[&["shift", "forwarddelete"]];
 // Quitting an app and closing a window or tab can lose unsaved work the
-// model cannot see: these ask at any risk score, and also with
-// confirmations off. A chord that contains one asks too (cmd+shift+q).
+// model cannot see: these ask at any risk score in Auto; Full access
+// (confirmations off) runs them. A chord that contains one asks too (cmd+shift+q).
 const CLOSE_COMBOS: &[&[&str]] = &[&["cmd", "q"], &["cmd", "w"]];
 // Windows and Linux: Alt+F4 closes the window or app, Ctrl+F4 and Ctrl+W
 // close a tab or document, Ctrl+Q quits.
@@ -522,8 +522,8 @@ impl Rules {
     /// `closing_target`: asks when the line presses a Close, Quit or Exit
     /// button or menu item: `element` (of `press #N`), else what a click, a
     /// mouse button or the focus key lands on (`targets`). The same question
-    /// as the quit and close shortcuts, at any risk score, in mode off and
-    /// with confirmations off (`without_confirmations` keeps it).
+    /// as the quit and close shortcuts, at any risk score and in mode off.
+    /// Full access (confirmations off) presses it without asking.
     pub fn closing_target(&self, cmd: &Command, element: Option<&Element>, targets: &[Element]) -> Option<Verdict> {
         let verb = cmd.verb.as_str();
         if !CLOSE_PRESS_VERBS.contains(&verb) || (verb == "press" && !is_focus_key(cmd)) {
@@ -546,23 +546,15 @@ impl Rules {
             .map(|why| Verdict::new(Action::Confirm, why))
     }
 
-    /// The confirmations-off step of `ordered_verdict`: with confirmations
-    /// off a `confirm` runs, except quitting an app or closing a window or
-    /// tab, which still asks (the switch is not meant to allow losing unsaved
-    /// work): a quit or close shortcut, or a verdict from `closing_target`.
-    /// Deny and allow pass through.
-    pub fn without_confirmations(&self, cmd: &Command, v: Verdict, held: &[String]) -> Verdict {
+    /// The confirmations-off step of `ordered_verdict`: Full access never
+    /// asks, so a `confirm` runs, quitting an app and closing a window or
+    /// tab included (shortcut or button). Deny and allow pass through. The
+    /// line and held keys are kept in the signature for callers.
+    pub fn without_confirmations(&self, _cmd: &Command, v: Verdict, _held: &[String]) -> Verdict {
         if v.action != Action::Confirm {
             return v;
         }
-        let closing = v
-            .reason
-            .starts_with(&format!("{CLOSE_REASON}: "))
-            .then(|| v.reason.clone());
-        match self.closes(cmd, held).or(closing) {
-            Some(reason) => Verdict::new(Action::Confirm, reason),
-            None => Verdict::new(Action::Allow, format!("{} (confirmations off)", v.reason)),
-        }
+        Verdict::new(Action::Allow, format!("{} (confirmations off)", v.reason))
     }
 
     /// Whether the command gets a risk score (rule 3).
@@ -732,14 +724,21 @@ mod tests {
     }
 
     #[test]
-    fn confirmations_off_still_asks_before_closing() {
+    fn confirmations_off_runs_closes_too_but_keeps_denials() {
         let mac = Rules::new(Platform::Macos);
-        let ask = Verdict::new(Action::Confirm, "risk 0.90 >= 0.5");
-        let v = mac.without_confirmations(&press(&["cmd", "q"]), ask.clone(), &[]);
+        // Auto: the close shortcut asks.
+        assert_eq!(
+            mac.closes(&press(&["cmd", "q"]), &[]).as_deref(),
+            Some("quits or closes: cmd+q")
+        );
+        // Full access: every confirm runs, a close or quit included.
+        let ask = Verdict::new(Action::Confirm, "quits or closes: cmd+q");
+        let v = mac.without_confirmations(&press(&["cmd", "q"]), ask, &[]);
         assert_eq!(
             (v.action, v.reason.as_str()),
-            (Action::Confirm, "quits or closes: cmd+q")
+            (Action::Allow, "quits or closes: cmd+q (confirmations off)")
         );
+        let ask = Verdict::new(Action::Confirm, "risk 0.90 >= 0.5");
         let v = mac.without_confirmations(&press(&["cmd", "delete"]), ask.clone(), &[]);
         assert_eq!(
             (v.action, v.reason.as_str()),
@@ -892,14 +891,23 @@ mod tests {
     }
 
     #[test]
-    fn confirmations_off_still_asks_before_pressing_close() {
+    fn pressing_close_asks_in_auto_and_runs_in_full_access() {
         let win = Rules::new(Platform::Windows);
         let close = button("button", Some("Close"), None, Some("Close"));
+        // Auto: closing_target's question stands.
         let v = win.closing_target(&line("el_press"), Some(&close), &[]).unwrap();
-        let off = win.without_confirmations(&line("el_press"), v.clone(), &[]);
-        assert_eq!(off, v);
-        let off = win.without_confirmations(&line("click"), v.clone(), &[]);
-        assert_eq!(off, v);
+        assert_eq!(
+            (v.action, v.reason.as_str()),
+            (Action::Confirm, r#"quits or closes: button "Close""#)
+        );
+        // Full access (confirmations off): it runs.
+        for verb in ["el_press", "click"] {
+            let off = win.without_confirmations(&line(verb), v.clone(), &[]);
+            assert_eq!(
+                (off.action, off.reason.as_str()),
+                (Action::Allow, r#"quits or closes: button "Close" (confirmations off)"#)
+            );
+        }
     }
 
     #[test]

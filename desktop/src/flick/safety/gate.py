@@ -383,9 +383,9 @@ WINDOWS_SYSTEM_COMBOS = [{"cmd", "r"}, {"cmd", "l"}]
 SYSTEM_REASON = "opens Run or locks the PC"
 # Quitting an app and closing a window or tab can lose unsaved work and
 # whatever the window held, and the model cannot see what that is: these ask
-# at any risk score, like deleting, and also with confirmations off (the
-# switch is not meant to allow losing unsaved work). A chord that contains
-# one asks too (cmd+shift+q logs out, cmd+option+w closes every window).
+# at any risk score in Auto, like deleting; Full access (confirmations off)
+# runs them, and the task ends after the close (brain/loop.py). A chord that
+# contains one asks too (cmd+shift+q logs out, cmd+option+w closes every window).
 CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # Windows and Linux: Alt+F4 closes the window or app, Ctrl+F4 and Ctrl+W close
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
@@ -1805,8 +1805,8 @@ class SafetyGate:
         """Asks when the line presses a Close, Quit or Exit button or menu item
         (`closes_element`): the element of `press #N`, or what a click, a
         mouse button or the focus key lands on (`targets`). The same question
-        as the quit and close shortcuts, at any risk score, in mode off and
-        with confirmations off (`ordered_verdict` keeps it)."""
+        as the quit and close shortcuts, at any risk score and in mode off.
+        Full access (confirmations off) runs it, as it runs every confirm."""
         if cmd.verb not in CLOSE_PRESS_VERBS:
             return None
         if cmd.verb == "press" and not is_focus_key(cmd):

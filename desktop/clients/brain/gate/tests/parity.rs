@@ -102,8 +102,8 @@ const OFF_REASON: &str = "risk 0.90 >= 0.5";
 
 /// The Rust gate's answers for one rule case: rule_check's [action,
 /// reason], needs_risk_check with mode mutating and with mode off, and the
-/// [action, reason] a confirm turns into with confirmations off (a quit or
-/// close shortcut still asks).
+/// [action, reason] a confirm turns into with confirmations off (it runs:
+/// Full access never asks).
 type RuleOut = (Option<(String, String)>, bool, bool, (String, String));
 
 fn rust_rule(c: &Value) -> RuleOut {
@@ -121,13 +121,8 @@ fn rust_rule(c: &Value) -> RuleOut {
         reason: OFF_REASON.into(),
     };
     let off = rules.without_confirmations(&cmd, ask, &held);
-    // without_confirmations asks exactly when closes() names the line.
-    let closes = rules.closes(&cmd, &held);
-    assert_eq!(
-        closes.as_deref(),
-        (off.action == Action::Confirm).then_some(off.reason.as_str()),
-        "closes and without_confirmations disagree on {c}"
-    );
+    // Full access never asks, a quit or close included.
+    assert_eq!(off.action, Action::Allow, "confirmations off asked on {c}");
     let off = (off.action.as_str().to_string(), off.reason);
     rules.mode = "off".into();
     (v, r, rules.needs_risk_check(&cmd, &held), off)
@@ -890,8 +885,9 @@ fn close_cases_are_in_the_fixture() {
     let f = fixture();
     let cases = f["cases"].as_array().unwrap();
     for p in ["macos", "windows", "linux"] {
-        let asks = cases.iter().filter(|c| c["p"] == p && c.get("x").is_some()).count();
-        assert!(asks > 100, "{p}: only {asks} cases still ask with confirmations off");
+        // `x` marks a quit or close case: null, as it runs with confirmations off.
+        let closes = cases.iter().filter(|c| c["p"] == p && c.get("x").is_some()).count();
+        assert!(closes > 100, "{p}: only {closes} quit or close cases");
     }
     for (p, keys) in [
         ("macos", json!(["cmd", "q"])),

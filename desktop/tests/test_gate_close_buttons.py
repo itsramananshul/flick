@@ -3,8 +3,9 @@ shortcut. A live Windows run (Auto mode, "Close Notepad without saving")
 pressed Notepad's title-bar Close button through UI Automation and Notepad
 closed without the question Alt+F4 gets. Now pressing, clicking, or pressing
 the focus key on a Close, Quit or Exit button or menu item asks like Alt+F4,
-Ctrl+W or Cmd+Q: at any risk score, in mode off and with confirmations off
-(Full access), on Windows and macOS alike (the red close button)."""
+Ctrl+W or Cmd+Q: at any risk score and in mode off, on Windows and macOS
+alike (the red close button). Full access (confirmations off) never asks
+about these buttons or anything else; Auto asks."""
 
 import asyncio
 import re
@@ -121,14 +122,17 @@ def test_pressing_a_close_element_asks_at_risk_zero_without_asking_the_decider(m
     v = asyncio.run(SafetyGate(decider, platform=platform).check(cmd))
     assert v.action == "confirm" and v.reason.startswith("quits or closes: "), v
     assert not decider.calls  # a rule, not a score
-    # Full access (confirmations off) and mode off still ask.
+    # Mode off (no risk scores) still asks.
+    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0}), platform=platform, mode="off").check(cmd))
+    assert v.action == "confirm" and v.reason.startswith("quits or closes: "), v
+    # Full access (confirmations off) presses it without asking, risk check on or off.
     for gate in (
         SafetyGate(FakeDecider({"risk": 0}), platform=platform, confirmations=False),
-        SafetyGate(FakeDecider({"risk": 0}), platform=platform, mode="off"),
         SafetyGate(FakeDecider({"risk": 0}), platform=platform, mode="off", confirmations=False),
     ):
         v = asyncio.run(gate.check(cmd))
-        assert v.action == "confirm" and v.reason.startswith("quits or closes: "), (gate.mode, v)
+        assert v.action == "allow" and v.reason.startswith("quits or closes: "), (gate.mode, v)
+        assert v.reason.endswith("(confirmations off)"), v
 
 
 @pytest.mark.parametrize("line", ["click 110 7", "double 110 7", "hold mouse", "release mouse", "press space"])
@@ -136,11 +140,27 @@ def test_clicking_or_pressing_onto_a_close_button_asks(monkeypatch, line):
     """A click on the Close button's coordinates (the element under the
     point), a mouse button on it, or the focus key with it focused."""
     as_brain_host(monkeypatch, "windows")
-    gate = SafetyGate(FakeDecider({"risk": 0}), platform="windows", confirmations=False)
-    v = asyncio.run(gate.assess(parse_line(line), targets=[WIN_CLOSE]))
+    auto = SafetyGate(FakeDecider({"risk": 0}), platform="windows")
+    v = asyncio.run(auto.assess(parse_line(line), targets=[WIN_CLOSE]))
     assert v.action == "confirm" and v.reason == 'quits or closes: button "Close"', v
-    v = gate.ordered_verdict(parse_line(line), v)
+    v = auto.ordered_verdict(parse_line(line), v)
     assert v.action == "confirm" and v.reason == 'quits or closes: button "Close"', v
+    # Full access: the same line runs.
+    full = SafetyGate(FakeDecider({"risk": 0}), platform="windows", confirmations=False)
+    v = asyncio.run(full.assess(parse_line(line), targets=[WIN_CLOSE]))
+    v = full.ordered_verdict(parse_line(line), v)
+    assert v.action == "allow" and v.reason == 'quits or closes: button "Close" (confirmations off)', v
+
+
+@pytest.mark.parametrize("line", ["press alt+f4", "press ctrl+w"])
+def test_close_shortcuts_ask_in_auto_and_run_in_full_access(monkeypatch, line):
+    as_brain_host(monkeypatch, "windows")
+    auto = SafetyGate(FakeDecider({"risk": 0}), platform="windows")
+    v = auto.ordered_verdict(parse_line(line), asyncio.run(auto.assess(parse_line(line))))
+    assert v.action == "confirm" and v.reason.startswith("quits or closes: "), v
+    full = SafetyGate(FakeDecider({"risk": 0}), platform="windows", confirmations=False)
+    v = full.ordered_verdict(parse_line(line), asyncio.run(full.assess(parse_line(line))))
+    assert v.action == "allow" and v.reason.endswith("(confirmations off)"), v
 
 
 @pytest.mark.parametrize("line", ['type "abc"', "press a", "focus #2", 'type #2 "x"'])
