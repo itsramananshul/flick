@@ -669,6 +669,22 @@ public final class Executor {
         _ = app.activate(options: [.activateAllWindows])
     }
 
+    /// The running app at a bundle URL, if any. Replaceable in tests.
+    public var runningApp: (URL) -> NSRunningApplication? = { url in
+        let want = url.standardizedFileURL
+        return NSWorkspace.shared.runningApplications.first { $0.bundleURL?.standardizedFileURL == want }
+    }
+
+    /// The app that shows an opened link or folder: the browser it was sent
+    /// to, else the link's default handler; Finder for a folder.
+    func shownBy(_ target: OpenTarget) -> URL? {
+        switch target {
+        case .link(let url, let browser): return browser ?? defaultHandler(url)
+        case .folder: return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
+        case .app: return nil
+        }
+    }
+
     /// `open "name"`: no input events. Dry-run resolves and reports only;
     /// drive brings the app forward. A session with a target app opens only that app. Drive
     /// reports only the opened app's display name for verification.
@@ -721,6 +737,10 @@ public final class Executor {
             // An app that was already running may stay behind: macOS only
             // honours the open's activation from the app in front.
             if !app.isActive { bringForward(app) }
+        } else if mode == .drive, let shown = shownBy(target), let app = runningApp(shown), !app.isActive {
+            // The same for a web address or a folder: it opened in a browser
+            // or Finder window behind the current app.
+            bringForward(app)
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
     }

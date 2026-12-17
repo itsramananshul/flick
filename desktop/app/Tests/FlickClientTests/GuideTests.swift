@@ -76,6 +76,8 @@ final class FakeSink: PCMSink {
         var opened = 0
         bg.resolveOpen = { _ in .app(path: "/Applications/Safari.app") }
         bg.performOpen = { _, _ in opened += 1; return nil }
+        bg.runningPID = { _ in nil }  // never raise a Safari that happens to run where the tests run
+        bg.bringForward = { _ in }
         #expect(bg.execute(.open(target: "Safari"), mapping: m).ok && opened == 1)
     }
 

@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -24,6 +25,9 @@ import Testing
             return nil
         }
         e.activeBrowser = { nil }  // never the browser that happens to be in front where the tests run
+        e.runningApp = { _ in nil }  // never raise an app that happens to run where the tests run
+        e.runningPID = { _ in nil }
+        e.bringForward = { _ in }
         return e
     }
 
@@ -43,6 +47,35 @@ import Testing
             #expect(opens.calls.last?.0 == .link(url: url, browser: nil))
             #expect(opens.calls.last?.1 == true)
         }
+    }
+
+    /// Live review: a web address or a folder could open in a browser or
+    /// Finder window behind the current app. Drive now brings the app that
+    /// shows it to the front: the browser the link went to, else the
+    /// link's default handler; Finder for a folder.
+    @Test func aLinkOrFolderComesToTheFront() throws {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        var asked: [URL] = []
+        var raised = 0
+        let me = NSRunningApplication.current
+        e.runningApp = { asked.append($0); return me }
+        e.bringForward = { _ in raised += 1 }
+        let chrome = URL(fileURLWithPath: "/Applications/Other Browser.app")
+        let mail = URL(fileURLWithPath: "/System/Applications/Mail.app")
+        e.defaultHandler = { $0.scheme == "mailto" ? mail : nil }
+        e.activeBrowser = { chrome }
+        #expect(e.execute(.open(target: "https://example.com"), mapping: nil).ok)
+        #expect(asked.last == chrome, "the browser the link went to")
+        #expect(e.execute(.open(target: "mailto:a@example.com"), mapping: nil).ok)
+        #expect(asked.last == mail, "a draft: the mail app")
+        #expect(e.execute(.open(target: "Downloads"), mapping: nil).ok)
+        #expect(asked.last?.lastPathComponent == "Finder.app")
+        #expect(raised == (me.isActive ? 0 : 3), "each one raised unless already in front")
+        // Dry run opens nothing and raises nothing.
+        let dry = executor(.dryRun, opens: opens)
+        dry.runningApp = { _ in Issue.record("dry run never looks"); return nil }
+        #expect(dry.execute(.open(target: "https://example.com"), mapping: nil).ok)
     }
 
     @Test func linksOpenInTheBrowserTheUserIsIn() throws {
