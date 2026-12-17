@@ -217,3 +217,15 @@ def test_lower_the_volume_runs_two_presses_through_the_gate_without_asking(monke
             await asyncio.wait_for(s.job, 1)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("text", ["Let's open Safari.", "lets open safari", "Let’s open Safari", "let us open Safari"])
+def test_lets_open_an_app_is_instant(text):
+    # Live: "Let's open Safari." waited for a model turn (about 9 s) for one `open` line.
+    intent = instant.match(text, platform="macos")
+    assert intent is not None and intent.kind == "open" and intent.text.lower() == "safari"
+
+
+def test_go_ahead_and_is_only_a_prefix():
+    assert instant.match("go ahead and scroll down", platform="macos").kind == "scroll"
+    assert instant.match("Let it be", platform="macos") is None
