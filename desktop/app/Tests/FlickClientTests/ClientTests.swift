@@ -471,6 +471,30 @@ import Testing
         #expect(hidden == [CGRect(x: 0, y: 952, width: 1470, height: 4)])
     }
 
+    /// Review: "keep scrolling" scrolled wherever the pointer had been left
+    /// (the Dock, the menu bar, another window). The client now reports the
+    /// front app's front window, cut to the visible screen, so the brain
+    /// scrolls at the pointer only inside it.
+    @Test func theFrontWindowIsReportedCutToTheVisibleScreen() {
+        let chrome: Int32 = 500, other: Int32 = 600, own: Int32 = 700
+        // Visible area of a 1470 x 956 display: below the 33 pt menu bar, above a 75 pt Dock.
+        let visible = [CGRect(x: 0, y: 33, width: 1470, height: 848)]
+        let info = [row(own, layer: 25, 435, 0, 600, 740),  // Flick's own panel
+                    row(chrome, layer: 3, 100, 100, 300, 200),  // a floating palette: not the window
+                    row(chrome, layer: 0, 80, 20, 20, 20),  // a sliver
+                    row(chrome, layer: 0, 80, 10, 1280, 940),  // under the menu bar and over the Dock
+                    row(other, layer: 0, 0, 0, 1470, 956)]
+        func front(_ pid: Int32?, target: Bool = false, targetPID: Int32? = nil) -> [Double]? {
+            ClientSession.frontWindow(info, pid: pid, own: own, hasTarget: target, targetPID: targetPID, visible: visible)
+        }
+        #expect(front(chrome) == [80, 33, 1280, 848])
+        #expect(front(own) == nil, "never Flick's own window")
+        #expect(front(nil) == nil)
+        #expect(front(other, target: true, targetPID: chrome) == nil, "Private mode: only the shared app's")
+        #expect(front(chrome, target: true, targetPID: chrome) == [80, 33, 1280, 848])
+        #expect(front(800) == nil, "no window on screen")
+    }
+
     /// Live: "keep scrolling" scrolled once, then the next scroll at the same
     /// point was refused as "Blocked by Window Server": the pointer, which the
     /// first scroll had left there, is a Window Server window named "Cursor".

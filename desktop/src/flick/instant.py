@@ -10,8 +10,9 @@
     swipe|slide left|right     -> scroll X Y DX 0   (half the frame width; swiping
                                   left brings in what is on the right, as on a phone)
     keep scrolling [up|down] | scroll down continuously | scroll down until the end
-                               -> a page at a time until the page stops moving,
-                                  the user says something else, or 60 s pass
+                               -> a page at a time until the page stops moving or
+                                  the user says something else (stop, or a new
+                                  instruction), within the task's time limit
     turn the volume down | lower the volume | volume up | louder | quieter
                                -> press volumedown|volumeup (twice; once for
                                   "a little", four times for "a lot")

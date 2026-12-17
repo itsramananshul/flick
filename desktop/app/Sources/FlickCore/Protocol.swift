@@ -428,6 +428,9 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// or no Accessibility access): the reason, and since when (session clock).
     public var frames_held: String? = nil
     public var frames_held_since: Double? = nil
+    /// [x, y, w, h] global points: the front app's front window cut to the
+    /// visible screen, under the same rule as `frontmost_app`. nil: unknown.
+    public var front_window: [Double]? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil) {
         self.held = held

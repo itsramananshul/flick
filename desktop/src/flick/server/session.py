@@ -234,11 +234,21 @@ MAX_TALK_S = 120
 HANDS_FREE_WAIT_S = 20.0
 # "keep scrolling": a page at a time, this long apart, until the page stops
 # moving (two steps with no change on screen), the user says anything else,
-# or the time is up.
+# or the task's own time limit (max_seconds) is up.
 SCROLL_ON_PAUSE_S = 1.0
-SCROLL_ON_MAX_S = 60.0
 SCROLL_ON_SETTLE_S = 1.2
 SCROLL_ON_STILL_STEPS = 2
+
+
+def _rect(v):
+    """[x, y, w, h] with a positive size (front_window), else False."""
+    return (
+        isinstance(v, list)
+        and len(v) == 4
+        and all(isinstance(n, (int, float)) and math.isfinite(n) for n in v)
+        and v[2] > 0
+        and v[3] > 0
+    )
 
 
 class _Handed(Exception):
@@ -981,10 +991,13 @@ class Session:
                 # Checked first: a malformed hold rejects the whole report,
                 # never half of it.
                 self.note_frames_held(d.get("frames_held"))
+                if d.get("front_window") is not None and not _rect(d["front_window"]):
+                    raise ValueError("invalid front_window")
                 self.state.pop("ax_focus", None)
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
+                self.state.pop("front_window", None)  # the same: absent is unknown
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
@@ -1500,11 +1513,22 @@ class Session:
         self.scroll_job = self.job if intent.kind == "scroll_on" else None
         return self.describe(t)
 
-    def pointer_px(self, frame):
+    def pointer_px(self, frame, scroll=False):
         """The pointer sent with this request (push to talk), in `frame`
         pixels, or None: typed text carries none, so its scrolls land at the
-        frame centre and a typed "click" asks the user to point and say it."""
+        frame centre and a typed "click" asks the user to point and say it.
+
+        `scroll`: a scroll lands at the pointer only while it is over the
+        content of the frontmost window (front_window, which leaves out the
+        menu bar, the Dock and Flick's own windows); else at that window's
+        centre. Live, "keep scrolling" scrolled wherever the pointer had been
+        left: over the Dock, the menu bar or another window."""
         p = self.request_pointer
+        win = self.state.get("front_window") if scroll else None
+        if _rect(win):
+            x, y, w, h = win
+            if not (p and x <= p["x"] < x + w and y <= p["y"] < y + h):
+                p = {"x": x + w / 2, "y": y + h / 2}
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
     async def run_instant(self, t, intent, decider=None):
@@ -1523,7 +1547,8 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Flick needs Screen Recording to act.")
-                lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
+                scroll = intent.kind in ("scroll", "scroll_on", "repeat")
+                lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame, scroll))
                 await self.publish_tasks()
                 if intent.kind == "scroll_on":
                     lines = await self.scroll_on(b, intent)
@@ -1616,14 +1641,16 @@ class Session:
 
     async def scroll_on(self, b, intent):
         """ "keep scrolling": one page at a time until two steps in a row change
-        nothing on screen (the end of the page), a step fails, the task is
-        stopped or replaced, or SCROLL_ON_MAX_S pass. Returns the lines run."""
+        nothing on screen (the end of the page), a step fails, or the task is
+        stopped or replaced: "until stopped", within the task's own time
+        limit (max_seconds). When the first steps change nothing at all, it
+        says so instead of reporting done. Returns the lines run."""
         lines = []
         still = 0
-        end = self.clock.now() + SCROLL_ON_MAX_S
-        while self.clock.now() < end:
+        moved = False
+        while True:
             frame = self.ring.newest()
-            line = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))[0]
+            line = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame, scroll=True))[0]
             before = self.clock.now()
             await b.raw([line])
             lines.append(line)
@@ -1633,9 +1660,14 @@ class Session:
             if await self.ring.wait_change_after(before, SCROLL_ON_SETTLE_S) is None:
                 still += 1
                 if still >= SCROLL_ON_STILL_STEPS:
+                    if not moved:
+                        raise instant.InstantError(
+                            "Nothing scrolled here: point at the page or list to scroll, or click into it, and say it again."
+                        )
                     break  # the page ends here
                 continue
             still = 0
+            moved = True
             await asyncio.sleep(SCROLL_ON_PAUSE_S)
         return lines
 

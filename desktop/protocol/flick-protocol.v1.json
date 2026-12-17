@@ -293,9 +293,11 @@
                      "description": "The focused element of the target app (the frontmost app without a target): what Space or Return would press. title is its name (title, description, placeholder, help, else its nearest named ancestor); context is the title and text of the dialog around it. Never a value.",
                      "properties": {"role": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"}, "after_cmd": {"type": "string", "description": "cmd_id of the last command the client had run when it read this focus; the brain ignores a focus read that a later focus-moving command may have made stale."}}},
         "frames_held": {"type": "string", "maxLength": 200, "description": "Present while the client has held every frame for about 2 s because it cannot hide a password field or has no Accessibility access: the reason. The brain starts no turn and Live acts on nothing until it is gone and a newer frame arrives."},
-        "frames_held_since": {"type": "number", "description": "Session clock time the hold began."}
+        "frames_held_since": {"type": "number", "description": "Session clock time the hold began."},
+        "front_window": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x, y, w, h] in global points: the frontmost app's front window, cut to the visible screen (no menu bar, no Dock), never one of the client's own windows, under the same rule as frontmost_app (with a target app, only the target's). Spoken and typed scrolls land at the pointer only inside it, else at its centre. Absent: unknown."}
       },
-      "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}}]
+      "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}},
+                   {"held": [], "frontmost_app": "Google Chrome", "pointer": {"x": 600, "y": 400}, "front_window": [80, 60, 1280, 820]}]
     },
     "FrameMeta": {
       "x-events": ["media.frame.meta"], "x-direction": "client-to-brain", "x-swift": "FrameMeta",

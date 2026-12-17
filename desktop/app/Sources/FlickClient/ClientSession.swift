@@ -739,6 +739,39 @@ public final class ClientSession {
         return name
     }
 
+    /// The front app's front window for client.state ([x, y, w, h], Quartz
+    /// global points): its first normal-layer window in `info` (front to
+    /// back), cut to the visible part of the screen it is mostly on
+    /// (`visible`, Quartz rects: no menu bar, no Dock). nil for Flick itself,
+    /// for another app than the target in Private mode, or when it has no
+    /// window on screen. Spoken and typed scrolls land at the pointer only
+    /// inside it, else at its centre (the brain's pointer_px).
+    static func frontWindow(_ info: [[String: Any]], pid: pid_t?, own: pid_t, hasTarget: Bool, targetPID: pid_t?,
+                            visible: [CGRect]) -> [Double]? {
+        guard let pid, pid != own, !hasTarget || pid == targetPID else { return nil }
+        for w in info {
+            guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  ((w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            guard r.width >= 50, r.height >= 50 else { continue }  // a toolbar sliver or a hidden helper window
+            let cut = visible.map { r.intersection($0) }.filter { !$0.isNull && !$0.isEmpty }
+                .max { $0.width * $0.height < $1.width * $1.height } ?? r
+            return [cut.minX, cut.minY, cut.width, cut.height].map { $0.rounded() }
+        }
+        return nil
+    }
+
+    /// Visible screen areas in Quartz global points (each screen's visibleFrame).
+    static func visibleAreas() -> [CGRect] {
+        let primary = NSScreen.screens.first?.frame.height ?? 0
+        return NSScreen.screens.map { s in
+            let v = s.visibleFrame
+            return CGRect(x: v.minX, y: primary - v.maxY, width: v.width, height: v.height)
+        }
+    }
+
     /// The front app's bundle id for client.state, only while a key line
     /// would go to that same app (`keysPID`: `Executor.targetPID(at: nil)`):
     /// a Return for a chat window behind must not borrow the exemption of the
@@ -812,6 +845,10 @@ public final class ClientSession {
             frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
+        if let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            s.front_window = Self.frontWindow(info, pid: front?.processIdentifier, own: ProcessInfo.processInfo.processIdentifier,
+                                              hasTarget: config.isPrivate, targetPID: targetPID, visible: Self.visibleAreas())
+        }
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)

@@ -291,3 +291,82 @@ def test_the_planner_sees_how_many_key_presses_ran_past_its_last_batch():
     from flick.brain.prompt import _PROMPTS
 
     assert all('count them with "Key presses that ran"' in p for p in _PROMPTS.values())
+
+
+# The test display: origin (100, 50), 64 x 48 pt, sent as 128 x 96 px frames.
+WINDOW = [100, 50, 32, 24]  # the front window: the display's top-left quarter, centre (116, 62) = px (32, 24)
+
+
+def test_a_scroll_lands_at_the_pointer_only_inside_the_front_window(monkeypatch):
+    """Review: "keep scrolling" scrolled wherever the pointer had been left,
+    over the Dock, the menu bar or another window. Outside the front
+    window's content it now lands at that window's centre."""
+    NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await send(ws, "client.state", held=[], pointer=dict(x=150, y=80), front_window=WINDOW)
+            for pointer, line in [(dict(x=150, y=80), "scroll 32 24 0 360"), (dict(x=110, y=55), "scroll 20 10 0 360")]:
+                await send(ws, "input.text.append", text="scroll down", pointer=pointer)
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == line
+                await ack(ws, c)
+                await asyncio.wait_for(s.job, 1)
+            # A click stays at the pointer, window or not.
+            await send(ws, "input.text.append", text="click", pointer=dict(x=150, y=80))
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "click 100 60"
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 1)
+            # Unknown window (a client that does not report it): the pointer, as before.
+            await send(ws, "client.state", held=[], pointer=dict(x=150, y=80))
+            await send(ws, "input.text.append", text="scroll down", pointer=dict(x=150, y=80))
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "scroll 100 60 0 360"
+            await ack(ws, c)
+
+    asyncio.run(run())
+
+
+def test_keep_scrolling_where_nothing_scrolls_says_so(monkeypatch):
+    NoNetwork(monkeypatch)
+    monkeypatch.setattr(session_mod, "SCROLL_ON_PAUSE_S", 0.01)
+
+    async def run():
+        async with client("drive") as (ws, s):
+            monkeypatch.setattr(s.ring, "wait_change_after", _scrolled([False, False]))
+            await send(ws, "input.text.append", text="keep scrolling")
+            for _ in range(2):
+                await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            err = await until(ws, "error", code="instant")
+            assert err["message"].startswith("Nothing scrolled here")
+            await asyncio.wait_for(s.job, 1)
+            assert s.stopped, "not reported as done"
+
+    asyncio.run(run())
+
+
+def test_keep_scrolling_goes_on_past_a_minute(monkeypatch):
+    """The owner's rule is "until stopped": no 60 s cap, only the task's own limit."""
+    NoNetwork(monkeypatch)
+    monkeypatch.setattr(session_mod, "SCROLL_ON_PAUSE_S", 0.01)
+    assert not hasattr(session_mod, "SCROLL_ON_MAX_S")
+
+    async def run():
+        async with client("drive") as (ws, s):
+            t = [0.0]
+            real = s.clock.now
+
+            def now():
+                t[0] += 7.0  # every reading a few seconds later: 40 steps are minutes
+                return real() + t[0]
+
+            monkeypatch.setattr(s.clock, "now", now)
+            monkeypatch.setattr(s.ring, "wait_change_after", _scrolled([True] * 40 + [False, False]))
+            await send(ws, "input.text.append", text="keep scrolling")
+            for _ in range(42):
+                await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", title="keep scrolling", state="done")
+            await asyncio.wait_for(s.job, 2)
+
+    asyncio.run(asyncio.wait_for(run(), 20))
