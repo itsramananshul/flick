@@ -54,6 +54,8 @@ final class Updater: ObservableObject {
     /// Checks 5 s after launch, then every 6 hours.
     func start() {
         guard timer == nil else { return }
+        // What the last update left beside the app (its helper and an empty folder).
+        try? FileManager.default.removeItem(at: stagingDir)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in Task { await self?.check() } }
         timer = Timer.scheduledTimer(withTimeInterval: Updates.interval, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.check() }
