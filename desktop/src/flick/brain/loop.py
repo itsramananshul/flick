@@ -228,6 +228,13 @@ UNVERIFIED_DONE_MAX = 3
 EFFECT_MARGIN_PX = 40
 
 
+# Feedback after a second bare move in a row was skipped.
+BARE_MOVE_HINT = (
+    "A bare move only moves the pointer and does nothing. Do not hunt with the pointer: "
+    "click the target (click X Y), or use the keyboard."
+)
+
+
 @dataclass
 class BrainConfig:
     max_turns: int = 6
@@ -604,6 +611,7 @@ class Brain:
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
+        self._moved_only = False  # the last turn's only lines were bare moves
         self.draw_budget = draw.DrawBudget()
         # Repeated-step guard: the action lines of this turn and of the last
         # turn that acted, and how many turns in a row repeated them.
@@ -1465,6 +1473,24 @@ class Brain:
             self._log("close_skipped", line=cmd.raw)
             if assessment is not None:
                 assessment.cancel()
+            return
+        if cmd.verb == "move" and self._moved_only and not getattr(self.executor.held, "button", None):
+            # The last turn only moved the pointer: a second bare move is
+            # hunting for the target, not acting on it (Live: three turns,
+            # 13 s, of moves and no click). It does not run; the model is told
+            # to click. Moves with a mouse button held (drawing) still run.
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "bare move"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            timing.extra["skipped"] = "bare_move"
+            self.confirmed.append(f"{cmd.as_written} (skipped: a bare move does nothing)")
+            if BARE_MOVE_HINT not in self.feedback:
+                self.feedback.append(BARE_MOVE_HINT)
+            self._log("bare_move_skipped", line=cmd.raw)
+            self._finish_timing(timing)
             return
         self._turn_verbs.add(cmd.verb)
         if self.refuses(cmd):
@@ -2658,6 +2684,7 @@ class Brain:
             self._inspected = self._showed = self._refused_turn = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
+            self._moved_only = self._turn_verbs == {"move"}
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
