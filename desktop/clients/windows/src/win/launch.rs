@@ -76,6 +76,9 @@ pub fn apps() -> Result<Vec<App>, String> {
 /// long for an instant `open`, so a session reads it ahead ([`warm`]) and an
 /// `open` reads it again only when the name is not in it (a new app).
 static LISTED: Mutex<Option<Arc<Vec<App>>>> = Mutex::new(None);
+/// Held while the Apps folder is read: an `open` that finds no list yet
+/// waits for the read under way instead of starting a second one.
+static READING: Mutex<()> = Mutex::new(());
 
 /// Read the Apps folder on a thread of its own, for the next `open`.
 pub fn warm() {
@@ -88,7 +91,12 @@ pub fn warm() {
 
 /// The Apps folder: as last read, or read now when `fresh` or never read.
 fn listed(fresh: bool) -> Result<Arc<Vec<App>>, String> {
-    if !fresh && let Some(apps) = LISTED.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+    let cached = || LISTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if !fresh && let Some(apps) = cached() {
+        return Ok(apps);
+    }
+    let _reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+    if !fresh && let Some(apps) = cached() {
         return Ok(apps);
     }
     let apps = Arc::new(apps()?);
