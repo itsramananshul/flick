@@ -89,11 +89,36 @@ func audioSamples(_ events: [UtteranceDetector.Event]) -> Int {
     let pause = feed(&d, noise(400))
     #expect(!pause.contains(.ended))
     _ = feed(&d, tone(500, dbfs: -22))
-    let tail = feed(&d, noise(1000))
+    let tail = feed(&d, noise(1_400))
     #expect(tail.contains(.ended))
     #expect(!d.inSpeech)
     // Nothing more after the end.
     #expect(feed(&d, noise(1000)).isEmpty)
+}
+
+@Test func aLongSentenceWithNaturalPausesIsOneUtterance() {
+    // "open calculator and type 8 + 7 + 6 + 4 + 3 + 2 + one": each number
+    // a short burst, with up to a second between them.
+    var d = UtteranceDetector()
+    _ = feed(&d, noise(500))
+    var events = feed(&d, tone(1_400, dbfs: -22))
+    for (i, gap) in [600, 900, 1_000, 700, 1_000, 900, 1_000].enumerated() {
+        events += feed(&d, noise(gap, seed: UInt64(10 + i)))
+        events += feed(&d, tone(350, dbfs: -22, seed: UInt64(20 + i)))
+    }
+    #expect(summary(events) == ["started", "audio"], "no pause ended it")
+    let tail = feed(&d, noise(1_400))
+    #expect(summary(tail) == ["audio", "ended"])
+    #expect(events.filter { if case .started = $0 { return true } else { return false } }.count == 1)
+}
+
+@Test func aShortStopEndsAfterTheBaseSilence() {
+    // "stop" waits no longer than any other utterance: 1.2 s of quiet.
+    var d = UtteranceDetector()
+    _ = feed(&d, noise(500))
+    #expect(summary(feed(&d, tone(400, dbfs: -20))) == ["started", "audio"])
+    #expect(!feed(&d, noise(1_100)).contains(.ended))
+    #expect(feed(&d, noise(200)).contains(.ended))
 }
 
 @Test func aClickOrACoughTooShortIsNotSpeech() {

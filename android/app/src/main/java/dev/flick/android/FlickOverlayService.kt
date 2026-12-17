@@ -134,6 +134,8 @@ class FlickOverlayService : Service() {
             onMicrophoneLevelChanged = { microphoneLevel -> buddyBubbleView?.updateMicrophoneLevel(microphoneLevel) },
             onPartialTranscript = { handleSpeech(it, final = false) },
             onUtteranceHeard = { handleSpeech(it, final = true) },
+            stopsNow = { voiceTurns.stopsNow(it, SystemClock.uptimeMillis()) },
+            isEcho = { voiceTurns.isEcho(it, SystemClock.uptimeMillis()) },
         )
         // Each takes the Strip's place while it's open: one Flick thing at the top.
         typeQuestionPanel = TypeQuestionPanel(overlayContext, windowManager, ::setStripStandingIn)

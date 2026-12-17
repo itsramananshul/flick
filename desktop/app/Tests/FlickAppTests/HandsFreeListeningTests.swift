@@ -113,15 +113,15 @@ private final class Rig {
     r.mic.say(tone(900, dbfs: -20))
     #expect(r.state.hearing)
     #expect(r.ends == 0)
-    r.mic.say(quiet(1_000))
+    r.mic.say(quiet(1_400))
     #expect(r.ends == 1)
     #expect(!r.state.hearing)
     let first = r.sentSamples
     #expect(first >= 24 * 900, "the whole utterance, with its pre-roll")
-    #expect(first < 24 * (900 + 1_000 + 500), "not the silence before it")
+    #expect(first < 24 * (900 + 1_400 + 500), "not the silence before it")
     // "open YouTube": no key press in between.
     r.mic.say(tone(700, dbfs: -20))
-    r.mic.say(quiet(1_000))
+    r.mic.say(quiet(1_400))
     #expect(r.ends == 2)
     #expect(r.state.handsFree)
     #expect(r.mic.starts == 1, "the microphone stayed open")
@@ -139,7 +139,7 @@ private final class Rig {
     r.mic.say(tone(500, dbfs: -15))
     #expect(r.voice.stops == 1)
     #expect(!r.voice.speaking)
-    r.mic.say(quiet(1_000))
+    r.mic.say(quiet(1_400))
     #expect(r.ends == 1)
 }
 

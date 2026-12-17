@@ -8,6 +8,11 @@
   is_stop(text)             True when the whole utterance is a stop word
                             ("stop", "arrête", "توقف" ...): the session stops
                             the running task instead of starting a new one
+  continues(text)           True when the words stop mid-sentence ("8 plus 7
+                            plus", "open Notes and", "add 3,"): always listening
+                            waits longer for the rest before acting
+  HeldSpeech                always listening: the pieces of one sentence said
+                            with pauses, held until the user is done
 
 Stop words are whole utterances only, so "stop the timer" stays a task.
 """
@@ -145,3 +150,88 @@ def is_stop(text: str) -> bool:
     # "stop, stop" / "arrête arrête"
     parts = s.split()
     return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
+
+
+# Always listening (the Mac's detector ends an utterance after 1.2 s of quiet):
+# words that stop mid-sentence wait this much longer for the rest, about 1.8 s
+# of quiet in all once the next words take time to arrive.
+CONTINUE_HOLD_S = 1.0
+# The next piece starts within this of the last one ending: one instruction.
+MERGE_S = 2.0
+# However the pieces keep coming, a held sentence is acted on after this.
+HOLD_MAX_S = 30.0
+
+_NUMBER_WORDS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred "
+    "thousand million billion point"
+).split()
+_GOES_ON = re.compile(
+    r"(?:[+\-−–×*/÷,]|\d|"
+    r"\b(?:plus|minus|times|multiplied by|divided by|and|then|"
+    + "|".join(_NUMBER_WORDS)
+    + r"))$",
+    re.IGNORECASE,
+)
+
+
+def continues(text: str) -> bool:
+    """The words end on an operator, "and", "then", a comma or a number: the
+    user is most likely pausing inside a sentence, not done."""
+    s = clean_transcript(text).rstrip(" .!?…").strip()
+    return bool(s) and bool(_GOES_ON.search(s))
+
+
+class HeldSpeech:
+    """Always listening: the pieces of one sentence, before a task starts.
+
+    A short pause ends an utterance on the Mac, so "open Calculator and type
+    8 + 7 +" [pause] "6 + 4" [pause] "+ 2 + one" arrives as three. Each piece
+    is added here; the sentence is ready once the user has been quiet long
+    enough for what the words so far say (longer after "plus" or "and") and no
+    piece that started within MERGE_S of the last is still being heard or
+    transcribed. Times are monotonic seconds from the caller."""
+
+    def __init__(self):
+        self.parts: list[str] = []
+        self.first = 0.0
+        self.ended = 0.0  # when the newest piece's audio ended
+
+    def __bool__(self):
+        return bool(self.parts)
+
+    def add(self, text: str, ended: float) -> None:
+        if not self.parts:
+            self.first = ended
+        self.parts.append(" ".join(text.split()))
+        self.ended = max(self.ended, ended)
+
+    @property
+    def text(self) -> str:
+        return " ".join(p for p in self.parts if p)
+
+    def hold(self) -> float:
+        """Quiet needed after the newest piece, beyond the Mac's own end of speech."""
+        return CONTINUE_HOLD_S if continues(self.text) else 0.0
+
+    def ready(self, now: float, speaking_since: float | None = None, pending: bool = False) -> bool:
+        """`speaking_since`: when the utterance being heard now began (None:
+        quiet). `pending`: a later utterance ended and is being transcribed."""
+        if not self.parts:
+            return False
+        if now - self.first >= HOLD_MAX_S:
+            return True
+        if pending:
+            return False  # it ended before this was acted on: it joins
+        if speaking_since is not None and speaking_since - self.ended <= MERGE_S:
+            return False
+        return now >= self.ended + self.hold()
+
+    def take(self) -> str:
+        text = self.text
+        self.clear()
+        return text
+
+    def clear(self) -> None:
+        self.parts.clear()
+        self.first = self.ended = 0.0

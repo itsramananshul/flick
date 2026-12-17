@@ -1,6 +1,7 @@
 """Always listening: the app ends each utterance with input.audio.end and
 hands_free true. Utterances queue in order, noise stays quiet, "stop" ends the
-running task, and speech while a task runs is folded into that task."""
+running task at once, speech while a task runs is folded into that task, and a
+sentence said with pauses is one instruction."""
 
 import asyncio
 import json
@@ -8,7 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from flick.audio.utterance import is_stop
+from flick.audio import utterance as speech
+from flick.audio.utterance import HeldSpeech, continues, is_stop
 from flick.brain.loop import Brain
 from flick.config import Config
 from flick.server.session import HEADER, Session
@@ -40,8 +42,13 @@ async def utterance(session, seq=1, hands_free=True):
     await session.receive(json.dumps({"type": "input.audio.end", "data": {"hands_free": hands_free}}))
 
 
+def busy(job):
+    return job is not None and not job.done()
+
+
 async def settle(session):
-    while session.transcription is not None and not session.transcription.done():
+    """Until every utterance is transcribed and acted on (held pieces included)."""
+    while busy(session.transcription) or busy(session.sentence_job):
         await asyncio.sleep(0.01)
 
 
@@ -71,6 +78,29 @@ def test_hands_free_starts_the_next_task_when_idle(monkeypatch):
 
 def test_hands_free_utterances_queue_instead_of_still_transcribing(monkeypatch):
     async def run():
+        session, events = make_session(monkeypatch, ["open YouTube", "search for lo-fi beats"])
+        started = []
+
+        async def start(text, **kw):
+            started.append(text)
+
+        session.start = start
+        try:
+            await utterance(session, 1)
+            # Ends while the first is still transcribing: no task has started
+            # from the first yet, so the two are one instruction.
+            await utterance(session, 2)
+            await settle(session)
+            assert started == ["open YouTube search for lo-fi beats"]
+            assert not [e for e in errors(events) if e["code"] == "audio_busy"]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_separate_instructions_still_start_separate_tasks(monkeypatch):
+    async def run():
         session, events = make_session(monkeypatch, ["open YouTube", "volume up"])
         started = []
 
@@ -80,10 +110,12 @@ def test_hands_free_utterances_queue_instead_of_still_transcribing(monkeypatch):
         session.start = start
         try:
             await utterance(session, 1)
-            await utterance(session, 2)  # ends while the first is still transcribing
+            await settle(session)
+            assert started == ["open YouTube"], "a complete sentence is acted on without the longer wait"
+            await utterance(session, 2)
             await settle(session)
             assert started == ["open YouTube", "volume up"]
-            assert not [e for e in errors(events) if e["code"] == "audio_busy"]
+            assert not errors(events)
         finally:
             await session.close()
 
@@ -285,3 +317,149 @@ def test_first_frame_does_not_matter_for_hands_free(monkeypatch):
             await session.close()
 
     asyncio.run(asyncio.wait_for(run(), 3))
+
+
+# A sentence said with pauses (only the last piece used to be acted on).
+LONG_SUM = ["open calculator and type 8 + 7 +", "6 + 4 + 3 +", "2 + one"]
+
+
+def test_a_long_sentence_with_pauses_is_one_instruction(monkeypatch):
+    async def run():
+        monkeypatch.setattr(speech, "CONTINUE_HOLD_S", 0.4)
+        session, events = make_session(monkeypatch, LONG_SUM)
+        started = []
+
+        async def start(text, **kw):
+            started.append(text)
+
+        session.start = start
+        try:
+            for seq in (1, 2, 3):
+                await utterance(session, seq)
+                # A natural pause: shorter than the longer wait after "+".
+                await asyncio.sleep(0.15)
+                assert not started, "a piece that ends on an operator waits for the rest"
+            await settle(session)
+            assert started == ["open calculator and type 8 + 7 + 6 + 4 + 3 + 2 + one"]
+            assert not errors(events)
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_the_next_piece_heard_before_acting_joins_the_sentence(monkeypatch):
+    """The next words began within 2 s, before the first piece started a task."""
+
+    async def run():
+        session, _ = make_session(monkeypatch, ["open YouTube", "and play lo-fi beats"])
+        started = []
+        session.start = lambda text, **kw: started.append(text) or asyncio.sleep(0)
+        try:
+            await utterance(session, 1)
+            # The user is talking again while the first piece is transcribed.
+            await session.receive(HEADER.pack(2, 0.6, 2) + SPEECH)
+            await asyncio.sleep(0.2)
+            assert not started
+            await session.receive(json.dumps({"type": "input.audio.end", "data": {"hands_free": True}}))
+            await settle(session)
+            assert started == ["open YouTube and play lo-fi beats"]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_a_piece_after_the_task_started_joins_that_task(monkeypatch):
+    """A task started from the first piece and is not planning yet (waiting
+    for a fresh frame): the next piece still goes into it, never a new task
+    that drops the first part."""
+
+    async def run():
+        session, _ = make_session(monkeypatch, ["open calculator", "and type 8 + 7"])
+        started, said = [], []
+        brain = SimpleNamespace(follow_up=said.append)
+
+        async def start(text, **kw):
+            started.append(text)
+            task = session.tasks.add(text, activate=True)
+            session.current = task.id
+            session.job = asyncio.create_task(asyncio.sleep(10))
+            session.planning_next = (session.job, brain)
+
+        session.start = start
+        try:
+            await utterance(session, 1)
+            await settle(session)
+            assert started == ["open calculator"]
+            assert session.planning is None
+            await utterance(session, 2)
+            await settle(session)
+            assert started == ["open calculator"]
+            assert said == ["and type 8 + 7"]
+            assert "User added: and type 8 + 7" in session.tasks.notes(session.current)
+        finally:
+            session.job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_stop_is_immediate_mid_sentence(monkeypatch):
+    """"stop" does not wait for the longer silence, and the held words go too."""
+
+    async def run():
+        monkeypatch.setattr(speech, "CONTINUE_HOLD_S", 30.0)  # never reached here
+        session, _ = make_session(monkeypatch, ["open calculator and type 8 +", "stop"])
+        started = []
+        session.start = lambda text, **kw: started.append(text) or asyncio.sleep(0)
+        running = asyncio.create_task(asyncio.sleep(10))
+        session.job = running
+        try:
+            await utterance(session, 1)
+            while busy(session.transcription):
+                await asyncio.sleep(0.01)
+            assert session.sentence.text == "open calculator and type 8 +"
+            loop = asyncio.get_running_loop()
+            began = loop.time()
+            await utterance(session, 2)
+            await settle(session)
+            assert loop.time() - began < 0.5
+            assert running.cancelled(), "the running task stopped at once"
+            assert not session.sentence
+            assert not started
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["open calculator and type 8 + 7 +", "6 + 4 -", "8 ×", "9 /", "add 3,", "eight plus", "nine minus",
+     "two times", "open Notes and", "then", "type 42", "2 + one", "and then."],
+)
+def test_words_that_go_on(text):
+    assert continues(text)
+
+
+@pytest.mark.parametrize("text", ["open Chrome", "stop", "search for lo-fi beats", "", "[BLANK_AUDIO]", "go back."])
+def test_words_that_end_a_sentence(text):
+    assert not continues(text)
+
+
+def test_held_speech_waits_longer_after_an_operator():
+    h = HeldSpeech()
+    h.add("8 + 7 +", ended=10.0)
+    assert not h.ready(10.5)
+    assert h.ready(10.0 + speech.CONTINUE_HOLD_S)
+    h.clear()
+    h.add("open Chrome", ended=10.0)
+    assert h.ready(10.0)  # a complete sentence: the Mac's 1.2 s was enough
+    # Speech that began within 2 s of the last piece, or one being transcribed, joins it.
+    assert not h.ready(10.1, speaking_since=11.5)
+    assert h.ready(10.1, speaking_since=12.5)
+    assert not h.ready(10.1, pending=True)
+    # The 30 s cap holds however the pieces keep coming.
+    assert h.ready(10.0 + speech.HOLD_MAX_S, pending=True)
+    assert h.take() == "open Chrome" and not h

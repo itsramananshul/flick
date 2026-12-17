@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * - Always listening: while Flick is on, every sentence the user finishes is
  *   handed to [onUtteranceHeard], so they can talk to Flick without touching it.
+ *   A sentence said with pauses is one sentence ([SpokenSentence]).
  * - Hold to talk: while the bubble is held, everything said is collected and
  *   returned when the bubble is let go.
  *
@@ -46,6 +48,10 @@ class VoiceInput(
     private val onPartialTranscript: (String) -> Unit,
     /** While always listening: one finished sentence. */
     private val onUtteranceHeard: (String) -> Unit,
+    /** A finished piece that is a stop: acted on at once, never held for the rest of a sentence. */
+    stopsNow: (String) -> Boolean = HeardSpeech::isStopRequest,
+    /** A finished piece that is Flick's own voice: not joined to what the user says. */
+    isEcho: (String) -> Boolean = { false },
 ) {
     private enum class ListeningMode { Off, AlwaysListening, HoldToTalk }
 
@@ -66,6 +72,14 @@ class VoiceInput(
     val canAlwaysListen: Boolean
         get() = useLocalCapture || isSpeechRecognitionAvailable
 
+    /** Always listening: the pieces of a sentence said with pauses, until the user is done. */
+    private val sentence = SpokenSentence(isStop = stopsNow, isEcho = isEcho)
+    private val sentenceTimer = Handler(Looper.getMainLooper())
+    private val releaseSentence = Runnable {
+        sentence.due(SystemClock.uptimeMillis())?.let(onUtteranceHeard)
+        checkSentenceLater()
+    }
+
     private val finishedHoldToTalkSegments = mutableListOf<String>()
     private var newestPartialTranscript = ""
     private var waitingForHoldToTalkResult: CompletableDeferred<Unit>? = null
@@ -79,8 +93,11 @@ class VoiceInput(
     }
 
     fun startHoldToTalk() {
+        // Words said just before the hold begin the same request.
+        val held = sentence.take()
         stopRecognizer()
         finishedHoldToTalkSegments.clear()
+        if (held.isNotBlank()) finishedHoldToTalkSegments += held
         newestPartialTranscript = ""
         listeningMode = ListeningMode.HoldToTalk
         startRecognizerSegment()
@@ -142,8 +159,8 @@ class VoiceInput(
             val capture = ContinuousSpeech(
                 context,
                 onOnset = { hasAec -> launch { onSpeechStarted(hasAec) } },
-                onPartial = { words -> launch { onPartialTranscript(words) } },
-                onFinal = { words -> launch { onUtteranceHeard(words) } },
+                onPartial = { words -> launch { heardPartial(words) } },
+                onFinal = { words -> launch { heardFinal(words) } },
             )
             try {
                 withContext(Dispatchers.IO) { capture.run() }
@@ -168,7 +185,26 @@ class VoiceInput(
         }
     }
 
+    private fun heardPartial(words: String) {
+        onPartialTranscript(sentence.partial(words, SystemClock.uptimeMillis()))
+        checkSentenceLater()
+    }
+
+    private fun heardFinal(words: String) {
+        // A stop (or nothing to hold) comes back at once; a piece of a sentence waits.
+        val actOnNow = sentence.final(words, SystemClock.uptimeMillis())
+        checkSentenceLater()
+        if (actOnNow != null) onUtteranceHeard(actOnNow)
+    }
+
+    private fun checkSentenceLater() {
+        sentenceTimer.removeCallbacks(releaseSentence)
+        sentence.nextCheckAt()?.let { sentenceTimer.postAtTime(releaseSentence, it) }
+    }
+
     private fun stopRecognizer() {
+        sentence.clear()
+        sentenceTimer.removeCallbacks(releaseSentence)
         restartHandler.removeCallbacksAndMessages(null)
         listeningMode = ListeningMode.Off
         localCapture?.cancel()
@@ -229,7 +265,7 @@ class VoiceInput(
 
             ListeningMode.AlwaysListening -> {
                 startRecognizerSegment()
-                onUtteranceHeard(bestSegmentTranscript)
+                heardFinal(bestSegmentTranscript)
             }
 
             ListeningMode.Off -> {
@@ -310,7 +346,7 @@ class VoiceInput(
                 ?.takeIf { it.isNotBlank() }
                 ?: return
             newestPartialTranscript = partialTranscript
-            if (listeningMode == ListeningMode.AlwaysListening) onPartialTranscript(partialTranscript)
+            if (listeningMode == ListeningMode.AlwaysListening) heardPartial(partialTranscript)
         }
 
         override fun onError(errorCode: Int) {

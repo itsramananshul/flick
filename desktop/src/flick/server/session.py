@@ -20,7 +20,7 @@ from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.utterance import HeldSpeech, clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
@@ -276,6 +276,11 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        # Always listening: pieces of one sentence said with pauses, before a
+        # task starts (audio/utterance.py), acted on by `sentence_job`.
+        self.sentence = HeldSpeech()
+        self.sentence_job = None
+        self.speech_began = 0.0  # when the audio now in `audio` began (monotonic)
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -336,6 +341,9 @@ class Session:
         self._history = []  # (brain clock, mode, request, result, from_user)
         self.guide_history = []  # Guide mode: (question, what was said and shown), oldest first
         self.planning = None  # the Brain of the running task, for draw.event feedback
+        # (job, Brain) from start() until plan() makes it `planning`: speech in
+        # that moment still joins the task.
+        self.planning_next = None
         self.draw_notes = []  # draw.event feedback that arrived between tasks (next task's hints)
         self.guard_refresh = None
         self.guard_stopped = False
@@ -506,6 +514,8 @@ class Session:
                 self.drop_audio()
                 self.audio_overflow = True
                 return
+            if not self.audio:
+                self.speech_began = time.monotonic()
             self.audio.extend(payload)
             self.feed_early(payload)
             return
@@ -595,23 +605,62 @@ class Session:
 
         self.transcription = asyncio.create_task(run())
 
-    async def hear(self, text):
+    async def hear(self, text, ended=None):
         """Always listening: one recognized utterance (not a stop word). While
-        a model task runs, it goes into that task's next turn; otherwise it
-        starts the next task, once the turn is free."""
-        b = self.planning
-        if b is not None and self.job is not None and not self.job.done() and not self.stopping:
-            b.follow_up(text)
-            if self.current is not None:
-                self.tasks.note_for(self.current, f"User added: {text}")
-            if self.telemetry:
-                self.telemetry.event("follow_up", task_id=self.current)
+        a model task runs, it goes into that task's next turn. Otherwise it is
+        held with the pieces before it (a sentence said with pauses is one
+        instruction) and starts the next task once the user is done and the
+        turn is free. `ended`: when its audio ended (monotonic)."""
+        if not self.sentence and self.fold(text):
             return
-        deadline = time.monotonic() + HANDS_FREE_WAIT_S
-        while self.turn_busy() and time.monotonic() < deadline:
-            await asyncio.sleep(0.05)
-        if not self.guard_tripped():
-            await self.start(text, user=True)  # spoken by the user
+        self.sentence.add(text, time.monotonic() if ended is None else ended)
+        if self.sentence_job is None or self.sentence_job.done():
+            self.sentence_job = asyncio.create_task(self.act_on_sentence())
+
+    def fold(self, text):
+        """Into the running model task (its next turn), if there is one."""
+        b = self.planning
+        if b is None and self.planning_next is not None and self.planning_next[0] is self.job:
+            b = self.planning_next[1]  # started, not planning yet
+        if b is None or self.job is None or self.job.done() or self.stopping:
+            return False
+        b.follow_up(text)
+        if self.current is not None:
+            self.tasks.note_for(self.current, f"User added: {text}")
+        if self.telemetry:
+            self.telemetry.event("follow_up", task_id=self.current)
+        return True
+
+    async def act_on_sentence(self):
+        """The held sentence, once complete: into a running task, else the
+        next task when the turn is free (an instant command, a stop in
+        progress, a Live act cannot take it)."""
+        busy_until = None
+        while self.sentence:
+            now = time.monotonic()
+            pending = self.transcription is not None and not self.transcription.done()
+            if not self.sentence.ready(now, self.speech_began if self.audio else None, pending):
+                await asyncio.sleep(0.05)
+                continue
+            if self.fold(self.sentence.text):
+                self.sentence.clear()
+                continue
+            if self.turn_busy():
+                busy_until = busy_until or now + HANDS_FREE_WAIT_S
+                if now < busy_until:
+                    await asyncio.sleep(0.05)
+                    continue
+            busy_until = None
+            text = self.sentence.take()
+            if self.guard_tripped():
+                continue
+            try:
+                await self.start(text, user=True)  # spoken by the user
+            except MissingKey as exc:
+                self.last_error = str(exc)
+                await self.emit("error", code="missing_key", message=str(exc))
+            except Exception as exc:
+                await self.audio_error("Speech recognized. Task did not start.", f"{type(exc).__name__}: {exc}"[:300])
 
     def follow_up_late(self, b, result):
         """What the user said after the finished task's last turn was planned:
@@ -629,7 +678,7 @@ class Session:
 
         self.queue_speech(after)
 
-    async def listen(self, pcm, early=None, hands_free=False):
+    async def listen(self, pcm, early=None, hands_free=False, ended=None):
         try:
             failure = None
             text = None
@@ -658,7 +707,7 @@ class Session:
                 link.user_stopped()  # and the user's tasks on paired devices
                 return
             if hands_free:
-                await self.hear(text)
+                await self.hear(text, ended)
             elif not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
@@ -770,7 +819,8 @@ class Session:
                     early, self.early = self.early, None
                     pcm = bytes(self.audio)
                     self.audio.clear()
-                    self.queue_speech(lambda: self.listen(pcm, early, hands_free=True))
+                    ended = time.monotonic()
+                    self.queue_speech(lambda: self.listen(pcm, early, hands_free=True, ended=ended))
                     return
                 if self.transcription and not self.transcription.done():
                     self.drop_audio()  # never prepend it to the next utterance
@@ -1114,6 +1164,7 @@ class Session:
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.planning_next = (self.job, b)
         return self.describe(t)
 
     def note_frames_held(self, reason):
@@ -1202,6 +1253,7 @@ class Session:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
                 self.planning = b
+                self.planning_next = None
                 try:
                     if routine is None:
                         result = await b.run(t.title)
@@ -1586,12 +1638,13 @@ class Session:
             tools = []
             self.drop_audio()
             self.audio_overflow = False
+            self.sentence.clear()  # "stop" mid-sentence: the words before it go too
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job):
+            for job in (self.transcription, self.job, self.sentence_job):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
                     cancelled.append(job)

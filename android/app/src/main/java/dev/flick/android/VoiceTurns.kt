@@ -38,6 +38,17 @@ internal class VoiceTurns {
 
     fun actionDelay(now: Long): Long = (waitUntil - now).coerceAtLeast(0)
 
+    /** What Flick is saying, or just said: its echo can still arrive. */
+    private fun replyAt(now: Long): String? = if (!speaking && now >= echoUntil) null else reply
+
+    /** A finished piece that must not wait for the rest of a sentence: a stop, also one said over Flick. */
+    fun stopsNow(text: String, now: Long): Boolean =
+        HeardSpeech.isStopRequest(text) || HeardSpeech.endsWithStopAfterEcho(text, replyAt(now))
+
+    /** A finished piece that is most likely Flick's own voice: never joined to the user's sentence. */
+    fun isEcho(text: String, now: Long): Boolean =
+        !HeardSpeech.isStopRequest(text) && HeardSpeech.isLikelyEchoOf(text, replyAt(now))
+
     fun resetInput() {
         waitUntil = 0
         interruptedStep = false
