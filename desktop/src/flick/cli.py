@@ -1583,6 +1583,8 @@ def exit_with_app(stdin=None) -> None:
     import signal
     import threading
 
+    if stdin is None and sys.platform == "win32" and _exit_with_parent(signal, threading):
+        return
     stream = stdin or sys.stdin.buffer
 
     def watch():
@@ -1594,6 +1596,31 @@ def exit_with_app(stdin=None) -> None:
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
+
+
+def _exit_with_parent(signal, threading) -> bool:
+    """Windows: exit when the app that started the brain ends, by waiting on
+    its process. A thread blocked reading the stdin pipe stalls every native
+    module loaded after it whose C runtime checks the standard handles (numpy
+    for on-device speech): Windows serializes synchronous I/O on a handle, so
+    the brain hung. False: the app's process cannot be opened."""
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    synchronize, infinite = 0x00100000, 0xFFFFFFFF
+    app = kernel32.OpenProcess(synchronize, False, os.getppid())
+    if not app:
+        return False
+
+    def watch():
+        kernel32.WaitForSingleObject(app, infinite)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
+    return True
 
 
 def cmd_serve(args):

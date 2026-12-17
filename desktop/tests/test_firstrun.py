@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from io import BytesIO
 
@@ -386,3 +388,18 @@ def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")
     serve_notes(cfg)
     assert cfg.stt == Config().stt
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows: the app's stdin pipe")
+def test_a_brain_started_by_the_app_still_loads_native_modules():
+    # Live: a thread blocked reading the app's stdin pipe stalled numpy's DLL
+    # load (on-device speech), and the whole brain hung. Windows waits on the
+    # app's process instead, so the pipe is never read.
+    pytest.importorskip("numpy")
+    code = "from flick.cli import exit_with_app; exit_with_app(); import numpy; print('loaded')"
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        out, _ = p.communicate(timeout=60)
+    finally:
+        p.kill()
+    assert out.strip() == b"loaded"
