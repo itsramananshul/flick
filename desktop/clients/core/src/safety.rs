@@ -61,6 +61,16 @@ pub enum UserEventKind {
     MouseUp,
     MouseMove,
     Scroll,
+    /// A modifier key alone (Shift, Ctrl, Alt, Win), pressed or released.
+    /// Never a takeover: letting go of the talk keys is not the user taking
+    /// over (live, it stopped "open Safari" on the Mac).
+    Modifier,
+    /// A key of one of the client's own shortcuts (the talk key with its
+    /// modifiers, and its auto-repeat while held): the user talking to Flick.
+    OwnShortcut,
+    /// Pointer motion with where it went (physical pixels). Counts only when
+    /// it travels `MIN_TRAVEL`, so a resting hand's jitter never stops a task.
+    MouseMoveTo { x: i32, y: i32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,10 +90,27 @@ pub enum Decision {
     KillAll,
 }
 
-#[derive(Debug, Clone, Default)]
+/// How long after the user stops speaking to Flick (or lets go of the talk
+/// key) their input still counts as talking to Flick, in seconds.
+pub const AFTER_SPEECH: f64 = 0.5;
+/// Straight-line travel (physical pixels) motion needs inside the window
+/// before it is the user taking over (`MouseMoveTo`).
+pub const MIN_TRAVEL: f64 = 8.0;
+const MOVE_WINDOW: f64 = 0.25;
+const MOVE_COUNT: usize = 3;
+
+#[derive(Debug, Clone)]
 pub struct InputArbiter {
     pub kill: KillSwitch,
-    moves: Vec<f64>,
+    moves: Vec<(f64, Option<(i32, i32)>)>,
+    /// Input before this time (the events' clock) is the user talking to Flick.
+    quiet_until: f64,
+}
+
+impl Default for InputArbiter {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl InputArbiter {
@@ -91,8 +118,19 @@ impl InputArbiter {
         InputArbiter {
             kill: KillSwitch::new(),
             moves: Vec::new(),
+            quiet_until: f64::NEG_INFINITY,
         }
     }
+
+    /// The user started (`true`) or stopped speaking to Flick at `t` (the
+    /// events' clock). From the start until `AFTER_SPEECH` after the end only
+    /// Esc counts: a hand on the mouse or the talk keys being let go is part
+    /// of talking to Flick.
+    pub fn speaking(&mut self, on: bool, t: f64) {
+        self.quiet_until = if on { f64::INFINITY } else { t + AFTER_SPEECH };
+        self.moves.clear();
+    }
+
     pub fn observe(&mut self, e: UserEvent, agent_busy: bool) -> Decision {
         if e.tag == EVENT_TAG {
             return Decision::Ignore;
@@ -107,21 +145,42 @@ impl InputArbiter {
                 Decision::Ignore
             };
         }
+        if matches!(e.kind, UserEventKind::Modifier | UserEventKind::OwnShortcut) {
+            return Decision::Ignore;
+        }
+        if e.t < self.quiet_until {
+            self.moves.clear();
+            return Decision::Ignore;
+        }
         if !agent_busy {
             return Decision::Ignore;
         }
         match e.kind {
             UserEventKind::KeyDown { .. } | UserEventKind::MouseDown | UserEventKind::Scroll => Decision::Interrupt,
-            UserEventKind::MouseMove => {
-                self.moves.retain(|t| e.t - t <= 0.25);
-                self.moves.push(e.t);
-                if self.moves.len() >= 3 {
-                    Decision::Interrupt
-                } else {
-                    Decision::Ignore
-                }
+            UserEventKind::MouseMove => self.moved(e.t, None),
+            UserEventKind::MouseMoveTo { x, y } => self.moved(e.t, Some((x, y))),
+            UserEventKind::KeyUp | UserEventKind::MouseUp | UserEventKind::Modifier | UserEventKind::OwnShortcut => {
+                Decision::Ignore
             }
-            UserEventKind::KeyUp | UserEventKind::MouseUp => Decision::Ignore,
+        }
+    }
+
+    /// Motion takes over at `MOVE_COUNT` events inside `MOVE_WINDOW`; with
+    /// positions, only when the oldest to the newest also travel `MIN_TRAVEL`.
+    fn moved(&mut self, t: f64, at: Option<(i32, i32)>) -> Decision {
+        self.moves.retain(|(m, _)| t - m <= MOVE_WINDOW);
+        self.moves.push((t, at));
+        if self.moves.len() < MOVE_COUNT {
+            return Decision::Ignore;
+        }
+        let travelled = match (self.moves.first().and_then(|m| m.1), at) {
+            (Some((x0, y0)), Some((x1, y1))) => (f64::from(x1 - x0)).hypot(f64::from(y1 - y0)) >= MIN_TRAVEL,
+            _ => true,
+        };
+        if travelled {
+            Decision::Interrupt
+        } else {
+            Decision::Ignore
         }
     }
 }
@@ -207,6 +266,63 @@ mod tests {
         assert_eq!(a.observe(mv(1.0), true), Decision::Ignore);
         assert_eq!(a.observe(mv(1.1), true), Decision::Ignore);
         assert_eq!(a.observe(mv(1.2), true), Decision::Interrupt);
+    }
+
+    fn ev(kind: UserEventKind, t: f64) -> UserEvent {
+        UserEvent { kind, tag: 0, t }
+    }
+
+    #[test]
+    fn the_talk_keys_and_modifiers_never_take_over() {
+        let mut a = InputArbiter::new();
+        // Ctrl and Alt down, Space held (auto-repeat), then all let go.
+        for (i, k) in [
+            UserEventKind::Modifier,
+            UserEventKind::Modifier,
+            UserEventKind::OwnShortcut,
+            UserEventKind::OwnShortcut,
+            UserEventKind::OwnShortcut,
+            UserEventKind::Modifier,
+            UserEventKind::Modifier,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(a.observe(ev(k, i as f64 * 0.05), true), Decision::Ignore);
+        }
+        // A typed key still takes over.
+        assert_eq!(a.observe(key(false, 1.0), true), Decision::Interrupt);
+    }
+
+    #[test]
+    fn input_while_speaking_and_half_a_second_after_is_talking_to_flick() {
+        let mut a = InputArbiter::new();
+        a.speaking(true, 10.0);
+        assert_eq!(a.observe(ev(UserEventKind::MouseDown, 10.5), true), Decision::Ignore);
+        assert_eq!(a.observe(key(false, 11.0), true), Decision::Ignore);
+        a.speaking(false, 12.0);
+        assert_eq!(a.observe(key(false, 12.3), true), Decision::Ignore, "inside the 0.5 s after");
+        assert_eq!(a.observe(key(false, 12.6), true), Decision::Interrupt);
+        // Esc twice works while speaking.
+        let mut a = InputArbiter::new();
+        a.speaking(true, 0.0);
+        assert_eq!(a.observe(key(true, 1.0), true), Decision::Interrupt);
+        assert_eq!(a.observe(key(true, 1.2), true), Decision::KillAll);
+    }
+
+    #[test]
+    fn pointer_motion_must_travel_to_take_over() {
+        let mut a = InputArbiter::new();
+        let at = |x, t| ev(UserEventKind::MouseMoveTo { x, y: 300 }, t);
+        // A resting hand: three events, 3 px.
+        assert_eq!(a.observe(at(100, 1.0), true), Decision::Ignore);
+        assert_eq!(a.observe(at(102, 1.05), true), Decision::Ignore);
+        assert_eq!(a.observe(at(103, 1.1), true), Decision::Ignore);
+        // A real move: 40 px within the window.
+        let mut a = InputArbiter::new();
+        assert_eq!(a.observe(at(100, 2.0), true), Decision::Ignore);
+        assert_eq!(a.observe(at(120, 2.05), true), Decision::Ignore);
+        assert_eq!(a.observe(at(140, 2.1), true), Decision::Interrupt);
     }
 
     #[test]

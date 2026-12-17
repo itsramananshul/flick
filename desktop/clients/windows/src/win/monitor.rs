@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use flick_client_core::safety::UserEvent;
@@ -17,7 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_QUIT,
 };
 
-use crate::hooks::{self, Pumped};
+use crate::hooks::{self, Pumped, Shortcut};
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 static SINK: OnceLock<Mutex<Option<Sender<UserEvent>>>> = OnceLock::new();
 /// Set when GetMessageW fails on the hook thread (the hooks are gone).
@@ -26,6 +27,41 @@ static CLOCK: OnceLock<Instant> = OnceLock::new();
 
 fn now() -> f64 {
     CLOCK.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
+/// The clock of the user events, for `Client::speaking`.
+pub fn clock() -> f64 {
+    now()
+}
+
+/// Flick's own shortcuts (the talk key): their keys are the user talking to
+/// Flick, never taking over (`hooks::keyboard`).
+static OWN: RwLock<Vec<Shortcut>> = RwLock::new(Vec::new());
+
+pub fn set_own_shortcuts(own: Vec<Shortcut>) {
+    if let Ok(mut g) = OWN.write() {
+        *g = own;
+    }
+}
+
+/// `MOD_*` bits of the modifiers held now (before the event being hooked).
+fn held() -> u32 {
+    // SAFETY: plain queries.
+    let down = |vk: i32| unsafe { GetAsyncKeyState(vk) } < 0;
+    let mut m = 0;
+    if down(0x12) {
+        m |= hooks::MOD_ALT;
+    }
+    if down(0x11) {
+        m |= hooks::MOD_CONTROL;
+    }
+    if down(0x10) {
+        m |= hooks::MOD_SHIFT;
+    }
+    if down(0x5B) || down(0x5C) {
+        m |= hooks::MOD_WIN;
+    }
+    m
 }
 
 /// Key or button presses and scrolls by the user (not the agent's own
@@ -61,7 +97,8 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        forward(hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, now()));
+        let own = OWN.read().map(|g| g.clone()).unwrap_or_default();
+        forward(hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, held(), &own, now()));
     }
     // SAFETY: always pass the event on; the monitor never swallows input.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -71,7 +108,7 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        forward(hooks::mouse(wparam.0 as u32, m.dwExtraInfo, now()));
+        forward(hooks::mouse(wparam.0 as u32, m.dwExtraInfo, m.pt.x, m.pt.y, now()));
     }
     // SAFETY: as above.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

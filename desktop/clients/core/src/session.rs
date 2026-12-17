@@ -815,6 +815,13 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": via, "element": read_back }))
     }
 
+    /// The user started or stopped speaking to Flick (the talk key or the
+    /// endpointer), at `t` on the user events' clock: until `AFTER_SPEECH`
+    /// after it ends, only Esc counts (`InputArbiter::speaking`).
+    pub fn speaking(&mut self, on: bool, t: f64) {
+        self.arbiter.speaking(on, t);
+    }
+
     /// Feed one user input event from the OS monitor. Esc twice stops the
     /// session for good; other user input NACKs what is in flight.
     ///

@@ -245,6 +245,12 @@ impl Plan {
         };
         win::init()?;
         let monitor = win::monitor::Monitor::start()?;
+        // The talk key (Space with the hotkey's modifiers) is the user
+        // talking to Flick, never taking over.
+        win::monitor::set_own_shortcuts(vec![hooks::Shortcut {
+            modifiers: self.settings.hotkey.modifiers(),
+            vk: 0x20,
+        }]);
         let started = Instant::now();
         while !brain::listening(self.addr) {
             if started.elapsed() > brain::START_WAIT {
@@ -340,6 +346,7 @@ impl Plan {
                     }
                     Cmd::Talk(down) => {
                         held = down;
+                        c.speaking(down, win::monitor::clock());
                         if !down && let Some(vad::Event::End) = vad.cut() {
                             c.end_audio(win_pointer())?;
                             send(Update::Listening(false));
@@ -370,6 +377,7 @@ impl Plan {
                 for e in vad.push(&chunk, held) {
                     match e {
                         vad::Event::Start(pre) => {
+                            c.speaking(true, win::monitor::clock());
                             send(Update::Listening(true));
                             quiet_since = None;
                             for p in pre {
@@ -378,6 +386,9 @@ impl Plan {
                         }
                         vad::Event::Speech(p) => c.send_audio(&p)?,
                         vad::Event::End => {
+                            if !held {
+                                c.speaking(false, win::monitor::clock());
+                            }
                             c.end_audio(win_pointer())?;
                             send(Update::Listening(false));
                             (busy, asked, heard) = (true, true, false);
