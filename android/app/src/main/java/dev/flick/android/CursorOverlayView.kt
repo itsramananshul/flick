@@ -104,6 +104,10 @@ class CursorOverlayView(context: Context) : View(context) {
     val isPointing: Boolean
         get() = isCursorOutOfBubble && !isFlyingHome
 
+    /** True while the cursor flies or settles, or the caption fades: the overlay isn't still yet. */
+    val isAnimating: Boolean
+        get() = cursorMotionAnimator?.isRunning == true || captionFadeAnimator?.isRunning == true
+
     /**
      * Flies the triangle to [targetScreenPoint] (from the bubble, or from
      * wherever it is already pointing) and shows [elementLabel] when it lands.
@@ -130,8 +134,16 @@ class CursorOverlayView(context: Context) : View(context) {
         // Keep the caption out of the way of whatever Flick is pointing at.
         captionPrefersTopOfScreen = targetScreenPoint.y > height / 2f
         animateCursorAlongArc(flightStartScreenPoint, targetScreenPoint, isQuick) {
-            settleRotationAndPopLabel()
-            startTargetRingPulse()
+            if (isQuick) {
+                // Flick is about to act and then compares the screen before and after,
+                // so the cursor lands still: no settle wobble, no pulsing ring.
+                cursorRotationDegrees = restingTriangleRotationDegrees
+                pointingLabelScale = 1f
+                invalidate()
+            } else {
+                settleRotationAndPopLabel()
+                startTargetRingPulse()
+            }
             onLanded()
         }
     }

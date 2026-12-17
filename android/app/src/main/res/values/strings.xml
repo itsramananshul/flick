@@ -6,8 +6,11 @@
     <string name="notification_text">hold the bubble to talk, tap it to type.</string>
     <string name="notification_text_always_listening">listening. talk to flick any time, or tap the bubble to type.</string>
     <string name="accessibility_service_label">Flick: tap for you</string>
-    <string name="accessibility_service_description">Lets Flick tap, type and scroll in your apps when you ask it to do something for you. It only acts while it works on something you asked for. It is told to leave sending, buying, deleting and permission prompts to you, and it will not type into password fields.</string>
+    <string name="accessibility_service_description">Lets Flick tap, type and scroll in your apps when you ask it to do something for you. It only acts while it works on something you asked for. It reads what is on screen so it can press the exact button you mean, skipping password fields. Before it taps anything that sends, buys, pays or deletes, it asks you first, it never answers permission prompts, and it will not type into password fields.</string>
     <string name="notification_stop">stop</string>
     <string name="type_panel_hint">ask flick about this screen…</string>
     <string name="type_panel_ask">ask</string>
+    <string name="confirm_heading">flick wants to</string>
+    <string name="confirm_do_it">do it</string>
+    <string name="confirm_cancel_countdown">cancel (%1$d)</string>
 </resources>

@@ -24,10 +24,7 @@ import kotlinx.coroutines.withContext
 /** One screenshot ready to send, plus what is needed to map points back onto the real screen. */
 class CapturedScreenFrame(
     val jpegBytes: ByteArray,
-    val screenshotWidthInPixels: Int,
-    val screenshotHeightInPixels: Int,
-    val screenWidthInPixels: Int,
-    val screenHeightInPixels: Int,
+    val geometry: ScreenGeometry,
 )
 
 /**
@@ -121,12 +118,27 @@ class ScreenCaptureSession(
             screenshotBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOutputStream)
             CapturedScreenFrame(
                 jpegBytes = jpegOutputStream.toByteArray(),
-                screenshotWidthInPixels = screenshotBitmap.width,
-                screenshotHeightInPixels = screenshotBitmap.height,
-                screenWidthInPixels = screenBounds.width(),
-                screenHeightInPixels = screenBounds.height(),
+                geometry = ScreenGeometry(
+                    screenshotWidth = screenshotBitmap.width,
+                    screenshotHeight = screenshotBitmap.height,
+                    screenWidth = screenBounds.width(),
+                    screenHeight = screenBounds.height(),
+                ),
             ).also { screenshotBitmap.recycle() }
         }
+    }
+
+    /**
+     * A thumbnail of whatever the screen shows right now, Flick's own windows
+     * included, to tell whether an action changed anything. Null before the
+     * first frame. Nothing leaves the phone: it is compared and dropped.
+     */
+    suspend fun currentThumbnail(): ScreenThumbnail? = withContext(Dispatchers.Default) {
+        val frameBitmap = synchronized(newestFrameLock) { newestFrameImage?.let(::copyImageToBitmap) }
+            ?: return@withContext null
+        val framePixels = IntArray(frameBitmap.width * frameBitmap.height)
+        frameBitmap.getPixels(framePixels, 0, frameBitmap.width, 0, 0, frameBitmap.width, frameBitmap.height)
+        ScreenThumbnail.fromArgbPixels(framePixels, frameBitmap.width, frameBitmap.height).also { frameBitmap.recycle() }
     }
 
     fun stop() {

@@ -40,6 +40,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,12 +53,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  * listen -> screenshot -> AI -> point or act + speak loop.
  *
  * Everything the user asks starts a task, and a task doesn't stop after one
- * step. When the AI points, Flick waits for the user to tap, then looks
- * again. When the AI asks for an action and "tap for you" is on, Flick does
- * it and looks again straight away. The task ends when the AI says [DONE] or
- * has nothing more to show, when the user taps the bubble or says "stop",
- * when the user grabs the phone while Flick is acting, or when a guided task
- * sits untouched for a while.
+ * step. Each step is a turn on Freefall's model: one screenshot plus the
+ * element table, and a streamed reply whose command lines run as they
+ * arrive (see [StreamingReplyParser] and [PhoneCommandRunner]). When the AI points,
+ * Flick waits for the user to tap, then looks again. When it acts and "tap
+ * for you" is on, Flick does it and looks again straight away. The task ends
+ * when the AI writes done and the screen backs that up, when it has nothing
+ * more to show, when the user taps the bubble or says "stop", when the user
+ * grabs the phone while Flick is acting, when Flick is stuck repeating
+ * itself, or when a guided task sits untouched for a while.
  *
  * It runs as a foreground service because Android only allows screen sharing
  * and background microphone use from one, with a visible notification.
@@ -71,6 +76,7 @@ class FlickOverlayService : Service() {
     private lateinit var flickVoice: FlickVoice
     private lateinit var voiceInput: VoiceInput
     private lateinit var typeQuestionPanel: TypeQuestionPanel
+    private lateinit var actionConfirmationPanel: ActionConfirmationPanel
     private lateinit var appLauncher: AppLauncher
     private val visionChatClient = VisionChatClient()
 
@@ -113,6 +119,7 @@ class FlickOverlayService : Service() {
             onUtteranceHeard = ::handleUtteranceHeard,
         )
         typeQuestionPanel = TypeQuestionPanel(overlayContext, windowManager)
+        actionConfirmationPanel = ActionConfirmationPanel(overlayContext, windowManager)
         appLauncher = AppLauncher(this)
     }
 
@@ -243,6 +250,7 @@ class FlickOverlayService : Service() {
 
     private fun removeOverlayWindows() {
         typeQuestionPanel.dismiss()
+        actionConfirmationPanel.dismiss()
         bubbleSnapAnimator?.cancel()
         buddyBubbleView?.let { windowManager.removeView(it) }
         cursorOverlayView?.let { windowManager.removeView(it) }
@@ -401,6 +409,8 @@ class FlickOverlayService : Service() {
      */
     private fun handleTouchOutsideBubble() {
         if (SystemClock.uptimeMillis() < ignoreOutsideTouchesUntilUptimeMillis) return
+        // Touches on the confirmation card answer it; they aren't the user taking over.
+        if (actionConfirmationPanel.isShowing) return
         val task = activeTask
         when {
             task != null && task.isWaitingForUserTouch && buddyVoiceState != BuddyVoiceState.Thinking ->
@@ -521,8 +531,10 @@ class FlickOverlayService : Service() {
     }
 
     /**
-     * Hide Flick -> grab one screen frame -> ask the AI -> point, act or
-     * answer. Returns the next step when Flick should keep going by itself.
+     * One turn, like a Freefall planner turn: hide Flick -> grab one screen
+     * frame and its element table -> stream the AI's reply and run each
+     * command line the moment it is complete. Returns the next step when
+     * Flick should keep going by itself.
      */
     private suspend fun runStep(step: StepRequest): StepRequest? {
         buddyVoiceState = BuddyVoiceState.Thinking
@@ -548,47 +560,123 @@ class FlickOverlayService : Service() {
 
         return try {
             val capturedScreenFrame = captureScreenWithoutFlick(activeScreenCaptureSession, step.maximumScreenSettleWaitMillis)
+            val accessibilityService = FlickAccessibilityService.connectedService
+            val elementSnapshot = accessibilityService?.readScreenElements(capturedScreenFrame.geometry, task.wantsKeyboardKeys)
+            val turn = TaskTurn(
+                TurnContext(capturedScreenFrame.geometry, elementSnapshot, task.declinedActions),
+            )
             Log.i(
                 LOG_TAG,
-                "Asking ${aiEndpointSettings.modelName} with a " +
-                    "${capturedScreenFrame.screenshotWidthInPixels}x${capturedScreenFrame.screenshotHeightInPixels} screenshot",
+                "Asking ${aiEndpointSettings.modelName} with a ${capturedScreenFrame.geometry.screenshotWidth}x" +
+                    "${capturedScreenFrame.geometry.screenshotHeight} screenshot and " +
+                    "${elementSnapshot?.table?.elements?.size ?: 0} elements",
             )
-            val fullModelReplyText = visionChatClient.askAboutScreenshot(
-                aiEndpointSettings = aiEndpointSettings,
+            val turnRequest = ScreenTurnRequest(
                 systemPrompt = CompanionPrompt.systemPrompt(
-                    canActOnScreen = FlickAccessibilityService.connectedService != null,
+                    canActOnScreen = accessibilityService != null,
                     isAlwaysListening = shouldAlwaysListen(),
                 ),
                 conversationHistory = conversationHistory.toList(),
-                screenshotJpegBytes = capturedScreenFrame.jpegBytes,
-                screenshotWidthInPixels = capturedScreenFrame.screenshotWidthInPixels,
-                screenshotHeightInPixels = capturedScreenFrame.screenshotHeightInPixels,
-                userQuestion = step.messageForAi,
+                capturedScreenFrame = capturedScreenFrame,
+                elementTableText = CompanionPrompt.elementListSection(elementSnapshot?.table),
+                userMessage = step.messageForAi,
             )
-            val flickReply = FlickReplyParser.parse(fullModelReplyText)
-            Log.i(LOG_TAG, "Reply: ${flickReply.action}")
-            respondTo(flickReply, capturedScreenFrame, step, task, wasWaitingForUserTouch)
+            // Each line runs as soon as it's complete; the rest of the reply keeps arriving meanwhile.
+            // Once the turn closes, the request is dropped: nothing after it may run.
+            visionChatClient.streamReply(aiEndpointSettings, turnRequest)
+                .replyLines()
+                .takeWhile { replyLine ->
+                    handleReplyLine(replyLine, turn, task)
+                    !turn.isClosed
+                }
+                .collect()
+            finishTurn(turn, step, task, wasWaitingForUserTouch)
         } catch (cancellationException: CancellationException) {
             throw cancellationException
         } catch (stepException: Exception) {
-            Log.w(LOG_TAG, "Step failed", stepException)
+            val safeErrorText = SecretRedactor.redact(stepException.toString(), listOf(aiEndpointSettings.apiKey))
+            Log.w(LOG_TAG, "Step failed: $safeErrorText")
             endTask()
             buddyVoiceState = BuddyVoiceState.Idle
             returnCursorToBubble()
-            showCaptionForAWhile(friendlyErrorCaption(stepException), visibleMillis = 6_000)
+            showCaptionForAWhile(friendlyErrorCaption(stepException, aiEndpointSettings.apiKey), visibleMillis = 6_000)
             null
         }
     }
 
-    private suspend fun respondTo(
-        flickReply: FlickReply,
-        capturedScreenFrame: CapturedScreenFrame,
-        step: StepRequest,
-        task: FlickTask,
-        wasWaitingForUserTouch: Boolean,
-    ): StepRequest? {
-        val action = flickReply.action
-        if (action == FlickAction.Ignore) {
+    private suspend fun handleReplyLine(replyLine: ReplyLine, turn: TaskTurn, task: FlickTask) {
+        when (replyLine) {
+            is ReplyLine.Speech -> {
+                turn.spokenLines += replyLine.text
+                turn.writtenLines += replyLine.text
+                // Shown at once: the user sees the reply start while Flick works.
+                cursorOverlayView?.showCaption(turn.spokenText)
+            }
+
+            is ReplyLine.Command -> {
+                turn.writtenLines += replyLine.writtenLine
+                Log.i(LOG_TAG, "Command: ${replyLine.command}")
+                runCommand(replyLine.command, replyLine.writtenLine, turn, task)
+            }
+        }
+    }
+
+    private suspend fun runCommand(command: FlickCommand, writtenLine: String, turn: TaskTurn, task: FlickTask) {
+        when (command) {
+            FlickCommand.Ignore -> turn.close(TurnEnding.Ignore)
+            // Freefall's rule: a done right after an action that changed nothing is not done.
+            FlickCommand.Done -> turn.close(if (turn.lastActionChangedNothing) TurnEnding.DoneRefused else TurnEnding.Done)
+            is FlickCommand.Point -> {
+                turn.pointTarget = pointTargetFor(command, turn.context)
+                turn.close(TurnEnding.Pointed)
+            }
+
+            is FlickCommand.DeviceAction -> {
+                val accessibilityService = FlickAccessibilityService.connectedService
+                    ?: return turn.close(TurnEnding.NeedsTapForYou)
+                if (task.actionCount >= MAXIMUM_ACTIONS_PER_TASK) return turn.close(TurnEnding.ActionLimit)
+                if (command !is FlickCommand.Wait && task.repeatGuard.shouldSkip(writtenLine.lowercase())) {
+                    turn.actionReports += "$writtenLine: skipped, you already tried exactly this and nothing changed"
+                    return
+                }
+                val activeScreenCaptureSession = screenCaptureSession ?: return turn.close(TurnEnding.ActionsRan)
+                task.actionCount += 1
+                turn.deviceActionCount += 1
+                val outcome = PhoneCommandRunner(accessibilityService, appLauncher, activeScreenCaptureSession, actingSurface)
+                    .run(command, turn.context)
+                Log.i(LOG_TAG, "Did: ${outcome.report}")
+                turn.actionReports += outcome.report
+                outcome.screenDifference?.let { screenDifference ->
+                    if (screenDifference.isVisible) turn.anyActionChangedScreen = true
+                }
+                turn.lastActionChangedNothing = outcome.screenDifference?.isVisible == false
+                if (outcome.wantsKeyboardKeys) task.wantsKeyboardKeys = true
+                if (outcome.endsTurn || command.alwaysEndsTurn || turn.deviceActionCount >= MAXIMUM_COMMANDS_PER_TURN) {
+                    turn.close(TurnEnding.ActionsRan)
+                }
+            }
+        }
+    }
+
+    /** Where a point command lands: the element's live position when it still exists. */
+    private suspend fun pointTargetFor(point: FlickCommand.Point, turnContext: TurnContext): PointTarget? =
+        when (val target = point.target) {
+            is CommandTarget.Pixel -> PointTarget(turnContext.geometry.toScreen(target.x, target.y), point.label)
+            is CommandTarget.Element -> {
+                val snapshot = turnContext.elementSnapshot
+                snapshot?.table?.element(target.number)?.let { element ->
+                    val liveBounds = FlickAccessibilityService.connectedService
+                        ?.liveStateOf(snapshot.nodeOf(element))
+                        ?.screenBounds
+                        ?: element.screenBounds
+                    PointTarget(ScreenPoint(liveBounds.centerX, liveBounds.centerY), point.label ?: element.name)
+                }
+            }
+        }
+
+    /** After the reply: finish, wait for the user, or return the next turn. */
+    private suspend fun finishTurn(turn: TaskTurn, step: StepRequest, task: FlickTask, wasWaitingForUserTouch: Boolean): StepRequest? {
+        if (turn.ending == TurnEnding.Ignore) {
             buddyVoiceState = BuddyVoiceState.Idle
             if (wasWaitingForUserTouch) {
                 // Overheard chatter in the middle of a guided task: keep waiting for the user's tap.
@@ -601,37 +689,61 @@ class FlickOverlayService : Service() {
             return null
         }
 
-        // Mid-task, a reply that describes an action but forgot its tag gets one more chance.
-        if (action == FlickAction.Nothing && !flickReply.endsWithTag && task.actionCount > 0 && !step.isMissingTagRetry) {
-            Log.i(LOG_TAG, "Reply had no tag; asking again")
-            val retryMessage = CompanionPrompt.missingTagMessage(task.goal, flickReply.spokenText)
-            return StepRequest(retryMessage, retryMessage, STEP_SCREEN_SETTLE_MAXIMUM_MILLIS, isMissingTagRetry = true)
-        }
-
-        val replyText = flickReply.spokenText.ifBlank {
-            when (action) {
-                is FlickAction.Point -> action.label?.let { "right here, the $it." } ?: "right here."
-                FlickAction.Done -> "all done."
-                FlickAction.Nothing -> "hmm, i'm not sure."
-                else -> "on it."
-            }
-        }
-        // Text-only history of the last ten exchanges, like Clicky's Mac app, but with the tags kept:
-        // models copy the format of their own earlier replies, and without tags they stop acting.
-        conversationHistory.addLast(ConversationExchange(step.rememberedUserText, flickReply.replyForHistory.ifBlank { replyText }))
+        // Text-only history of the last ten exchanges, like Clicky's Mac app, with the command lines kept:
+        // models copy the format of their own earlier replies, and without commands they stop acting.
+        conversationHistory.addLast(ConversationExchange(step.rememberedUserText, turn.writtenLines.joinToString("\n")))
         while (conversationHistory.size > MAXIMUM_REMEMBERED_EXCHANGES) conversationHistory.removeFirst()
 
-        if (action is FlickAction.DeviceAction) return actAndPrepareNextStep(action, replyText, capturedScreenFrame, task)
+        val repeatVerdict = task.repeatGuard.finishTurn(screenChanged = turn.anyActionChangedScreen)
+        val spokenText = turn.spokenText
+        when {
+            turn.ending == TurnEnding.NeedsTapForYou ->
+                return finishTask("i can't tap for you yet. switch on \"tap for you\" in the flick app and i'll do it myself.")
 
-        // A point, an answer, or done. The user said something while this step was
+            turn.ending == TurnEnding.ActionLimit ->
+                return finishTask("that's taken a lot of steps, so i'm stopping here. tell me how you'd like to carry on.")
+
+            repeatVerdict is RepeatGuard.TurnVerdict.Stuck ->
+                return finishTask("i keep trying the same thing and nothing changes, so i'll stop here. you might need to do this bit yourself.")
+
+            turn.ending == TurnEnding.Done -> {
+                if (task.feedbackNotYetSent.isNotEmpty()) return feedbackStep(task)
+                return finishTask(spokenText.ifBlank { "all done." })
+            }
+
+            turn.deviceActionCount > 0 || turn.actionReports.isNotEmpty() || turn.ending == TurnEnding.DoneRefused -> {
+                task.finishedStepCount += 1
+                // Give the app a moment to start reacting; the next screenshot then waits for it to settle.
+                delay(AFTER_ACTION_REACTION_MILLIS)
+                val nextTurnMessage = CompanionPrompt.nextTurnAfterActionsMessage(
+                    goal = task.goal,
+                    finishedStepCount = task.finishedStepCount,
+                    actionReports = turn.actionReports,
+                    doneWasRefused = turn.ending == TurnEnding.DoneRefused,
+                    repeatedActions = (repeatVerdict as? RepeatGuard.TurnVerdict.Repeated)?.actions,
+                    feedbackDuringTask = task.feedbackDuringTask,
+                )
+                return StepRequest(nextTurnMessage, nextTurnMessage, STEP_SCREEN_SETTLE_MAXIMUM_MILLIS)
+            }
+        }
+
+        // A point or an answer. The user said something while this step was
         // being worked out: answer that before waiting or finishing.
         if (task.feedbackNotYetSent.isNotEmpty()) return feedbackStep(task)
-        if (action is FlickAction.Point) {
-            pointAndWaitForUserTouch(action, replyText, capturedScreenFrame, task)
-        } else {
-            finishTask(replyText)
+        val pointTarget = turn.pointTarget
+        if (pointTarget != null) {
+            pointAndWaitForUserTouch(pointTarget, spokenText.ifBlank { "right here." }, task)
+            return null
         }
-        return null
+        // Mid-task, a reply that describes an action but has no command line gets one more chance.
+        // A question is different: Flick needs the user, so it asks and stops.
+        val isQuestionForUser = spokenText.trimEnd().endsWith("?")
+        if (task.actionCount > 0 && !isQuestionForUser && !step.isMissingCommandRetry) {
+            Log.i(LOG_TAG, "Reply had no command; asking again")
+            val retryMessage = CompanionPrompt.missingCommandMessage(task.goal, spokenText)
+            return StepRequest(retryMessage, retryMessage, STEP_SCREEN_SETTLE_MAXIMUM_MILLIS, isMissingCommandRetry = true)
+        }
+        return finishTask(spokenText.ifBlank { "hmm, i'm not sure." })
     }
 
     private fun feedbackStep(task: FlickTask): StepRequest {
@@ -643,17 +755,12 @@ class FlickOverlayService : Service() {
         )
     }
 
-    private fun pointAndWaitForUserTouch(
-        point: FlickAction.Point,
-        replyText: String,
-        capturedScreenFrame: CapturedScreenFrame,
-        task: FlickTask,
-    ) {
+    private fun pointAndWaitForUserTouch(pointTarget: PointTarget, replyText: String, task: FlickTask) {
         buddyBubbleView?.isCursorAwayPointing = true
         cursorOverlayView?.flyCursorToTarget(
             bubbleCenterScreenPoint = bubbleCenterOnScreen(),
-            targetScreenPoint = screenPointFor(point.coordinate, capturedScreenFrame),
-            elementLabel = point.label,
+            targetScreenPoint = PointF(pointTarget.screenPoint.x, pointTarget.screenPoint.y),
+            elementLabel = pointTarget.label,
         )
         task.isWaitingForUserTouch = true
         speak(replyText) {
@@ -662,146 +769,76 @@ class FlickOverlayService : Service() {
         }
     }
 
-    private fun finishTask(replyText: String) {
+    /** Ends the task and says [replyText]. Always null: there is no next step. */
+    private fun finishTask(replyText: String): StepRequest? {
         endTask()
         returnCursorToBubble()
         speak(replyText) { scheduleCaptionHide(afterMillis = 3_000) }
+        return null
     }
 
-    /** Does what the AI asked for, then returns the step that looks at the result. */
-    private suspend fun actAndPrepareNextStep(
-        action: FlickAction.DeviceAction,
-        replyText: String,
-        capturedScreenFrame: CapturedScreenFrame,
-        task: FlickTask,
-    ): StepRequest? {
-        val accessibilityService = FlickAccessibilityService.connectedService
-        if (accessibilityService == null) {
-            finishTask("i can't tap for you yet. switch on \"tap for you\" in the flick app and i'll do it myself.")
-            return null
-        }
-        if (task.actionCount >= MAXIMUM_ACTIONS_PER_TASK) {
-            finishTask("that's taken a lot of steps, so i'm stopping here. tell me how you'd like to carry on.")
-            return null
-        }
-        task.actionCount += 1
-
-        // Shown, not spoken: the user watches it happen.
-        cursorOverlayView?.showCaption(replyText)
-        val actionReport = carryOut(action, accessibilityService, capturedScreenFrame)
-        Log.i(LOG_TAG, "Did: $actionReport")
-        task.finishedStepCount += 1
-
-        // Give the app a moment to start reacting; the next screenshot then waits for it to settle.
-        delay(AFTER_ACTION_REACTION_MILLIS)
-        val nextStepMessage = CompanionPrompt.nextStepAfterActionMessage(
-            goal = task.goal,
-            finishedStepCount = task.finishedStepCount,
-            actionReport = actionReport,
-            feedbackDuringTask = task.feedbackDuringTask,
-        )
-        return StepRequest(nextStepMessage, nextStepMessage, STEP_SCREEN_SETTLE_MAXIMUM_MILLIS)
-    }
-
-    /** Performs [action] and describes what happened, for the AI's next look at the screen. */
-    private suspend fun carryOut(
-        action: FlickAction.DeviceAction,
-        accessibilityService: FlickAccessibilityService,
-        capturedScreenFrame: CapturedScreenFrame,
-    ): String = when (action) {
-        is FlickAction.Tap -> {
-            val tapPoint = screenPointFor(action.coordinate, capturedScreenFrame)
-            flyCursorQuicklyTo(tapPoint, action.label)
-            val targetName = action.label?.let { "\"$it\"" } ?: "the spot you chose"
-            if (gestureAsFlick { accessibilityService.tap(tapPoint) }) {
-                "you tapped $targetName"
-            } else {
-                "your tap on $targetName didn't go through"
+    /** How [PhoneCommandRunner] uses Flick's windows while it acts. */
+    private val actingSurface = object : ActingSurface {
+        override suspend fun flyCursorQuicklyTo(target: ScreenPoint, label: String?) {
+            val overlayView = cursorOverlayView ?: return
+            buddyBubbleView?.isCursorAwayPointing = true
+            // A newer flight cancels this one without landing, so don't wait for it forever.
+            withTimeoutOrNull(CURSOR_FLIGHT_TIMEOUT_MILLIS) {
+                suspendCancellableCoroutine { continuation ->
+                    overlayView.flyCursorToTarget(
+                        bubbleCenterScreenPoint = bubbleCenterOnScreen(),
+                        targetScreenPoint = PointF(target.x, target.y),
+                        elementLabel = label,
+                        isQuick = true,
+                    ) { if (continuation.isActive) continuation.resume(Unit) }
+                }
             }
         }
 
-        is FlickAction.Type -> {
-            val fieldPoint = screenPointFor(action.fieldCoordinate, capturedScreenFrame)
-            flyCursorQuicklyTo(fieldPoint, "typing")
-            val typingResult = if (gestureAsFlick { accessibilityService.tap(fieldPoint) }) {
-                accessibilityService.typeIntoFocusedField(action.text, action.pressEnter)
-            } else {
-                FlickAccessibilityService.TypingResult.NoTextField
-            }
-            when (typingResult) {
-                FlickAccessibilityService.TypingResult.NoTextField ->
-                    "you tried to type \"${action.text}\", but no text field took it"
-                FlickAccessibilityService.TypingResult.PasswordField ->
-                    "that's a password field, so you didn't type into it. ask the user to type it themselves"
-                FlickAccessibilityService.TypingResult.Typed ->
-                    if (action.pressEnter) "you typed \"${action.text}\" and pressed enter" else "you typed \"${action.text}\""
+        override suspend fun waitUntilFlickIsStill() {
+            withTimeoutOrNull(OVERLAY_STILL_TIMEOUT_MILLIS) {
+                while (cursorOverlayView?.isAnimating == true) delay(16)
             }
         }
 
-        is FlickAction.Scroll -> {
-            val directionName = action.direction.name.lowercase()
-            if (gestureAsFlick { accessibilityService.scroll(action.direction) }) {
-                "you scrolled $directionName"
-            } else {
-                "your scroll $directionName didn't go through"
-            }
+        override suspend fun <T> actAsFlick(action: suspend () -> T): T = gestureAsFlick(action)
+
+        override fun flickOwnScreenAreas(): List<ScreenFraction> {
+            val bubbleView = buddyBubbleView ?: return emptyList()
+            val screenBounds = windowManager.maximumWindowMetrics.bounds
+            val bubbleLocationOnScreen = IntArray(2)
+            bubbleView.getLocationOnScreen(bubbleLocationOnScreen)
+            return listOf(
+                ScreenFraction(
+                    left = bubbleLocationOnScreen[0].toFloat() / screenBounds.width(),
+                    top = bubbleLocationOnScreen[1].toFloat() / screenBounds.height(),
+                    right = (bubbleLocationOnScreen[0] + bubbleView.width).toFloat() / screenBounds.width(),
+                    bottom = (bubbleLocationOnScreen[1] + bubbleView.height).toFloat() / screenBounds.height(),
+                ),
+            )
         }
 
-        is FlickAction.OpenApp -> appLauncher.open(action.appName)
-            ?.let { openedApp -> "you opened ${openedApp.label}" }
-            ?: "there's no app called \"${action.appName}\" on this phone"
-
-        FlickAction.Back -> if (accessibilityService.goBack()) "you went back" else "going back didn't work"
-        FlickAction.Home -> if (accessibilityService.goHome()) "you went to the home screen" else "going home didn't work"
-        FlickAction.Wait -> {
-            delay(LOADING_SCREEN_WAIT_MILLIS)
-            "you waited a moment for the screen to load"
+        override suspend fun askToConfirm(actionDescription: String): Boolean {
+            Log.i(LOG_TAG, "Asking the user before: $actionDescription")
+            return actionConfirmationPanel.askToConfirm(actionDescription)
         }
     }
 
     /**
-     * Runs one of Flick's own touch gestures. The bubble steps aside so the
-     * gesture can't land on it, and the touch isn't mistaken for the user
-     * taking over.
+     * Runs one of Flick's own actions. The bubble steps aside so a gesture
+     * can't land on it, and the touch isn't mistaken for the user taking over.
      */
-    private suspend fun gestureAsFlick(gesture: suspend () -> Boolean): Boolean {
+    private suspend fun <T> gestureAsFlick(action: suspend () -> T): T {
         ignoreOutsideTouchesUntilUptimeMillis = Long.MAX_VALUE
         setBubbleTouchable(false)
         try {
             // Let the window change reach the input system before the gesture starts.
             delay(BUBBLE_STEP_ASIDE_MILLIS)
-            return gesture()
+            return action()
         } finally {
             ignoreOutsideTouchesUntilUptimeMillis = SystemClock.uptimeMillis() + OWN_GESTURE_ECHO_MILLIS
             setBubbleTouchable(true)
         }
-    }
-
-    private suspend fun flyCursorQuicklyTo(targetScreenPoint: PointF, label: String?) {
-        val overlayView = cursorOverlayView ?: return
-        buddyBubbleView?.isCursorAwayPointing = true
-        // A newer flight cancels this one without landing, so don't wait for it forever.
-        withTimeoutOrNull(CURSOR_FLIGHT_TIMEOUT_MILLIS) {
-            suspendCancellableCoroutine { continuation ->
-                overlayView.flyCursorToTarget(
-                    bubbleCenterScreenPoint = bubbleCenterOnScreen(),
-                    targetScreenPoint = targetScreenPoint,
-                    elementLabel = label,
-                    isQuick = true,
-                ) { if (continuation.isActive) continuation.resume(Unit) }
-            }
-        }
-    }
-
-    private fun screenPointFor(coordinate: ScreenshotPixelCoordinate, capturedScreenFrame: CapturedScreenFrame): PointF {
-        val screenPoint = ScreenshotToScreenCoordinateMapper.mapToScreen(
-            screenshotCoordinate = coordinate,
-            screenshotWidthInPixels = capturedScreenFrame.screenshotWidthInPixels,
-            screenshotHeightInPixels = capturedScreenFrame.screenshotHeightInPixels,
-            screenWidthInPixels = capturedScreenFrame.screenWidthInPixels,
-            screenHeightInPixels = capturedScreenFrame.screenHeightInPixels,
-        )
-        return PointF(screenPoint.x, screenPoint.y)
     }
 
     /**
@@ -828,10 +865,11 @@ class FlickOverlayService : Service() {
         }
     }
 
-    private fun friendlyErrorCaption(stepException: Exception): String = when (stepException) {
+    private fun friendlyErrorCaption(stepException: Exception, apiKey: String): String = when (stepException) {
         is UnknownHostException -> "i couldn't reach your ai. is the phone online, and is the endpoint address right?"
         is SocketTimeoutException -> "your ai took too long to answer. try again, or pick a faster model."
-        is VisionChatException -> "that didn't work: ${stepException.message?.take(160)}"
+        is VisionChatException ->
+            "that didn't work: " + SecretRedactor.redact(stepException.message.orEmpty(), listOf(apiKey)).take(160)
         else -> "something went wrong while i was thinking. try again?"
     }
 
@@ -859,6 +897,7 @@ class FlickOverlayService : Service() {
         currentStepsJob = null
         voiceInput.cancelHoldToTalk()
         flickVoice.stopSpeaking()
+        actionConfirmationPanel.dismiss()
         pendingCaptionHideJob?.cancel()
         taskIdleTimeoutJob?.cancel()
         setBubbleTouchable(true)
@@ -975,6 +1014,11 @@ class FlickOverlayService : Service() {
         val feedbackDuringTask = mutableListOf<String>()
         /** Said while a step was already on its way to the AI. */
         val feedbackNotYetSent = mutableListOf<String>()
+        val repeatGuard = RepeatGuard()
+        /** Actions the user said no to on the confirmation card. */
+        val declinedActions = mutableSetOf<String>()
+        /** Typing failed every way, so the keyboard's keys are listed for tapping one by one. */
+        var wantsKeyboardKeys = false
     }
 
     /** One look at the screen: what to tell the AI, and what the conversation history keeps of it. */
@@ -982,8 +1026,34 @@ class FlickOverlayService : Service() {
         val messageForAi: String,
         val rememberedUserText: String,
         val maximumScreenSettleWaitMillis: Long = FIRST_STEP_SCREEN_SETTLE_MAXIMUM_MILLIS,
-        val isMissingTagRetry: Boolean = false,
+        val isMissingCommandRetry: Boolean = false,
     )
+
+    private enum class TurnEnding { ActionsRan, Done, DoneRefused, Pointed, Ignore, NeedsTapForYou, ActionLimit }
+
+    /** Where the cursor points in show-me mode, in screen pixels. */
+    private data class PointTarget(val screenPoint: ScreenPoint, val label: String?)
+
+    /** What one reply did so far. Closed means: run nothing more, stop reading. */
+    private class TaskTurn(val context: TurnContext) {
+        val spokenLines = mutableListOf<String>()
+        /** Speech and command lines as the model wrote them, for the conversation history. */
+        val writtenLines = mutableListOf<String>()
+        val actionReports = mutableListOf<String>()
+        var deviceActionCount = 0
+        var anyActionChangedScreen = false
+        var lastActionChangedNothing = false
+        var pointTarget: PointTarget? = null
+        var ending: TurnEnding? = null
+            private set
+
+        val isClosed: Boolean get() = ending != null
+        val spokenText: String get() = spokenLines.joinToString(" ")
+
+        fun close(turnEnding: TurnEnding) {
+            ending = turnEnding
+        }
+    }
 
     companion object {
         private const val LOG_TAG = "Flick"
@@ -1000,13 +1070,15 @@ class FlickOverlayService : Service() {
         private const val STEP_SCREEN_SETTLE_MAXIMUM_MILLIS = 2_000L
         private const val USER_TOUCH_REACTION_MILLIS = 450L
         private const val AFTER_ACTION_REACTION_MILLIS = 250L
-        private const val LOADING_SCREEN_WAIT_MILLIS = 1_500L
         private const val TASK_IDLE_TIMEOUT_MILLIS = 120_000L
         // A loop guard: every action is another AI request, and a confused model could otherwise go on forever.
         private const val MAXIMUM_ACTIONS_PER_TASK = 30
+        // Freefall's limit: a few confident commands, then look again.
+        private const val MAXIMUM_COMMANDS_PER_TURN = 6
         private const val BUBBLE_STEP_ASIDE_MILLIS = 32L
         private const val OWN_GESTURE_ECHO_MILLIS = 400L
         private const val CURSOR_FLIGHT_TIMEOUT_MILLIS = 1_000L
+        private const val OVERLAY_STILL_TIMEOUT_MILLIS = 600L
 
         private val mutableIsRunning = MutableStateFlow(false)
 

@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Flick sees the screen through screen sharing. It needs gestures to tap and
-     swipe, the keyboard connection to type (Android 13 and up), and window
-     content to find the focused text field when it types on older versions.
+<!-- Flick sees the screen through screen sharing. It reads window content
+     into a numbered element table so it can press the exact control the AI
+     chose (view ids name icon buttons that have no label), and type into
+     fields. It needs gestures to tap and swipe, and the keyboard connection
+     to type in apps that refuse set-text (Android 13 and up).
      Window changes are its only events: they keep Android's cache of window
      content from going stale. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagInputMethodEditor"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds|flagInputMethodEditor"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description"
