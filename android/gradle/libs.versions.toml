@@ -6,6 +6,7 @@ activityCompose = "1.13.0"
 coreKtx = "1.19.1"
 kotlinxCoroutines = "1.11.0"
 junit = "4.13.2"
+robolectric = "4.18.1"
 
 [libraries]
 vosk-android = { module = "com.alphacephei:vosk-android", version = "0.3.75" }
@@ -20,6 +21,10 @@ androidx-compose-foundation = { module = "androidx.compose.foundation:foundation
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 junit = { module = "junit:junit", version.ref = "junit" }
+# Screenshot tests (no device): Robolectric draws Compose into a bitmap. Debug and unit-test only.
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

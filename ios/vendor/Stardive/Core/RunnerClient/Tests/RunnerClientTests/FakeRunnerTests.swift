@@ -1,3 +1,4 @@
+// Modified for Flick: exercise screenshot fallback.
 import XCTest
 import StardiveProtocol
 @testable import RunnerClient
@@ -328,5 +329,28 @@ final class FakeRunnerTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? RunnerError, expected, "\(error)", file: file, line: line)
         }
+    }
+}
+
+extension FakeRunnerTests {
+    func testSnapshotFailureKeepsImageAndSkipsSlowTreeForSettling() async throws {
+        let jpeg = Data([0xFF, 0xD8, 0xFF])
+        let runner = try await FakeRunner { call in
+            switch call.method {
+            case "page_source": .rpcError(code: -32000, message: "Could not snapshot the accessibility tree. Try again.")
+            case "screenshot": .result(["data": .string(jpeg.base64EncodedString())])
+            case "device_info": .result(["point_width": 402, "point_height": 874])
+            default: .rpcError(code: -32601, message: "Method not found")
+            }
+        }
+        defer { runner.stop() }
+        let client = runner.client()
+        let seen = try await client.observe(includeImage: true)
+        XCTAssertEqual(seen.jpeg, jpeg)
+        XCTAssertTrue(seen.elements.isEmpty)
+        XCTAssertEqual([seen.width, seen.height], [402, 874])
+        let settled = try await client.observe(includeImage: false)
+        XCTAssertNil(settled.jpeg)
+        XCTAssertEqual(runner.calls.filter { $0.method == "page_source" }.count, 1)
     }
 }

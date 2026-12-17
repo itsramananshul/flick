@@ -44,7 +44,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Flick listens for requests and interruptions while you have it turned on.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Flick turns your voice into commands on this iPhone.
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Flick sends requests to your paired Mac and receives task updates.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Flick finds and talks to your paired computers on this Wi-Fi, so you can send them requests and get their updates.
     info:
       path: Flick/Info.plist
       properties:
@@ -52,6 +52,10 @@ targets:
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSBonjourServices: [_flick-link._tcp]
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.flick.link
+            CFBundleURLSchemes: [flick]
   FlickIsland:
     type: app-extension
     platform: iOS

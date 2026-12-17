@@ -26,6 +26,15 @@ import StardiveProtocol
 enum RiskGate {
     /// What is about to happen, when `action` needs a countdown; nil when it does not.
     static func risk(of action: Action, in observation: Observation) -> String? {
+        // Without a tree the screenshot cannot tell this gate what a tap
+        // or Return will commit. Keep Auto cancellable in vision-only turns.
+        if observation.jpeg != nil && observation.elements.isEmpty {
+            switch action {
+            case .tapPoint: return "Tap without a control label"
+            case .enter: return "Press Return without a control label"
+            default: break
+            }
+        }
         switch action {
         case .tap, .tapPoint:
             guard let target = observation.target(of: action), !isNeverRisky(target),

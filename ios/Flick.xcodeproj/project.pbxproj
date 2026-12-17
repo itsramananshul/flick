@@ -8,20 +8,25 @@
 
 /* Begin PBXBuildFile section */
 		14292529EA40EF4D8303F143 /* Phone.swift in Sources */ = {isa = PBXBuildFile; fileRef = E76F5B3E006BDDCF86E3017E /* Phone.swift */; };
+		1BB13530F4152944162BB4CE /* LinkShotsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA40E49131E7BD1BA7839A /* LinkShotsTests.swift */; };
 		1D20CD95E35368199C7A659E /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C2335CE5A55A09CDAD2F0D4 /* Preferences.swift */; };
 		29C1E080C7C565EB15DABB6C /* SessionLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF267955DCE224CF49F03132 /* SessionLog.swift */; };
 		2C00628164ADB5C92E2A9F03 /* RunnerClient in Frameworks */ = {isa = PBXBuildFile; productRef = 2BBD283469CB42758BE7E0A5 /* RunnerClient */; };
 		3B05148558317EA3D9AB6E99 /* Island.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DF1DBAA51947CA877AF2307 /* Island.swift */; };
 		3D1FC72DA1FA81F74E321DAF /* Sail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 366F7D22E207385F314DEAEC /* Sail.swift */; };
 		4A8D64AC83EE013D4F90A948 /* FlickIsland.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F4F907298860E27438D173A5 /* FlickIsland.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5090A9D6B98C6630B5BFAA15 /* LinkNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B666BF1EF0BBE81517860C7 /* LinkNode.swift */; };
 		5B871FB9C4DAA1970083B156 /* FlickIsland.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05758ED879BFF990E8486D8 /* FlickIsland.swift */; };
 		6BDE10FD3B810A500A79C2AF /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E11BA79FF76DB637874D87 /* Remote.swift */; };
+		6CF1317D51BBE1275679E347 /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = 533D9AF75950EFE32333A725 /* Link.swift */; };
+		78EB5A5059A7DD9B869DAB2D /* LinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9896484729CF513E231472F /* LinkTests.swift */; };
 		7AFEEDFCB8682A6FED4D3BD8 /* FlickTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CB5978DE4771D876545601C /* FlickTests.swift */; };
 		7DC13D9302B8FDD97B91B445 /* DotWaves.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3607B52E5BA4EACEA847875 /* DotWaves.swift */; };
 		8DFCFEA255668D74F38EB5A2 /* StardiveProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 5D00D311D0772CA53192D86F /* StardiveProtocol */; };
 		99AC10668F6269A424DA946F /* Voice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C37950AAA553A7527A95FAB5 /* Voice.swift */; };
 		9A942FB644811118321ECA61 /* ActionModels in Frameworks */ = {isa = PBXBuildFile; productRef = 7BBAC0D2E02A0FBEDABF6E75 /* ActionModels */; };
 		9D1B9CEBCEAD156FA93BB216 /* Assistant.swift in Sources */ = {isa = PBXBuildFile; fileRef = F401D7C195ABF30D4D093C7D /* Assistant.swift */; };
+		ACBBC4F73079D54934E78F7D /* LinkSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7DBB96CC4565C20E10EE6EF /* LinkSettings.swift */; };
 		AEDD3A9474F2B026FE6C786C /* FlickUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AD72F0B353DDEE808315C8D /* FlickUITests.swift */; };
 		B1FD3CA5BB5F07735609BED8 /* AgentLoop in Frameworks */ = {isa = PBXBuildFile; productRef = 108FB466B0729A517E2C7841 /* AgentLoop */; };
 		BD73195FFBA63CBB236E262E /* SessionActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57688E42E4E814452E90C8CB /* SessionActivity.swift */; };
@@ -79,8 +84,10 @@
 		366F7D22E207385F314DEAEC /* Sail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sail.swift; sourceTree = "<group>"; };
 		38B543694762E084074F1FC8 /* PhoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneTests.swift; sourceTree = "<group>"; };
 		4AD72F0B353DDEE808315C8D /* FlickUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlickUITests.swift; sourceTree = "<group>"; };
+		533D9AF75950EFE32333A725 /* Link.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Link.swift; sourceTree = "<group>"; };
 		57688E42E4E814452E90C8CB /* SessionActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionActivity.swift; sourceTree = "<group>"; };
 		5C2335CE5A55A09CDAD2F0D4 /* Preferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Preferences.swift; sourceTree = "<group>"; };
+		6B666BF1EF0BBE81517860C7 /* LinkNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkNode.swift; sourceTree = "<group>"; };
 		7C33DACDCA051C9CF8EBCC3F /* Flick.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Flick.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7CB5978DE4771D876545601C /* FlickTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlickTests.swift; sourceTree = "<group>"; };
 		7DF1DBAA51947CA877AF2307 /* Island.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Island.swift; sourceTree = "<group>"; };
@@ -93,13 +100,16 @@
 		B1E11BA79FF76DB637874D87 /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		B4337E6BACA9B13FCB228A3F /* FlickTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FlickTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B82629F2313056455CE52FC2 /* StardiveProtocol */ = {isa = PBXFileReference; lastKnownFileType = folder; name = StardiveProtocol; path = vendor/Stardive/Core/StardiveProtocol; sourceTree = SOURCE_ROOT; };
+		B9EA40E49131E7BD1BA7839A /* LinkShotsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkShotsTests.swift; sourceTree = "<group>"; };
 		C37950AAA553A7527A95FAB5 /* Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Voice.swift; sourceTree = "<group>"; };
 		DA6E97DD0934458987E36EF2 /* Flick.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Flick.xcconfig; sourceTree = "<group>"; };
 		E3607B52E5BA4EACEA847875 /* DotWaves.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DotWaves.swift; sourceTree = "<group>"; };
 		E76F5B3E006BDDCF86E3017E /* Phone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Phone.swift; sourceTree = "<group>"; };
+		E9896484729CF513E231472F /* LinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkTests.swift; sourceTree = "<group>"; };
 		EA610B0DC3DFFC89E12CDE52 /* FlickUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FlickUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F401D7C195ABF30D4D093C7D /* Assistant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Assistant.swift; sourceTree = "<group>"; };
 		F4F907298860E27438D173A5 /* FlickIsland.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = FlickIsland.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		F7DBB96CC4565C20E10EE6EF /* LinkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkSettings.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -158,6 +168,9 @@
 				83571915BD58F6CEB4D47ABF /* Home.swift */,
 				1FB456A4F657D7BE126695E3 /* Info.plist */,
 				7DF1DBAA51947CA877AF2307 /* Island.swift */,
+				533D9AF75950EFE32333A725 /* Link.swift */,
+				6B666BF1EF0BBE81517860C7 /* LinkNode.swift */,
+				F7DBB96CC4565C20E10EE6EF /* LinkSettings.swift */,
 				E76F5B3E006BDDCF86E3017E /* Phone.swift */,
 				5C2335CE5A55A09CDAD2F0D4 /* Preferences.swift */,
 				B1E11BA79FF76DB637874D87 /* Remote.swift */,
@@ -179,6 +192,8 @@
 			isa = PBXGroup;
 			children = (
 				7CB5978DE4771D876545601C /* FlickTests.swift */,
+				B9EA40E49131E7BD1BA7839A /* LinkShotsTests.swift */,
+				E9896484729CF513E231472F /* LinkTests.swift */,
 				38B543694762E084074F1FC8 /* PhoneTests.swift */,
 			);
 			path = Tests;
@@ -365,6 +380,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				7AFEEDFCB8682A6FED4D3BD8 /* FlickTests.swift in Sources */,
+				1BB13530F4152944162BB4CE /* LinkShotsTests.swift in Sources */,
+				78EB5A5059A7DD9B869DAB2D /* LinkTests.swift in Sources */,
 				EA2D33D8EC2D6B6FB2D6749D /* PhoneTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -396,6 +413,9 @@
 				F1EB92DA18E52861686B003C /* FlickApp.swift in Sources */,
 				DA353ABA67E2B10797A71704 /* Home.swift in Sources */,
 				3B05148558317EA3D9AB6E99 /* Island.swift in Sources */,
+				6CF1317D51BBE1275679E347 /* Link.swift in Sources */,
+				5090A9D6B98C6630B5BFAA15 /* LinkNode.swift in Sources */,
+				ACBBC4F73079D54934E78F7D /* LinkSettings.swift in Sources */,
 				14292529EA40EF4D8303F143 /* Phone.swift in Sources */,
 				1D20CD95E35368199C7A659E /* Preferences.swift in Sources */,
 				6BDE10FD3B810A500A79C2AF /* Remote.swift in Sources */,
@@ -482,7 +502,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Flick/Info.plist;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Flick sends requests to your paired Mac and receives task updates.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Flick finds and talks to your paired computers on this Wi-Fi, so you can send them requests and get their updates.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Flick listens for requests and interruptions while you have it turned on.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Flick turns your voice into commands on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -591,7 +611,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Flick/Info.plist;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Flick sends requests to your paired Mac and receives task updates.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Flick finds and talks to your paired computers on this Wi-Fi, so you can send them requests and get their updates.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Flick listens for requests and interruptions while you have it turned on.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Flick turns your voice into commands on this iPhone.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

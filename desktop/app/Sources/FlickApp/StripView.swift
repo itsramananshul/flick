@@ -325,7 +325,7 @@ struct StripView: View {
         HStack(spacing: 4) {
             if state.fullAccess && island != .ask { FullAccessTag() }
             if model.state.busy && model.state != .listening { stopButton }
-            if island == .ask { AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) }
+            if island == .ask { LinkTargetChip(); AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) }
             if island == .ask || island == .done { iconButton("gearshape", help: "Settings", action: openSettings) }
         }
     }
@@ -409,7 +409,7 @@ struct StripView: View {
                 if open {
                     HStack(spacing: 4) {
                         if model.state.busy && model.state != .listening { stopButton }
-                        if island == .ask { AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) }
+                        if island == .ask { LinkTargetChip(); AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) }
                         if island == .ask || island == .done || island == .details {
                             iconButton("gearshape", help: "Settings", action: openSettings)
                         }

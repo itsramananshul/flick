@@ -1,3 +1,4 @@
+// Modified for Flick: keep a successful screenshot when accessibility fails.
 import Foundation
 import StardiveProtocol
 
@@ -8,9 +9,24 @@ extension RunnerClient: PhoneControl {
     /// were sent.
     public func observe(includeImage: Bool) async throws -> Observation {
         let sentAt = Date()
-        async let page = call("page_source", ["visible_only": true])
+        let skipTree = retryTreeAfter.map { $0 > .now } ?? false
+        async let page = skipTree ? nil : call("page_source", ["visible_only": true])
         let jpeg = includeImage ? try await screenshot() : nil
-        let tree = try await page
+        let result: [String: JSONValue]?
+        do {
+            result = try await page
+        } catch RunnerError.rpc(code: -32000, message: let reason)
+            where reason.hasPrefix("Could not snapshot the accessibility tree")
+                || reason.contains("accessibility isn't answering right now") {
+            retryTreeAfter = .now + .seconds(15)
+            result = nil
+        }
+        guard let tree = result else {
+            // Local gestures and settling need geometry only. Model turns still
+            // require a real screenshot. Never reuse elements from an old tree.
+            let size = try await screen(root: nil)
+            return Observation(jpeg: jpeg, width: size.width, height: size.height, elements: [], capturedAt: sentAt)
+        }
         guard let source = tree["source"]?.stringValue else {
             throw RunnerError.invalidResponse("page_source returned no tree text")
         }

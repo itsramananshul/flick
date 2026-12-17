@@ -59,6 +59,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import dev.flick.android.link.LinkIntents
+import dev.flick.android.link.LinkSection
+import dev.flick.android.link.LinkStore
+import dev.flick.android.link.linkTargetName
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -95,12 +99,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         useSystemBarsFor(isOnPaper = false)
+        LinkIntents.take(intent) // a desktop's pairing QR code opened Flick
         setContent {
             FlickSetupScreen(
                 onFlickStarted = { moveTaskToBack(true) },
                 onPaperChanged = ::useSystemBarsFor,
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        LinkIntents.take(intent)
     }
 
     override fun onResume() {
@@ -218,6 +228,14 @@ private fun FlickSetupScreen(onFlickStarted: () -> Unit, onPaperChanged: (isOnPa
     // Onboarding shows on a launch that finds Flick not fully set up; after that the user moves
     // between pages only by their own taps, so nothing jumps while they type.
     var screen by rememberSaveable { mutableStateOf(if (setupStatus.requiredIsDone) FlickScreen.Home else FlickScreen.Setup) }
+    // A pairing QR code opens Settings → Link with the computer filled in (never paired without a tap).
+    val pendingPairLink by LinkIntents.pending.collectAsState()
+    LaunchedEffect(pendingPairLink) {
+        if (pendingPairLink != null && setupStatus.requiredIsDone) screen = FlickScreen.Settings
+    }
+    val linkStore = remember { LinkStore(context) }
+    val linkVersion by LinkStore.version.collectAsState()
+    val linkTarget = remember(linkVersion) { linkTargetName(linkStore) }
     var setupStep by rememberSaveable { mutableStateOf(SetupStep.Welcome) }
     var setupIsFixing by rememberSaveable { mutableStateOf(false) }
     val firstRunSteps = remember { firstRunSetupSteps() }
@@ -315,6 +333,7 @@ private fun FlickSetupScreen(onFlickStarted: () -> Unit, onPaperChanged: (isOnPa
                 isAlwaysListening = isAlwaysListening && microphoneIsGranted,
                 isFullAccess = isFullAccess,
                 modelName = aiModelNameFieldState.text.toString(),
+                linkTargetName = linkTarget,
                 onControlTap = {
                     val missingStep = setupStatus.firstMissingRequiredStep
                     when {
@@ -459,6 +478,8 @@ private fun FlickSettingsPage(
             )
         }
 
+        LinkSection()
+
         SectionLabel("Model")
         SetupCard {
             Text(
@@ -500,7 +521,7 @@ private fun FlickSettingsPage(
 }
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text,
         modifier = Modifier.padding(start = 6.dp, top = 6.dp),
@@ -511,7 +532,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun SetupCard(content: @Composable () -> Unit) {
+internal fun SetupCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -550,7 +571,7 @@ private fun PermissionRow(title: String, explanation: String, isDone: Boolean, o
 }
 
 @Composable
-private fun ModeRow(title: String, explanation: String, isSelected: Boolean, onSelect: () -> Unit) {
+internal fun ModeRow(title: String, explanation: String, isSelected: Boolean, onSelect: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -581,7 +602,7 @@ private fun ModeRow(title: String, explanation: String, isSelected: Boolean, onS
 }
 
 @Composable
-private fun Hairline() {
+internal fun Hairline() {
     Box(
         Modifier
             .fillMaxWidth()

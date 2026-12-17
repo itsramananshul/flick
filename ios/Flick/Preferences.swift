@@ -12,6 +12,8 @@ struct Preferences: View {
     @State private var hasKey = false
     @State private var paired = Vault.runner.read(RunnerCredentials.self) != nil
     @State private var pairing = false
+    private enum RunnerState { case checking, online, offline, rejected, failed }
+    @State private var runnerState = RunnerState.checking
     @State private var runnerNote = ""
     @State private var proxyNote = ""
     @State private var models = [String]()
@@ -56,6 +58,7 @@ struct Preferences: View {
                         runner
                         proxy
                     }
+                    LinkSection(assistant: assistant)
                     group("Voice", icon: "waveform") {
                         Toggle("Speak replies", isOn: $assistant.spokenReplies)
                             .foregroundStyle(.white).font(.body).tint(Color(white: 0.48))
@@ -100,28 +103,61 @@ struct Preferences: View {
 
     private var runner: some View {
         group("iPhone runner", icon: "hand.tap") {
-            Text(pairing ? "Hold the Authorization Request notification and choose Allow." :
-                paired ? "Paired. Start the runner again after restarting your phone." :
-                "Start Flick Runner, then approve the pairing request on this iPhone.")
-            Button {
-                if paired {
-                    do { try Vault.runner.clear(); paired = false; runnerNote = "" }
-                    catch { runnerNote = "Couldn’t remove pairing." }
-                } else {
+            if !paired {
+                Text(pairing ? "Hold the Authorization Request notification and choose Allow." :
+                    "Start Flick Runner, then approve the pairing request on this iPhone.")
+                Button(pairing ? "Waiting for approval…" : "Pair runner") {
                     pairing = true
                     runnerNote = ""
                     Task {
                         defer { pairing = false }
-                        do { try await Phone.pair(); paired = true }
-                        catch { runnerNote = SessionLog.issue(error) }
+                        do {
+                            try await Phone.pair()
+                            paired = true
+                        } catch { runnerNote = SessionLog.issue(error) }
                     }
                 }
-            } label: {
-                Text(pairing ? "Waiting for approval…" : paired ? "Forget runner" : "Pair runner")
-                    .font(.body.weight(.semibold)).foregroundStyle(Color.ink)
-                    .frame(maxWidth: .infinity, minHeight: 46).background(.white, in: Capsule())
-            }.disabled(pairing)
+                .font(.body.weight(.semibold)).foregroundStyle(Color.ink)
+                .frame(maxWidth: .infinity, minHeight: 46).background(.white, in: Capsule())
+                .disabled(pairing)
+            } else {
+                switch runnerState {
+                case .checking: Text("Checking runner…")
+                case .online: Text("Runner online · Paired")
+                case .offline: Text("Runner offline · Pairing saved")
+                case .rejected: Text("Runner key rejected")
+                case .failed: Text("Runner unavailable · Pairing saved")
+                }
+                if runnerState == .offline || runnerState == .failed {
+                    Button("Start runner") { Task { await checkRunner(start: true) } }
+                        .font(.body.weight(.semibold)).foregroundStyle(.white)
+                }
+                if runnerState == .online || runnerState == .rejected {
+                    Button(runnerState == .rejected ? "Forget runner" : "Remove pairing", role: .destructive) {
+                        do { try Vault.runner.clear(); paired = false; runnerNote = "" }
+                        catch { runnerNote = "Couldn’t remove pairing." }
+                    }
+                }
+            }
             if !runnerNote.isEmpty { Text(runnerNote) }
+        }
+        .task(id: paired) { if paired { await checkRunner(start: false) } }
+    }
+
+    @MainActor private func checkRunner(start: Bool) async {
+        runnerState = .checking
+        runnerNote = ""
+        do {
+            try await Phone.checkRunner(start: start)
+            runnerState = .online
+        } catch {
+            guard !Task.isCancelled else { return }
+            switch error {
+            case RunnerError.unreachable, RunnerError.timeout: runnerState = .offline
+            case RunnerError.unauthorized(code: "auth_failed", message: _): runnerState = .rejected
+            default: runnerState = .failed
+            }
+            runnerNote = SessionLog.issue(error)
         }
     }
 

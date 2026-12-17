@@ -70,6 +70,15 @@ final class Assistant: ObservableObject {
     private var work: Task<Void, Never>?
     private var current: UUID?
     private var stopping: Task<Bool, Never>?
+    let link = LinkNode()
+    /// A computer's QR code opened Flick: Settings → Link fills it in.
+    @Published var pairLink: LinkCodes.PairLink?
+    /// The default device's name, when it isn't this iPhone (shown on Home).
+    @Published private(set) var linkTarget: String?
+    private var linkWatch: NSObjectProtocol?
+    private var linkPeers: [String] = []
+    private var linkTurn = false
+    private var linkAsking = false
 
     init(remote: Remote? = Pairing.load().map(Mac.init), voice: VoiceSession? = nil,
          makeLoop: @escaping (String, String, Access) -> AgentLoop? = Phone.loop) {
@@ -89,6 +98,7 @@ final class Assistant: ObservableObject {
                 cancelTurn()
                 if phoneTurn {
                     phoneTurn = false
+                    endLinkTurn("Interrupted on the iPhone.")
                     seconds = nil
                     enqueue { await $0.stop() }
                 }
@@ -98,6 +108,18 @@ final class Assistant: ObservableObject {
             island.show(words, "Listening", seconds: nil)
         }
         voice.command = { [weak self] words in self?.handle(words) }
+        linkWatch = NotificationCenter.default.addObserver(forName: .linkChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.linkChanged() }
+        }
+        linkChanged()
+        link.onTask = { [weak self] text in self?.runForLink(text) ?? false }
+        link.onStop = { [weak self] in self?.stopLinkTurn() }
+        link.say = { [weak self] text in self?.answer(text) }
+        link.show = { [weak self] text in
+            guard let self else { return }
+            caption = text
+            island.show(heard, text, seconds: nil)
+        }
         voice.failure = { [weak self] reason in self?.end(reason) }
     }
 
@@ -127,6 +149,7 @@ final class Assistant: ObservableObject {
         }
         caption = ""
         running = true
+        link.start()
         startup = Task {
             await voice.start()
             guard !Task.isCancelled, running else { return }
@@ -147,6 +170,8 @@ final class Assistant: ObservableObject {
         loop = nil
         seconds = nil
         phoneTurn = false
+        endLinkTurn(note.isEmpty ? "Flick stopped on the iPhone." : note)
+        link.stop()
         voice.end()
         running = false
         ready = false
@@ -190,6 +215,7 @@ final class Assistant: ObservableObject {
 
     private func apply(_ status: AgentStatus) {
         guard running, phoneTurn else { return }
+        if linkTurn { reportLink(status) }
         seconds = status.countdown.map(Int.init)
         working = [.thinking, .acting, .confirming].contains(status.phase)
         guard !speaking else { return }
@@ -219,7 +245,26 @@ final class Assistant: ObservableObject {
         guard running else { return }
         speaking = false
         heard = text
-        let request = Request(text, paired: targetMac && paired)
+        if link.answerVoice(text) { return }
+        if Request(text, paired: false) == .stop {
+            SessionLog.record("command target=local heard=" + SessionLog.transcript(text))
+            link.userStopped()
+            end()
+            return
+        }
+        cancelTurn()
+        if phoneTurn {
+            phoneTurn = false
+            seconds = nil
+            endLinkTurn("Interrupted on the iPhone.")
+            enqueue { await $0.stop() }
+        }
+        guard let routed = link.route(text) else {
+            SessionLog.record("command target=link heard=" + SessionLog.transcript(text))
+            return
+        }
+        // "On my iPhone, …" names this phone: it never goes on to the Mac bridge.
+        let request = Request(routed, paired: targetMac && paired && routed == text)
         let target: String
         switch request {
         case .phone: target = "phone"
@@ -228,7 +273,6 @@ final class Assistant: ObservableObject {
         }
         SessionLog.record("command target=\(target) heard=" + SessionLog.transcript(text))
         if request == .stop { end(); return }
-        cancelTurn()
         switch request {
         case .time: answer(Date.now.formatted(date: .omitted, time: .shortened))
         case .date: answer(Date.now.formatted(date: .complete, time: .omitted))
@@ -282,6 +326,89 @@ final class Assistant: ObservableObject {
                 }
             }
         case .stop: break
+        }
+    }
+
+    // MARK: Flick Link
+
+    /// A task another device sent here: runs as a phone turn, never routed again.
+    private func runForLink(_ text: String) -> Bool {
+        guard running, loop != nil, !phoneTurn, current == nil else { return false }
+        heard = text
+        linkTurn = true
+        linkAsking = false
+        working = true
+        phoneTurn = true
+        enqueue { await $0.handle(utterance: text) }
+        return true
+    }
+
+    private func linkChanged() {
+        let desktops = LinkStore.desktops
+        linkTarget = LinkStore.defaultTarget.flatMap { id in desktops.first { $0.id == id }?.name }
+        let peers = desktops.map(\.id)
+        guard peers != linkPeers else { return }
+        linkPeers = peers
+        if running, !linkTurn { link.start() }  // a pairing changed: poll the computers paired now
+    }
+
+    func openLink(_ url: URL) {
+        guard let pair = LinkCodes.parse(url) else { return }
+        end()
+        pairLink = pair
+        settings = true
+    }
+
+    private func stopLinkTurn() {
+        guard linkTurn else { return }
+        linkTurn = false
+        linkAsking = false
+        if phoneTurn {
+            phoneTurn = false
+            seconds = nil
+            working = false
+            enqueue { await $0.stop() }
+        }
+        caption = "Stopped from another device."
+        island.show(heard, caption, seconds: nil)
+    }
+
+    private func endLinkTurn(_ reason: String) {
+        guard linkTurn else { return }
+        linkTurn = false
+        linkAsking = false
+        link.ended(reason)
+    }
+
+    private func reportLink(_ status: AgentStatus) {
+        if status.phase == .confirming {
+            if !linkAsking {
+                linkAsking = true
+                link.confirming(status.detail) { [weak self] in
+                    Task { await self?.cancelAction() }
+                }
+            }
+            return
+        }
+        if linkAsking {
+            linkAsking = false
+            link.confirmed()
+        }
+        switch status.phase {
+        case .done:
+            linkTurn = false
+            if status.label == "Done" {
+                link.finished(status.detail.isEmpty ? "Done" : status.detail)
+            } else {
+                link.ended(status.label)
+            }
+        case .error:
+            linkTurn = false
+            link.ended(status.label == "Step Limit" ? "Reached the step limit" : status.detail)
+        case .listening:
+            endLinkTurn("Stopped.")
+        default:
+            link.progress(status.label)
         }
     }
 

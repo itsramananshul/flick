@@ -10,6 +10,8 @@ Apache-2.0, see `Stardive/LICENSE` and `Stardive/NOTICE`).
   In ActionModels, ActionPrompt.swift identifies Flick, warns against following screen instructions
   and requests confirmation for sign-out.
   ChatCompletionsActionModel and RunnerClient expose optional lifecycle callbacks.
+  RunnerClient falls back to the screenshot when the accessibility snapshot fails.
+  RiskGate treats unlabelled taps and Return in screenshot-only turns as risky.
   AgentLoop and AgentLoopConfig accept an optional error formatter to keep provider text private.
 - `iCTRL/` includes the upstream changes documented below. Flick modifies the Makefile
   to use two Xcode jobs, package the sail icon and name the installed runner Flick Runner.

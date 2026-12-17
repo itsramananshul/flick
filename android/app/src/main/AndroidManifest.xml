@@ -51,6 +51,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Flick Link: a computer's pairing QR code (flick://link/pair?...) opens Settings,
+                 filled in. Pairing still needs the user's tap and the code's proof. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="flick" android:host="link" android:path="/pair" />
+            </intent-filter>
         </activity>
 
         <service

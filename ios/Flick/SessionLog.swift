@@ -82,17 +82,31 @@ enum SessionLog {
             case .timedOut: return "Model timed out"
             case .badReply: return "Invalid model reply"
             }
+        case is RecoveringPhone.InterruptedAction:
+            return "Phone control is back. Check the screen before trying again."
         case let failure as RunnerError:
             switch failure {
             case .notPaired: return "Phone control not paired"
-            case .unauthorized: return "Pair phone control again"
-            case .unreachable: return "Start Flick Runner"
-            case .timeout: return "Phone control timed out"
+            case .unauthorized(code: "auth_failed", message: _):
+                return "Runner key rejected. In Settings, tap Forget runner and pair again."
+            case .unauthorized(code: "ts_skew", message: _): return "Check the date and time on this iPhone."
+            case .unauthorized: return "Runner refused the request. Try again."
+            case .unreachable: return "Phone control is off. Tap Flick Runner or connect to your Mac and open Flick."
+            case .timeout: return "Phone control timed out. Check the screen before trying again."
             case .pairingDenied: return "Pairing denied or expired"
             case .pairingBusy: return "Pairing busy. Try again later"
             case .phoneLocked: return "Phone locked"
-            case .rpc(let code, _): return "Phone control error \(code)"
-            case .rejected(let status, _, _): return "Phone control HTTP \(status)"
+            case .rpc(-32000, let message):
+                if message.hasPrefix("UI automation is unresponsive") {
+                    return "Phone control is stuck. Open Settings and check the runner."
+                }
+                if message.contains("exceeded ") || message.contains("queued behind") {
+                    return "Phone control is still busy. Check the screen before trying again."
+                }
+                if message.hasPrefix("Could not snapshot") { return "Flick couldn’t read this screen. Try again." }
+                return "Flick couldn’t complete that step. Check the screen and try again."
+            case .rpc: return "Phone control failed. Check the screen and try again."
+            case .rejected: return "Runner refused the request. Try again."
             case .invalidResponse: return "Invalid phone control reply"
             case .unknownElement: return "Control no longer visible"
             case .notAPhoneAction: return "Unknown phone action"

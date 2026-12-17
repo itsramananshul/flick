@@ -157,7 +157,8 @@ enum Phone {
 
     static func loop(base: String, model: String, access: Access) -> AgentLoop? {
         guard let client = runner() else { return nil }
-        return AgentLoop(phone: client, model: backend(base: base, model: model), config: access.config)
+        let phone = RecoveringPhone(runner: client, recovery: recovery(client))
+        return AgentLoop(phone: phone, model: backend(base: base, model: model), config: access.config)
     }
 
     #if DEBUG
@@ -195,6 +196,125 @@ enum Phone {
         let name = "Unavailable"
         func actions(for request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             AsyncThrowingStream { $0.finish(throwing: URLError(.userAuthenticationRequired)) }
+        }
+    }
+}
+
+/// Ask only for a launch. Credentials stay on this phone, and a Link success
+/// or a URL open is never proof that the runner is ready.
+struct RunnerRecovery: Sendable {
+    let requestComputer: @Sendable () async -> Bool
+    let openLocal: @Sendable () async -> Bool
+    let probe: @Sendable () async throws -> Void
+    let reset: @Sendable () async throws -> Void
+
+    func start() async throws {
+        try Task.checkCancellation()
+        if await requestComputer(), try await ready() { return }
+        try Task.checkCancellation()
+        if await openLocal(), try await ready() { return }
+        try Task.checkCancellation()
+        // A computer may have finished launching after Link timed out.
+        try await probe()
+    }
+
+    private func ready() async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            try await Task.sleep(for: .milliseconds(300))
+            do { try await probe(); return true }
+            catch RunnerError.unreachable { continue }
+            catch RunnerError.timeout { continue }
+        } while ContinuousClock.now < deadline
+        return false
+    }
+}
+
+extension Phone {
+    static func checkRunner(start: Bool) async throws {
+        guard let client = runner() else { throw RunnerError.notPaired }
+        let recovery = recovery(client)
+        if start { try await recovery.start() }
+        // Exercise the UI channel too. is_locked alone still works when it is wedged.
+        do { _ = try await client.call("device_info", timeout: 3) }
+        catch RunnerError.rpc(-32000, let message) where start && message.hasPrefix("UI automation is unresponsive") {
+            try await recovery.reset()
+            _ = try await client.call("device_info", timeout: 3)
+        }
+    }
+
+    @MainActor static func openRunner() async -> Bool {
+        guard UIApplication.shared.applicationState == .active, UIApplication.shared.isProtectedDataAvailable,
+              let url = URL(string: "ictrl://start") else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
+    @MainActor private static func requestComputer() async -> Bool {
+        let computers = LinkStore.desktops.filter { ["mac", "windows", "linux"].contains($0.kind) }
+        guard !computers.isEmpty else { return false }
+        let found = Assistant.shared.link.browser.found
+        return await withTaskGroup(of: Bool?.self) { group in
+            for desktop in computers {
+                let host = found.first { $0.id == desktop.id }?.host
+                group.addTask {
+                    let link = LinkCall(desktop: desktop, found: { host })
+                    let result = try? await link.call("runner/start", timeout: 3)
+                    return result?["ok"] as? Bool == true
+                }
+            }
+            group.addTask { try? await Task.sleep(for: .seconds(4)); return nil }
+            defer { group.cancelAll() }
+            var remaining = computers.count
+            for await ok in group {
+                guard let ok else { return false }
+                if ok { return true }
+                remaining -= 1
+                if remaining == 0 { return false }
+            }
+            return false
+        }
+    }
+
+    private static func recovery(_ client: RunnerClient) -> RunnerRecovery {
+        RunnerRecovery(requestComputer: { await requestComputer() }, openLocal: { await openRunner() }, probe: {
+            let result = try await client.call("is_locked", timeout: 1)
+            guard let locked = result["locked"]?.boolValue else { throw RunnerError.invalidResponse("is_locked") }
+            if locked { throw RunnerError.phoneLocked }
+        }, reset: { _ = try await client.call("reset", timeout: 2) })
+    }
+}
+
+/// Retry a read once. Never replay a tap, typing or a batch after a lost
+/// response, even when the runner comes back on the same screen.
+struct RecoveringPhone: PhoneControl {
+    struct InterruptedAction: Error {}
+    let runner: any PhoneControl
+    let recovery: RunnerRecovery
+
+    func observe(includeImage: Bool) async throws -> Observation {
+        do { return try await runner.observe(includeImage: includeImage) }
+        catch RunnerError.unreachable { try await recovery.start() }
+        catch RunnerError.rpc(-32000, let message) where message.hasPrefix("UI automation is unresponsive") {
+            try Task.checkCancellation()
+            try await recovery.reset()
+        }
+        try Task.checkCancellation()
+        return try await runner.observe(includeImage: includeImage)
+    }
+
+    func perform(_ action: Action, decidedFrom observation: Observation) async throws {
+        try await once { try await runner.perform(action, decidedFrom: observation) }
+    }
+
+    func perform(taps: [Action], decidedFrom observation: Observation) async throws {
+        try await once { try await runner.perform(taps: taps, decidedFrom: observation) }
+    }
+
+    private func once(_ action: () async throws -> Void) async throws {
+        do { try await action() }
+        catch RunnerError.unreachable {
+            try await recovery.start()
+            throw InterruptedAction()
         }
     }
 }

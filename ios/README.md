@@ -22,13 +22,27 @@ Use Xcode 27 with a signed-in Apple Account and a development certificate. The a
 
    The runner's signing helper takes the first Apple Development certificate's team from the Keychain. To override it, set DEVELOPMENT_TEAM and optionally ICTRL_BUNDLE_PREFIX before the first build. For existing builds, edit both ignored files, Config/Local.xcconfig and vendor/iCTRL/Config/Local.xcconfig. Keep FLICK_BUNDLE_ID and ICTRL_BUNDLE_PREFIX equal. The default is dev.flick.remote. Use a unique prefix if Apple reports it taken. If you only want the signed runner, run tools/build_runner.sh.
 3. If iOS blocks launch, go to Settings → General → VPN & Device Management → Developer App, select your developer identity and trust it. Relaunch the runner with the command below. Allow notifications and Local Network if asked. iOS can dim the display and show an automation banner.
-4. Open Flick → Settings → iPhone → Pair runner. Hold **Authorization Request** in Notification Center, verify you requested pairing for Flick, then tap Allow. This grants control of your phone. Only approve your own requests. Pairing uses loopback directly. No Mac port forwarding is required. Use Forget runner and pair again if its credentials change.
+4. Open Flick → Settings → iPhone → Pair runner. Hold **Authorization Request** in Notification Center, verify you requested pairing for Flick, then tap Allow. This grants control of your phone. Only approve your own requests. Pairing uses loopback directly. No Mac port forwarding is required. If the runner explicitly rejects its key, use Forget runner and pair again. An offline runner keeps its pairing.
 5. In Model settings, check the HTTPS base URL (default https://ai.anshullabs.com), enter a key, tap Save key, then List models and select a supported vision model. The initial model is opencode/qwen3.8-flash (opencode/gemini-4-argon also sees images). Availability depends on your proxy. A saved key is bound to its endpoint. Audio is recognized locally by Apple in US English. For phone tasks the transcript, screen image, visible text and action history go to the selected proxy and model provider. Avoid displaying sensitive content. The proxy key and runner credential are stored in device-only Keychain items.
 6. Tap Done, then the sail. Allow microphone and speech recognition. If the Live Activity is missing, enable Settings → Apps → Flick → Live Activities. Heard text and task status can appear on the Lock Screen. Avoid running unattended.
 
 With LITELLM_API_KEY already exported, `tools/push_keys.sh "$PHONE"` relaunches the **Debug** app and passes the key for the default proxy via the child environment. No key is written to a file or command argument. Check the saved indicator in Settings. Release ignores this input. For a simulator use `tools/push_keys.sh 'Flick iPhone' --sim`.
 
-After a reboot, reconnect the unlocked phone and restart the runner (substitute your prefix if changed).
+## Keeping phone control available
+
+**Runner offline** means Flick cannot reach the local service. Keep your pairing. Try **Settings → iPhone runner → Start runner**, or tap **Flick Runner** on the Home Screen. The installed runner handles `ictrl://start` and starts its own test session while the developer disk image is mounted. Flick can open it automatically in the foreground. iOS may ask you to approve automation. Only the owner should answer device prompts.
+
+The runner waits indefinitely between requests. Locking ends Flick’s listening session and prevents control, but does not itself clear pairing. iOS can reclaim a process under memory pressure. A reboot removes the developer disk image. Unlock the phone and let Xcode prepare it again after reboot. Keep the same signing identity and app containers. The runner saves keys in its private Application Support folder and expires them after 30 days without a successful call. Flick stores its copy in the device-only Keychain.
+
+**One-time Mac setup.** With the unlocked phone trusted over USB, select the phone in Xcode → Window → Devices and Simulators (or [Manage Devices → Device Hub](https://developer.apple.com/documentation/Xcode/running-your-app-on-simulated-or-physical-devices)) and enable **Connect via network** if shown. Keep both devices on the same trusted Wi-Fi. Disconnect USB and check that `xcrun devicectl list devices` still shows the phone as available or connected. If not, reconnect USB and finish device preparation.
+
+The installer records the selected device and signed bundle in `~/.flick/link/runner.json`. While the updated desktop brain runs, it checks that device every 30 seconds over USB or Wi-Fi and starts a missing runner, including after a manual stop. Remove the file to disable these checks. Use `FLICK_PHONE_KEEPER=0` when installing to leave the current configuration untouched. Running a new installation with a different physical device ID replaces the selection.
+
+For immediate recovery from another app, turn on Flick Link and pair this iPhone in Link settings. A paired iPhone can request a check over authenticated Link (`runner/start`, empty body). The computer checks only its locally selected runner. With multiple iPhones paired, only the periodic check is available. Flick also tries an on-phone launch when in the foreground. It verifies a signed reply and retries a read once. It never replays an uncertain touch or typing request.
+
+**Optional Windows or Linux computer.** Pair the phone with that computer for development and separately with Flick Link. Install [pymobiledevice3](https://doronz88.github.io/pymobiledevice3/latest/cli/developer/) on the desktop brain’s PATH, enable Wi-Fi pairing over USB with `pymobiledevice3 lockdown wifi-connections on`, and keep [the trusted tunnel](https://github.com/doronz88/pymobiledevice3/blob/master/docs/guides/ios17-tunnels.md) running with `pymobiledevice3 remote tunneld` (Administrator on Windows). Check `pymobiledevice3 developer dvt process-id-for-bundle-id --tunnel UDID BUNDLE` using the phone’s UDID and signed runner bundle. Copy only the installer’s runner.json to the same location in that computer’s home folder. The keeper uses DVT launch with `--no-kill-existing`. This path needs an already prepared device and has only been tested with simulated command responses.
+
+To start manually from a Mac, substitute your prefix if changed.
 
 ```sh
 xcrun devicectl device process launch --device "$PHONE" dev.flick.remote.ictrl.uitests.xctrunner
@@ -72,6 +86,8 @@ The phone polls every 600 ms. A replacement task waits for cancellation. The bri
 Verify microphone and speech permission prompts, speaker echo cancellation, interrupting a long reply, repeated requests, Siri, the Action button where available, Maps handoff, and task cancellation on Wi-Fi loss. Test with a harmless Mac task first. The simulator tests use doubles for speech and computer actions and do not control the host desktop.
 
 ## Troubleshooting a silent request
+
+A runner error of `-32000` is a failed JSON-RPC method. It can mean the runner could not read the accessibility tree even when the screenshot worked. Flick then uses the screenshot and screen coordinates for up to 15 seconds before trying the tree again. Auto counts down before a tap or Return when the screenshot has no control labels. A stuck automation channel gets one reset before retrying a read. No provider or runner error text is displayed.
 
 The home screen keeps the most recent result or error until the next request. With spoken replies on, Flick also reads phone task errors aloud. For a model error 400, use Settings → Model → List models and choose the full catalog ID, including its provider prefix.
 

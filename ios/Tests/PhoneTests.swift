@@ -1,3 +1,4 @@
+import RunnerClient
 import ActionModels
 import AgentLoop
 import StardiveProtocol
@@ -192,5 +193,103 @@ extension PhoneTests {
         XCTAssertEqual(Proxy.migratedModel("qwen3.8-flash", base: "https://example.com"), "qwen3.8-flash")
         let error = ActionModelError.http(status: 400, message: "Invalid model name passed in request")
         XCTAssertEqual(SessionLog.issue(error), "Model error 400: Check model name")
+    }
+}
+
+final class RunnerRecoveryTests: XCTestCase {
+    func testRunnerErrorsAreActionable() {
+        for code in [-32000, -48000] {
+            let text = SessionLog.issue(RunnerError.rpc(code: code, message: "private"))
+            XCTAssertFalse(text.contains(String(code)), text)
+            XCTAssertFalse(text.contains("private"))
+        }
+        XCTAssertTrue(SessionLog.issue(RunnerError.unreachable("private")).contains("Mac"))
+    }
+}
+
+private actor RunnerRig: PhoneControl {
+    var events = [String]()
+    var failures: [RunnerError]
+    let mac: Bool
+
+    init(_ failures: [RunnerError], mac: Bool = true) {
+        self.failures = failures
+        self.mac = mac
+    }
+
+    func record(_ event: String) { events.append(event) }
+    func observe(includeImage: Bool) throws -> Observation {
+        events.append("observe")
+        if !failures.isEmpty { throw failures.removeFirst() }
+        return Observation(jpeg: Data([1]), width: 390, height: 850, elements: [])
+    }
+    func perform(_ action: Action, decidedFrom observation: Observation) throws {
+        events.append("action")
+        throw RunnerError.unreachable("lost response")
+    }
+    nonisolated var phone: RecoveringPhone {
+        RecoveringPhone(runner: self, recovery: RunnerRecovery(
+            requestComputer: { await self.record("Mac"); return self.mac },
+            openLocal: { await self.record("URL"); return true },
+            probe: { await self.record("probe") }, reset: { await self.record("reset") }))
+    }
+}
+
+extension RunnerRecoveryTests {
+    func testRestartOnMacOrLocallyThenRetryOnlyOnce() async throws {
+        for mac in [true, false] {
+            let rig = RunnerRig([.unreachable("offline")], mac: mac)
+            _ = try await rig.phone.observe(includeImage: true)
+            let events = await rig.events
+            XCTAssertEqual(events, ["observe", "Mac"] + (mac ? [] : ["URL"]) + ["probe", "observe"])
+        }
+        let down = RunnerRig([.unreachable("offline"), .unreachable("offline")])
+        do { _ = try await down.phone.observe(includeImage: true); XCTFail() }
+        catch RunnerError.unreachable {}
+        let events = await down.events
+        XCTAssertEqual(events, ["observe", "Mac", "probe", "observe"])
+    }
+
+    func testOnlyKeyRejectionSuggestsForgetting() async throws {
+        for failure in [RunnerError.unauthorized(code: "ts_skew", message: ""),
+                        .unauthorized(code: "auth_failed", message: ""), .rpc(code: -32000, message: "busy"),
+                        .timeout(method: "type", seconds: 30)] {
+            let rig = RunnerRig([failure])
+            do { _ = try await rig.phone.observe(includeImage: true); XCTFail() }
+            catch {
+                XCTAssertEqual(SessionLog.issue(error).contains("Forget runner"),
+                               failure == .unauthorized(code: "auth_failed", message: ""))
+            }
+            let events = await rig.events
+            XCTAssertEqual(events, ["observe"])
+        }
+    }
+
+    func testResetStuckChannelAndNeverRepeatLostAction() async throws {
+        let rig = RunnerRig([.rpc(code: -32000, message: "UI automation is unresponsive: two timeouts")])
+        let screen = try await rig.phone.observe(includeImage: true)
+        do { try await rig.phone.perform(.enter, decidedFrom: screen); XCTFail() }
+        catch is RecoveringPhone.InterruptedAction {}
+        let events = await rig.events
+        XCTAssertEqual(events, ["observe", "reset", "observe", "action", "Mac", "probe"])
+    }
+
+    func testVisionOnlyTapKeepsAutoCountdown() async throws {
+        let rig = RunnerRig([])
+        let model = FakeModel(stream: .init {
+            $0.yield(.action(.tapPoint(x: 12, y: 45)))
+            $0.finish()
+        })
+        let loop = AgentLoop(phone: rig.phone, model: model, config: Access.auto.config)
+        await loop.handle(utterance: "Choose an item")
+        for await status in loop.statuses {
+            if status.phase == .confirming {
+                XCTAssertEqual(status.countdown, 3)
+                await loop.stop()
+                return
+            }
+            if status.phase == .error || status.phase == .done { break }
+        }
+        XCTFail("Missing countdown")
     }
 }

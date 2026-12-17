@@ -88,7 +88,7 @@ struct Home: View {
                     VStack(spacing: 8) {
                         Text(title).font(.system(.largeTitle, weight: .semibold)).tracking(-0.8)
                         Text(hint).foregroundStyle(Color.muted).multilineTextAlignment(.center)
-                            .lineLimit(assistant.seconds == nil ? 1 : 3).minimumScaleFactor(0.8).truncationMode(.tail)
+                            .lineLimit(4).minimumScaleFactor(0.8).truncationMode(.tail)
                     }
                     .padding(.top, 36)
                     if let seconds = assistant.seconds {
@@ -105,6 +105,10 @@ struct Home: View {
                             Text(assistant.targetMac ? "Mac" : "iPhone").fontWeight(.medium)
                             Text("·").foregroundStyle(Color.muted)
                             Text(assistant.targetMac ? "Paired" : assistant.access.rawValue).foregroundStyle(Color.muted)
+                            if let target = assistant.linkTarget {
+                                Text("→ " + target).foregroundStyle(Color.muted).lineLimit(1)
+                                    .accessibilityLabel("Default device: " + target)
+                            }
                             Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                                 .foregroundStyle(Color.muted)
                         }

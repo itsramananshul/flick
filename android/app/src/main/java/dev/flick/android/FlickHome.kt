@@ -83,6 +83,7 @@ internal fun FlickHome(
     modelName: String,
     onControlTap: () -> Unit,
     onOpenSettings: () -> Unit,
+    linkTargetName: String? = null,
 ) {
     val clock = rememberWaveClock(isRunning = flickIsRunning || isStarting)
     val onAmount = animateFloatAsState(
@@ -187,6 +188,11 @@ internal fun FlickHome(
                 modelName = modelName,
                 onClick = onOpenSettings,
             )
+            if (linkTargetName != null) {
+                // Flick Link: requests go to this device unless another is named.
+                Spacer(Modifier.height(8.dp))
+                dev.flick.android.link.LinkTargetChip(linkTargetName)
+            }
             Spacer(Modifier.height(8.dp))
         }
     }

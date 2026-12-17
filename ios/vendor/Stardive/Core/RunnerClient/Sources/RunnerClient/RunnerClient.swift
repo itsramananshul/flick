@@ -19,6 +19,8 @@ public actor RunnerClient {
     private var nextRequestID = 1
     /// The screen size device_info reported, used when a tree lacks its Application root.
     private var reportedScreen: Frame?
+    // Avoid paying the failed accessibility query again on every settling poll.
+    var retryTreeAfter: ContinuousClock.Instant?
     /// Set once the runner has said it has no `tap_points`: an iCTRL build without Stardive's
     /// addition (vendor/VENDORED.md). Taps then go through its own, slower `tap`.
     var lacksTapPoints = false

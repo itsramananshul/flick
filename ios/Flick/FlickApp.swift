@@ -48,6 +48,7 @@ struct FlickApp: App {
             Home(assistant: assistant)
                 .preferredColorScheme(.dark)
                 .tint(.white)
+                .onOpenURL { url in assistant.openLink(url) }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                     assistant.end()
                 }

@@ -8,7 +8,7 @@ import SwiftUI
 /// two plan cards first, then every other agent CLI on this Mac.
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case general, agent, voice, safety, privacy, shortcuts, about
+        case general, agent, voice, safety, privacy, shortcuts, link, about
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -18,6 +18,7 @@ struct SettingsView: View {
             case .safety: return "Safety"
             case .privacy: return "Privacy"
             case .shortcuts: return "Shortcuts"
+            case .link: return "Link"
             case .about: return "About"
             }
         }
@@ -29,6 +30,7 @@ struct SettingsView: View {
             case .safety: return "hand.raised"
             case .privacy: return "eye.slash"
             case .shortcuts: return "command"
+            case .link: return "link"
             case .about: return "info.circle"
             }
         }
@@ -67,6 +69,7 @@ struct SettingsView: View {
                     case .privacy: privacy
                     case .shortcuts: shortcuts
                     case .voice: voice
+                    case .link: LinkSettingsPage(link: LinkModel.shared)
                     case .about: about
                     }
                 }
@@ -645,7 +648,7 @@ struct SettingsView: View {
                 .padding(.vertical, 4)
             }
             Section(header: FormHeader("Credits")) {
-                Text("Flick for Mac is based on Freefall, copyright (c) 2026 Freefall contributors. The Android app is based on Clicky, copyright (c) 2026 Farza. Both are MIT licensed; the full notices are in the LICENSE file.")
+                Text("Flick includes work from other open-source projects under the MIT licence. Their copyright notices and licence texts are in the LICENSE files shipped with the source.")
                     .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
