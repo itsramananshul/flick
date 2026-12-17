@@ -221,6 +221,11 @@ STALL_WARN = 3
 # The longest wait a busy service may ask for before the turn is planned again.
 BUSY_WAIT_MAX_S = 8.0
 STALL_STOP = 5
+# Turns in a row whose done the check did not accept (no change, or step_done
+# below the threshold): then the run ends unverified instead of trying again.
+UNVERIFIED_DONE_MAX = 3
+# How near an action point a change must be to count as its effect (frame px).
+EFFECT_MARGIN_PX = 40
 
 
 @dataclass
@@ -610,6 +615,8 @@ class Brain:
         # 0 550 ... is one stalled action, whatever the amounts.
         self._stall_shape: tuple[str, ...] = ()
         self._stall_streak = 0
+        self._unverified_dones = 0  # done refused this many turns in a row (UNVERIFIED_DONE_MAX)
+        self._windows_at_turn: int | None = None  # the window count when the turn's actions began
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
@@ -2164,7 +2171,7 @@ class Brain:
             return False  # a turn without actions (say, wait) neither repeats nor resets
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
-        moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+        moved = self._moved_at(changes0, acts)
         if acts == self._prev_actions and not moved:
             self._repeat_streak += 1
         else:
@@ -2186,24 +2193,64 @@ class Brain:
 
     @staticmethod
     def action_shape(acts: list[str]) -> tuple[str, ...]:
-        """What kind of actions a turn ran, without amounts: the verb, the
-        place on a 100 px grid for pointer verbs, the key for press. Typed
-        text never appears (it may be private)."""
-        shape = set()
+        """What kind of actions a turn ran: the verbs only, without places,
+        keys or amounts. A click that does nothing, moved a little each turn
+        across a 100 px grid line, used to start a new count every time.
+        Typed text never appears (it may be private)."""
+        return tuple(sorted({line.split()[0] for line in acts if line.split()}))
+
+    def _action_points(self, acts: list[str]) -> list[tuple[float, float]]:
+        """Frame pixels each pointer line of the turn acted at."""
+        frame = self.ring.newest()
+        points = []
         for line in acts:
             parts = line.split()
-            if not parts:
+            if len(parts) < 3 or parts[0] not in ("click", "double", "move", "scroll", "drag", "hold", "release"):
                 continue
-            verb = parts[0]
-            if verb in ("click", "double", "move", "scroll", "drag") and len(parts) >= 3:
-                try:
-                    verb += f"@{int(float(parts[1])) // 100},{int(float(parts[2])) // 100}"
-                except ValueError:
-                    pass
-            elif verb == "press" and len(parts) >= 2:
-                verb += " " + parts[1]
-            shape.add(verb)
-        return tuple(sorted(shape))
+            try:
+                x, y = float(parts[1]), float(parts[2])
+            except ValueError:
+                continue
+            if self.space == NORM1000 and frame is not None:
+                x, y = x * frame.width / 1000, y * frame.height / 1000
+            points.append((x, y))
+        return points
+
+    def _moved_at(self, changes0: int | None, acts: list[str]) -> bool:
+        """The turn's actions changed the screen. With pointer lines, only a
+        change at (or near) a point they acted at counts: a video playing
+        elsewhere changes every frame and hid a click that did nothing. A
+        change the client did not place, or a window that opened or closed,
+        counts. Keys and typing: any change counts."""
+        if changes0 is None or getattr(self.ring, "changes", changes0) <= changes0:
+            return False
+        points = self._action_points(acts)
+        since = getattr(self.ring, "changes_since", None)
+        if not points or since is None:
+            return True
+        m = EFFECT_MARGIN_PX
+        before = self._windows_at_turn
+        for meta in since(changes0):
+            rect = meta.get("changed_rect") if meta is not None else None
+            if not (isinstance(rect, list) and len(rect) == 4):
+                return True
+            if meta.get("windows") is not None and before is not None and meta["windows"] != before:
+                return True  # a window opened or closed (a dialog, wherever it shows)
+            x, y, w, h = rect
+            if any(x - m <= px <= x + w + m and y - m <= py <= y + h + m for px, py in points):
+                return True
+        return False
+
+    def _done_refused(self, result: RunResult, summary: str, why: str) -> bool:
+        """A done the check did not accept. True (stop, unverified) at the
+        UNVERIFIED_DONE_MAX-th in a row: another turn only claims it again."""
+        self._unverified_dones += 1
+        if self._unverified_dones < UNVERIFIED_DONE_MAX:
+            return False
+        result.status, result.summary = "unverified", summary
+        result.error = f"model said done {self._unverified_dones} turns in a row but {why}"
+        self._log("done_check", ok=False, reason="unverified done limit", turns=self._unverified_dones)
+        return True
 
     def _stalled(self, acts: list[str], moved: bool, result: RunResult) -> bool:
         """Count turns of the same kind of action that changed nothing. At
@@ -2599,6 +2646,8 @@ class Brain:
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
+            newest = self.ring.newest()
+            self._windows_at_turn = newest.meta.get("windows") if newest is not None else None
             self._model_failed = False
             self._turn_commands = 0
             turn_task = asyncio.create_task(self._turn(turn))
@@ -2722,6 +2771,8 @@ class Brain:
                     )
                     if self._after_repeat(changes0, result):
                         break
+                    if self._done_refused(result, summary, "its last action changed nothing on screen"):
+                        break
                     if turn < self.cfg.max_turns:
                         self._done_summary = None
                         continue
@@ -2745,6 +2796,10 @@ class Brain:
                     # attempt before a retry, including a skipped last turn.
                     if not self.cfg.dry_run and self._after_repeat(changes0, result):
                         break
+                    if not self.cfg.dry_run and self._done_refused(
+                        result, summary, f"step_done stayed below {self.cfg.done_threshold} (last p={p:.2f})"
+                    ):
+                        break
                     if not self.cfg.dry_run and turn < self.cfg.max_turns:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
@@ -2763,6 +2818,7 @@ class Brain:
                 result.status, result.summary = "done", summary
                 break
             # Let the screen react before the next observation.
+            self._unverified_dones = 0  # a turn that did not claim done ends the run of refusals
             await self._settle()
             if self._after_repeat(changes0, result):
                 break

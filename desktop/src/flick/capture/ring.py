@@ -23,6 +23,9 @@ class FrameRing:
         # Counts frames marked changed. Unlike last_changed_t it never ties
         # with a clock reading taken just before (coarse clocks on Windows).
         self.changes = 0
+        # (change number, metadata) of recent changed frames: where each one
+        # changed (changed_rect). The metadata dict fills in after the pixels.
+        self._change_meta: deque[tuple[int, dict]] = deque(maxlen=256)
 
     def push(self, frame: Frame, *, seq: int | None = None) -> Frame:
         with self._lock:
@@ -32,6 +35,7 @@ class FrameRing:
             if frame.changed:
                 self.last_changed_t = frame.t
                 self.changes += 1
+                self._change_meta.append((self.changes, frame.meta))
             waiters = self._take_waiters()
         self._wake(waiters)
         return frame
@@ -57,6 +61,15 @@ class FrameRing:
             except RuntimeError:
                 if not loop.is_closed():
                     raise
+
+    def changes_since(self, changes: int) -> list[dict | None]:
+        """The metadata of each frame marked changed after change number
+        `changes` (changed_rect: [x, y, w, h] in frame pixels; windows: the
+        window count). None for changes older than the last 256 kept."""
+        with self._lock:
+            kept = [m for n, m in self._change_meta if n > changes]
+            missing = self.changes - changes - len(kept)
+        return [None] * max(0, missing) + kept
 
     def latest(self, n: int = 1) -> list[Frame]:
         with self._lock:

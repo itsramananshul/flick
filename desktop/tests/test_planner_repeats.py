@@ -44,7 +44,10 @@ def test_retries_with_a_changed_screen_can_make_progress():
     brain, _, backend, _ = _live('click 746 519\ndone "finished"\n', max_turns=4)
     _screen_moves_after_each_action(brain)
     result = asyncio.run(brain.run("finish the setup wizard"))
-    assert result.status == "unverified" and _clicks(backend) == 4
+    # Never stuck: the screen changed each time. The run ends unverified at
+    # the third done in a row the check refused (UNVERIFIED_DONE_MAX).
+    assert result.status == "unverified" and _clicks(backend) == 3
+    assert "3 turns in a row" in result.error
 
 
 def test_a_failed_done_check_does_not_settle_twice():
