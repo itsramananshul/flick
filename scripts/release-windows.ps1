@@ -41,14 +41,34 @@ $Zip = Join-Path $Out $ZipName
 $SumsName = "SHA256SUMS.txt"
 $Tar = Join-Path $env:SystemRoot "System32\tar.exe"
 
+# Run a native command for its exit code only. Windows PowerShell 5.1 turns
+# a native command's stderr into a terminating error under "Stop".
+function Test-Native([scriptblock] $Command) {
+  $Previous = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try { & $Command 2>&1 | Out-Null } finally { $ErrorActionPreference = $Previous }
+  return ($LASTEXITCODE -eq 0)
+}
+
+# gh with its arguments; its output back as text, a failure throws.
+function Invoke-Gh {
+  $Previous = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $Output = & gh @args 2>&1
+  } finally { $ErrorActionPreference = $Previous }
+  $Text = @($Output | ForEach-Object { "$_" })
+  if ($LASTEXITCODE -ne 0) { throw ("gh " + ($args -join " ") + " failed: " + ($Text -join " ")) }
+  return $Text
+}
+
 $VersionFile = Join-Path $Root "VERSION"
 if (Test-Path -LiteralPath $VersionFile) {
   $FileVersion = (Get-Content -Raw -LiteralPath $VersionFile).Trim()
   if ($FileVersion -ne $Version) { Write-Host "note: VERSION says $FileVersion; this build is stamped $Version" }
 }
 
-gh auth status *> $null
-if ($LASTEXITCODE -ne 0) { throw "gh is not signed in (gh auth login)" }
+if (-not (Test-Native { gh auth status })) { throw "gh is not signed in (gh auth login)" }
 
 Write-Host "1/4 build Flick $Version (stage only)"
 & (Join-Path $Packaging "build-msi.ps1") -Version $Version -HostPython $HostPython -StageOnly
@@ -69,21 +89,18 @@ Write-Host "3/4 release $Tag and $SumsName"
 $Work = Join-Path ([IO.Path]::GetTempPath()) ("flick-release-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $Work | Out-Null
 try {
-  gh release view $Tag --repo $Repo *> $null
-  if ($LASTEXITCODE -ne 0) {
+  if (-not (Test-Native { gh release view $Tag --repo $Repo })) {
     Write-Host "creating release $Tag"
-    gh release create $Tag --repo $Repo --title "Flick $Version" --notes "Flick $Version." --latest
-    if ($LASTEXITCODE -ne 0) { throw "could not create release $Tag" }
+    Invoke-Gh release create $Tag --repo $Repo --title "Flick $Version" --notes "Flick $Version." --latest | Write-Host
   }
 
   # Add this zip's line to the release's sums, keeping every other line.
   function Write-Sums {
     $Sums = Join-Path $Work $SumsName
     if (Test-Path -LiteralPath $Sums) { Remove-Item -LiteralPath $Sums -Force }
-    $Listed = @(gh release view $Tag --repo $Repo --json assets --jq ".assets[].name")
+    $Listed = @(Invoke-Gh release view $Tag --repo $Repo --json assets --jq ".assets[].name")
     if ($Listed -contains $SumsName) {
-      gh release download $Tag --repo $Repo --pattern $SumsName --dir $Work --clobber
-      if ($LASTEXITCODE -ne 0) { throw "could not download $SumsName" }
+      Invoke-Gh release download $Tag --repo $Repo --pattern $SumsName --dir $Work --clobber | Out-Null
     }
     $Lines = @()
     if (Test-Path -LiteralPath $Sums) {
@@ -97,20 +114,18 @@ try {
 
   Write-Host "4/4 upload"
   $Sums = Write-Sums
-  gh release upload $Tag $Zip $Sums --repo $Repo --clobber
-  if ($LASTEXITCODE -ne 0) { throw "upload failed" }
+  Invoke-Gh release upload $Tag $Zip $Sums --repo $Repo --clobber | Write-Host
 
   # The Mac side may have replaced the sums at the same moment: check ours
   # is there, and add it once more if not.
   $Check = Join-Path $Work "check"
   New-Item -ItemType Directory -Path $Check | Out-Null
-  gh release download $Tag --repo $Repo --pattern $SumsName --dir $Check --clobber
+  Invoke-Gh release download $Tag --repo $Repo --pattern $SumsName --dir $Check --clobber | Out-Null
   $Text = Get-Content -Raw -LiteralPath (Join-Path $Check $SumsName)
   if ($Text -notmatch ([Regex]::Escape("$Hash  $ZipName"))) {
     Write-Host "$SumsName changed during the upload; adding this zip's line again"
     $Sums = Write-Sums
-    gh release upload $Tag $Sums --repo $Repo --clobber
-    if ($LASTEXITCODE -ne 0) { throw "upload of $SumsName failed" }
+    Invoke-Gh release upload $Tag $Sums --repo $Repo --clobber | Write-Host
   }
 } finally {
   Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
