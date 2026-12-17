@@ -38,3 +38,23 @@ def test_moves_with_the_mouse_held_draw_as_before():
     _screen_moves_after_each_action(brain)
     asyncio.run(brain.run("draw a line in the canvas"))
     assert all(BARE_MOVE_HINT not in c["messages"][1].content for c in provider.calls)
+
+
+
+def test_a_move_folds_into_the_click_after_it():
+    scripts = ["move 445 515\nclick 83 627\n", 'done "clicked"\n']
+    brain, provider, backend, _ = _live(scripts, max_turns=2)
+    _screen_moves_after_each_action(brain)
+    asyncio.run(brain.run("click the play button"))
+    assert _clicks(backend) == 1
+    assert not any(c.startswith("move 445 515") for c in brain.confirmed)
+    assert all(BARE_MOVE_HINT not in c["messages"][1].content for c in provider.calls)
+
+
+def test_a_move_before_anything_else_still_runs_first():
+    scripts = ['move 445 515\ntype "hi"\nmove 83 627\n', 'done "hovered"\n']
+    brain, provider, backend, _ = _live(scripts, max_turns=2)
+    _screen_moves_after_each_action(brain)
+    asyncio.run(brain.run("hover the menu"))
+    ran = [c.split(" (")[0] for c in brain.confirmed]
+    assert ran[:3] == ["move 445 515", 'type "hi"', "move 83 627"]

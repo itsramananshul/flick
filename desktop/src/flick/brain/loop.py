@@ -262,6 +262,9 @@ UNVERIFIED_DONE_MAX = 3
 EFFECT_MARGIN_PX = 40
 
 
+# A bare move right before one of these folds into it: they fly the pointer.
+FOLDS_A_MOVE = frozenset({"click", "double", "drag"})
+
 # Feedback after a second bare move in a row was skipped.
 BARE_MOVE_HINT = (
     "A bare move only moves the pointer and does nothing. Do not hunt with the pointer: "
@@ -2129,11 +2132,15 @@ class Brain:
         text_parts: list[str] = []
 
         done_queued = False
+        # A bare move waits for the next line: a click after it flies the
+        # pointer itself, so the move folds into that click instead of running
+        # as its own step (Live: turns of `move X Y` and no click). Moves with
+        # a mouse button held draw, and run as written.
+        held_move: tuple | None = None
+        drawing = bool(getattr(self.executor.held, "button", None))
 
-        def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued
-            pt = getattr(self.provider, "timing", None)
-            headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
+        def handle(parsed: list, now: float, ls: float | None, final: bool = False) -> None:
+            nonlocal held_move, drawing
             for p in parsed:
                 if done_queued:
                     # `done` ends the turn: lines the model wrote after it never run.
@@ -2146,26 +2153,47 @@ class Brain:
                     self._want_picture = True
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     continue
-                n_cmds += 1
-                self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
-                t = ActionTiming(
-                    turn=turn,
-                    index=n_cmds,
-                    command=p.raw,
-                    frame_t=obs_t,
-                    request_t=request_t,
-                    headers_t=headers_t,
-                    line_start_t=ls if ls is not None else now,
-                    line_done_t=now,
-                )
-                self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
-                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
-                plan = self._plan(p)
-                assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
-                assessments.append(assessment)
-                queue.put_nowait((p, t, assessment, plan))
-                if p.verb == "done":
-                    done_queued = True
+                if held_move is not None:
+                    move, held_move = held_move, None
+                    if p.verb in FOLDS_A_MOVE:
+                        self.print(f"folded: {move[0].raw} into {p.raw}")
+                        self._log("move_folded", turn=turn, move=move[0].raw, into=p.raw)
+                    else:
+                        queue_line(*move)
+                if p.verb in ("hold", "release"):
+                    drawing = p.verb == "hold"
+                if p.verb == "move" and not drawing and not self.cfg.guide:
+                    held_move = (p, now, ls)
+                    continue
+                queue_line(p, now, ls)
+            if final and held_move is not None and not done_queued:
+                queue_line(*held_move)
+                held_move = None
+
+        def queue_line(p, now: float, ls: float | None) -> None:
+            nonlocal n_cmds, done_queued
+            pt = getattr(self.provider, "timing", None)
+            headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
+            n_cmds += 1
+            self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
+            t = ActionTiming(
+                turn=turn,
+                index=n_cmds,
+                command=p.raw,
+                frame_t=obs_t,
+                request_t=request_t,
+                headers_t=headers_t,
+                line_start_t=ls if ls is not None else now,
+                line_done_t=now,
+            )
+            self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
+            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            plan = self._plan(p)
+            assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
+            assessments.append(assessment)
+            queue.put_nowait((p, t, assessment, plan))
+            if p.verb == "done":
+                done_queued = True
 
         guard = StreamGuard()
         try:
@@ -2208,7 +2236,7 @@ class Brain:
                     # the screen again with command feedback would waste a turn.
                     raise ProviderError("the planner returned no text")
                 else:
-                    handle(parser.flush(), self.clock.now(), line_start)
+                    handle(parser.flush(), self.clock.now(), line_start, final=True)
             queue.put_nowait(None)
             await disp_task
         except (asyncio.CancelledError, Exception) as exc:
