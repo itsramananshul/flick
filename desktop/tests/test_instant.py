@@ -592,3 +592,49 @@ def test_a_session_bound_to_one_app_plans_opening_anything_else(monkeypatch, req
 
     asyncio.run(run())
     assert bool(built) is (instant_line is None)
+
+
+@pytest.mark.parametrize(
+    "request_text, instant_line",
+    [
+        ("open youtube.com", 'open "https://youtube.com"'),
+        ("open wikipedia", None),
+        ("open Notes", None),
+        ("open Google Chrome", 'open "Google Chrome"'),
+    ],
+)
+def test_on_the_mac_a_shared_browser_opens_a_web_address_at_once(monkeypatch, request_text, instant_line):
+    """The Mac client opens a link in the shared browser itself (Private
+    mode): a web address stays instant there, with no model turn. A bare
+    name still goes to the planner."""
+    as_brain_host(monkeypatch, "macos")
+    built = []
+
+    class Planner:
+        name = "fake:test"
+        timing = None
+
+        async def stream(self, *a, **kw):
+            yield 'done "ok"\n'
+
+    def provider(*args, **kwargs):
+        built.append(args[0])
+        return Planner()
+
+    monkeypatch.setattr("flick.server.session.get_provider", provider)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    async def run():
+        async with client("dry-run", decider="fake") as (ws, s):
+            s.target_app = "Google Chrome"
+            await send(ws, "input.text.append", text=request_text)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            if instant_line is None:
+                assert c["line"] == 'done "ok"', c
+            else:
+                assert c["line"] == instant_line
+            await ack(ws, c)
+            await asyncio.wait_for(s.job, 3)
+
+    asyncio.run(run())
+    assert bool(built) is (instant_line is None)

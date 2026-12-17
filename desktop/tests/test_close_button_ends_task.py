@@ -31,7 +31,7 @@ async def full_access(monkeypatch, elements, script, task):
     monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
     as_brain_host(monkeypatch, "windows")
     ran, asked = [], []
-    async with client(decider="fake", mode="background", platform="windows") as (ws, s):
+    async with client(decider="fake", mode="drive", platform="windows") as (ws, s):
         s.confirmations = False  # Full access (the owner's app turns it off at session.create)
         await send(ws, "ax.elements", **payload(*elements))
         await asyncio.sleep(0.05)
