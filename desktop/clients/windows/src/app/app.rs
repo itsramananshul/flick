@@ -243,7 +243,8 @@ fn run(args: Args) -> Result<(), String> {
         app.demo(scene);
     } else {
         app.register_hotkey();
-        let first_run = args.task.is_none() && !app.settings.onboarded;
+        let recorded = super::audio::test_audio().is_some();
+        let first_run = args.task.is_none() && !recorded && !app.settings.onboarded;
         if first_run || args.setup {
             app.open_setup();
         } else {
@@ -252,6 +253,11 @@ fn run(args: Args) -> Result<(), String> {
         if let Some(task) = args.task.clone() {
             app.front = args.private.clone();
             app.submit(task);
+        } else if recorded {
+            // Recorded speech: listen at once, as after a tap of the hotkey.
+            app.front = args.private.clone();
+            app.view.phase = Phase::Listening;
+            let _ = app.start_session(None, true);
         }
     }
     if args.settings || args.demo.as_deref() == Some("settings-mode") {
@@ -576,11 +582,13 @@ impl App {
                 self.pointer.go(&self.g, self.island.home(), x, y, &tag, typing);
             }
             Update::Listening(true) => {
+                log("listening: start");
                 self.linger = None;
                 self.view.notice = None;
                 self.view.phase = Phase::Listening;
             }
             Update::Listening(false) => {
+                log("listening: end");
                 self.view.begin_task(None);
                 self.view.level = 0.;
             }
