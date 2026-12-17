@@ -20,7 +20,15 @@ from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import HeldSpeech, clean_transcript, heard_speech, is_fragment, is_new_instruction, is_stop
+from ..audio.utterance import (
+    HeldSpeech,
+    clean_transcript,
+    confirm_answer,
+    heard_speech,
+    is_fragment,
+    is_new_instruction,
+    is_stop,
+)
 from ..brain import BrainConfig
 from ..commands import PIXELS
 from ..config import split_spec
@@ -626,14 +634,37 @@ class Session:
         instruction, and planning it only asks "What would you like?"."""
         if is_fragment(text):
             return
+        if self.answer_confirm(text):
+            return
         if not self.sentence and self.fold(text):
             return
         self.sentence.add(text, time.monotonic() if ended is None else ended)
         if self.sentence_job is None or self.sentence_job.done():
             self.sentence_job = asyncio.create_task(self.act_on_sentence())
 
+    def answer_confirm(self, text):
+        """Speech while a confirmation is up: a clear yes approves the newest
+        one, a clear no declines it (True: it was an answer). Anything else
+        waits until the confirmation is answered (fold, act_on_sentence).
+        Live: "yes, close it" was folded into the task as a new instruction,
+        which cancelled the turn that was asking, and the close asked again."""
+        if not self.asking:
+            return False
+        answer = confirm_answer(text)
+        if answer is None:
+            return False
+        key = next(reversed(self.asking))
+        if self.current is not None:
+            self.tasks.note_for(self.current, f"User said {'yes' if answer else 'no'}: {text}")
+        self.resolve(key, answer)
+        return True
+
     def fold(self, text):
-        """Into the running model task (its next turn), if there is one."""
+        """Into the running model task (its next turn), if there is one.
+        Never while a confirmation is up: steering would cancel the turn that
+        is asking (answer_confirm)."""
+        if self.asking:
+            return False
         b = self.planning
         if b is None and self.planning_next is not None and self.planning_next[0] is self.job:
             b = self.planning_next[1]  # started, not planning yet
@@ -654,6 +685,9 @@ class Session:
         progress, a Live act cannot take it)."""
         busy_until = None
         while self.sentence:
+            if self.asking:  # never steer or replace over a question on screen
+                await asyncio.sleep(0.05)
+                continue
             now = time.monotonic()
             pending = self.transcription is not None and not self.transcription.done()
             if not self.sentence.ready(now, self.speech_began if self.audio else None, pending):

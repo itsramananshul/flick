@@ -290,3 +290,27 @@ def is_new_instruction(text: str) -> bool:
     words = _LEAD_FILLER.sub("", s).split()
     # "open" or "close" alone is too little to replace a task.
     return len(words) >= 2 and words[0] in _COMMAND_VERBS
+
+
+# An answer to the confirmation on screen, said aloud (always listening): the
+# whole utterance is a plain yes or no, optionally with "please" or naming
+# the action ("yes, close it"). Anything longer is not an answer.
+_YES = re.compile(
+    r"^(?:yes|yeah|yep|yup|sure|ok|okay|confirm|confirmed|approve|approved|do it|go ahead|go for it)"
+    r"(?:\s+(?:please|do it|go ahead|thanks|thank you|(?:close|quit|delete|send|remove|buy|pay|sign out of|do) (?:it|that|them)))*$"
+)
+_NO = re.compile(
+    r"^(?:no|nope|nah|cancel|cancel it|cancel that|don't|dont|do not|don't do it|don't do that|do not do that"
+    r"|never mind|nevermind|no thanks|no thank you|deny|denied)(?:\s+(?:please|thanks|thank you))*$"
+)
+
+
+def confirm_answer(text: str) -> bool | None:
+    """True for a clear yes, False for a clear no, None for anything else."""
+    said = _norm(clean_transcript(text or ""))
+    for s in (said, _TRAIL.sub("", _LEAD.sub("", said))):  # "okay" alone, "hey Flick, yes please"
+        if _YES.match(s):
+            return True
+        if _NO.match(s):
+            return False
+    return None
