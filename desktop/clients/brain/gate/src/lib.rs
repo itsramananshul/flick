@@ -18,4 +18,4 @@ pub mod rules;
 pub use flick_pycompat::{pattern, pyclass};
 
 pub use deny::{deny_text, normalize_for_deny, windows_deny_text};
-pub use rules::{Action, Command, Platform, Rules, Verdict};
+pub use rules::{Action, Command, Element, Platform, Rules, Verdict, close_name, closes_element};

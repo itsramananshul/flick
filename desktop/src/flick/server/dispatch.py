@@ -17,7 +17,7 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import CLOSE_REASON, MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
 
 
@@ -176,6 +176,10 @@ class WireGate(SafetyGate):
             if verdict.reason.startswith("target is ")
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
+        if cmd.verb != "el_press" and verdict.reason.startswith(f"{CLOSE_REASON}: ") and not self.closes(cmd):
+            # A click or focus key on a Close, Quit or Exit button: name the
+            # button (`click 1280 45 (button "Close")`), not just the line.
+            target = verdict.reason.removeprefix(f"{CLOSE_REASON}: ")
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
         approved = await s.request(
             key,

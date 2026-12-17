@@ -11,6 +11,11 @@
 
 use std::collections::BTreeSet;
 
+use std::sync::OnceLock;
+
+use flick_pycompat::text::{lower, prefix, strip};
+use regex::Regex;
+
 use crate::deny::{ESCAPED_REASON, ansi_c_spells_command, deny_text, normalize_for_deny, windows_deny_text};
 
 /// The client's OS (session.create `platform`).
@@ -81,6 +86,84 @@ pub struct Verdict {
     pub reason: String,
 }
 
+/// One accessibility element as the gate reads it (an `ax.elements` row):
+/// the element of `press #N`, or what a click or the focus key lands on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Element {
+    pub role: String,
+    pub title: Option<String>,
+    pub label: Option<String>,
+    pub placeholder: Option<String>,
+    pub help: Option<String>,
+    pub id: Option<String>,
+    /// The dialog, sheet or alert it sits in.
+    pub dialog: Option<String>,
+}
+
+impl Element {
+    /// title, label, placeholder, help, id (`NAME_KEYS`).
+    fn names(&self) -> [Option<&str>; 5] {
+        [
+            self.title.as_deref(),
+            self.label.as_deref(),
+            self.placeholder.as_deref(),
+            self.help.as_deref(),
+            self.id.as_deref(),
+        ]
+    }
+
+    /// `element_describe`: `button "Close"`, name capped at 80 characters.
+    pub fn describe(&self) -> String {
+        let role = self.role.strip_prefix("AX").unwrap_or(&self.role);
+        let role = if role.is_empty() {
+            "element".to_string()
+        } else {
+            lower(role)
+        };
+        let name = self.names().into_iter().flatten().map(strip).find(|n| !n.is_empty());
+        match name {
+            Some(n) => format!("{role} {}", quote(prefix(n, 80))),
+            None => role,
+        }
+    }
+}
+
+/// `commands.quote`: double-quoted, with backslash, quote, newline and tab escaped.
+fn quote(text: &str) -> String {
+    let s = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\t', "\\t");
+    format!("\"{s}\"")
+}
+
+fn close_patterns() -> &'static [Regex; 3] {
+    static RE: OnceLock<[Regex; 3]> = OnceLock::new();
+    RE.get_or_init(|| [CLOSE_NAME, QUIT_APP_NAME, NOT_QUIT_NAME].map(|p| Regex::new(p).expect("close pattern")))
+}
+
+/// `close_name`: one of an element's names closes a window or tab or quits.
+pub fn close_name(name: &str) -> bool {
+    let n = lower(strip(name));
+    let [close, quit, not_quit] = close_patterns();
+    close.is_match(&n) || (quit.is_match(&n) && !not_quit.is_match(&n))
+}
+
+/// `closes_element`: the close reason when pressing `el` closes a window or
+/// tab or quits the app, else None. Text fields never close; a button in a
+/// dialog closes the dialog only.
+pub fn closes_element(el: &Element) -> Option<String> {
+    if el.dialog.as_deref().is_some_and(|d| !strip(d).is_empty()) || TEXT_INPUT_ROLES.contains(&el.role.as_str()) {
+        return None;
+    }
+    el.names()
+        .into_iter()
+        .flatten()
+        .any(close_name)
+        .then(|| format!("{CLOSE_REASON}: {}", el.describe()))
+}
+
 impl Verdict {
     fn new(action: Action, reason: impl Into<String>) -> Verdict {
         Verdict {
@@ -111,6 +194,37 @@ const WINDOWS_CLOSE_COMBOS: &[&[&str]] = &[
     &["control", "q"],
 ];
 pub const CLOSE_REASON: &str = "quits or closes";
+// The same question for every other way to close: pressing (`press #N`),
+// clicking, or pressing with the focus key a button or menu item that closes
+// a window or tab or quits the app (Windows: the title bar's Close, Close
+// Tab, File > Exit; macOS: the red button, Quit TextEdit). Port of
+// `close_name` and `closes_element` in flick/safety/gate.py; the patterns are
+// the Python ones (tests/test_gate_close_buttons.py checks they match).
+pub const CLOSE_NAME: &str = concat!(
+    r"^(?:(?:close|quit|exit|schließen|schliessen|beenden|fermer|quitter|cerrar|salir|chiudi|esci|fechar|sair",
+    r"|sluiten|afsluiten|закрыть|выход|выйти|閉じる|終了|关闭|關閉|退出|닫기|종료)",
+    r"(?:[\s_-]+(?:all[\s_-]+)?(?:window|windows|tab|tabs|document|documents|file|files|editor|editors",
+    r"|app|application|program|button|all|others|other[\s_-]+tabs))?(?:\s*\([^()]*\))?",
+    r"|_xcui:closewindow)$"
+);
+pub const QUIT_APP_NAME: &str = concat!(r"^(?:quit|exit)\s+\S");
+pub const NOT_QUIT_NAME: &str = concat!(
+    r"^(?:quit|exit)\s+(?:full|focus|reader|presentation|picture|immersive|compact|zen|tablet|kiosk|search",
+    r"|edit|selection|preview|slide|mode|overlay|mini|theater|theatre|split|zoom|private|incognito|guest",
+    r"|safe|setup|tutorial|tour|game)"
+);
+/// Lines that press what they land on (never focusing or typing into it).
+const CLOSE_PRESS_VERBS: &[&str] = &["el_press", "click", "double", "hold", "release", "press", "type"];
+/// Roles that take text: typing into a field named Exit closes nothing.
+const TEXT_INPUT_ROLES: &[&str] = &[
+    "AXTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "field",
+    "combobox",
+    "document",
+];
 // Send shortcuts: Cmd+Return (Mail, Messages, Slack, Gmail, Outlook), Mail's
 // Cmd+Shift+D; Windows and Linux: Ctrl+Enter and Alt+S.
 const SEND_COMBOS: &[&[&str]] = &[&["cmd", "return"], &["cmd", "shift", "d"]];
@@ -405,15 +519,47 @@ impl Rules {
         None
     }
 
+    /// `closing_target`: asks when the line presses a Close, Quit or Exit
+    /// button or menu item: `element` (of `press #N`), else what a click, a
+    /// mouse button or the focus key lands on (`targets`). The same question
+    /// as the quit and close shortcuts, at any risk score, in mode off and
+    /// with confirmations off (`without_confirmations` keeps it).
+    pub fn closing_target(&self, cmd: &Command, element: Option<&Element>, targets: &[Element]) -> Option<Verdict> {
+        let verb = cmd.verb.as_str();
+        if !CLOSE_PRESS_VERBS.contains(&verb) || (verb == "press" && !is_focus_key(cmd)) {
+            return None;
+        }
+        if verb == "type"
+            && !cmd
+                .text
+                .as_deref()
+                .is_some_and(|t| t.contains(' ') || has_line_break(t))
+        {
+            return None; // only a typed space or line break presses the focused button
+        }
+        let els = match element {
+            Some(e) => std::slice::from_ref(e),
+            None => targets,
+        };
+        els.iter()
+            .find_map(closes_element)
+            .map(|why| Verdict::new(Action::Confirm, why))
+    }
+
     /// The confirmations-off step of `ordered_verdict`: with confirmations
-    /// off a `confirm` runs, except a quit or close shortcut, which still
-    /// asks (the switch is not meant to allow losing unsaved work). Deny
-    /// and allow pass through.
+    /// off a `confirm` runs, except quitting an app or closing a window or
+    /// tab, which still asks (the switch is not meant to allow losing unsaved
+    /// work): a quit or close shortcut, or a verdict from `closing_target`.
+    /// Deny and allow pass through.
     pub fn without_confirmations(&self, cmd: &Command, v: Verdict, held: &[String]) -> Verdict {
         if v.action != Action::Confirm {
             return v;
         }
-        match self.closes(cmd, held) {
+        let closing = v
+            .reason
+            .starts_with(&format!("{CLOSE_REASON}: "))
+            .then(|| v.reason.clone());
+        match self.closes(cmd, held).or(closing) {
             Some(reason) => Verdict::new(Action::Confirm, reason),
             None => Verdict::new(Action::Allow, format!("{} (confirmations off)", v.reason)),
         }
@@ -609,6 +755,151 @@ mod tests {
             mac.without_confirmations(&press(&["cmd", "q"]), allow.clone(), &[]),
             allow
         );
+    }
+
+    fn button(role: &str, title: Option<&str>, label: Option<&str>, id: Option<&str>) -> Element {
+        Element {
+            role: role.into(),
+            title: title.map(str::to_string),
+            label: label.map(str::to_string),
+            id: id.map(str::to_string),
+            ..Element::default()
+        }
+    }
+
+    fn line(verb: &str) -> Command {
+        Command {
+            verb: verb.into(),
+            ..Command::default()
+        }
+    }
+
+    #[test]
+    fn close_names_match_the_python_gate() {
+        // Same lists as tests/test_gate_close_buttons.py.
+        for name in [
+            "Close",
+            "close",
+            " Close ",
+            "Close Tab",
+            "Close tab (Ctrl+W)",
+            "Close Window",
+            "Close All",
+            "Close all tabs",
+            "Close other tabs",
+            "close button",
+            "close_button",
+            "_XCUI:CloseWindow",
+            "Quit",
+            "Quit TextEdit",
+            "Quit Google Chrome",
+            "Exit",
+            "Exit Notepad",
+            "Schließen",
+            "Fermer",
+            "Cerrar",
+            "Beenden",
+            "閉じる",
+        ] {
+            assert!(close_name(name), "{name}");
+        }
+        for name in [
+            "Closed captions",
+            "Close sidebar",
+            "Close search",
+            "Closet",
+            "Exit full screen",
+            "Exit Full Screen",
+            "Exit reader view",
+            "Exit focus mode",
+            "Quit tour",
+            "Minimize",
+            "Maximize",
+            "Save",
+            "Disclose",
+            "Enclose in quotes",
+            "Exits",
+            "",
+        ] {
+            assert!(!close_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn pressing_a_close_button_asks_like_the_close_shortcuts() {
+        // Windows title bar Close (UIA name and AutomationId), the Mac red
+        // button (no title), a Quit menu item.
+        let win_close = button("button", Some("Close"), None, Some("Close"));
+        let mac_red = button("AXButton", None, Some("close button"), Some("_XCUI:CloseWindow"));
+        let quit = button("AXMenuItem", Some("Quit TextEdit"), None, None);
+        let minimize = button("button", Some("Minimize"), None, Some("Minimize"));
+        for platform in [Platform::Windows, Platform::Macos, Platform::Linux] {
+            let rules = Rules::new(platform);
+            let v = rules.closing_target(&line("el_press"), Some(&win_close), &[]).unwrap();
+            assert_eq!(
+                (v.action, v.reason.as_str()),
+                (Action::Confirm, "quits or closes: button \"Close\"")
+            );
+            let v = rules.closing_target(&line("el_press"), Some(&mac_red), &[]).unwrap();
+            assert_eq!(v.reason, "quits or closes: button \"close button\"");
+            let v = rules.closing_target(&line("el_press"), Some(&quit), &[]).unwrap();
+            assert_eq!(v.reason, "quits or closes: menuitem \"Quit TextEdit\"");
+            assert!(rules.closing_target(&line("el_press"), Some(&minimize), &[]).is_none());
+            // A click, a mouse button or the focus key on it.
+            for cmd in [
+                line("click"),
+                line("double"),
+                line("release"),
+                press(&["space"]),
+                press(&["return"]),
+            ] {
+                let v = rules.closing_target(&cmd, None, std::slice::from_ref(&win_close));
+                assert_eq!(v.map(|v| v.action), Some(Action::Confirm), "{cmd:?}");
+            }
+            // Lines that do not press it.
+            let typed = |t: &str| Command {
+                verb: "type".into(),
+                text: Some(t.into()),
+                ..Command::default()
+            };
+            assert!(
+                rules
+                    .closing_target(&typed("abc"), None, std::slice::from_ref(&win_close))
+                    .is_none()
+            );
+            assert!(
+                rules
+                    .closing_target(&typed("a b"), None, std::slice::from_ref(&win_close))
+                    .is_some()
+            );
+            for cmd in [press(&["a"]), line("el_focus"), line("el_type"), line("drag")] {
+                assert!(
+                    rules
+                        .closing_target(&cmd, Some(&win_close), std::slice::from_ref(&win_close))
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_close_button_in_a_dialog_or_a_field_named_exit_does_not_ask() {
+        let mut in_dialog = button("button", Some("Close"), None, None);
+        in_dialog.dialog = Some("Do you want to save changes to Untitled?".into());
+        assert_eq!(closes_element(&in_dialog), None);
+        assert_eq!(closes_element(&button("field", Some("Exit"), None, None)), None);
+        assert_eq!(closes_element(&button("AXTextField", Some("Close"), None, None)), None);
+    }
+
+    #[test]
+    fn confirmations_off_still_asks_before_pressing_close() {
+        let win = Rules::new(Platform::Windows);
+        let close = button("button", Some("Close"), None, Some("Close"));
+        let v = win.closing_target(&line("el_press"), Some(&close), &[]).unwrap();
+        let off = win.without_confirmations(&line("el_press"), v.clone(), &[]);
+        assert_eq!(off, v);
+        let off = win.without_confirmations(&line("click"), v.clone(), &[]);
+        assert_eq!(off, v);
     }
 
     #[test]

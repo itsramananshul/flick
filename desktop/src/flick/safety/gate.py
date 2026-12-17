@@ -5,7 +5,8 @@ Order of checks:
    a typed Flick agent with its checks off). Typing a Flick command
    that starts an agent asks.
 2. Always-confirm rules (key combos that delete files, quit an app or close
-   a window or tab, send shortcuts, typed text with a line break: it presses Return mid-text, which can send
+   a window or tab, and the Close, Quit or Exit button or menu item that does
+   the same by press, click or focus key; send shortcuts, typed text with a line break: it presses Return mid-text, which can send
    a message).
 3. Decider `risk` score for mutating commands, with a timeout; the offline
    heuristic answers if the decider is slow or fails. The question asks only
@@ -39,8 +40,10 @@ the lists, digits, or a script it does not cover). The name floor must be
 empty too. Everything else takes the normal path.
 
 `confirmations=False` (the user turned confirmations off) turns every
-`confirm` into `allow`, except quit and close shortcuts (CLOSE_COMBOS),
-which still ask; deny rules still apply.
+`confirm` into `allow`, except quitting an app or closing a window or tab,
+which still asks: the shortcuts (CLOSE_COMBOS) and pressing or clicking a
+Close, Quit or Exit button or menu item (`closes_element`); deny rules still
+apply.
 
 `platform` is the client's OS (session.create; None: the brain's own OS).
 On Windows and Linux, Shift+Delete confirms and ctrl navigation combos skip
@@ -63,6 +66,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Iterable, Sequence
 
 from ..commands import (
+    NAME_KEYS,
     Command,
     command_element,
     describe_command,
@@ -387,6 +391,63 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
+# The same question for every other way to close: pressing (`press #N`),
+# clicking or pressing with the focus key a button or menu item that closes a
+# window or tab or quits the app. A live run closed Notepad, unsaved, through
+# its title-bar Close button (UI Automation Invoke) without asking, while
+# Alt+F4 asked. Matched on each of the element's own names (title, label,
+# placeholder, help, id), stripped and lowercased, in full:
+# - Close, Quit, Exit (and a few translations), alone or with window, tab,
+#   document, all, button ... and a shortcut hint ("Close Tab (Ctrl+W)").
+#   Windows: the title bar's Close (name and AutomationId), Notepad's Close
+#   Tab, File > Exit. macOS: the red button ("close button"; id
+#   _XCUI:CloseWindow) and File > Close Window.
+# - Quit or Exit with an app name: "Quit TextEdit", "Exit Notepad", except
+#   leaving a mode ("Exit full screen", "Exit reader view": NOT_QUIT_NAME).
+# "Close sidebar" or "Close search" do not match. A button inside a dialog
+# does not either: it closes the dialog, which backs out (BACKS_OUT).
+# The Rust gate (clients/brain/gate/src/rules.rs) compiles these same
+# patterns (tests/test_gate_close_buttons.py checks they are the same).
+CLOSE_NAME = (
+    r"^(?:(?:close|quit|exit|schließen|schliessen|beenden|fermer|quitter|cerrar|salir|chiudi|esci|fechar|sair"
+    r"|sluiten|afsluiten|закрыть|выход|выйти|閉じる|終了|关闭|關閉|退出|닫기|종료)"
+    r"(?:[\s_-]+(?:all[\s_-]+)?(?:window|windows|tab|tabs|document|documents|file|files|editor|editors"
+    r"|app|application|program|button|all|others|other[\s_-]+tabs))?(?:\s*\([^()]*\))?"
+    r"|_xcui:closewindow)$"
+)
+QUIT_APP_NAME = r"^(?:quit|exit)\s+\S"
+NOT_QUIT_NAME = (
+    r"^(?:quit|exit)\s+(?:full|focus|reader|presentation|picture|immersive|compact|zen|tablet|kiosk|search"
+    r"|edit|selection|preview|slide|mode|overlay|mini|theater|theatre|split|zoom|private|incognito|guest"
+    r"|safe|setup|tutorial|tour|game)"
+)
+_CLOSE_NAME = re.compile(CLOSE_NAME)
+_QUIT_APP_NAME = re.compile(QUIT_APP_NAME)
+_NOT_QUIT_NAME = re.compile(NOT_QUIT_NAME)
+# Lines that press what they land on: an element press, a click, a mouse
+# button going down or up on it, Space or Return (or typed text with a space
+# or line break) on the focused element. Never focusing or typing into it.
+CLOSE_PRESS_VERBS = frozenset({"el_press", "click", "double", "hold", "release", "press", "type"})
+
+
+def close_name(name: str) -> bool:
+    """`name` (one of an element's names) closes a window or tab or quits."""
+    n = name.strip().lower()
+    return bool(_CLOSE_NAME.search(n) or (_QUIT_APP_NAME.search(n) and not _NOT_QUIT_NAME.search(n)))
+
+
+def closes_element(el: object) -> str:
+    """The close reason when pressing `el` closes a window or tab or quits
+    the app (a Close, Quit or Exit button or menu item), else "". Text fields
+    never close; a button in a dialog closes the dialog only."""
+    if not isinstance(el, dict) or element_dialog(el):
+        return ""
+    if str(el.get("role") or "") in TEXT_INPUT_ROLES:
+        return ""
+    names = [v for k in NAME_KEYS if isinstance(v := el.get(k), str)]
+    if any(close_name(n) for n in names):
+        return f"{CLOSE_REASON}: {element_describe(el)}"
+    return ""
 
 
 # $'...' as bash reads it (ANSI-C quoting). One linear scan per string, no
@@ -1618,6 +1679,8 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        if v is None:
+            v = self.closing_target(cmd, targets)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -1692,7 +1755,7 @@ class SafetyGate:
                 "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
             )
         if v.action == "confirm" and not self.confirmations:
-            closes = self.closes(cmd)
+            closes = self.closes(cmd) or (v.reason if v.reason.startswith(f"{CLOSE_REASON}: ") else None)
             if closes:
                 # Quit and close shortcuts ask even with confirmations off.
                 return Verdict("confirm", closes, v.risk, v.decision_ms, v.backend)
@@ -1733,6 +1796,24 @@ class SafetyGate:
         if len(line) > TYPED_LINE_CAP:
             line, self.typed_overflow = line[-TYPED_LINE_CAP:], True
         self.typed_line = line
+
+    def closing_target(self, cmd: Command, targets: Sequence[dict] = ()) -> Verdict | None:
+        """Asks when the line presses a Close, Quit or Exit button or menu item
+        (`closes_element`): the element of `press #N`, or what a click, a
+        mouse button or the focus key lands on (`targets`). The same question
+        as the quit and close shortcuts, at any risk score, in mode off and
+        with confirmations off (`ordered_verdict` keeps it)."""
+        if cmd.verb not in CLOSE_PRESS_VERBS:
+            return None
+        if cmd.verb == "press" and not is_focus_key(cmd):
+            return None
+        if cmd.verb == "type" and not (" " in cmd.args["text"] or has_line_break(cmd.args["text"])):
+            return None  # only a typed space or line break presses the focused button
+        for el in self._elements(cmd, targets):
+            why = closes_element(el)
+            if why:
+                return Verdict("confirm", why)
+        return None
 
     def closes(self, cmd: Command) -> str | None:
         """The close reason when the line, with the keys held now, quits an

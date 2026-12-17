@@ -1,0 +1,185 @@
+"""Closing a window or quitting an app asks by every path, not only by its
+shortcut. A live Windows run (Auto mode, "Close Notepad without saving")
+pressed Notepad's title-bar Close button through UI Automation and Notepad
+closed without the question Alt+F4 gets. Now pressing, clicking, or pressing
+the focus key on a Close, Quit or Exit button or menu item asks like Alt+F4,
+Ctrl+W or Cmd+Q: at any risk score, in mode off and with confirmations off
+(Full access), on Windows and macOS alike (the red close button)."""
+
+import asyncio
+import re
+from pathlib import Path
+
+import pytest
+
+from brain_host import as_brain_host
+from test_elements import table
+from test_gate_bypasses import FIELD, run
+
+from flick.commands import parse_line
+from flick.decide.fake import FakeDecider
+from flick.safety import gate as g
+from flick.safety.gate import SafetyGate, close_name, closes_element
+
+
+def el(n, role, title=None, x=0, y=0, w=20, h=10, **kw):
+    out = dict(n=n, role=role, x=x, y=y, w=w, h=h, **kw)
+    if title is not None:
+        out["title"] = title
+    return out
+
+
+# Windows (UI Automation roles as the Windows client reports them), in the
+# test frame (128 x 96).
+WIN_CLOSE = el(2, "button", "Close", 100, 2, id="Close")
+WIN_CLOSE_TAB = el(3, "button", "Close Tab", 40, 14)
+WIN_EXIT = el(4, "menuitem", "Exit", 10, 60)
+WIN_MINIMIZE = el(5, "button", "Minimize", 70, 2, id="Minimize")
+# macOS: the red button has no title, only its description and identifier.
+MAC_RED = el(6, "AXButton", None, 8, 8, w=12, h=12, label="close button", id="_XCUI:CloseWindow")
+MAC_QUIT = el(7, "AXMenuItem", "Quit TextEdit", 10, 30)
+MAC_CLOSE_WINDOW = el(8, "AXMenuItem", "Close Window", 10, 45)
+
+CLOSERS = [WIN_CLOSE, WIN_CLOSE_TAB, WIN_EXIT, MAC_RED, MAC_QUIT, MAC_CLOSE_WINDOW]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Close",
+        "close",
+        " Close ",
+        "Close Tab",
+        "Close tab (Ctrl+W)",
+        "Close Window",
+        "Close All",
+        "Close all tabs",
+        "Close other tabs",
+        "close button",
+        "close_button",
+        "_XCUI:CloseWindow",
+        "Quit",
+        "Quit TextEdit",
+        "Quit Google Chrome",
+        "Exit",
+        "Exit Notepad",
+        "Schließen",
+        "Fermer",
+        "Cerrar",
+        "Beenden",
+        "閉じる",
+    ],
+)
+def test_close_names(name):
+    assert close_name(name), name
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Closed captions",
+        "Close sidebar",
+        "Close search",
+        "Closet",
+        "Exit full screen",
+        "Exit Full Screen",
+        "Exit reader view",
+        "Exit focus mode",
+        "Quit tour",
+        "Minimize",
+        "Maximize",
+        "Save",
+        "Disclose",
+        "Enclose in quotes",
+        "Exits",
+        "",
+    ],
+)
+def test_names_that_do_not_close(name):
+    assert not close_name(name), name
+
+
+def test_a_closing_element_needs_its_own_name_outside_a_dialog_and_not_a_text_field():
+    assert closes_element(WIN_CLOSE) == 'quits or closes: button "Close"'
+    assert closes_element(MAC_RED) == 'quits or closes: button "close button"'
+    assert not closes_element(WIN_MINIMIZE)
+    # A dialog's Close backs out of the dialog.
+    assert not closes_element(dict(WIN_CLOSE, dialog="Do you want to save changes to Untitled?"))
+    # Typing into a field named Exit closes nothing.
+    assert not closes_element(el(9, "field", "Exit"))
+    # An unnamed button inside "Close" is not a close button.
+    assert not closes_element(el(9, "button", None, ancestor="Close"))
+    assert not closes_element(None) and not closes_element("Close")
+
+
+@pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
+@pytest.mark.parametrize("closer", CLOSERS, ids=lambda e: e.get("title") or e.get("label"))
+def test_pressing_a_close_element_asks_at_risk_zero_without_asking_the_decider(monkeypatch, platform, closer):
+    as_brain_host(monkeypatch, platform)
+    cmd = parse_line(f"press #{closer['n']}", elements=table(FIELD, closer))
+    decider = FakeDecider({"risk": 0})
+    v = asyncio.run(SafetyGate(decider, platform=platform).check(cmd))
+    assert v.action == "confirm" and v.reason.startswith("quits or closes: "), v
+    assert not decider.calls  # a rule, not a score
+    # Full access (confirmations off) and mode off still ask.
+    for gate in (
+        SafetyGate(FakeDecider({"risk": 0}), platform=platform, confirmations=False),
+        SafetyGate(FakeDecider({"risk": 0}), platform=platform, mode="off"),
+        SafetyGate(FakeDecider({"risk": 0}), platform=platform, mode="off", confirmations=False),
+    ):
+        v = asyncio.run(gate.check(cmd))
+        assert v.action == "confirm" and v.reason.startswith("quits or closes: "), (gate.mode, v)
+
+
+@pytest.mark.parametrize("line", ["click 110 7", "double 110 7", "hold mouse", "release mouse", "press space"])
+def test_clicking_or_pressing_onto_a_close_button_asks(monkeypatch, line):
+    """A click on the Close button's coordinates (the element under the
+    point), a mouse button on it, or the focus key with it focused."""
+    as_brain_host(monkeypatch, "windows")
+    gate = SafetyGate(FakeDecider({"risk": 0}), platform="windows", confirmations=False)
+    v = asyncio.run(gate.assess(parse_line(line), targets=[WIN_CLOSE]))
+    assert v.action == "confirm" and v.reason == 'quits or closes: button "Close"', v
+    v = gate.ordered_verdict(parse_line(line), v)
+    assert v.action == "confirm" and v.reason == 'quits or closes: button "Close"', v
+
+
+@pytest.mark.parametrize("line", ['type "abc"', "press a", "focus #2", 'type #2 "x"'])
+def test_lines_that_do_not_press_the_close_button_do_not_ask_by_this_rule(monkeypatch, line):
+    as_brain_host(monkeypatch, "windows")
+    gate = SafetyGate(FakeDecider({"risk": 0}), platform="windows")
+    cmd = parse_line(line, elements=table(FIELD, WIN_CLOSE))
+    assert gate.closing_target(cmd, [WIN_CLOSE]) is None
+
+
+def test_minimize_and_ordinary_buttons_still_run(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    cmd = parse_line("press #5", elements=table(FIELD, WIN_MINIMIZE))
+    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0}), platform="windows").check(cmd))
+    assert v.action == "allow", v
+
+
+@pytest.mark.parametrize("platform, closer", [("windows", WIN_CLOSE), ("macos", MAC_RED), ("windows", WIN_EXIT)])
+def test_over_the_wire_pressing_close_asks_and_a_no_posts_nothing(monkeypatch, platform, closer):
+    """The live run's line, in Background mode at a low risk score: the
+    client gets a confirmation naming the button, never the press."""
+    line = f"press #{closer['n']}"
+    ran, asked = run(monkeypatch, [FIELD, closer], f'{line}\ndone "closed"\n', platform=platform)
+    assert len(asked) == 1 and "quits or closes" not in asked[0], asked
+    assert line in asked[0] and (closer.get("title") or closer.get("label")) in asked[0], asked
+    assert line not in ran, ran
+
+
+def test_over_the_wire_a_click_on_the_close_button_names_it(monkeypatch):
+    ran, asked = run(monkeypatch, [FIELD, WIN_CLOSE], 'click 110 7\ndone "closed"\n', platform="windows")
+    assert asked == ['click 110 7 (button "Close")'] and not any(r.startswith("click") for r in ran), (ran, asked)
+
+
+RUST = Path(__file__).resolve().parents[1] / "clients/brain/gate/src/rules.rs"
+
+
+@pytest.mark.parametrize("name", ["CLOSE_NAME", "QUIT_APP_NAME", "NOT_QUIT_NAME"])
+def test_the_rust_gate_uses_the_same_close_patterns(name):
+    m = re.search(rf"pub const {name}: &str = concat!\((.*?)\);", RUST.read_text(encoding="utf-8"), re.S)
+    assert m, name
+    rust = "".join(re.findall(r'r"(.*?)"', m.group(1), re.S))
+    assert rust == getattr(g, name)
