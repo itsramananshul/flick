@@ -18,8 +18,12 @@
 # VERSION at HEAD is <ver>; the tag is made on exactly that commit and checked.
 # 5. SHA256SUMS.txt: the release's file (the Windows line stays), with this
 #    zip's two lines added or replaced; gh release upload --clobber, creating
-#    release v<ver> first when the Windows side has not. Not a draft, not a
-#    prerelease: the in-app updater offers it at once.
+#    release v<ver> first when the Windows side has not: as a pre-release,
+#    never Latest. The front page and the updaters read releases/latest, so a
+#    release becomes Latest only by hand, once every platform's files are on
+#    it and checked:
+#      gh release edit v<ver> --repo itsramananshul/flick --prerelease=false --latest
+#    This script never changes that state of a release that exists.
 #
 # The updater installs a download only when it is signed with the same
 # certificate as the running app, so releases come from the Mac that holds the
@@ -95,15 +99,12 @@ echo "sha256 $HASH"
 ln -f "$ZIP" "$FIXED"
 
 step "5/5 release $TAG"
-# Only the newest version is marked Latest: the updaters read releases/latest.
-LATEST="$(gh release view --repo "$REPO" --json tagName -q .tagName 2>/dev/null || true)"
-MARK=--latest
-if [ -n "$LATEST" ] && [ "$(printf '%s\n%s\n' "${LATEST#v}" "$VER" | sort -V | tail -1)" != "$VER" ]; then
-  MARK=--latest=false
-fi
+# A new release starts as a pre-release, which GitHub never serves as Latest: a release
+# with only some platforms' files must not be what releases/latest serves.
 gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
   gh release create "$TAG" --repo "$REPO" --title "Flick $VER" \
-    --notes "Flick $VER. Mac: unzip $ZIPNAME and open Flick; it moves itself to Applications." "$MARK" --target "$SHA"
+    --notes "Flick $VER. Mac: unzip $ZIPNAME and open Flick; it moves itself to Applications." \
+    --prerelease --target "$SHA"
 TAGSHA="$(tag_sha)"
 [ "$TAGSHA" = "$SHA" ] || fail "tag $TAG is on ${TAGSHA:-nothing}, not on $SHA: nothing was uploaded"
 write_sums() {
@@ -128,3 +129,6 @@ if ! grep -qx "$HASH  $ZIPNAME" "$WORK/check/$SUMS" || ! grep -qx "$HASH  $FIXED
   gh release upload "$TAG" "$WORK/$SUMS" --repo "$REPO" --clobber
 fi
 echo "released $ZIPNAME and $FIXEDNAME on $REPO $TAG"
+gh release view "$TAG" --repo "$REPO" --json isPrerelease,isDraft --jq '"pre-release: \(.isPrerelease), draft: \(.isDraft)"'
+echo "Latest stays as it was. When every platform is on $TAG and checked:"
+echo "  gh release edit $TAG --repo $REPO --prerelease=false --latest"
