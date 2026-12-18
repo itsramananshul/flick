@@ -608,6 +608,7 @@ impl Capture for X11Capture {
 /// XTest input for drive mode only: it moves the user's pointer and goes to
 /// the focused window. Refuses while the user holds a modifier.
 pub struct XTestInput {
+    held: flick_client_core::plan::Held,
     x: X11,
 }
 
@@ -617,12 +618,18 @@ impl XTestInput {
             .extension_information(x11rb::protocol::xtest::X11_EXTENSION_NAME)
             .map_err(e)?
             .ok_or("the X server lacks XTest")?;
-        Ok(XTestInput { x })
+        Ok(XTestInput {
+            x,
+            held: Default::default(),
+        })
     }
 
     fn user_holds_modifier(&self) -> Result<bool, String> {
         let keys = self.x.conn.query_keymap().map_err(e)?.reply().map_err(e)?.keys;
         for sym in keysyms::MODIFIERS {
+            if self.held.keys().iter().any(|k| keysyms::keysym(k) == Ok(sym)) {
+                continue;
+            }
             for (code, _) in self.x.keycodes_for(sym)? {
                 if keys[(code / 8) as usize] & (1 << (code % 8)) != 0 {
                     return Ok(true);
@@ -710,40 +717,80 @@ impl Input for XTestInput {
         if self.user_holds_modifier()? {
             return Err("bad_command: the user holds a modifier key".into());
         }
-        for op in input::ops(events)? {
-            match op {
-                Op::Motion { x, y } => {
-                    self.fake(xproto::MOTION_NOTIFY_EVENT, 0, x.floor() as i16, y.floor() as i16)?;
-                }
-                Op::Button { button, press } => {
-                    let kind = if press {
-                        xproto::BUTTON_PRESS_EVENT
-                    } else {
-                        xproto::BUTTON_RELEASE_EVENT
-                    };
-                    self.fake(kind, keysyms::x_button(button), 0, 0)?;
-                }
-                Op::Scroll { x_button, count } => {
-                    for _ in 0..count {
-                        self.fake(xproto::BUTTON_PRESS_EVENT, x_button, 0, 0)?;
-                        self.fake(xproto::BUTTON_RELEASE_EVENT, x_button, 0, 0)?;
-                    }
-                }
-                Op::Key { keysym, press } => self.key(keysym, press)?,
-                Op::Sleep { ms } => {
-                    self.x.conn.flush().map_err(e)?;
-                    std::thread::sleep(std::time::Duration::from_millis(ms));
-                }
-            }
+        if target.is_some() {
+            return Err("off_target_app".into());
+        }
+        input::ops(events)?;
+        let parked = self.x.pointer()?;
+        let restore = self.held.is_empty()
+            && events
+                .iter()
+                .any(|e| matches!(e, PlannedEvent::MouseDown { .. } | PlannedEvent::Scroll { .. }));
+        if let Err(err) = self.emit(events) {
+            let _ = self.let_go();
+            return Err(err);
+        }
+        if restore && self.held.is_empty() {
+            self.fake(xproto::MOTION_NOTIFY_EVENT, 0, parked.0, parked.1)?;
         }
         self.x.conn.sync().map_err(e)?;
         Ok("hid-events")
+    }
+    fn held(&self) -> Vec<String> {
+        self.held.names()
+    }
+    fn release_all(&mut self) -> Result<Vec<String>, String> {
+        let names = self.held.names();
+        self.emit(&self.held.release_events())?;
+        Ok(names)
+    }
+    fn let_go(&mut self) -> Result<Vec<String>, String> {
+        let names = self.held.names();
+        self.emit(&self.held.let_go_events())?;
+        Ok(names)
+    }
+}
+impl XTestInput {
+    fn emit(&mut self, events: &[PlannedEvent]) -> Result<(), String> {
+        for event in events {
+            for op in input::ops(std::slice::from_ref(event))? {
+                match op {
+                    Op::Motion { x, y } => {
+                        self.fake(xproto::MOTION_NOTIFY_EVENT, 0, x.floor() as i16, y.floor() as i16)?;
+                    }
+                    Op::Button { button, press } => {
+                        let kind = if press {
+                            xproto::BUTTON_PRESS_EVENT
+                        } else {
+                            xproto::BUTTON_RELEASE_EVENT
+                        };
+                        self.fake(kind, keysyms::x_button(button), 0, 0)?;
+                    }
+                    Op::Scroll { x_button, count } => {
+                        for _ in 0..count {
+                            self.fake(xproto::BUTTON_PRESS_EVENT, x_button, 0, 0)?;
+                            self.fake(xproto::BUTTON_RELEASE_EVENT, x_button, 0, 0)?;
+                        }
+                    }
+                    Op::Key { keysym, press } => self.key(keysym, press)?,
+                    Op::Sleep { ms } => {
+                        self.x.conn.flush().map_err(e)?;
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                    }
+                }
+            }
+            self.held.apply(event);
+        }
+        self.x.conn.sync().map_err(e)
     }
 }
 
 // ------------------------------------------------------------------ monitor
 
 /// Start the XInput2 raw-event monitor on its own connection and thread.
+// Match GTK's button timestamp against XI2 raw hardware input. Synthetic
+// XTest devices cannot authorize a confirmation.
+pub static LEFT_PRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
     let x = X11::connect()?;
     let v = x.conn.xinput_xi_query_version(2, 2).map_err(e)?.reply().map_err(e)?;
@@ -791,6 +838,14 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
             loop {
                 let Ok(event) = x.conn.wait_for_event() else { return };
                 let t = start.elapsed().as_secs_f64();
+                if let Event::XinputRawButtonPress(r) = &event
+                    && r.detail == 1
+                {
+                    LEFT_PRESS.store(
+                        if xtest.contains(&r.sourceid) { 0 } else { r.time },
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
                 let raw = match event {
                     Event::XinputRawKeyPress(r) | Event::XinputRawKeyRelease(r) => {
                         Some((r.event_type, r.detail, r.sourceid))

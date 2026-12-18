@@ -144,7 +144,7 @@ impl Accessibility for FrontAx {
         let Some(t) = self.x.front() else { return Ok(None) };
         let roots = self.ax.tree(t, r, f)?;
         if self.x.front() != Some(t) {
-            return Ok(None);
+            return Ok(Some(Vec::new()));
         }
         Ok(Some(vec![flick_client_core::privacy::ScreenPart {
             roots,
