@@ -9,6 +9,7 @@ from flick.commands import Command, describe_command, parse_line
 from flick.config import Config
 from flick.brain.prompt import system_prompt
 from flick.safety.gate import SafetyGate
+from flick.server.dispatch import WireSink, recoverable
 from flick.server.menus import MenuList, Menus
 from flick.server.session import Session
 from test_protocol_spec import FakeWS, errors
@@ -68,7 +69,7 @@ def test_hint_and_lookup_say_how_to_choose_one():
         assert await m.fitting("Slides", "play some music") == ""
         assert 'menu "View > Ruler"  (on)' in await m.lookup("Slides", "rulers", "x")
         nothing = await m.lookup("Slides", "sparkles", "x")
-        assert "no command" in nothing and "Format (Picture)" in nothing
+        assert "no command" in nothing and "- Format > Picture: " in nothing
 
     asyncio.run(go())
 
@@ -130,6 +131,44 @@ def test_the_prompt_offers_it_only_with_a_client_that_can():
         told = system_prompt(platform=platform, app_client=True, elements=True, menus=True)
         assert 'menu "' in told and 'lookup "' in told
     assert 'lookup "' not in system_prompt(guide=True, menus=True)
+
+
+def test_a_lookup_that_matches_nothing_shows_the_apps_own_names():
+    """Live: "remove background" found nothing, and Flick said there was no such tool; it was called Cut Out Subject."""
+    async def ask():
+        return {"app": "Slides", "entries": [
+            {"path": ["Image", "Cut Out Subject"]}, {"path": ["Image", "Replace…"], "enabled": False},
+            {"path": ["Window", "Letter to Ana"], "data": True},
+            *({"path": ["Text", "Font", f"Face {i}"]} for i in range(40)),
+        ]}
+
+    async def go():
+        told = await Menus(ask).lookup("Slides", "remove background", "x")
+        assert "- Image: Cut Out Subject, Replace… (greyed out)" in told
+        assert "Ana" not in told and "Face 29, and 10 more" in told
+        one = await Menus(ask).lookup("Slides", "image", "x")
+        assert 'menu "Image > Cut Out Subject"' in one and 'menu "Image > Replace…"  (greyed out)' in one
+
+    asyncio.run(go())
+    many = MenuList("Big", {"entries": [{"path": [f"Menu {i}", "C" * 80 + str(j)]} for i in range(9) for j in range(20)]})
+    assert len(many.names()) < 7000 and "Menu 8: 20 commands" in many.names()
+
+
+def test_a_path_the_app_does_not_have_is_answered_with_what_it_has():
+    m = Menus(None)
+    assert m.instead("Slides", "Format > Crop") is None
+    m._lists["Slides"] = MenuList("Slides", ANSWER)
+    assert 'menu "Format > Picture > Crop"' in m.instead("Slides", "Format > Image > Crop")
+    assert "- Format > Picture: " in m.instead("Slides", "Insert > Chart")
+    for error in ("menu_not_found", "menu_disabled"):
+        assert recoverable(error, "drive")
+
+
+def test_a_lookup_never_goes_to_the_client():
+    """No client knows the line: its answer "bad_command" would end the task."""
+    s = Session(Config(), FakeWS())
+    res = asyncio.run(WireSink(s).execute(parse_line('lookup "crop"'), None))
+    assert res.error is None and s.ws.queue.empty()
 
 
 def test_the_session_asks_the_client():

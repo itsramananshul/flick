@@ -366,6 +366,8 @@ class Client:
             await self.page("Page.navigate", url=target)
         elif verb == "wait":  # as the real clients do; newer brains wait themselves
             await asyncio.sleep(min(int(rest or 0), 10000) / 1000)
+        elif verb == "menu":  # a page that plays an app has its own: window.menu(path) -> null or the error
+            return await self.page.js(f"window.menu?window.menu({rest}.split(' > ')):'menu_not_found'")
         elif verb in ("inspect", "say", "done", "note", "copy"):
             pass
         else:
@@ -423,6 +425,11 @@ class Client:
                 if el:
                     el.update(x=int(at[0]) - 5, y=int(at[1]) - 5, w=10, h=10)
                 await self.send("ax.result", query_id=d["query_id"], app="Google Chrome", elements=[el] if el else [], frame=[FRAME_W, FRAME_H])
+            elif kind == "menus.query":
+                entries = await self.page.js("window.menus?window.menus():[]")
+                await self.send("menus.result", query_id=d["query_id"], app=self.a.front, entries=entries or [])
+            elif kind == "context.query":
+                await self.send("context.result", query_id=d["query_id"], app=self.a.front, **(await self.page.js("window.context?window.context():{}") or {}))
             elif kind == "screen.query":
                 asyncio.ensure_future(self.read_screen(d))
             elif kind == "confirm.request":
@@ -445,7 +452,7 @@ class Client:
         async with connect(a.brain, max_size=None, proxy=None) as ws:
             self.ws = ws
             receiver = asyncio.create_task(self.receive())
-            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else [])
+            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else []) + (["menus", "context"] if a.menus else [])
             owner = {}
             if a.token:
                 nonce = secrets.token_hex(32)
@@ -505,6 +512,7 @@ async def main():
     p.add_argument("--full-access", action="store_true", help="never ask; otherwise questions are declined")
     p.add_argument("--approve", action="store_true", help="answer yes to every question")
     p.add_argument("--front", default="Google Chrome", help="the app the brain is told is in front")
+    p.add_argument("--menus", action="store_true", help="the page plays an app with menus (window.menus(), window.menu(path), window.context())")
     p.add_argument("--hits", action="store_true", help="answer what is at a point from the page's window.at(x, y)")
     p.add_argument("--pretend-open", action="store_true", help='`open "App"` says it worked and opens nothing')
     p.add_argument("--screen-read", action="store_true", help="offer screen.read (text and zoom)")

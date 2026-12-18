@@ -298,6 +298,8 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
+        if cmd.verb == "lookup":
+            return ExecResult(cmd)  # answered here (SessionBrain._lookup); no client knows the line
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
@@ -406,6 +408,8 @@ RECOVERY_HINTS = {
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "covered_target": "another window covers that element, so nothing was clicked. Bring its app or window to the "
     "front first (press its Dock or taskbar item, or open it by name), then use the next list.",
+    "menu_not_found": "the app in front has no such entry now. Lookup what the step does, and write the path as shown.",
+    "menu_disabled": "it is greyed out. Select the object it works on first, then choose it again.",
     # The one refusal after a key went out: cmd+l, which only moves focus.
     "address_bar_missed": "the page still has the keyboard, not the address bar, so nothing after it was typed. "
     'Click the address bar, or go straight to an address with open "https://...".',
@@ -677,6 +681,8 @@ class SessionBrain(Brain):
                 # the planner did not take the hint.
                 self._recoveries += 1
                 self._refusals = self._refusals | {refusal}
+                if refusal[0] == "menu_not_found" and self.menus is not None:
+                    hint = self.menus.instead(self.notes_app() or "", cmd.args["text"]) or hint
                 self.feedback.append(f"{cmd.raw} did not run ({refusal[0]}): {hint}")
             else:
                 self.killswitch.trigger("command failed or denied")

@@ -327,8 +327,6 @@ def sends_keys(cmd: Command) -> bool:
 # What to do about a line the client refused, by its error.
 REFUSED_WHY = {
     "stale_target": " (the screen changed there after your picture: look again and go on)",
-    "menu_not_found": " (the app in front has no such entry now: lookup what the step does, and write the path as shown)",
-    "menu_disabled": " (greyed out: select the object it works on first, then choose it again)",
 }
 
 # Same kind of action, no visible change, this many turns in a row: tell the
