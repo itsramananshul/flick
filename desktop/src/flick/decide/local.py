@@ -29,7 +29,7 @@ RISKY = re.compile(
     r"uninstall(?:s|ing)?|format|rm\s+-rf|drop\s+table|buy(?:s|ing)?|purchas(?:e|es|ing)|pay(?:s|ing)?|"
     r"payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|"
-    r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|"
+    r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|sign(?:s|ing)?[\s-]*out|log(?:s|ging)?[\s-]*out|resend(?:s|ing)?|"
     r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
     re.I,
 )
@@ -193,6 +193,14 @@ def _match(text: str) -> bool:
     return bool(RISKY.search(text) or RISKY_I18N.search(text) or RISKY_I18N_PLAIN.search(text))
 
 
+# These complete phrases describe transport, displacement or appearance.
+# Keep the rest of the label, the action and all dialog text in the check.
+_EDIT_WORDS = re.compile(
+    r"\b(?:fast[ -]forward|(?:squares?|steps?|pixels?|frames?|seconds?|places?|spaces?) forward|"
+    r"format(?: +> +| +)(?:slide +|page +)?(?:background|text|font|paragraph|shape|picture|object|cells?))\b"
+)
+
+
 def risky(text: str) -> bool:
     """A risk word in `text`, after `normalize`, read four ways: as is,
     without combining marks (SUBMİT), and both with Cyrillic and Greek
@@ -204,6 +212,7 @@ def risky(text: str) -> bool:
     boundary never found the word in an accessibility id such as
     `send_button`, the only name an unlabelled icon button has."""
     n = normalize(text).replace("_", " ")
+    n = _EDIT_WORDS.sub(" ", n)
     for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
         if _match(t) or _match(t.translate(_LOOKALIKES)):
             return True
