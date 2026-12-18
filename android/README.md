@@ -14,7 +14,7 @@ Say what you want, and Flick taps, types and scrolls on your phone for you.
 ## Install
 
 1. On your phone, download [Flick for Android](https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk) and open the file.
-2. If Android asks, allow your browser to install apps, then tap **Install**.
+2. If Android asks, tap **Settings**, turn on **Allow from this source**, go back and tap **Install**.
 3. Open Flick.
 
 ## Set it up
@@ -28,9 +28,9 @@ Flick asks for these one at a time:
 | **Let Flick tap for you** | Taps, types and scrolls. This is Android's accessibility service |
 | **Notifications** (optional) | Keeps a stop button in the notification shade |
 
-If Android says the tap permission is restricted, open Flick's app info, tap **⋮** and choose **Allow restricted settings**. Then turn it on.
+If a switch is greyed out, or Android says "App was denied access", tap the switch once anyway. Then open **Settings > Apps > Flick**, tap **⋮**, choose **Allow restricted settings** and try again.
 
-Next, enter the **Endpoint** (the address of your service), the **API key** and the name of the **Model**. Then choose **Auto**, which asks before it deletes, buys, sends or signs out, or **Full access**, which doesn't ask. You can change all of this later in Flick's settings.
+Next, enter the **Endpoint** (the address of your service, starting with `https`), the **API key** and the name of the **Model**. Then choose **Auto**, which asks before it deletes, buys, sends or signs out, or **Full access**, which doesn't ask. You can change all of this later in Flick's settings.
 
 ## Use it
 
