@@ -72,7 +72,9 @@ enum AXBatch {
 /// at a time in parallel; what is off screen is never read; the menu bar and
 /// the Dock are read again only when the app in front changes or after
 /// `chromeTTL`; the app itself is read again only for a frame that changed.
-/// What the model gets is capped by relevance (`ScreenRanking`), not by time.
+/// What the model gets is capped by relevance (`ScreenRanking`). Time caps
+/// only the page or scroll content (`Limits.contentBudget`): past it the
+/// app's own controls and what is open on top are still read.
 ///
 /// Privacy: only what the screenshot of this display shows. Password fields
 /// and what is under them are never listed, and their values never read;
@@ -84,6 +86,8 @@ public final class ScreenElementReader: @unchecked Sendable {
         public var nodes = 0
         public var listed = 0
         public var capped = false
+        /// Page content was cut at the read's content budget (`ElementScan.Limits.contentBudget`).
+        public var contentCut = false
         public var ms = 0.0
     }
 
@@ -141,6 +145,7 @@ public final class ScreenElementReader: @unchecked Sendable {
         found = appResult.found + chromeFound
         stats.nodes = appResult.nodes
         stats.capped = appResult.capped
+        stats.contentCut = appResult.contentCut
         let entries: [ElementEntry<AXNode>] = found.compactMap { Self.entry($0, mapping: m) }
         let (numbered, cut) = ScreenRanking.numbered(entries, limit: limit)
         stats.listed = numbered.count

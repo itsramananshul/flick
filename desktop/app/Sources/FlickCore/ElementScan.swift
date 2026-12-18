@@ -76,6 +76,9 @@ public struct ScanResult<Ref> {
     public var nodes = 0
     /// The walk stopped at its node budget or deadline: there may be more.
     public var capped = false
+    /// The page or scroll content was cut at `Limits.contentBudget`; the
+    /// app's own controls around it were still read.
+    public var contentCut = false
 
     public init() {}
 }
@@ -137,11 +140,26 @@ public enum ElementScan {
         /// Seconds at most. A safety net for an app that answers slowly, not
         /// the cap that decides what is listed (the ranking does that).
         public var deadline: Double
-        public init(maxNodes: Int = 6000, deadline: Double = 1.2) {
+        /// Seconds the content of a web page or scroll area is read for. A
+        /// very long page on a busy Mac took 400 to 800 ms; past this the
+        /// walk reads only what is outside such content (the app's toolbar,
+        /// tabs, address bar, sidebar buttons) and what is open on top (a
+        /// menu, a dialog), and says the table was cut (`contentCut`). What
+        /// it has read first is the top of the page, breadth first.
+        public var contentBudget: Double
+        /// Nodes read at once; the clock is checked between chunks, so one
+        /// huge level cannot run past the budget.
+        public var chunk: Int
+        public init(maxNodes: Int = 6000, deadline: Double = 1.2, contentBudget: Double = 0.25, chunk: Int = 192) {
             self.maxNodes = maxNodes
             self.deadline = deadline
+            self.contentBudget = contentBudget
+            self.chunk = max(1, chunk)
         }
     }
+
+    /// Roles whose descendants are page or scroll content (`contentBudget`).
+    static let contentRoles: Set<String> = ["AXWebArea", "AXScrollArea"]
 
     struct Pending<Ref> {
         var ref: Ref
@@ -152,6 +170,8 @@ public enum ElementScan {
         var isRoot: Bool
         var owner: Int?
         var root: Int
+        /// Inside a web page or scroll area, and not in an open menu or dialog.
+        var content = false
     }
 
     /// - Parameters:
@@ -174,29 +194,67 @@ public enum ElementScan {
         var level = roots.enumerated().map { i, r in
             Pending(ref: r.ref, ancestor: "", dialog: r.dialog, layer: r.layer, clip: r.clip, isRoot: r.isOpenContainer, owner: nil, root: i)
         }
-        let end = now() + limits.deadline
+        let start = now()
+        let end = start + limits.deadline
+        let contentEnd = start + limits.contentBudget
+        /// Past the content budget: drop page content still to be read.
+        func cutContent(_ pending: [Pending<Ref>]) -> [Pending<Ref>] {
+            let kept = pending.filter { !$0.content }
+            if kept.count < pending.count {
+                out.capped = true
+                out.contentCut = true
+            }
+            return kept
+        }
         while !level.isEmpty {
             let room = limits.maxNodes - out.nodes
-            if room <= 0 || now() >= end {
+            let t = now()
+            if room <= 0 || t >= end {
                 out.capped = true
                 break
+            }
+            if t >= contentEnd {
+                level = cutContent(level)
+                if level.isEmpty { break }
             }
             if level.count > room {
                 out.capped = true
                 level = Array(level.prefix(room))
             }
-            out.nodes += level.count
-            let batch = level
-            let slots = Slots<(ScanAttrs<Ref>, String?)>(batch.count)
-            parallel(batch.count) { i in
-                guard let a = read(batch[i].ref) else { return }
-                var v: String?
-                if valueRoles.contains(a.role), !ElementContext.isSecure(role: a.role, subrole: a.subrole) { v = value(batch[i].ref) }
-                slots.set(i, (a, v))
+            // Read in chunks, the clock checked between them.
+            var batch: [Pending<Ref>] = []
+            var results: [(ScanAttrs<Ref>, String?)?] = []
+            var rest = level[...]
+            while !rest.isEmpty {
+                var chunk = Array(rest.prefix(limits.chunk))
+                rest = rest.dropFirst(chunk.count)
+                if !batch.isEmpty {
+                    let t = now()
+                    if t >= end {
+                        out.capped = true
+                        break
+                    }
+                    if t >= contentEnd {
+                        chunk = cutContent(chunk)
+                        rest = cutContent(Array(rest))[...]
+                        if chunk.isEmpty { continue }
+                    }
+                }
+                let slots = Slots<(ScanAttrs<Ref>, String?)>(chunk.count)
+                let part = chunk
+                parallel(part.count) { i in
+                    guard let a = read(part[i].ref) else { return }
+                    var v: String?
+                    if valueRoles.contains(a.role), !ElementContext.isSecure(role: a.role, subrole: a.subrole) { v = value(part[i].ref) }
+                    slots.set(i, (a, v))
+                }
+                batch += part
+                results += (0..<part.count).map { slots.get($0) }
             }
+            out.nodes += batch.count
             var next: [Pending<Ref>] = []
             for (i, p) in batch.enumerated() {
-                guard let (a, v) = slots.get(i) else { continue }
+                guard let (a, v) = results[i] else { continue }
                 // An open container is walked once, from its own entry.
                 if !p.isRoot, isOpenContainer(p.ref) { continue }
                 if ElementContext.isSecure(role: a.role, subrole: a.subrole) {
@@ -243,9 +301,12 @@ public enum ElementScan {
                 var clip = p.clip
                 if clipRoles.contains(a.role), let f = a.frame, f.width > 1, f.height > 1 { clip = clip.intersection(f) }
                 if clip.isNull { continue }
+                // What is open on top (a menu, a dialog) is never page content.
+                let onTop = layer.map { ElementLayer.onTop.contains($0) } ?? false
+                let content = !onTop && (p.content || contentRoles.contains(a.role))
                 for c in a.children {
                     next.append(Pending(ref: c, ancestor: childAncestor, dialog: childDialog, layer: layer, clip: clip, isRoot: false,
-                                        owner: owner, root: p.root))
+                                        owner: owner, root: p.root, content: content))
                 }
             }
             level = next

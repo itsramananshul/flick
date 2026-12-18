@@ -164,6 +164,40 @@ import Testing
         #expect(!t.reads.contains(2))
     }
 
+    /// A very long page on a busy Mac: past the content budget the page is
+    /// no longer read, but the app's own controls around it (a toolbar
+    /// button deeper than the page's first links) and an open menu still are.
+    @Test func aLongPageIsCutAtItsBudgetAndTheAppsControlsStay() {
+        let t = Tree()
+        t.add(1, "AXWindow", screen, "Browser", children: [2, 3, 4])
+        t.add(2, "AXToolbar", rect(0, 0, 1000, 40), children: [5])
+        t.add(5, "AXGroup", rect(0, 0, 1000, 40), children: [6])
+        t.add(6, "AXGroup", rect(0, 0, 1000, 40), children: [7])
+        t.add(7, "AXButton", rect(10, 10, 20, 20), "Reload")
+        t.add(3, "AXScrollArea", rect(0, 40, 1000, 760), children: [8])
+        t.add(8, "AXWebArea", rect(0, 40, 1000, 760), "Page", children: Array(100..<700))
+        for i in 100..<700 { t.add(i, "AXLink", rect(Double(i % 40) * 25, 50 + Double(i / 40) * 40, 20, 20), "link\(i)") }
+        t.add(4, "AXMenu", rect(300, 100, 200, 300), children: [9])
+        t.add(9, "AXMenuItem", rect(310, 110, 180, 20), "Copy")
+        // Each look at the clock is 0.1 s later: the budget ends while the
+        // page's links are read, a chunk at a time.
+        var clock = 0.0
+        let r = ElementScan.walk(roots: [ScanRoot(1, clip: screen)], limits: .init(contentBudget: 0.55, chunk: 100),
+                                 read: { t.read($0) }, value: { t.value($0) },
+                                 now: { clock += 0.1; return clock },
+                                 parallel: { n, body in for i in 0..<n { body(i) } })
+        let listed = Set(names(r))
+        #expect(r.contentCut && r.capped)
+        #expect(listed.contains("Reload") && listed.contains("Copy"))
+        let links = listed.filter { $0.hasPrefix("link") }
+        #expect(!links.isEmpty && links.count < 600)
+        #expect(links.contains("link100"))  // the top of the page was read first
+        #expect(!t.reads.contains(699))
+        // With time to spare the whole page is listed and nothing is cut.
+        let whole = scan(t)
+        #expect(!whole.contentCut && !whole.capped && Set(names(whole)).filter { $0.hasPrefix("link") }.count == 600)
+    }
+
     @Test func levelsReadInParallelGiveTheSameList() {
         let t = Tree()
         t.add(1, "AXWindow", screen, "Wide", children: Array(2...200))
