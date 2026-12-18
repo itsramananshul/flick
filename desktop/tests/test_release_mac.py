@@ -32,7 +32,11 @@ def test_the_local_identity_signs_without_a_timestamp_from_its_own_keychain(dmg,
     assert args[-5:] == ["--timestamp=none", "--keychain", str(kc), "--sign", "ABC123"]
     assert "--timestamp" not in args
     # Developer ID and ad-hoc stay as they were.
-    assert dmg.codesign_args("Developer ID Application: X (T)")[-3:] == ["--timestamp", "--sign", "Developer ID Application: X (T)"]
+    assert dmg.codesign_args("Developer ID Application: X (T)")[-3:] == [
+        "--timestamp",
+        "--sign",
+        "Developer ID Application: X (T)",
+    ]
     assert dmg.codesign_args(None)[-2:] == ["--sign", "-"]
 
 
@@ -68,8 +72,12 @@ def test_the_same_zip_is_also_uploaded_under_a_name_that_never_changes():
 def test_the_front_page_links_to_the_names_the_scripts_upload():
     page = README.read_text(encoding="utf-8")
     linked = set(re.findall(r"/flick/releases/latest/download/([\w.-]+)", page))
-    assert {"Flick-mac.zip", "Flick-windows.zip"} <= linked <= {"Flick-mac.zip", "Flick-windows.zip", "Flick-android.apk"}
-    assert "user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133\n" in page  # on a line of its own, or GitHub shows no player
+    assert (
+        {"Flick-mac.zip", "Flick-windows.zip"} <= linked <= {"Flick-mac.zip", "Flick-windows.zip", "Flick-android.apk"}
+    )
+    assert (
+        "user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133\n" in page
+    )  # on a line of its own, or GitHub shows no player
 
 
 def test_the_sums_list_both_names_and_keep_the_other_lines(tmp_path):

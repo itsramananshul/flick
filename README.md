@@ -98,7 +98,7 @@ Press **Control + Command** on a Mac or **Ctrl+Alt+Space** on Windows, and try o
 
 > "Open YouTube, search for cardboard car builds and play the first video"
 
-> "Fill in this form with my name, Sam, and the city Rome" (with a form in front of you)
+> "Flick, fill in this form with my name, Sam, and the city Rome" (with a form in front of you)
 
 Press **Esc twice** at any time to stop.
 
@@ -126,11 +126,11 @@ You don't have to wait for Flick to finish:
 
 Press **Esc twice** to stop everything, in every mode.
 
-Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue.
+Move the mouse or press a key while Flick works, and it pauses so you can take over. To continue, say "Flick, go on" or type "go on".
 
 ### When to say its name
 
-Flick ignores talk that isn't meant for it. If it doesn't react, start with its name: "Flick, fill in this form."
+Flick ignores talk that isn't meant for it. If it doesn't react, start with its name: "Flick, fill in this form".
 
 While a video or music is playing, always use the name. If you forget, the strip reminds you: **Say "Flick" first**.
 
@@ -229,7 +229,7 @@ Flick looks for a new version about every hour and installs it while you're away
 
 ## Use your devices together
 
-Flick Link lets you speak to one device and have the work done on another: tell your phone "on my Mac, open Chrome".
+Flick Link lets you speak to one device and have the work done on another: tell your phone "Open Chrome on my Mac".
 
 1. Put both devices on the same Wi-Fi.
 2. On the Mac, open **Settings > Link**, turn it on and click **Pair new device**.
@@ -251,7 +251,7 @@ To add a Windows PC, use the commands in the [Link guide](docs/link.md#1-pair-on
 <summary><b>It hears you but does nothing</b></summary>
 <br>
 
-Start with its name: "Flick, …". Check whether something is playing sound.
+Start with its name, as in "Flick, open Safari". Check whether something is playing sound.
 </details>
 
 <details>
@@ -279,7 +279,7 @@ Sign in with the command-line app in a terminal, then scan again in **Settings >
 <summary><b>It's slow, or got something wrong</b></summary>
 <br>
 
-With a ChatGPT plan, leave the model on **Default**. Close heavy apps. If it got something wrong, say what to change: "no, the other one".
+With a ChatGPT plan, leave the model on **Default**. Close heavy apps. If it got something wrong, say what to change: "Flick, no, the other one".
 </details>
 
 Still stuck? [Open an issue](https://github.com/itsramananshul/flick/issues) with what you said, what Flick did, and your system version.

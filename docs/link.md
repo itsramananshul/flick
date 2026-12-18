@@ -4,7 +4,7 @@ Pair your devices, so you can speak to one and have the work done on another.
 
 **On this page:** [Set it up](#set-it-up) · [Use it](#2-use-it) · [Remove a device](#3-remove-a-device) · [Away from home](#away-from-home-with-tailscale) · [How it works](#how-it-works), for developers
 
-Say "on my Mac, open Chrome" to your phone, or "on the iPhone, open Notes" to your Mac.
+Say "Open Chrome on my Mac" to your phone, or "Open Notes on the iPhone" to your Mac.
 
 <p align="center"><img src="screenshots/link/mac-settings-link-devices.png" width="640" alt="The Link page in Flick's settings on a Mac, with a PC and two phones paired"></p>
 
@@ -51,7 +51,7 @@ They work on Windows as above, and on a Mac as `.venv/bin/python -m flick.link �
 
 ### 2. Use it
 
-- Name the device: "On my Mac, open Chrome". "On the iPhone, open Notes and search for groceries". "On Windows, open Notepad".
+- Name the device: "Open Chrome on my Mac", "Open Notes on the iPhone", "Open Notepad on Windows".
 - Requests that don't name a device go to the **default device**. Choose it on the Link page, or keep the device you speak to.
 - Say "stop" on any device to stop it.
 - A phone takes requests only while Flick is on there.
