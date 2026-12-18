@@ -44,25 +44,25 @@ leaves the tier on does use more.
 
 ## Terra against astra (2026-12-18)
 
-Both on priority, the same brain and the same requests, in a throwaway headless
-browser (`benchmarks/page_client.py`, `benchmarks/page_brain.py`). Whole task,
-from the request to the end.
+Both on priority, the same requests, whole tasks from the request to the end, in
+a throwaway headless browser (`benchmarks/page_client.py`,
+`benchmarks/page_brain.py`). The versions took turns on a Mac that other builds
+kept busy (load 5 to 30). Median (slowest), and how many were right:
 
-| Task | terra: right | terra: median | astra: right | astra: median |
-|---|---|---|---|---|
-| A form of eight fields, with a slider and a menu | 4 of 4 | 13.7 s | 4 of 4 | 7.3 s |
-| 2048, 30 moves | 3 of 3 (score 164 to 172) | 6.8 s | 3 of 3 (172 to 184) | 13.3 s |
-| Image editor: black and white | 4 of 4 | 4.7 s | 4 of 4 | 9.4 s |
-| Image editor: make it warmer | 4 of 4 | 10.0 s | 4 of 4 | 13.2 s |
+| Task | 0.2.7, terra, 5 runs | Now, terra, 10 runs | Now, astra, 10 runs |
+|---|---|---|---|
+| YouTube: open, search, play the first video | 12.1 s (19.5), 5 of 5 | **9.8 s** (12.4), 10 of 10 | 11.2 s (28.8), 8 of 10 |
+| A form of eight fields, with a slider and a menu | 20.4 s (23.6), 4 of 5 | **7.8 s** (9.4), 10 of 10 | 10.1 s (14.2), 10 of 10 |
+| 2048, 30 moves | 6.3 s (7.8) | 7.1 s (11.9) | 15.6 s (19.7) |
 
-Terra is slower on the form: it takes five or more turns where astra takes
-three, because it moves a slider one key at a time and opens a menu before it
-types in it. It gets the same answer. Nothing it did was wrong often enough to
-send a kind of turn to astra.
+"Now" is one open turn per task, waits that end by themselves and Codex started
+with the brain. Astra gave up twice on YouTube when the page was slow to load.
+In 2048 the game counted all 30 moves in every terra run and 25 to 29 with
+astra. So terra stays the default.
 
-"2048 right" means the game counted all the moves that could move a tile. One
-earlier round is left out: there, focusing the slider clicked its middle and
-reset it, which was the test client's fault.
+An earlier table here had astra ahead on the form (7.3 s against 13.7 s). That
+was a new thread for every step, where terra's extra steps cost the most, and a
+test client that skipped `wait` lines.
 
 ## One open turn per task
 
