@@ -32,7 +32,7 @@ use super::{
     tray::{self, Tray},
     updates::{self, State, Updates},
     view::{self, Mic, Phase, Sheet, View, Who},
-    wnd::{self, Edit, WM_APP_CLOSE, WM_APP_LAYOUT, WM_APP_TRAY_POSTED},
+    wnd::{self, Away, Edit, WM_APP_CLOSE, WM_APP_LAYOUT, WM_APP_TRAY_POSTED},
     worker::{Brain, Cmd, Plan, Running, Update, data_dir},
 };
 use flick_client_core::protocol::Mode;
@@ -167,6 +167,11 @@ struct App {
     /// The user turned the microphone on and not off again: every session
     /// listens until then.
     mic_wanted: bool,
+    /// The PC is locked, or asleep (or awake again since just now): the
+    /// microphone is closed until that is over, then as it was.
+    locked: bool,
+    asleep: bool,
+    awake_at: Option<Instant>,
     /// When the words on the strip go.
     heard_until: Option<Instant>,
     mode: Mode,
@@ -250,6 +255,9 @@ fn run(args: Args) -> Result<(), String> {
     let mut island = Island::new(&g, args.capturable)?;
     island.side = settings.side;
     island.layout();
+    if !wnd::watch_lock(island.hwnd) {
+        log("Windows will not say when the PC is locked");
+    }
     let pointer = Pointer::new(&g, args.capturable)?;
     let capsule = Capsule::new(&g, args.capturable)?;
     let tray = Tray::new()?;
@@ -281,6 +289,9 @@ fn run(args: Args) -> Result<(), String> {
         waiting_text: None,
         fresh_brain: false,
         mic_wanted: false,
+        locked: false,
+        asleep: false,
+        awake_at: None,
         heard_until: None,
         mode: args.mode.unwrap_or(Mode::Drive),
         args: args.clone(),
@@ -406,6 +417,7 @@ impl App {
         if s.sharing_accepted < self.settings.sharing_accepted {
             // Settings was open while the sharing text was accepted.
             s.sharing_accepted = self.settings.sharing_accepted;
+            s.voice_accepted = self.settings.voice_accepted.clone();
             let _ = s.save();
         }
         // What the brain runs with: only a change there restarts it.
@@ -416,6 +428,7 @@ impl App {
                 x.endpoint.clone(),
                 x.model.clone(),
                 x.encrypted_key.clone(),
+                x.voice_accepted.clone(),
             )
         };
         let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
@@ -483,6 +496,39 @@ impl App {
         }
     }
 
+    /// What the user says may be turned into text the way this brain does
+    /// it: on this PC, or by the service the text they accepted names.
+    fn voice_agreed(&self) -> bool {
+        self.brain_stt || self.settings.voice_accepted == speech::SERVICE
+    }
+
+    fn away(&self) -> bool {
+        self.locked || self.asleep
+    }
+
+    /// The PC was locked or unlocked, sleeps or is awake again.
+    fn on_away(&mut self, a: Away) {
+        let was = self.away();
+        match a {
+            Away::Locked => self.locked = true,
+            Away::Unlocked => self.locked = false,
+            Away::Asleep => (self.asleep, self.awake_at) = (true, None),
+            // A moment later: the sound devices come back first.
+            Away::Awake => self.awake_at = Some(Instant::now() + Duration::from_secs(3)),
+        }
+        self.away_changed(was);
+    }
+
+    /// The microphone closes while the PC is locked or asleep, and what was
+    /// half heard is forgotten. After it, it is as the user left it.
+    fn away_changed(&mut self, was: bool) {
+        if was == self.away() || !self.mic_wanted {
+            return;
+        }
+        log(if was { "microphone on again" } else { "microphone paused: the PC is locked or asleep" });
+        self.listen(was);
+    }
+
     /// The one microphone control: always listening, or off.
     fn set_mic(&mut self, on: bool) {
         if on == self.mic_wanted {
@@ -494,6 +540,17 @@ impl App {
             return;
         }
         self.mic_wanted = on;
+        // Whoever turns it on is here.
+        (self.locked, self.asleep, self.awake_at) = (false, false, None);
+        if on && !self.voice_agreed() {
+            self.open_share(None);
+            return;
+        }
+        self.listen(on);
+    }
+
+    /// Open or close the microphone, in this session or a new one.
+    fn listen(&mut self, on: bool) {
         self.view.mic = if on { Mic::Opening } else { Mic::Off };
         self.view.heard = None;
         self.view.hearing = false;
@@ -521,7 +578,7 @@ impl App {
     }
 
     fn start_session(&mut self, first: Option<String>) -> bool {
-        let voice = self.mic_wanted;
+        let voice = self.mic_wanted && !self.away() && self.voice_agreed();
         let Some(brain) = self.brain.as_mut() else {
             self.notice("The brain is not running. Open Settings and save to start it.");
             return false;
@@ -746,7 +803,7 @@ impl App {
                 log(&format!("microphone {}", if on { "open" } else { "closed" }));
                 if !on {
                     self.mic_off();
-                } else if self.mic_wanted {
+                } else if self.mic_wanted && !self.away() {
                     self.view.mic = Mic::On;
                 } else if let Some(s) = &self.session {
                     s.send(Cmd::Mic(false)); // turned off meanwhile
@@ -801,7 +858,7 @@ impl App {
                 if let Some(text) = self.waiting_text.take() {
                     self.view.begin_task(Some(&text));
                     self.ask_in_new_session(text);
-                } else if self.mic_wanted && !self.start_session(None) {
+                } else if self.mic_wanted && !self.away() && !self.start_session(None) {
                     self.mic_off();
                 }
             }
@@ -878,6 +935,12 @@ impl App {
                 self.on_tray(tray::Tray::event(msg.lParam));
                 return true;
             }
+            wnd::WM_APP_AWAY if msg.hwnd == self.island.hwnd => {
+                if let Some(a) = Away::of(msg.wParam) {
+                    self.on_away(a);
+                }
+                return true;
+            }
             WM_APP_LAYOUT => {
                 self.island.layout();
                 self.pointer.layout();
@@ -920,6 +983,7 @@ impl App {
                         self.onboard = None;
                         let now = Settings {
                             sharing_accepted: s.sharing_accepted,
+                            voice_accepted: s.voice_accepted,
                             private_app: s.private_app,
                             ..self.settings.clone()
                         };
@@ -1012,6 +1076,11 @@ impl App {
             .unwrap_or_default();
         for u in updates {
             self.on_update(u);
+        }
+        if self.awake_at.is_some_and(|t| now >= t) {
+            let was = self.away();
+            (self.asleep, self.awake_at) = (false, None);
+            self.away_changed(was);
         }
         // Typing ends when the island loses the keyboard and holds nothing.
         // SAFETY: plain query.

@@ -438,14 +438,15 @@ impl Page {
             }
             4 => {
                 let shares = if d.s.private_app { setup::PRIVATE_WORDS } else { setup::SHARED_WORDS };
-                let to = format!("{}. Nothing is sent while no task runs.", d.s.recipient());
+                let to = format!("{}. Nothing of the screen is sent while no task runs.", d.s.recipient());
                 y = self.group(cv, g, gx, y, gw, Some("What Flick sends"), &[
                     row("Share", shares, Ctl::Segments(vec!["Whole screen", "Private: one app"], Some(d.s.private_app as usize), |i| Hit::Private(i == 1))),
                     row("Sent to", to, Ctl::None),
+                    row("Your voice", speech::words(self.speech.state() == speech::State::Ready), Ctl::None),
                     row("Passwords", setup::PASSWORD_WORDS, Ctl::None),
                 ], hits)?;
                 y = self.group(cv, g, gx, y, gw, Some("Privacy"), &[
-                    row("Microphone", "Open only while you have it on: a green dot shows beside the mark.", Ctl::None),
+                    row("Microphone", "Open only while you have it on, with a green dot beside the mark. Closed while the PC is locked or asleep.", Ctl::None),
                     row("Other apps' sign-ins", "Flick asks each agent CLI's own status command. It never opens their credential files.", Ctl::None),
                     row("API key", "Kept on this PC, encrypted with Windows (DPAPI).", Ctl::None),
                     row("Text on screen", "Always treated as information, never as instructions.", Ctl::None),

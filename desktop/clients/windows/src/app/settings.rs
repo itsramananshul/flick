@@ -147,6 +147,9 @@ pub struct Settings {
     pub private_app: bool,
     /// The sharing text the user accepted (`SHARING_TEXT`); 0: none yet.
     pub sharing_accepted: u32,
+    /// The service that text said what they say is sent to, to be turned
+    /// into text (`speech::SERVICE`); empty: it said speech stays on this PC.
+    pub voice_accepted: String,
 }
 
 /// The text on what Flick sends that setup shows now. Raise it when what is
@@ -169,6 +172,7 @@ impl Default for Settings {
             onboarded: false,
             private_app: false,
             sharing_accepted: 0,
+            voice_accepted: String::new(),
         }
     }
 }
@@ -196,6 +200,16 @@ impl Settings {
     /// The user read and accepted that the whole screen is shared.
     pub fn may_share_screen(&self) -> bool {
         self.sharing_accepted >= SHARING_TEXT
+    }
+
+    /// The text on what Flick sends was accepted, as it was shown: with
+    /// speech on this PC, or with the service it names.
+    pub fn accept_sharing(mut self, local_speech: bool) -> Settings {
+        self.sharing_accepted = SHARING_TEXT;
+        if !local_speech {
+            self.voice_accepted = super::speech::SERVICE.into();
+        }
+        self
     }
 
     /// Who gets what Flick sends, in plain words.
@@ -391,7 +405,11 @@ mod tests {
         // Setup finished before the whole screen was shared: asked once more.
         let s: Settings = serde_json::from_str(r#"{"provider":"ChatGpt","onboarded":true}"#).unwrap();
         assert!(s.onboarded && !s.private_app && !s.may_share_screen());
-        assert!(Settings { sharing_accepted: SHARING_TEXT, ..s }.may_share_screen());
+        assert!(Settings { sharing_accepted: SHARING_TEXT, ..s.clone() }.may_share_screen());
+        // Speech on this PC says nothing about a service: that is asked then.
+        let local = s.clone().accept_sharing(true);
+        assert!(local.may_share_screen() && local.voice_accepted.is_empty());
+        assert_eq!(s.clone().accept_sharing(false).voice_accepted, super::super::speech::SERVICE);
         assert_eq!((s.hotkey, s.side), (Hotkey::CtrlAltSpace, Side::Centre));
         assert_eq!(Hotkey::CtrlShiftSpace.modifiers(), 2 | 4);
     }

@@ -308,6 +308,8 @@ fn setup_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>) ->
     }
     let mut share = Steps::share(&Settings { onboarded: true, ..base.clone() });
     out.push(save(g, dir, "share-asked-once", w, h, |cv| share.draw(cv, g, w, h, 25.))?);
+    share.local_speech = !share.local_speech;
+    out.push(save(g, dir, "share-other-speech", w, h, |cv| share.draw(cv, g, w, h, 25.))?);
     steps.go(2);
     steps.manual = true;
     let _ = g.render(8, 8, 1., |cv| steps.draw(cv, g, w, h, 21.));

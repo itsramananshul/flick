@@ -156,9 +156,8 @@ impl Brain {
         let mut cmd = brain::command(&python, addr);
         cmd.args(["--provider", &settings.spec()?, "--decider", "local"]);
         // Speech on this PC (Parakeet v3) once its model is downloaded.
-        if super::speech::installed() {
-            cmd.args(["--stt", super::speech::MODEL]);
-        }
+        // Always said: the brain's own choice would be a service.
+        cmd.args(["--stt", super::speech::spec(super::speech::installed(), &settings.voice_accepted)]);
         cmd.current_dir(python.parent().unwrap_or(&python))
             .env_remove("OPENAI_COMPATIBLE_API_KEY")
             .env_remove("FLICK_OPENAI_COMPATIBLE_BASE_URL")

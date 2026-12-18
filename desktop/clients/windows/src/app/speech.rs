@@ -13,6 +13,31 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use flick_windows::brain;
 
 pub const MODEL: &str = "parakeet:v3";
+/// Without that model: who turns speech into text, by name, and the brain's
+/// `--stt` for it. Never used before the user accepted the text that names
+/// it (`Settings::voice_accepted`).
+pub const SERVICE: &str = "OpenAI";
+const SERVICE_SPEC: &str = "openai:gpt-4o-mini-transcribe";
+
+/// The brain's `--stt`: the model on this PC, else the service the user
+/// accepted, else no speech at all.
+pub fn spec(installed: bool, accepted: &str) -> &'static str {
+    match (installed, accepted == SERVICE) {
+        (true, _) => MODEL,
+        (false, true) => SERVICE_SPEC,
+        (false, false) => "off",
+    }
+}
+
+/// What happens to the user's voice, for the text on what Flick sends.
+pub fn words(installed: bool) -> String {
+    let sound = if installed {
+        "While the microphone is on, what you say is turned into text on this PC. The sound never leaves it.".into()
+    } else {
+        format!("While the microphone is on, the sound of what you say is sent to {SERVICE}, which turns it into text. To keep it on this PC, download the speech model in Settings > Voice.")
+    };
+    format!("{sound} Words that sound like a request are sent like one you type; while a task runs, other words can be sent too, to tell whether they are about it.")
+}
 /// The folder and files `local_speech.MODELS["parakeet:v3"]` writes, with
 /// their sizes (what `installed` checks there too).
 const FOLDER: &str = "parakeet-tdt-0.6b-v3-int8";
@@ -159,6 +184,17 @@ impl Speech {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_goes_to_a_service_only_when_the_accepted_text_named_it() {
+        assert_eq!(spec(true, ""), MODEL);
+        assert_eq!(spec(true, SERVICE), MODEL);
+        assert_eq!(spec(false, ""), "off");
+        assert_eq!(spec(false, "Another"), "off", "a new service is asked about again");
+        assert_eq!(spec(false, SERVICE), SERVICE_SPEC);
+        assert!(SERVICE_SPEC.starts_with("openai:") && words(false).contains(SERVICE));
+        assert!(!words(true).contains(SERVICE));
+    }
 
     #[test]
     fn the_install_lines_are_read() {

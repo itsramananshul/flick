@@ -15,8 +15,9 @@ use super::{
     gfx::{Canvas, Gfx, Rect},
     halftone::{self, Noise},
     prefs::{Outcome, centred_window, flat},
-    settings::{Provider, SHARING_TEXT, Settings},
+    settings::{Provider, Settings},
     setup::{self, Draft, Hit, Hits, Scan},
+    speech,
     style::{self, Rgba},
     widgets::{self, ON_WHITE},
     wnd::{self, Edit},
@@ -93,6 +94,8 @@ pub struct Steps {
     noise: Noise,
     born: Instant,
     pub mic: Option<bool>,
+    /// The speech model is on this PC: what the text says about the voice.
+    pub local_speech: bool,
     /// "Configure manually" is open on the agent step.
     pub manual: bool,
     scroll: f32,
@@ -120,6 +123,7 @@ impl Steps {
             noise: Noise::new(style::HALFTONE_SEED),
             born: Instant::now(),
             mic: mic_allowed(),
+            local_speech: speech::installed(),
             manual: settings.provider == Provider::Compatible,
             scroll: 0.,
             content_h: 0.,
@@ -417,10 +421,14 @@ impl Steps {
             }
             SHARE => {
                 cy = self.title(cv, g, x, cy, w, "What Flick sends", "Flick has to see your screen to work on it. Read this before it starts.")?;
-                let who = format!("{}, together with what you asked. Nothing is sent while no task runs.", d.s.recipient());
-                for (head, words) in
-                    [("Your whole screen", setup::SHARED_WORDS), ("Who gets it", who.as_str()), ("Passwords", setup::PASSWORD_WORDS)]
-                {
+                let who = format!("{}, together with what you asked. Nothing of the screen is sent while no task runs.", d.s.recipient());
+                let voice = speech::words(self.local_speech);
+                for (head, words) in [
+                    ("Your whole screen", setup::SHARED_WORDS),
+                    ("Who gets it", who.as_str()),
+                    ("Your voice", voice.as_str()),
+                    ("Passwords", setup::PASSWORD_WORDS),
+                ] {
                     let t = g.text(head, style::ROW_STRONG, w, false)?;
                     cv.text(&t, x, cy, style::ON_PAPER);
                     cy += t.h + 3.;
@@ -518,7 +526,7 @@ impl Steps {
                 }
             }
             SHARE if self.share_only => {
-                return Some(Settings { sharing_accepted: SHARING_TEXT, ..self.d.s.clone() });
+                return Some(self.d.s.clone().accept_sharing(self.local_speech));
             }
             s if s + 1 >= STEPS => {
                 let mut done = match self.d.finish() {
@@ -529,7 +537,7 @@ impl Steps {
                     }
                 };
                 done.onboarded = true;
-                done.sharing_accepted = SHARING_TEXT;
+                done = done.accept_sharing(self.local_speech);
                 if let Err(e) = done.save() {
                     self.d.message = Some(e.into());
                     return None;

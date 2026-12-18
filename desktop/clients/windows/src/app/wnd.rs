@@ -15,6 +15,7 @@ use windows::{
             DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
             Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
         },
         UI::{
@@ -35,6 +36,29 @@ pub const WM_APP_TRAY: u32 = WM_APP + 2;
 pub const WM_APP_TRAY_POSTED: u32 = WM_APP + 3;
 /// A window's close box: the loop decides.
 pub const WM_APP_CLOSE: u32 = WM_APP + 4;
+/// The PC was locked or unlocked, sleeps or is awake again (`Away`).
+pub const WM_APP_AWAY: u32 = WM_APP + 5;
+
+/// What `WM_APP_AWAY` says, in its wParam.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Away {
+    Locked,
+    Unlocked,
+    Asleep,
+    Awake,
+}
+
+impl Away {
+    pub fn of(wparam: WPARAM) -> Option<Away> {
+        [Away::Locked, Away::Unlocked, Away::Asleep, Away::Awake].into_iter().find(|a| *a as usize == wparam.0)
+    }
+}
+
+/// Windows tells this window when the PC is locked and unlocked.
+pub fn watch_lock(hwnd: HWND) -> bool {
+    // SAFETY: a live window of this thread.
+    unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) }.is_ok()
+}
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: plain calls for a live window, from its own thread.
@@ -49,6 +73,18 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_LAYOUT, WPARAM(0), LPARAM(0));
                 return LRESULT(0);
+            }
+            WM_WTSSESSION_CHANGE | WM_POWERBROADCAST => {
+                let away = match (msg, wparam.0 as u32) {
+                    (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK) => Some(Away::Locked),
+                    (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => Some(Away::Unlocked),
+                    (WM_POWERBROADCAST, PBT_APMSUSPEND) => Some(Away::Asleep),
+                    (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND) => Some(Away::Awake),
+                    _ => None,
+                };
+                if let Some(a) = away {
+                    let _ = PostMessageW(Some(hwnd), WM_APP_AWAY, WPARAM(a as usize), LPARAM(0));
+                }
             }
             WM_APP_TRAY => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_TRAY_POSTED, wparam, lparam);
