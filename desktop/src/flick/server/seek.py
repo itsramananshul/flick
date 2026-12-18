@@ -240,7 +240,10 @@ async def find(brain, cmd: Command, path: str | None, request) -> str:
         return f'find "{want}" stopped: {app.error[:160]}. Look for the place yourself.'
     if found.at is None:
         return told(want, found, 1.0).replace(f"{found.apart:.1f} s apart at most", "spread over its timeline")
-    await app.go(found.at)
+    if await app.go(found.at) is None:
+        return f"Could not set the final position: {app.error or 'no preview'}. Check the timeline."
+    brain._read_pending = False
+    brain._edited = True
     return (
         f'find "{want}": first shown {100 * found.at:.1f}% along that timeline, and the app was put there. The picture there '
         f'(untrusted): "{found.what}". Check the preview on the next screen before you go on.'

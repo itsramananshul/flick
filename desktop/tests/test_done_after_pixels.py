@@ -398,3 +398,58 @@ def test_new_input_invalidates_the_first_result_look():
     result = asyncio.run(brain.run("Enter 2 and tell me the total"))
     assert "lead to it" in provider.calls[2]["messages"][1].content
     assert result.summary == "It is 84."
+
+
+@pytest.mark.parametrize("read", ['find "entrance"', 'lookup "timeline"', 'howto "jump to time"'])
+def test_search_does_not_move_the_playhead(read):
+    brain, provider = live([read + '\n', 'say "Stopped there."\ndone "Stopped there."\n',
+                            'press right\ndone "Moved."\n', 'done "Verified."\n'])
+    result = asyncio.run(brain.run("Find the entrance and stop there"))
+    assert (result.status, result.summary) == ("done", "Verified.")
+    assert brain.said == []
+    assert "search did not perform" in provider.calls[2]["messages"][1].content
+    assert "actual playhead position" in provider.calls[3]["messages"][1].content
+
+
+def test_repeated_claim_after_search_is_unverified():
+    brain, _ = live(['lookup "selection"\n'] + ['say "Selected it."\n'] * 5)
+    result = asyncio.run(brain.run("Select the title"))
+    assert result.status == "unverified"
+    assert brain.said == []
+
+
+def test_a_lookup_can_answer_a_question():
+    brain, _ = live(['lookup "selection"\n', 'done "Under Edit"\n'])
+    assert asyncio.run(brain.run("Where is Select All?")).status == "done"
+
+
+@pytest.mark.parametrize("value", ["ello", "Hello".lower(), "Hell"])
+def test_partial_insertion_needs_a_picture_before_success(value):
+    brain, provider = live(['type "Hello"\nsay "Added."\ndone "Added."\n', 'done "Checked."\n'])
+    run = brain.executor.execute
+
+    async def execute(cmd, frame):
+        res = await run(cmd, frame)
+        if cmd.verb == "type":
+            res.field_value = value
+        return res
+
+    brain.executor.execute = execute
+    assert asyncio.run(brain.run("Write Hello")).summary == "Checked."
+    assert brain.said == []
+    assert "first and last characters" in provider.calls[1]["messages"][1].content
+
+
+def test_explaining_a_failed_edit_is_not_completing_it():
+    failed = 'done "I could not set the colour."\n'
+    brain, _ = live(["press tab\n", failed, failed], early_done_threshold=None)
+    assert asyncio.run(brain.run("Make it blue")).status == "unverified"
+
+
+@pytest.mark.parametrize("key", ["cmd+z", "ctrl+z"])
+def test_undo_checks_which_change_was_reversed_before_the_next(key):
+    brain, provider = live([f'press {key}\npress {key}\ndone "Undid both"\n', 'done "Checked"\n', 'done "Checked"\n'],
+                           early_done_threshold=None)
+    asyncio.run(brain.run("Undo the last two changes"))
+    assert "Only one Undo ran" in provider.calls[1]["messages"][1].content
+    assert sum(line.startswith(f"press {key} (ok)") for line in brain.confirmed) == 1

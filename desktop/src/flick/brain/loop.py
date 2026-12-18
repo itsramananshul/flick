@@ -127,7 +127,8 @@ TYPED_QUIET_S = 0.45
 VISUAL_TASK = re.compile(
     r"\b(?:games?|play(?:ing|s)?|2048|chess|sudoku|puzzle|draw(?:ing|s)?|sketch|paint|canvas|whiteboard|diagram|"
     r"pictures?|photos?|images?|screenshot|colou?rs?|looks?|see|describe|watch|videos?|maps?|charts?|graphs?|"
-    r"drag|swipe|carousel|gallery)\b",
+    r"boards?|pieces?|3d|orbit|rotate|perspective|viewpoint|background|foreground|fill|swatches|palette|"
+    r"red|green|blue|yellow|orange|purple|pink|black|white|gr[ae]y|drag|swipe|carousel|gallery)\b",
     re.I,
 )
 # The screenshot that goes with a rich element list is context, not the
@@ -396,9 +397,21 @@ NAMES_THE_SYSTEM = re.compile(
     r"|dock|taskbar|menu bar|printers?|lock screen|login|privacy|permissions?|accessibility|siri)\b",
     re.I,
 )
+# A read can answer a question. It cannot carry out an instruction.
+ACTION_REQUEST = re.compile(
+    r"\b(?:move|set|stop|pause|jump|seek|go to|select|choose|change|apply|make|insert|type|write|add|put|draw|"
+    r"turn|play|open|click|press|replace|edit|crop|resize|rotate|cut|paste|fill|colou?r|highlight|save|export|undo)\b",
+    re.I,
+)
 # Sent with the pictures when a task that changed something says done.
+RESULT_DETAIL = (
+    "Check the requested end state itself. A match, highlighted search result, menu or picker is not the change. "
+    "Check the actual playhead position and preview, selection on the intended object, colour on the object itself "
+    "and exact text including first and last characters and case, as applicable. "
+)
 FINAL_LOOK = (
-    "You wrote done: check it first, on the pictures. 1. Is every part of what the task asks for there now, the right "
+    RESULT_DETAIL
+    + "You wrote done: check it first, on the pictures. 1. Is every part of what the task asks for there now, the right "
     "thing in the right place, count and colour? 2. Compare with the screen before your first change: is anything "
     "the user had there (text, a heading, a shape, a layer) gone, replaced or changed, that the task did not ask to "
     "change? If so it was replaced by accident: undo until it is back, clear the selection or put the insertion point "
@@ -420,7 +433,8 @@ RESULT_LOOK = (
 )
 # Sent when done came together with the step it rests on.
 UNSEEN_LOOK = (
-    "You wrote done together with your last step, so nobody has seen what it did. That something was clicked proves "
+    RESULT_DETAIL
+    + "You wrote done together with your last step, so nobody has seen what it did. That something was clicked proves "
     "nothing: does this screen show what the task asks for (the page that should open is open, the video plays, the "
     "form says it was saved)? If so, reply with done alone. If it is still loading, wait. If it did not happen, do it "
     "now."
@@ -919,6 +933,7 @@ class Brain:
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
         self._tried = False  # something of this task was carried out
+        self._read_pending = False
         self._resume_unseen = False  # no action since a takeover established the result
         self._entered = ""  # what this task typed, or pressed as keys with short labels
         self._results_checked: set[str] = set()  # reported numbers the model has traced back to its steps
@@ -1988,6 +2003,10 @@ class Brain:
             else:
                 active = self.tasks.active()
                 note_task_id = active.id if active else None
+        if cmd.verb in {"lookup", "howto", "find"} and not (self.cfg.guide or self.cfg.dry_run):
+            self._read_pending = bool(ACTION_REQUEST.search(self.task)) and not re.match(
+                r"^(?:what|where|when|how|which|why)\b", self.task, re.I
+            )
         if cmd.verb == "task":
             self._task_cmd(cmd)
         elif cmd.verb == "say":
@@ -2142,6 +2161,9 @@ class Brain:
                 self._tried = True
                 if cmd.verb != "open":
                     self._resume_unseen = False
+                if self._read_pending and cmd.verb not in {"el_focus", "scroll", "hold"}:
+                    self._read_pending = False
+                    self._edited = True
                 self._results_checked.clear()
                 self._note_entered(cmd)
                 self._seq_at_mutation = seq0
@@ -2176,7 +2198,12 @@ class Brain:
                 self._before = None  # another app or page: what it shows first is what counts
         if cmd.verb in ("type", "el_type") and res.error is None and res.field_value is not None:
             self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
-            self._types_read += 1
+            if _one_break(cmd.args["text"]) in _one_break(res.field_value):
+                self._types_read += 1
+            elif not (self.cfg.guide or self.cfg.dry_run):
+                # A field can report a partial insertion, or transform its input.
+                # Do not accept a same-turn claim or blindly retype the whole string.
+                self._edited = self._want_picture = True
         if cmd.verb == "el_set" and res.error is None and res.field_value is not None:
             self.feedback.append(f"{cmd.as_written}: read back, it is now at {res.field_value!r} (untrusted app text).")
         if res.error and cmd.verb == "quit" and res.error.startswith("quit_blocked"):
@@ -2654,7 +2681,7 @@ class Brain:
                             held[2].cancel()
                         self._claim = held[0].args["text"]
                         self._log("claim_held", turn=turn, line=held[0].raw)
-                    elif item is None and self._playback_pending(held[0].args["text"]):
+                    elif item is None and (self._read_pending or self._playback_pending(held[0].args["text"])):
                         # A spoken success claim also needs evidence before
                         # it reaches the user, even without a done line.
                         if held[2] is not None:
@@ -2678,6 +2705,7 @@ class Brain:
                     and not cmd.args["text"].rstrip().endswith("?")
                     and (
                         self._edited
+                        or self._read_pending
                         or self._changes_content()
                         or self._gives_up(cmd.args["text"], turn)
                         or self._playback_pending(cmd.args["text"])
@@ -2715,10 +2743,11 @@ class Brain:
         # as its own step (Live: turns of `move X Y` and no click). Moves with
         # a mouse button held draw, and run as written.
         held_move: tuple | None = None
+        undo_sent = False
         drawing = bool(getattr(self.executor.held, "button", None))
 
         def handle(parsed: list, now: float, ls: float | None, final: bool = False) -> None:
-            nonlocal held_move, drawing
+            nonlocal held_move, drawing, undo_sent
             for p in parsed:
                 if done_queued:
                     # `done` ends the turn: lines the model wrote after it never run.
@@ -2733,6 +2762,19 @@ class Brain:
                     if p.raw.split() and p.raw.split()[0].lower() not in SAYS_OR_LOOKS:
                         self._turn_rejected.append(p.raw)
                     continue
+                if p.verb == "press" and set(p.args["keys"]) in ({"cmd", "z"}, {"control", "z"}):
+                    if undo_sent:
+                        # A change of view or selection is often outside undo
+                        # history. A second blind undo may remove earlier work.
+                        self._want_picture = True
+                        self._turn_rejected.append(p.raw)
+                        self.feedback.append(
+                            "Only one Undo ran. Compare the picture with the earlier requests. A view or selection "
+                            "change may need to be reversed directly. If Undo removed earlier work, redo it. "
+                            "Undo again only if the next change in history is one the user wants reversed."
+                        )
+                        continue
+                    undo_sent = True
                 if p.index in named and isinstance(p.args.get("element"), dict):
                     # The gate reads that name too: "Delete" off the picture is as risky as off the list.
                     raw, name = named[p.index]
@@ -3627,7 +3669,8 @@ class Brain:
             return None
         answers = await self._decide(
             [dq.step_done()],
-            text=f"Task: {self.task}\nExpected effect: {summary}" + await self._app_state(frame),
+            text=f"Task: {self.task}\nExpected effect: the requested result is visible. {RESULT_DETAIL}"
+            f"Claim to verify: {summary}" + await self._app_state(frame),
             images=[frame],
         )
         if not answers or answers[0].probability is None:
@@ -3731,6 +3774,7 @@ class Brain:
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
                 and not self._turn_rejected  # the same for a line that never ran
                 and not self._looking  # the planner was just asked to look at the result itself
+                and not self._read_pending
                 and not self._edited  # only the planner's own look compares it with what was there
                 and not self._accepted  # the planner still has to say which prompt of the system it answered
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
@@ -3923,6 +3967,25 @@ class Brain:
                     f"{self._claim} {summary}", turn, tried=False  # "I couldn't", done "It is still black"
                 ):
                     self._another_way(unsure=bool(unsure))
+                    self._done_summary = None
+                    continue
+                if self._gave_up and GAVE_UP.search(summary) and not unsure:
+                    # The second attempt also failed. Reporting the reason is
+                    # useful, but recording a successful edit is misleading.
+                    result.status = "unverified"
+                    result.summary = result.error = summary
+                    break
+                if self._read_pending and not unsure:
+                    if self._looks >= LOOKS_MAX or turn >= self.cfg.max_turns or GAVE_UP.search(summary):
+                        result.status = "unverified"
+                        result.summary = result.error = "The search did not establish the requested change."
+                        break
+                    self._looks += 1
+                    self._looking = self._want_picture = True
+                    self.feedback.append(
+                        "The search did not perform the action. Carry out the missing step in the app now. "
+                        + RESULT_DETAIL + 'If already correct or unable to verify, use done "unconfirmed: ..." and explain.'
+                    )
                     self._done_summary = None
                     continue
                 if not unsure and (found := self._new_result(f"{summary} {self._claim}", turn)):
