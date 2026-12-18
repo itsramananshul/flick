@@ -271,6 +271,32 @@ ends with a ranking, fastest first line first, and marks a model whose
 first line was not a command the parser takes. Pick the fastest one that
 is right every time.
 
+### ChatGPT against one proxy model, live on Windows
+
+18 December 2026, whole-screen `--task` runs, the same requests on the
+ChatGPT plan and on `opencode/glm-5.3-flash` as the only planner behind a
+LiteLLM proxy. Seconds from the request to the end of the task.
+
+| Request | ChatGPT plan | glm-5.3-flash |
+|---|---|---|
+| Search for mechanical keyboards, 2 runs | 24.1, 26.7 | 22.1, and one failed (502 after 29.0) |
+| Add seven numbers in Calculator, 2 runs | 17.0, 14.2 | 8.6, 11.0 |
+| 30 moves of 2048, 5 runs | all done: 32.9, 86.6, 33.5, 90.4, 31.2 | none done |
+
+- The five 2048 failures: one command failed (`no_frame_mapping`, first line
+  after 23.7 s), three HTTP 502 (after 13.2, 15.9 and 14.9 s), one connect
+  timeout (55.4 s).
+- The 502s came at 01:19:16 (a probe, after 18.4 s), 01:25:00, 01:32:56,
+  01:35:10 and 01:38:19, the timeout at 01:41:11 (New York time). Other
+  requests to the same model in between were answered.
+- First token over the runs: ChatGPT 2.5 to 32.9 s, glm 2.1 to 39.9 s. A
+  one-word request straight to the proxy took glm 9.3, 2.0 and 0.2 s and
+  `minimax-m3.1-flash` 1.2, 0.9 and 0.8 s.
+
+So glm-5.3-flash is quicker when it answers on a short task, and not
+reliable enough to suggest as a default. Whether the 502s follow this model
+or the whole proxy is not known yet: no other model was run beside it.
+
 ### An answer that says it has started
 
 "what's on my screen", "what is this", "what am I looking at", "read this
@@ -281,7 +307,8 @@ you do", "bye", "never mind".
 
 ## Not measured
 
-**No real model behind the proxy.** The LiteLLM key is not stored where
+**No real model behind the proxy on the Mac** (for Windows see "ChatGPT
+against one proxy model" above). The LiteLLM key is not stored where
 the app keeps provider keys (the Keychain service has none), there was no
 unlocked varlock session, and asking for one would have put a Touch ID
 prompt on a Mac its owner was away from. So the fast lane, the kept
