@@ -1,0 +1,285 @@
+//! One typed task per owner-authenticated session. Only a pause keeps it
+//! alive, so "go on" resumes the same task without capturing during idle.
+use crate::{CLIENT_NAME, display, launch, monitor, real_backends, require_monitor, x11};
+use flick_client_core::{
+    Client, ClientConfig,
+    owner::Owner,
+    privacy::FrontApp,
+    protocol::{BrainEvent, Mode, Point},
+    transport::WsTransport,
+};
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+fn random() -> Result<String, String> {
+    let mut bytes = [0; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+struct Brain(Child);
+impl Drop for Brain {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn start(provider: &str, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner), String> {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map_err(|e| e.to_string())?;
+    let owner = Owner {
+        token: random()?,
+        nonce: random()?,
+    };
+    let mut brain = Brain(
+        Command::new(std::env::var_os("FLICK_PYTHON").unwrap_or_else(|| "python3".into()))
+            .args([
+                "-I",
+                "-B",
+                "-m",
+                "flick.cli",
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port.port().to_string(),
+                "--provider",
+                provider,
+                "--decider",
+                "local",
+                "--stt",
+                "none",
+            ])
+            .env("FLICK_EXIT_WITH_APP", "1")
+            .env("FLICK_OWNER_TOKEN", &owner.token)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?,
+    );
+    let since = Instant::now();
+    while TcpStream::connect(port).is_err() {
+        if halt.load(Ordering::Acquire) {
+            return Err("Stopped".into());
+        }
+        if since.elapsed().as_secs() > 20 || brain.0.try_wait().map_err(|e| e.to_string())?.is_some() {
+            return Err("Cannot start Flick. Check FLICK_PYTHON and the installed brain.".into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let ws = WsTransport::connect(&format!("ws://{port}/v1/session"), Duration::from_secs(5))?;
+    Ok((brain, ws, owner))
+}
+
+fn send(out: &mut ChildStdin, msg: Value) -> Result<(), String> {
+    writeln!(out, "{msg}").map_err(|_| "Strip closed".into())
+}
+
+pub fn run() -> Result<(), String> {
+    if display::detect(&|k| std::env::var(k).ok()) != display::DisplayServer::X11 {
+        return Err("Flick drive requires an X11 desktop. Wayland drive is unavailable.".into());
+    }
+    let provider = std::env::var("FLICK_PROVIDER")
+        .map_err(|_| "Set FLICK_PROVIDER to your chosen brain provider before starting Flick.")?;
+    let mut ui = Command::new("/usr/bin/python3")
+        .args([
+            "-I",
+            "-u",
+            "-c",
+            include_str!("strip.py"),
+            provider.split(':').next().unwrap_or(""),
+        ])
+        .env_remove("FLICK_OWNER_TOKEN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut out = ui.stdin.take().unwrap();
+    let input = ui.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    thread::spawn(move || {
+        for line in BufReader::new(input).lines().map_while(Result::ok) {
+            let Ok(cmd) = serde_json::from_str::<Value>(&line) else {
+                break;
+            };
+            if cmd[0] == "stop" {
+                flag.store(true, Ordering::Release)
+            }
+            if tx.send(cmd).is_err() {
+                break;
+            }
+        }
+        flag.store(true, Ordering::Release);
+    });
+    while let Ok(cmd) = rx.recv() {
+        if cmd[0] != "ask" {
+            continue;
+        }
+        let result = task(&provider, &cmd, &mut out, &rx, stop.clone());
+        stop.store(false, Ordering::Release);
+        send(
+            &mut out,
+            match result {
+                Ok(s) => json!(["done", s]),
+                Err(e) => json!(["error", e]),
+            },
+        )?;
+    }
+    if ui.wait().map_err(|e| e.to_string())?.success() {
+        Ok(())
+    } else {
+        Err("The GTK strip could not start.".into())
+    }
+}
+
+fn task(
+    provider: &str,
+    cmd: &Value,
+    out: &mut ChildStdin,
+    rx: &Receiver<Value>,
+    stop: Arc<AtomicBool>,
+) -> Result<String, String> {
+    let text = cmd[1].as_str().ok_or("Missing request")?;
+    let x = x11::X11::connect()?;
+    let mut real = real_backends(Mode::Drive, None)?;
+    let mut monitor = require_monitor(Mode::Drive, real.monitor)?;
+    real.backends.launcher = Box::new(launch::Desktop);
+    let (_brain, ws, owner) = start(provider, &stop)?;
+    let mut cfg = ClientConfig::new(CLIENT_NAME);
+    cfg.mode = Mode::Drive;
+    cfg.talk = true;
+    cfg.owner = Some(owner);
+    cfg.confirmations = cmd[2] != true;
+    let mut c = Client::new(cfg, ws, real.backends);
+    let halt = stop.clone();
+    c.set_user_monitor(Box::new(move || {
+        let mut events = monitor.drain();
+        if halt.load(Ordering::Acquire) {
+            events.extend(monitor::stop_events(0.))
+        }
+        events
+    }));
+    let (points, positions) = mpsc::channel();
+    c.set_pointer_observer(move |x, y, _| {
+        let _ = points.send(json!(["point", x, y]));
+    });
+    c.enable_interactive_confirmations();
+    c.start(Duration::from_secs(5))?;
+    let mut paused = false;
+    let mut pending: Option<(String, Instant, Instant)> = None;
+    let mut last = None;
+    let mut say = String::new();
+    let mut first = true;
+    loop {
+        c.poll_user()?;
+        if c.stopped() {
+            return Err("Stopped".into());
+        }
+        let front = x.front().and_then(|binding| {
+            Some(FrontApp {
+                binding,
+                name: crate::proc::names(binding.pid).into_iter().next()?,
+                browser: None,
+            })
+        });
+        let (px, py) = x.pointer()?;
+        c.report_front(
+            front,
+            Point {
+                x: px.into(),
+                y: py.into(),
+            },
+        )?;
+        for msg in rx.try_iter() {
+            match msg[0].as_str() {
+                Some("resume") if paused => {
+                    paused = false;
+                    c.capture_once()?;
+                    c.send_text("go on")?;
+                    c.planning = true;
+                }
+                Some("answer") if pending.as_ref().is_some_and(|p| msg[1] == p.0) => {
+                    let (id, shown, until) = pending.take().unwrap();
+                    let stamp = msg[2].as_u64().unwrap_or(0) as u32;
+                    let yes = stamp != 0
+                        && shown.elapsed() >= Duration::from_millis(500)
+                        && Instant::now() < until
+                        && x11::LEFT_PRESS.swap(0, Ordering::AcqRel) == stamp;
+                    c.answer_confirmation(&id, yes)?;
+                    c.planning = yes;
+                    send(out, json!(["working", text]))?;
+                }
+                _ => {}
+            }
+        }
+        if pending.as_ref().is_some_and(|p| Instant::now() >= p.2) {
+            c.answer_confirmation(&pending.take().unwrap().0, false)?;
+            send(out, json!(["working", text]))?;
+        }
+        if !paused && pending.is_none() && last.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(400)) {
+            c.capture_once()?;
+            last = Some(Instant::now());
+        }
+        if first {
+            c.poll_user()?;
+            if c.stopped() {
+                return Err("Stopped".into());
+            }
+            c.send_text(text)?;
+            first = false;
+            c.planning = true;
+        }
+        let event = c.pump(Duration::from_millis(16))?;
+        for pos in positions.try_iter() {
+            send(out, pos)?
+        }
+        if c.stopped() {
+            return Err("Stopped".into());
+        }
+        match event {
+            Some(BrainEvent::ConfirmRequest(r)) => {
+                let secs = r.countdown_s.clamp(0., 59.);
+                let now = Instant::now();
+                c.planning = false;
+                x11::LEFT_PRESS.store(0, Ordering::Release);
+                send(out, json!(["confirm", r.confirm_id, r.summary, secs]))?;
+                pending = Some((r.confirm_id, now, now + Duration::from_secs_f64(secs)));
+            }
+            Some(BrainEvent::Label(l)) if l.label == "Paused" => {
+                paused = true;
+                c.planning = false;
+                pending = None;
+                send(out, json!(["paused"]))?;
+            }
+            Some(BrainEvent::Say(s)) if !s.ack => say = s.text,
+            Some(BrainEvent::Error(e)) => return Err(e.message),
+            Some(BrainEvent::TaskUpdated(t)) if !paused => match t.state.as_str() {
+                "active" => {
+                    if pending.is_none() {
+                        send(out, json!(["working", t.title]))?
+                    }
+                }
+                "queued" => {}
+                "done" => return Ok(if say.is_empty() { t.title } else { say }),
+                _ => return Err(if say.is_empty() { t.state } else { say }),
+            },
+            _ => {}
+        }
+    }
+}

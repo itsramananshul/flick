@@ -40,7 +40,11 @@ pub mod target;
 pub mod windows;
 
 #[cfg(target_os = "linux")]
+mod app;
+#[cfg(target_os = "linux")]
 pub mod atspi_dbus;
+#[cfg(target_os = "linux")]
+mod launch;
 #[cfg(target_os = "linux")]
 pub mod portal_dbus;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
@@ -132,6 +136,10 @@ pub fn user_monitor(mut monitor: ChannelMonitor) -> UserMonitor {
 /// Linux backends (Linux only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args.is_empty() || args == ["--mode", "drive"] {
+        return runner::exit_code(app::run());
+    }
     let a = match runner::parse_args(&args) {
         Ok(a) => a,
         Err(e) => {

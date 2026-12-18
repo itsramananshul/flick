@@ -1,0 +1,347 @@
+"""GTK 3.24 strip. The Rust parent owns the session and verifies consent."""
+import json
+import math
+import sys
+import threading
+import time
+
+import cairo
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
+
+CSS = b"""
+window { background: transparent; }
+#strip { background-image: linear-gradient(rgba(42,42,45,.96),rgba(11,11,12,.97));
+ border: 1px solid rgba(255,255,255,.14); border-radius: 0 0 20px 20px; padding: 4px 10px 4px 14px; }
+#idle { background: black; padding: 0 13px; border-radius: 0 0 12px 12px; }
+* { font: 500 13px Sans; color: #f5f5f7; text-shadow:none; box-shadow:none; }
+button, entry { background: rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.14);
+ border-radius:18px; padding:0 10px; min-height:24px; min-width:0; }
+button:hover { background:rgba(255,255,255,.19); }
+button:disabled, #muted { color:#a1a1a6; }
+button label { font:bold 12px Sans; }
+#primary, #primary label { background:#f5f5f7; color:#0b0b0c; }
+#primary label { background:transparent; }
+entry { background:rgba(0,0,0,.28); min-height:32px; font:14px Sans; caret-color:white; }
+entry:focus { border-color:#4c82f7; }
+"""
+style = Gtk.CssProvider()
+style.load_from_data(CSS)
+screen = Gdk.Screen.get_default()
+
+area = screen.get_display().get_primary_monitor().get_workarea()
+scale = screen.get_display().get_primary_monitor().get_scale_factor()
+
+
+def send(*args):
+    print(json.dumps(args), flush=True)
+
+
+def popup():
+    w = Gtk.Window(type=Gtk.WindowType.POPUP)
+    w.set_visual(screen.get_rgba_visual() or screen.get_system_visual())
+    w.set_keep_above(True)
+    w.set_title("Flick")
+    w.set_resizable(False)
+    return w
+
+
+def mark(cr, size, cursor=False):
+    cr.save()
+    cr.scale(size / 100, size / 100)
+    cr.move_to(24, 14)
+    cr.curve_to(50, 26, 70, 40, 82, 56)
+    cr.curve_to(70, 56, 62, 58, 56, 62)
+    cr.curve_to(52, 70, 48, 78, 44, 88)
+    cr.curve_to(36, 64, 30, 40, 24, 14)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.set_source_rgb(.96, .96, .97)
+    cr.set_line_width(12 if cursor else 6)
+    cr.stroke_preserve()
+    if cursor:
+        cr.set_source_rgb(.043, .043, .047)
+        cr.set_line_width(6)
+        cr.stroke_preserve()
+    cr.fill()
+    cr.restore()
+
+
+class Cursor:
+    def __init__(self):
+        self.win = popup()
+        self.win.set_accept_focus(False)
+        self.win.set_size_request(52, 52)
+        self.win.connect("draw", self.draw)
+        self.win.realize()
+        self.win.get_window().set_pass_through(True)
+        self.home = (area.x + area.width / 2 - 188, area.y + 22)
+        self.pos = self.home
+        self.timer = None
+        if not screen.is_composited():
+            # X Shape clips the sprite on desktops without an alpha compositor.
+            mask = cairo.ImageSurface(cairo.FORMAT_A1, 52, 52)
+            cr = cairo.Context(mask)
+            cr.translate(18, 20)
+            mark(cr, 26, True)
+            self.win.shape_combine_region(Gdk.cairo_region_create_from_surface(mask))
+
+    def draw(self, _, cr):
+        cr.set_operator(cairo.OPERATOR_CLEAR)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_OVER)
+        cr.translate(24, 24)
+        if self.u >= 1:
+            cr.set_source_rgba(.30, .51, .97, .9 * (1 - self.ring))
+            cr.set_line_width(2 - self.ring)
+            cr.arc(0, 0, 6 + 15 * self.ring, 0, math.tau)
+            cr.stroke()
+        size = 26 * (1 + .1 * math.sin(math.pi * self.u))
+        cr.translate(-.24 * size, -.14 * size)
+        mark(cr, size, True)
+
+    def fly(self, dest):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        x, y = self.pos
+        dx, dy = dest[0] - x, dest[1] - y
+        distance = math.hypot(dx, dy)
+        bend = min(.14, 70 / max(distance, 1)) * (1 if dx >= 0 else -1)
+        duration = min(1.1, max(.45, distance / 900))
+        start = time.monotonic()
+
+        def tick():
+            elapsed = time.monotonic() - start
+            t = min(1, elapsed / duration)
+            self.u = u = 4*t**3 if t < .5 else 1 - 4*(1-t)**3
+            v = 2 * u * (1-u) * bend
+            self.ring = min(1, max(0, (elapsed - duration) / .6))
+            self.pos = (x + dx*u + dy*v, y + dy*u - dx*v)
+            if self.ring == 1 and dest != self.home:
+                self.pos = (dest[0] + 16, dest[1] + 18)
+            self.win.move(*(round(n - 24) for n in self.pos))
+            self.win.show()
+            self.win.queue_draw()
+            if u == 1 and dest == self.home:
+                self.win.hide()
+            elif self.ring < 1:
+                return True
+            self.timer = None
+            return False
+
+        self.timer = GLib.timeout_add(16, tick)
+
+
+class Strip:
+    def __init__(self):
+        self.win = popup()
+        self.win.connect("key-press-event", self.key)
+        self.win.connect("destroy", lambda *_: Gtk.main_quit())
+        self.win.connect("button-press-event", self.click)
+        self.win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.cursor = Cursor()
+        self.full = False
+        self.generation = 0
+        self.show("idle")
+
+    def click(self, _, event):
+        if event.button == 3:
+            Gtk.main_quit()
+        elif self.state in ("idle", "done", "error"):
+            self.show("ask")
+
+    def key(self, _, event):
+        if event.keyval == Gdk.KEY_Escape and self.state in ("ask", "paused"):
+            self.restore()
+            if self.state == "paused":
+                send("stop")
+            else:
+                self.show("idle")
+
+    def restore(self):
+        screen.get_display().get_default_seat().ungrab()
+
+    def submit(self, entry):
+        text = entry.get_text().strip()
+        resume = self.state == "paused"
+        if not text or (resume and text.casefold() != "go on"):
+            return
+        self.restore()
+        self.show("working", text)
+        if resume:
+            send("resume")
+        else:
+            send("ask", text, self.full)
+
+    def button(self, text, action, primary=False):
+        b = Gtk.Button(label=text)
+        b.set_valign(Gtk.Align.CENTER)
+        b.set_can_focus(False)
+        if primary:
+            b.set_name("primary")
+        b.connect("clicked", lambda _: action())
+        self.row.pack_start(b, False, False, 0)
+        return b
+
+    def toggle(self):
+        self.full = not self.full
+        self.access.set_label("Full access" if self.full else "Auto")
+        self.access.set_name("primary" if self.full else "auto")
+
+    def show(self, state, *data):
+        if state == "point":
+            self.logo.set_opacity(.28)
+            self.cursor.fly(tuple(n / scale for n in data))
+            return
+        self.generation += 1
+        gen = self.generation
+        self.state_before = getattr(self, "state", None)
+        self.state = state
+        idle = state == "idle"
+        if state in ("error", "done") and self.state_before == "paused":
+            self.restore()
+        if self.win.get_child():
+            self.win.remove(self.win.get_child())
+        row = self.row = Gtk.Box(spacing=8)
+        row.set_name("idle" if idle else "strip")
+        self.win.add(row)
+        logo = Gtk.DrawingArea()
+        logo.set_size_request(15, 15)
+        logo.set_valign(Gtk.Align.CENTER)
+        logo.connect("draw", lambda _, cr: mark(cr, 15))
+        row.pack_start(logo, False, False, 0)
+
+        def line(text):
+            label = Gtk.Label(label=" ".join(text.split()))
+            label.set_xalign(0)
+            label.set_max_width_chars(1)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            if len(text) > (20 if state == "confirm" else 38):
+                label.set_tooltip_text(text)
+            row.pack_start(label, True, True, 0)
+            return label
+
+        def stop():
+            b = self.button("", lambda: (self.restore(), send("stop")))
+            b.get_child().set_markup('<span foreground="#E5484D">▪</span>  Stop')
+
+        if idle:
+            line("Full access" if self.full else "Flick").set_name("muted")
+        elif state in ("ask", "paused"):
+            entry = Gtk.Entry()
+            entry.set_width_chars(6)
+            if state == "paused":
+                def focus(*_):
+                    entry.grab_focus()
+                    screen.get_display().get_default_seat().grab(
+                        self.win.get_window(), Gdk.SeatCapabilities.KEYBOARD, False,
+                        None, None, None, None)
+                entry.connect("button-press-event", focus)
+            entry.set_placeholder_text("Ask Flick" if state == "ask" else "Paused. Type go on to continue")
+            entry.connect("activate", self.submit)
+            entry.connect("changed", lambda e: e.set_icon_from_icon_name(
+                Gtk.EntryIconPosition.SECONDARY, "go-next-symbolic" if e.get_text() else None))
+            entry.connect("icon-release", lambda e, *_: self.submit(e))
+            row.pack_start(entry, True, True, 0)
+            if state == "ask":
+                self.access = self.button("Full access" if self.full else "Auto", self.toggle, self.full)
+                self.access.set_tooltip_text("Full access skips risk confirmations. Both modes keep safety rules.")
+            else:
+                stop()
+        elif state == "working":
+            dot = Gtk.Label(label="●")
+            row.pack_start(dot, False, False, 0)
+            def breathe():
+                dot.set_opacity(.725 + .275 * math.sin(4*time.monotonic()))
+                return gen == self.generation
+            GLib.timeout_add(50, breathe)
+            line(data[0])
+            if self.full:
+                row.pack_start(Gtk.Label(label="Full access"), False, False, 0)
+            stop()
+        elif state == "confirm":
+            ident, question, seconds = data
+            until = time.monotonic() + seconds
+            ring = Gtk.DrawingArea()
+            ring.set_size_request(22, 22)
+            ring.set_valign(Gtk.Align.CENTER)
+            def draw(_, cr):
+                left = max(0, until - time.monotonic())
+                cr.set_source_rgb(.30, .51, .97)
+                cr.arc(11, 11, 9, -math.pi/2, math.tau*left/max(seconds,.01)-math.pi/2)
+                cr.stroke()
+                cr.set_source_rgb(1, 1, 1)
+                cr.set_font_size(9)
+                cr.move_to(5 if left > 9 else 8, 14)
+                cr.show_text(str(math.ceil(left)))
+            ring.connect("draw", draw)
+            row.pack_start(ring, False, False, 0)
+            line(question)
+            self.button("Cancel", lambda: send("answer", ident, 0), True)
+            yes = self.button("Do it", lambda: None)
+            yes.set_sensitive(False)
+            def refresh():
+                if gen != self.generation:
+                    return False
+                ring.queue_draw()
+                yes.set_sensitive(0 < until - time.monotonic() < seconds - .5)
+                return True
+            def approve(_, event):
+                if event.button == 1 and not event.send_event:
+                    send("answer", ident, event.time)
+                return True
+            yes.connect("button-press-event", approve)
+            GLib.timeout_add(50, refresh)
+        else:
+            ok = state == "done"
+            status = Gtk.Label()
+            status.set_markup('<span foreground="#34C46A">✓</span>' if ok else '<span foreground="#E5484D">!</span>')
+            row.pack_start(status, False, False, 0)
+            line(("Done: " if ok else "") + data[0])
+            def close():
+                if gen == self.generation:
+                    self.show("idle")
+                return False
+            GLib.timeout_add(2500 if ok else 5000, close)
+        if state in ("done", "error", "paused") and (self.cursor.timer or self.cursor.win.get_visible()):
+            def home():
+                if gen == self.generation:
+                    self.cursor.fly(self.cursor.home)
+                    GLib.timeout_add(1100, lambda: self.logo.set_opacity(1))
+                return False
+            GLib.timeout_add(800, home)
+        width = (132 if self.full else 90) if idle else min(area.width, 420)
+        row.set_size_request(width, 34 if idle else 44)
+        self.win.move(area.x + (area.width-width)//2, area.y)
+        self.win.show_all()
+        logo.set_opacity(.28 if self.cursor.win.get_visible() else 1)
+        self.logo = logo
+        if state == "ask":
+            entry.grab_focus()
+            seat = screen.get_display().get_default_seat()
+            if seat.grab(self.win.get_window(), Gdk.SeatCapabilities.KEYBOARD, False,
+                         None, None, None, None) != Gdk.GrabStatus.SUCCESS:
+                self.show("error", "Could not focus Ask Flick")
+
+
+def read():
+    for msg in sys.stdin:
+        GLib.idle_add(strip.show, *json.loads(msg))
+    GLib.idle_add(Gtk.main_quit)
+
+
+dialog = Gtk.MessageDialog(buttons=Gtk.ButtonsType.CANCEL, text="Let Flick control this desktop?")
+dialog.format_secondary_text(
+    f"During tasks, Flick sends screen images and controls to {sys.argv[1]} and can click and type. "
+    "Auto asks before risky steps. Full access skips these questions. Press Esc twice to stop.")
+dialog.add_button("Allow", Gtk.ResponseType.OK)
+dialog.set_default_response(Gtk.ResponseType.CANCEL)
+allowed = dialog.run() == Gtk.ResponseType.OK
+dialog.destroy()
+if allowed:
+    Gtk.StyleContext.add_provider_for_screen(screen, style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    strip = Strip()
+    threading.Thread(target=read, daemon=True).start()
+    Gtk.main()
