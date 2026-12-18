@@ -42,6 +42,16 @@ class Failing(FakeProvider):
             raise self.exc
 
 
+@pytest.fixture(autouse=True)
+def no_rest_carried_over():
+    """What one test's fast planner did never rests another's."""
+    from flick.providers import router
+
+    router._rests.clear()
+    yield
+    router._rests.clear()
+
+
 def collect(p):
     async def go():
         return "".join([c async for c in p.stream(MSGS)])
@@ -90,6 +100,32 @@ def test_a_fast_planner_that_fails_after_it_wrote_ends_the_turn_there():
     p.route(True)
     assert collect(p) == "press #2\n"  # that line may have run: the same turn is never planned again
     assert p.failed and len(strong.calls) == 0
+
+
+def test_a_fast_planner_that_keeps_failing_is_left_out_for_a_while(monkeypatch):
+    from flick.providers import router
+
+    now = [1000.0]
+    monkeypatch.setattr(router.time, "monotonic", lambda: now[0])
+    rest = router.Rest()
+    fast, strong = Failing(ProviderError("HTTP 502")), FakeProvider("strong", "press #1\n")
+
+    def turn():
+        p = RoutedProvider(fast, strong, rest=rest)  # a new one per task, as the session makes them
+        lane = p.route(True)
+        collect(p)
+        return lane
+
+    assert [turn(), turn()] == ["fast", "fast"]  # two failures in a row
+    assert turn() == "strong" and len(fast.calls) == 2  # not asked while it rests
+    now[0] += router.REST_S + 1
+    assert turn() == "fast" and len(fast.calls) == 3  # one more try
+    assert turn() == "strong"  # which failed: it rests again
+    fast.exc = None  # the server is back
+    now[0] += router.REST_S + 1
+    fast.after = "press #2\n"
+    assert turn() == "fast" and rest.failures == 0
+    assert turn() == "fast"
 
 
 def test_both_write_in_the_users_providers_coordinate_space():

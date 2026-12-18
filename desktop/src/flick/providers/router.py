@@ -35,12 +35,39 @@ from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 FIRST_TEXT_S = 2.5
 
 
+# A fast server that is down costs every simple task its wait (up to
+# FIRST_TEXT_S when it stays silent). After this many failures in a row it is
+# left out for REST_S, then tried once more: one more failure rests it again.
+REST_AFTER = 2
+REST_S = 60.0
+
+
+class Rest:
+    """How the fast model has done lately, kept across tasks (one per name)."""
+
+    def __init__(self) -> None:
+        self.failures = 0
+        self.until = 0.0
+
+    def resting(self) -> bool:
+        return time.monotonic() < self.until
+
+    def note(self, ok: bool) -> None:
+        self.failures = 0 if ok else self.failures + 1
+        if self.failures >= REST_AFTER:
+            self.until = time.monotonic() + REST_S
+
+
+_rests: dict[str, Rest] = {}
+
+
 class RoutedProvider:
     supports_audio_in = False
 
-    def __init__(self, fast, strong, first_text_s: float = FIRST_TEXT_S):
+    def __init__(self, fast, strong, first_text_s: float = FIRST_TEXT_S, rest: Rest | None = None):
         self.fast = fast
         self.strong = strong
+        self.rest = rest if rest is not None else _rests.setdefault(str(getattr(fast, "name", "")), Rest())
         self.first_text_s = first_text_s
         self.supports_images = getattr(strong, "supports_images", True)
         # One space for the whole task: the user's provider's.
@@ -61,7 +88,7 @@ class RoutedProvider:
 
     def route(self, fast: bool) -> str:
         """Pick the planner for the next turn; returns its lane name."""
-        self.lane = self.used = "fast" if fast else "strong"
+        self.lane = self.used = "fast" if fast and not self.rest.resting() else "strong"
         self.failed = False
         self.why = ""
         self.fast_ms = None
@@ -108,6 +135,7 @@ class RoutedProvider:
                         sent = sent or bool(chunk.strip())
                         yield chunk
                 if sent:
+                    self.rest.note(True)
                     return
                 self.why = "the fast model wrote nothing"
             except TimeoutError:
@@ -124,6 +152,7 @@ class RoutedProvider:
                     except Exception:
                         pass
             self.failed = True
+            self.rest.note(False)
             self.fast_ms = (time.monotonic() - t0) * 1000
             if sent:
                 return  # what it wrote stands; the brain plans the rest with the user's provider
