@@ -97,6 +97,11 @@ fn xvfb_end_to_end() {
         canvas.rgb.chunks(3).any(is_red),
         "the other app shows in a full-screen frame"
     );
+    // Both GTK windows expose a password entry. A full frame checks both,
+    // while Private mode only asks the bound application.
+    let mut mask = DbusSource::connect().unwrap();
+    assert_eq!(mask.passwords(None).unwrap().len(), 2);
+    assert_eq!(mask.passwords(Some(target)).unwrap().len(), 1);
     let frame = full.grab(1, &plan).unwrap();
     assert_eq!(&frame.jpeg[..2], &[0xff, 0xd8]);
 
@@ -190,6 +195,13 @@ fn xvfb_end_to_end() {
         seen.iter().all(|u| u.tag == EVENT_TAG),
         "XTest input is tagged as the agent's: {seen:?}"
     );
+
+    let down = PlannedEvent::KeyDown { key: "shift".into() };
+    xtest.post(&[down], Mode::Drive, None).unwrap();
+    assert_eq!(xtest.held(), ["shift"]);
+    assert_eq!(xtest.let_go().unwrap(), ["shift"]);
+    assert!(xtest.held().is_empty());
+    xtest.post(&esc, Mode::Drive, None).unwrap();
 
     // 7. The whole client against the real brain (fake model), Private mode.
     if let Ok(python) = std::env::var("FLICK_PYTHON") {

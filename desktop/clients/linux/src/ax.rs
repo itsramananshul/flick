@@ -141,7 +141,9 @@ impl Accessibility for FrontAx {
         r: [f64; 4],
         f: [u32; 2],
     ) -> Result<Option<Vec<flick_client_core::privacy::ScreenPart>>, String> {
-        let Some(t) = self.x.front() else { return Ok(None) };
+        let Some(t) = self.x.front() else {
+            return Ok(Some(Vec::new()));
+        };
         let roots = self.ax.tree(t, r, f)?;
         if self.x.front() != Some(t) {
             return Ok(Some(Vec::new()));
