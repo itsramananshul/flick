@@ -430,6 +430,10 @@ public final class Executor {
     /// the page (a form, a message). True at once in any app but a browser.
     func addressFieldReady() -> Bool {
         guard activeBrowser() != nil, let pid = frontmostPID() else { return true }
+        return waitForAddressField(pid)
+    }
+
+    func waitForAddressField(_ pid: pid_t) -> Bool {
         let deadline = Date().addingTimeInterval(addressFieldWait)
         while true {
             if addressFieldFocused(pid) { return true }
@@ -704,6 +708,25 @@ public final class Executor {
         }
     }
 
+    // Window Server lists the frontmost on-screen window first. Ignore
+    // helper processes and floating panels when choosing a browser.
+    var visibleBrowserPIDs: () -> [pid_t] = {
+        let regular = Set(NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isHidden
+        }.map(\.processIdentifier))
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        return (windows as? [[String: Any]] ?? []).compactMap { row in
+            guard let pid = row[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid),
+                  row[kCGWindowLayer as String] as? Int == 0,
+                  (row[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return nil }
+            return pid
+        }
+    }
+
+    var raiseBrowser: (pid_t) -> Void = { pid in
+        _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+    }
+
     /// The standard Get URL event, addressed to one running process. Never
     /// request Automation access or retry by bundle path on refusal.
     var sendWebLink: (URL, pid_t) -> Bool = { url, pid in
@@ -811,19 +834,26 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if case .link(let url, let browser?) = target {
-            let instances = browserPIDs(browser)
+        if case .link(let url, let selected) = target, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+           let browser = selected ?? defaultHandler(url) {
+            let instances = browserPIDs(browser.standardizedFileURL)
             if instances.count > 1 {
                 let pid: pid_t
                 if targetApp != nil {
                     guard let bound = boundTarget(), targetAlive(bound) else { return fail("off_target_app") }
                     pid = bound.pid
-                } else {
-                    guard let front = frontmostPID() else { return fail("open_failed") }
+                } else if let front = frontmostPID(), instances.contains(front) {
                     pid = front
+                } else if let visible = visibleBrowserPIDs().first(where: instances.contains) {
+                    pid = visible
+                } else {
+                    return fail("open_failed")
                 }
-                guard instances.contains(pid), sendWebLink(url, pid) else { return fail("open_failed") }
-                return ExecOutcome(ok: true, via: "apple-event", postedAt: t, observed: ["open": kind])
+                guard instances.contains(pid) else { return fail("off_target_app") }
+                let sent = sendWebLink(url, pid)
+                if frontmostPID() != pid { raiseBrowser(pid) }
+                if !sent && !openInNewTab(url, pid: pid) { return fail(Self.addressBarMissed) }
+                return ExecOutcome(ok: true, via: sent ? "apple-event" : "pid-events", postedAt: t, observed: ["open": kind])
             }
         }
         if let err = performOpen(target, mode == .drive) { return fail(err) }
@@ -840,6 +870,32 @@ public final class Executor {
             bringForward(app)
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+    }
+
+    /// With no Automation grant, stay in the chosen process. Never type a
+    /// URL into page content or send Return after focus has moved.
+    func openInNewTab(_ url: URL, pid: pid_t) -> Bool {
+        guard held.names.isEmpty, waitFrontmost(pid) else { return false }
+        let bound = boundTarget()
+        if targetApp != nil && bound?.pid != pid { return false }
+        let previous = keyPID
+        keyPID = pid
+        defer { keyPID = previous }
+        func send(_ command: Command, needsField: Bool = false) throws {
+            var state = held
+            let events = try EventPlanner.plan(command, mapping: nil, held: &state)
+            try postAll(events, to: .process(pid)) { [self] in
+                frontmostPID() == pid && (bound.map(targetAlive) ?? true) && (!needsField || addressFieldFocused(pid))
+            }
+        }
+        do {
+            try send(.press(keys: ["cmd", "t"]))
+            try send(.press(keys: ["cmd", "l"]))
+            guard waitForAddressField(pid) else { return false }
+            try send(.type(text: url.absoluteString), needsField: true)
+            try send(.press(keys: ["return"]), needsField: true)
+            return true
+        } catch { return false }
     }
 
     // MARK: - copy X Y W H

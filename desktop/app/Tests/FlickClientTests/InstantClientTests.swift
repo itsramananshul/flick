@@ -10,8 +10,8 @@ import Testing
 @Suite struct InstantClientTests {
     final class Opens { var calls: [(OpenTarget, Bool)] = [] }
 
-    func executor(_ mode: InputMode, target: String? = nil, opens: Opens) -> Executor {
-        let e = Executor(mode: mode, targetApp: target)
+    func executor(_ mode: InputMode, target: String? = nil, opens: Opens, poster: RecordingPoster = RecordingPoster()) -> Executor {
+        let e = Executor(mode: mode, targetApp: target, poster: poster)
         e.resolveOpen = { name in
             switch name.lowercased() {
             case "safari": return .app(path: "/Applications/Safari.app")
@@ -24,6 +24,10 @@ import Testing
             opens.calls.append((t, activate))
             return nil
         }
+        e.visibleBrowserPIDs = { [] }
+        e.raiseBrowser = { _ in }
+        e.addressFieldFocused = { _ in false }
+        e.addressFieldWait = 0
         e.browserPIDs = { _ in [] }
         e.sendWebLink = { _, _ in Issue.record("unexpected link"); return false }
         e.activeBrowser = { nil }  // never the browser that happens to be in front where the tests run
@@ -131,6 +135,48 @@ import Testing
         e.sendWebLink = { _, _ in false }
         #expect(!e.execute(command, mapping: nil).ok)
         #expect(opens.calls.isEmpty)
+    }
+
+    @Test func aLinkFromAnotherAppOpensInTheFrontmostVisibleDefaultBrowser() {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        let browser = URL(fileURLWithPath: "/Applications/Fixture Browser.app")
+        e.defaultHandler = { _ in browser }
+        e.browserPIDs = { $0 == browser ? [17, 42, 51] : [] }
+        e.frontmostPID = { 99 }
+        e.visibleBrowserPIDs = { [99, 51, 42] }
+        var actions: [String] = []
+        e.sendWebLink = { _, pid in actions.append("send \(pid)"); return true }
+        e.raiseBrowser = { actions.append("raise \($0)") }
+        #expect(e.execute(.open(target: "https://example.org"), mapping: nil).ok)
+        #expect(actions == ["send 51", "raise 51"])
+        #expect(opens.calls.isEmpty)
+    }
+
+    @Test func refusedAutomationOpensANewTabOnlyInTheChosenProcess() {
+        let opens = Opens(), poster = RecordingPoster()
+        let e = executor(.drive, opens: opens, poster: poster)
+        e.activeBrowser = { URL(fileURLWithPath: "/Applications/Fixture Browser.app") }
+        e.browserPIDs = { _ in [17, 42] }
+        e.visibleBrowserPIDs = { [42] }
+        var front: pid_t = 99
+        e.frontmostPID = { front }
+        e.raiseBrowser = { front = $0 }
+        e.sendWebLink = { _, _ in false }
+        e.addressFieldFocused = { $0 == 42 }
+        let link = Command.open(target: "https://example.org/path")
+        #expect(e.execute(link, mapping: nil).ok)
+        #expect(front == 42 && opens.calls.isEmpty)
+        #expect(poster.log.contains { $0.0.kind == .unicode })
+        #expect(poster.log.allSatisfy { $0.1 == .process(42) })
+        poster.clear()
+        e.addressFieldFocused = { _ in false }
+        #expect(!e.execute(link, mapping: nil).ok)
+        #expect(!poster.log.contains { $0.0.kind == .unicode || $0.0.key == "return" })
+        poster.clear()
+        e.addressFieldFocused = { _ in front = 17; return true }
+        #expect(!e.execute(link, mapping: nil).ok)
+        #expect(!poster.log.contains { $0.0.kind == .unicode })
     }
 
     @Test func duplicatePrivateBrowserUsesOnlyTheLiveCaptureBinding() {
