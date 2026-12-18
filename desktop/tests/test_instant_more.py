@@ -65,7 +65,8 @@ def test_clipboard_chords(text, mac, other):
 @pytest.mark.parametrize("text", ["pause", "Pause.", "resume", "play", "pause the video", "pause it", "play/pause"])
 def test_play_and_pause_are_the_media_key_on_the_mac(text):
     assert lines(text, platform="macos") == ["press playpause"]
-    assert lines(text, platform="windows") is None  # the Windows client has no such key yet
+    assert lines(text, platform="windows") == ["press playpause"]
+    assert lines(text, platform="linux") is None  # the Linux client has no such key yet
     assert parse_combo("playpause") == ["playpause"]
 
 

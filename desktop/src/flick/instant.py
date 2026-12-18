@@ -27,7 +27,7 @@
                                   safety gate asks first in Auto, as for any close
     copy | paste | cut | select all | redo
                                -> press cmd+c | cmd+v | cmd+x | cmd+a | cmd+shift+z (ctrl off macOS)
-    pause | play | resume      -> press playpause (the media key; macOS clients)
+    pause | play | resume      -> press playpause (the media key; macOS and Windows)
     search for <words> | google <words> | look up <words>
                                -> press cmd+l, type "<words>", press del, press return
                                   only in a known browser; "search for X on YouTube" or
@@ -454,8 +454,8 @@ def match(
                 return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
 
-    if _MEDIA.match(low) and resolve_platform(platform) == "macos":
-        # The Mac clients post the media key; the others do not have it yet.
+    if _MEDIA.match(low) and resolve_platform(platform) in ("macos", "windows"):
+        # These clients post the media key; the Linux client does not have it yet.
         return Intent("press", keys=("playpause",))
 
     m = _SEARCH.match(s)
