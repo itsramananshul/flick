@@ -124,16 +124,6 @@ public struct UtteranceDetector: Sendable {
 
         public init() {}
 
-        /// The mic button's one request. The brain joins no pieces here, so a
-        /// short pause inside a sentence is waited out a little longer.
-        public static var oneRequest: Tuning {
-            var t = Tuning()
-            t.endSilenceMs = 900
-            t.maxUtteranceMs = 110_000
-            t.belowSpeechDB = 14
-            return t
-        }
-
         var frameSamples: Int { sampleRate * frameMs / 1000 }
     }
 

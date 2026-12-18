@@ -88,17 +88,17 @@ private func watchState(_ mic: FakeMic) -> AppState {
     #expect(stalledAgain)
 }
 
-// MARK: - Push to talk
+// MARK: - The microphone on
 
-@MainActor @Test func pushToTalkWarnsWhenNoPCMArrivesAndClearsOnRecovery() {
+@MainActor @Test func theMicrophoneWarnsWhenNoPCMArrivesAndClearsOnRecovery() {
     let mic = FakeMic()
     let state = watchState(mic)
     var now: TimeInterval = 100
     state.audioClock = { now }
 
-    state.startListening()
-    #expect(state.listening && mic.starts == 1)
-    #expect(state.overlay.model.state == .listening)
+    state.startHandsFree()
+    #expect(state.handsFree && mic.starts == 1)
+    #expect(state.overlay.model.state == .idle)
 
     now += 2.1
     state.checkMicrophoneAudio()
@@ -109,42 +109,42 @@ private func watchState(_ mic: FakeMic) -> AppState {
     state.checkMicrophoneAudio()
     #expect(state.overlay.model.labelText == AppState.noAudioWarning)
 
-    // Silent PCM still counts and clears the warning back to Listening.
+    // Silent PCM still counts and clears the warning: the live dot says the microphone is on.
     mic.emit(Data(repeating: 0, count: 1920))
-    #expect(state.overlay.model.state == .listening)
+    #expect(state.overlay.model.state == .idle)
     now += 1
     state.checkMicrophoneAudio()
-    #expect(state.overlay.model.state == .listening)
+    #expect(state.overlay.model.state == .idle)
 
-    state.stopListening()
-    #expect(!state.listening && mic.stops == 1)
-    #expect(state.overlay.model.state == .thinking)
+    state.stopHandsFree()
+    #expect(!state.handsFree && mic.stops == 1)
+    #expect(state.overlay.model.state == .idle)
 }
 
-@MainActor @Test func shortPressStopsWithoutWarningAndLateCallbackIsIgnored() {
+@MainActor @Test func turningItOffSoonStopsWithoutWarningAndLateCallbackIsIgnored() {
     let mic = FakeMic()
     let state = watchState(mic)
     var now: TimeInterval = 10
     state.audioClock = { now }
 
-    state.startListening()
+    state.startHandsFree()
     let oldChunk = mic.onChunk
     now += 1
-    state.stopListening()
-    #expect(state.overlay.model.state == .thinking)
+    state.stopHandsFree()
+    #expect(state.overlay.model.state == .idle)
 
     now += 5
     state.checkMicrophoneAudio()
-    #expect(state.overlay.model.state == .thinking, "a stopped short press never warns")
+    #expect(state.overlay.model.state == .idle, "a microphone that was turned off never warns")
 
-    state.startListening()
+    state.startHandsFree()
     now += 0.5
     oldChunk?(Data([0, 0]))  // late callback from the earlier capture run
     now += 1.6  // 2.1 s since the new run started, with no new-run PCM
     state.checkMicrophoneAudio()
     #expect(state.overlay.model.state == .error)
     #expect(state.overlay.model.labelText == AppState.noAudioWarning)
-    state.stopListening()
+    state.stopHandsFree()
 }
 
 @MainActor @Test func failedMicStartDoesNotLeaveTheWatchRunning() {
@@ -154,8 +154,8 @@ private func watchState(_ mic: FakeMic) -> AppState {
     var now: TimeInterval = 0
     state.audioClock = { now }
 
-    state.startListening()
-    #expect(!state.listening)
+    state.startHandsFree()
+    #expect(!state.handsFree)
     #expect(state.overlay.model.state == .error)
     #expect(state.overlay.model.labelText == "Microphone unavailable")
 
@@ -260,12 +260,12 @@ private func runOverlayErrorReset(_ state: AppState) {
     #expect(mic.stops == 1)
 }
 
-@MainActor @Test func pushToTalkStaysWarnedThroughTheOverlayResetAndThenStops() {
+@MainActor @Test func theMicrophoneStaysWarnedThroughTheOverlayResetAndThenStops() {
     let mic = FakeMic()
     let state = watchState(mic)
     var now: TimeInterval = 10
     state.audioClock = { now }
-    state.startListening()
+    state.startHandsFree()
 
     now += 2.1
     state.checkMicrophoneAudio()
@@ -276,7 +276,7 @@ private func runOverlayErrorReset(_ state: AppState) {
 
     now = 10 + AppState.micStopAfter
     state.checkMicrophoneAudio()
-    #expect(!state.listening && mic.stops == 1, "push to talk stops listening")
+    #expect(!state.handsFree && mic.stops == 1, "push to talk stops listening")
     #expect(state.overlay.model.labelText == AppState.talkMicStopped)
 }
 

@@ -22,6 +22,9 @@ import SwiftUI
 //   FLICK_TEST_HOME=DIR Flick      a build from the repository only: its own settings, history
 //                                     and log, never the user's (AppLog.swift). Use it for
 //                                     every run beside an installed Flick.
+//   FLICK_TEST_LOCK=PREFIX Flick   with FLICK_TEST_HOME: lock and sleep are heard as the notices
+//                                     PREFIX.locked, .unlocked, .sleep and .wake, which no other
+//                                     app listens for, and not from the system (LockWatch.swift)
 //   FLICK_UPDATE_FEED=URL Flick    the same builds: a test's release JSON for Settings > Updates
 //   FLICK_TEST_AUDIO=FILE Flick    tests only: FILE (WAV or AIFF, any rate) is heard in place
 //                                     of the microphone, at its pace, once the brain connects,
@@ -76,23 +79,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The microphone is not open on a locked or sleeping Mac (AppState.micPauseBegan).
+    private var lockWatch: LockWatch?
+
     func watchLockAndSleep() {
-        let lock = DistributedNotificationCenter.default()
-        let work = NSWorkspace.shared.notificationCenter
-        let watch: [(NotificationCenter, Notification.Name, MicPause.Reason, Bool)] = [
-            (lock, Notification.Name("com.apple.screenIsLocked"), .locked, true),
-            (lock, Notification.Name("com.apple.screenIsUnlocked"), .locked, false),
-            (work, NSWorkspace.willSleepNotification, .asleep, true),
-            (work, NSWorkspace.didWakeNotification, .asleep, false),
-        ]
-        for (center, name, reason, began) in watch {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let state = self?.state else { return }
-                    began ? state.micPauseBegan(reason) : state.micPauseEnded(reason)
-                }
-            }
+        var source = LockWatch.Source()
+        // Tests only, with settings of their own: notices of their own, which no other app hears.
+        if AppState.store !== UserDefaults.standard, let prefix = ProcessInfo.processInfo.environment["FLICK_TEST_LOCK"],
+           !prefix.isEmpty {
+            source = .named(prefix)
         }
+        lockWatch = LockWatch(
+            source, began: { [weak self] in self?.state.micPauseBegan($0) },
+            ended: { [weak self] in self?.state.micPauseEnded($0) })
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -118,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         strip.show()
         watchLockAndSleep()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
-            .combineLatest(state.$label, state.$listening, state.$handsFree)
+            .combineLatest(state.$label, state.$handsFree)
             .sink { [weak self] _ in
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }

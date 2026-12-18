@@ -52,7 +52,7 @@ private func shortRecording() throws -> URL {
     #expect(!s.handsFree, "a real click starts it")
     s.recordedSpeechStarted = false
     s.startRecordedSpeech(.button)
-    #expect(s.handsFree && !s.listening && s.recording == nil, "the one mode: no request is recorded to be sent on a click")
+    #expect(s.handsFree, "the one mode: the microphone turns on")
     s.startRecordedSpeech(.button)
     #expect(s.handsFree, "once per launch: a reconnect does not turn it off again")
     #expect(TestAudio.talk(env: [:]) == .button && TestAudio.talk(env: ["FLICK_TEST_TALK": "click"]) == .click)
@@ -84,5 +84,5 @@ private func shortRecording() throws -> URL {
     let mic = Mic()
     let s = rig(mic: mic)
     s.startRecordedSpeech()
-    #expect(mic.starts == 0 && !s.listening && !s.handsFree)
+    #expect(mic.starts == 0 && !s.handsFree)
 }

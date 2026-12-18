@@ -178,23 +178,55 @@ private final class Rig {
     #expect(!r.state.handsFree && r.mic.starts == 2)
 }
 
+@MainActor @Test func lockAndSleepAreHeardFromACentreOfTheTestsOwn() {
+    let r = Rig()
+    // A centre and names of the test's own: nothing here reaches another app.
+    let own = NotificationCenter()
+    var source = LockWatch.Source()
+    source.lock = own
+    source.work = own
+    source.locked = .init("test.locked")
+    source.unlocked = .init("test.unlocked")
+    source.sleep = .init("test.sleep")
+    source.wake = .init("test.wake")
+    let state = r.state
+    var watch: LockWatch? = LockWatch(source, began: { state.micPauseBegan($0) }, ended: { state.micPauseEnded($0) })
+    r.state.startHandsFree()
+    own.post(name: source.locked, object: nil)
+    #expect(!r.state.handsFree && !r.state.microphoneOpen, "locked: the microphone is closed")
+    own.post(name: source.sleep, object: nil)
+    own.post(name: source.unlocked, object: nil)
+    #expect(!r.state.handsFree, "unlocked but asleep")
+    own.post(name: source.wake, object: nil)
+    #expect(r.state.handsFree && r.mic.starts == 2)
+    // The system's own names mean nothing on this centre, and a watch that is gone hears nothing.
+    own.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+    #expect(r.state.handsFree)
+    watch = nil
+    own.post(name: source.locked, object: nil)
+    #expect(r.state.handsFree)
+    _ = watch
+}
+
+@MainActor @Test func theTestCopysLockNoticesHaveNamesOfTheirOwn() {
+    let s = LockWatch.Source.named("dev.flick.test.abc")
+    #expect(s.locked.rawValue == "dev.flick.test.abc.locked" && s.unlocked.rawValue == "dev.flick.test.abc.unlocked")
+    #expect(s.sleep.rawValue == "dev.flick.test.abc.sleep" && s.wake.rawValue == "dev.flick.test.abc.wake")
+    #expect(LockWatch.Source().locked.rawValue == "com.apple.screenIsLocked")
+}
+
 @MainActor @Test func theMicButtonTurnsTheMicrophoneOnAndOffAndSendsNothing() {
     let r = Rig()
     #expect(!r.state.handsFree, "off when the app starts")
     r.state.micButtonDown()
-    #expect(r.state.handsFree && !r.state.listening)
+    #expect(r.state.handsFree)
     #expect(r.mic.echoAtStart == [true])
-    r.state.micButtonUp()
-    #expect(r.state.handsFree, "nothing is held: letting go changes nothing")
     r.mic.say(quiet(300))
     r.mic.say(tone(600, dbfs: -20))
     r.mic.say(quiet(1_400))
     #expect(r.ends == 1, "the pause ended the utterance, not a click")
     r.mic.say(quiet(5_000))
     #expect(r.state.handsFree, "it stays on after what was said")
-    // The old recorder of one request cannot take the microphone meanwhile.
-    r.state.startListening()
-    #expect(!r.state.listening)
     r.state.micButtonTapped()
     #expect(!r.state.handsFree && r.ends == 1, "the click that turns it off sends nothing")
 }

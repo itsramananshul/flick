@@ -87,7 +87,7 @@ struct StripView: View {
         if model.confirm != nil { return .confirm }
         guard expanded else { return .idle }
         if strip.details { return .details }
-        if state.listening || model.state == .listening { return .listen }
+        if model.state == .listening { return .listen }
         if model.state.busy { return .step }
         if model.state == .done || model.state == .error { return .done }
         return .ask
@@ -220,11 +220,6 @@ struct StripView: View {
             Spacer(minLength: 6)
             if notch.present { finishHint }
             if state.micActive { micButton }
-            if state.listening {
-                Button("") { state.cancelListening() }
-                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
-                    .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
-            }
             // In the place of the ask line's controls, so the mic does not move
             // from under the pointer: the second click has to land on it.
             if !notch.present { askControls.fixedSize().hidden().overlay(alignment: .leading) { finishHint } }
@@ -736,12 +731,11 @@ struct StripView: View {
         .frame(height: 46)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.Strip.field))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(askFocused || state.listening ? Theme.Strip.signal : Theme.Strip.lineStrong,
-                          lineWidth: askFocused || state.listening ? 1.5 : 0.75))
+            .strokeBorder(askFocused ? Theme.Strip.signal : Theme.Strip.lineStrong,
+                          lineWidth: askFocused ? 1.5 : 0.75))
         .background(RoundedRectangle(cornerRadius: 17, style: .continuous)
-            .fill(Theme.Strip.signalGlow).padding(-3).opacity(askFocused || state.listening ? 1 : 0))
+            .fill(Theme.Strip.signalGlow).padding(-3).opacity(askFocused ? 1 : 0))
         .animation(.easeOut(duration: 0.15), value: askFocused)
-        .animation(.easeOut(duration: 0.15), value: state.listening)
         .animation(.easeOut(duration: 0.15), value: state.draft.isEmpty)
     }
 
@@ -1246,8 +1240,8 @@ struct ProgressDot: View {
 }
 
 /// A live waveform: bars that follow the microphone level.
-/// The mic button's press: it starts when the pointer goes down, so a hold
-/// can talk while it lasts (AppState.micButtonDown). ⌘D is a click.
+/// The mic button's press: the microphone turns on or off when the pointer
+/// goes down (AppState.micButtonDown). ⌘D does the same.
 struct MicPress: ViewModifier {
     let state: AppState
     @GestureState private var down = false
@@ -1255,7 +1249,7 @@ struct MicPress: ViewModifier {
     func body(content: Content) -> some View {
         content
             .gesture(DragGesture(minimumDistance: 0).updating($down) { _, down, _ in down = true })
-            .onChange(of: down) { _, d in d ? state.micButtonDown() : state.micButtonUp() }
+            .onChange(of: down) { _, d in if d { state.micButtonDown() } }
             .background {
                 Button("") { state.micButtonTapped() }
                     .buttonStyle(.plain).keyboardShortcut("d", modifiers: .command)

@@ -150,7 +150,8 @@ enum Shots {
             model.fly(to: CGPoint(x: 600, y: 400))  // out on the target, so the question sits at the cursor
             model.requestConfirm(id: "shot", summary: "Send the email to Sam Lee", countdown: 8)
         case "listening":
-            state.listening = true
+            state.handsFree = true
+            state.hearing = true
             model.set(state: .listening)
             model.transcript("open calculator and add forty seven and thirty eight")
             model.setMicLevel(0.6)
