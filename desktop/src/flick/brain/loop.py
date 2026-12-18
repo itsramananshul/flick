@@ -425,6 +425,22 @@ UNSEEN_LOOK = (
     "form says it was saved)? If so, reply with done alone. If it is still loading, wait. If it did not happen, do it "
     "now."
 )
+PLAYING_CLAIM = re.compile(r"\b(?:(?<!not )playing|playback (?:has )?started|now plays)\b", re.I)
+PLAY_REQUEST = re.compile(
+    r"\b(?:play|resume|watch|listen to)\b[^.!?]{0,100}\b"
+    r"(?:video|audio|clip|movie|film|recording|song|music|podcast|track|episode|stream)s?\b",
+    re.I,
+)
+PLAYER_BUSY = re.compile(
+    r"^(?:skip (?:this )?ads?|ad(?:vertisement)? (?:\d+ of \d+|playing)|buffering|loading (?:video|audio|media))\b",
+    re.I,
+)
+PLAYBACK_LOOK = (
+    "Check that the requested content itself is playing now. A click, a Pause button, moving ads or sound alone "
+    "do not prove that. Look for the requested content and its progress. If there is a spinner, buffering or an "
+    "ad, wait and check again. Do not toggle a running player. If still unclear, write done "
+    '"unconfirmed: ..." and say what is on screen instead of claiming playback.'
+)
 AFTER_REJECTED = "The lines after the rejected one did not run either. Go on from that step."
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
@@ -898,6 +914,8 @@ class Brain:
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
         self._looked_for = ""  # the done summary the next turn was asked to check
         self._claim = ""  # what this turn was about to say right before its done
+        self._tracing_turn = 0  # the first observation after a batch of number keys
+        self._checking_playback = False
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
         self._tried = False  # something of this task was carried out
@@ -2124,6 +2142,7 @@ class Brain:
                 self._tried = True
                 if cmd.verb != "open":
                     self._resume_unseen = False
+                self._results_checked.clear()
                 self._note_entered(cmd)
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
@@ -2635,6 +2654,12 @@ class Brain:
                             held[2].cancel()
                         self._claim = held[0].args["text"]
                         self._log("claim_held", turn=turn, line=held[0].raw)
+                    elif item is None and self._playback_pending(held[0].args["text"]):
+                        # A spoken success claim also needs evidence before
+                        # it reaches the user, even without a done line.
+                        if held[2] is not None:
+                            held[2].cancel()
+                        self._done_summary = held[0].args["text"]
                     elif (
                         item is None
                         and self._turn_verbs <= {"say", "note", "task"}
@@ -2655,6 +2680,7 @@ class Brain:
                         self._edited
                         or self._changes_content()
                         or self._gives_up(cmd.args["text"], turn)
+                        or self._playback_pending(cmd.args["text"])
                         or self._new_result(cmd.args["text"], turn)
                     )
                 ):
@@ -2901,14 +2927,18 @@ class Brain:
 
     def _new_result(self, text: str, turn: int) -> set[str]:
         """The numbers in `text` that are in neither the request nor what was
-        entered, when the task did enter numbers: a result the app worked out
+        entered, even when no input ran: a result the app may have worked out
         from them (a sum, a conversion, a total). It is only as good as the
         steps before it, and nobody has traced it back to them yet. Live: 198
         read off a calculator correctly, with an "=" left out on the way."""
         if self.cfg.guide or self.cfg.dry_run or turn >= self.cfg.max_turns or self._looks >= LOOKS_MAX:
             return set()
+        if turn == self._tracing_turn and not self._turn_actions:
+            return set()  # this observation already compares both screens and the exact input sequence
         entered = numbers(self._entered)
-        if not entered:
+        # On resume the existing check also covers nonnumeric claims.
+        # With nonnumeric input, a number may just be a lookup result.
+        if not entered and (self._entered or self._resume_unseen or self._edited):
             return set()
         return numbers(text) - entered - numbers(" ".join([self.task, *self.transcript])) - self._results_checked
 
@@ -2919,7 +2949,14 @@ class Brain:
         self._edited = False
         self.print("result not reported yet: it is traced back to the steps that ran")
         self._log("result_look", turn=turn, steps=len(self.confirmed))
-        self.feedback.append(RESULT_LOOK.format(steps="; ".join(self.confirmed[-60:])))
+        if not self._entered:
+            self.feedback.append(
+                "No input was entered. Check the number against the current screen. A number you can work out "
+                "yourself does not prove the requested work happened in the app. If the result is already visible, "
+                "do not repeat it. Otherwise carry out the missing steps or say what cannot be verified."
+            )
+        else:
+            self.feedback.append(RESULT_LOOK.format(steps="; ".join(self.confirmed[-60:])))
 
     def _another_way(self, unsure: bool = False) -> None:
         """Once per task: one way that failed, or a result that is not there,
@@ -3099,6 +3136,35 @@ class Brain:
         clicks = sum(v in ("click", "double") for v in verbs)
         typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
         return clicks > 1 or (clicks == 1 and (typed > self._types_read or self._off_list()))
+
+    def _playback_pending(self, text: str) -> bool:
+        """Require a look after starting playback, and while the player
+        explicitly reports an interruption. A search result about ads
+        or an unrelated loading document is not a player status."""
+        if self.cfg.guide or self.cfg.dry_run:
+            return False
+        if any(line.startswith("media play") for line in self._turn_actions):
+            return True
+        if not self._checking_playback and not PLAYING_CLAIM.search(text):
+            if not PLAY_REQUEST.search(self.task) or re.search(r"\b(?:pause|stop|failed|couldn.t|unable)\b", text, re.I):
+                return False
+        if self._turn_actions or not self._checking_playback:
+            return True
+        if not self.table:
+            return False
+        for el in self.table.elements.values():
+            role, label = element_role(el), element_name(el)
+            if role in {"statictext", "text", "status"}:
+                label = label or str(el.get("value") or "").strip()
+                if PLAYER_BUSY.match(label):
+                    return True
+            if role in {"progressindicator", "progressbar", "busyindicator"} and label.lower().strip(".… ") in {
+                "loading", "buffering", "please wait"
+            }:
+                return True
+            if role in {"button", "status", "progressindicator", "progressbar", "busyindicator"} and PLAYER_BUSY.match(label):
+                return True
+        return False
 
     def _result_unseen(self) -> bool:
         """The turn that wrote done also took a step whose effect only the
@@ -3348,6 +3414,8 @@ class Brain:
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
             if (changed is not None or moved) and self._last_mutating_cmd is not None:
+                if self._last_mutating_cmd.verb == "open" and self._opened:
+                    await self._wait_for_controls()
                 await self._settle_page(self._last_mutating_cmd)
             if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
@@ -3368,6 +3436,23 @@ class Brain:
                     )
             self._last_mutating_cmd = None
         return no_change
+
+    async def _wait_for_controls(self) -> None:
+        """A launch can change the menu bar before the window arrives.
+        Wait only for a fresh, usable table, never for a particular app."""
+        if not self._opened or self.elements is None or self._seq_at_mutation is None:
+            return
+        deadline = self.clock.now() + 0.8
+        while self.clock.now() < deadline and not self._stopping():
+            frame = self.ring.newest()
+            if frame and frame.seq > self._seq_at_mutation:
+                table = self.elements.for_frame(frame.width, frame.height)
+                if table and table.frame_seq >= frame.seq:
+                    if any(el.get("system") for el in table.elements.values()):
+                        return
+                    if not self._app_check() and table.controls():
+                        return
+            await asyncio.sleep(SHORTCUT_POLL_S)
 
     async def _settle_page(self, cmd: Command) -> None:
         """After a click, Return or scroll changed the screen: wait until it
@@ -3847,14 +3932,16 @@ class Brain:
                 # A pause can come before the first input. A result worked out
                 # from the request alone is not evidence of work in the app.
                 resumed = self._resume_unseen and not self._looks and not (self.cfg.guide or self.cfg.dry_run)
-                unseen = not self._edited and not unsure and (resumed or self._result_unseen())
+                playback = not unsure and self._playback_pending(f"{summary} {self._claim}")
+                unseen = not unsure and (playback or (not self._edited and (resumed or self._result_unseen())))
                 if unseen and self._looks < LOOKS_MAX and turn < self.cfg.max_turns:
                     # Live: a page still empty was clicked, "Opened a video", done.
                     self._looks += 1
                     self._looking = self._want_picture = True
                     self.print("done not taken yet: nobody has seen what the last step did")
-                    self._log("done_look", turn=turn, reason="resume" if resumed else "unseen")
-                    self.feedback.append(
+                    self._checking_playback = playback
+                    self._log("done_look", turn=turn, reason="resume" if resumed else "playback" if playback else "unseen")
+                    check = (
                         "You have taken no step inside the app since the pause. Check the current screen. "
                         "A result you can infer from the request does not count as doing the work. "
                         "If the requested result is already visible, reply with done alone. Otherwise carry out "
@@ -3862,6 +3949,7 @@ class Brain:
                         'write done "unconfirmed: ..." and say what you could not verify.'
                         if resumed else UNSEEN_LOOK
                     )
+                    self.feedback.append(check + " " + PLAYBACK_LOOK if playback else check)
                     self._looked_for = summary
                     if self._after_repeat(changes0, result) or self._done_refused(
                         result, summary, "nobody has seen what its last step did"
@@ -3939,6 +4027,17 @@ class Brain:
             # Let the screen react before the next observation.
             self._unverified_dones = 0  # a turn that did not claim done ends the run of refusals
             await self._settle()
+            # A batch of keys entering numbers often ends in a result.
+            # Trace it on the first fresh screen instead of asking for a
+            # tentative answer first. Any further input needs a new check.
+            if (
+                not (self.cfg.guide or self.cfg.dry_run or self._looks or self._edited or self._turn_rejected)
+                and turn < self.cfg.max_turns and len(self._turn_actions) > 1
+                and all(line.startswith("press ") for line in self._turn_actions)
+                and numbers(self._entered)
+            ):
+                self._tracing_turn = turn + 1
+                self._check_result(set(), self._tracing_turn)
             if self._after_repeat(changes0, result):
                 break
         result.turns = turn

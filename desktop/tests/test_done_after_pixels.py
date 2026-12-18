@@ -308,3 +308,93 @@ def test_resume_after_acting_and_an_ordinary_answer_need_no_extra_turn():
     brain, provider = live(['done "The title is Spring."\n'])
     assert asyncio.run(brain.run("Read the title")).status == "done"
     assert len(provider.calls) == 1
+
+
+def test_no_entry_numeric_claim_needs_screen_evidence_only_once():
+    brain, provider = live(['done "The total is 87."\n', 'done "The total is 87."\n'])
+    result = asyncio.run(brain.run("Work out 56 plus 31"))
+    assert result.status == "done" and len(provider.calls) == 2
+    assert "No input was entered" in provider.calls[1]["messages"][1].content
+    assert provider.calls[1]["images"]
+
+
+def test_playback_looks_again_after_a_claim_with_no_last_click():
+    brain, provider = live(['say "It is playing."\ndone "Started."\n', 'done "The requested content is playing."\n'])
+    result = asyncio.run(brain.run("Play the first video"))
+    assert result.summary == "The requested content is playing." and not brain.said
+    assert "spinner" in provider.calls[1]["messages"][1].content
+    assert provider.calls[1]["images"]
+
+
+@pytest.mark.parametrize("role, name", [("AXButton", "Skip ad"), ("status", "Buffering"), ("progressbar", "Loading video")])
+def test_playback_does_not_pass_while_the_player_is_busy(role, name):
+    brain, _ = live([])
+    brain._checking_playback = True
+    brain.table = SimpleNamespace(elements={1: {"role": role, "title": name}})
+    assert brain._playback_pending("Done")
+    brain.table.elements[1]["role"] = "link"
+    assert not brain._playback_pending("Done")
+    brain.table.elements[1] = {"role": "button", "title": "Pause"}
+    assert not brain._playback_pending("Playing")
+
+
+def test_open_waits_for_a_fresh_control_after_the_menu_bar_appears():
+    from flick.elements import ElementStore, ElementTable
+
+    async def run():
+        brain, _ = live([])
+        brain._opened_app = True
+        brain._opened = "Editor"
+        brain._seq_at_mutation = brain.ring.newest().seq
+        brain.elements = ElementStore()
+        brain.ring.push(Frame(b"new", 1280, 831, brain.clock.now(), display=DISPLAY))
+        seq = brain.ring.newest().seq
+        button = {"role": "AXButton", "title": "New"}
+        brain.elements.put(ElementTable("first", seq, 1280, 831, {1: dict(button, layer="menubar")}))
+        pending = asyncio.create_task(brain._wait_for_controls())
+        await asyncio.sleep(0.05)
+        assert not pending.done()
+        brain.elements.put(ElementTable("ready", seq, 1280, 831, {1: button}))
+        await asyncio.wait_for(pending, 0.3)
+
+    asyncio.run(run())
+
+
+def test_a_player_stuck_loading_cannot_confirm_even_a_repeated_claim():
+    from flick.elements import ElementTable
+
+    brain, _ = live(['say "It is playing."\n'] + ['done "It is playing."\n'] * 4, early_done_threshold=None)
+
+    async def table(seq, width, height, **kwargs):
+        spinner = {"role": "AXProgressIndicator", "title": "Loading…", "x": 2, "y": 5, "w": 12, "h": 12}
+        return ElementTable(str(seq), seq, width, height, {1: spinner})
+
+    brain.elements = SimpleNamespace(wait_for=table)
+    result = asyncio.run(brain.run("Play the recording"))
+    assert result.status == "unverified"
+    assert not brain.said
+
+def test_started_without_the_word_playing_also_checks_for_ad_breaks():
+    brain, _ = live([])
+    brain.task = "Play the city tour video"
+    assert brain._playback_pending("Started the city tour video.")
+    brain._checking_playback = True
+    brain.table = SimpleNamespace(elements={1: {"role": "AXStaticText", "value": "Ad 1 of 2"}})
+    assert brain._playback_pending("Started.")
+    brain.table.elements[1]["value"] = "City tour"
+    assert not brain._playback_pending("Started.")
+
+
+def test_number_keys_trace_the_result_on_the_first_observation():
+    brain, provider = live(['press 2\npress return\n', 'done "The total is 83."\n'])
+    result = asyncio.run(brain.run("Enter 2 and tell me the total"))
+    assert result.summary == "The total is 83." and len(provider.calls) == 2
+    assert "lead to it" in provider.calls[1]["messages"][1].content
+    assert provider.calls[1]["images"] == 2
+
+
+def test_new_input_invalidates_the_first_result_look():
+    brain, provider = live(['press 2\npress return\n', 'press 3\ndone "The total is 83."\n', 'done "It is 84."\n', 'done "It is 84."\n'])
+    result = asyncio.run(brain.run("Enter 2 and tell me the total"))
+    assert "lead to it" in provider.calls[2]["messages"][1].content
+    assert result.summary == "It is 84."
