@@ -274,6 +274,8 @@ pub struct Point {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ClientState {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ax_focus: Option<brain::AxFocus>,
     pub held: Vec<String>,
     /// The target's name when it is frontmost, else null: never another app's name.
     pub frontmost_app: Option<String>,

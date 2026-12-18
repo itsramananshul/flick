@@ -22,6 +22,10 @@ pub trait Capture {
     /// coordinates (X11) or cannot change (portal snapshots). The session
     /// calls this at the top of every capture cycle.
     fn refresh(&mut self) {}
+    /// Focus read during the last grab. Never includes a field value.
+    fn focus(&self) -> Option<crate::protocol::brain::AxFocus> {
+        None
+    }
     fn displays(&self) -> Vec<DisplayInfo>;
     /// `[x, y, w, h]` of a display in global points.
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;

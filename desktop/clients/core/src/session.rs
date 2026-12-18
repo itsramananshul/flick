@@ -200,6 +200,7 @@ pub struct Client<T: Transport> {
     pub sound_playing: Option<bool>,
     /// Report the state again after this long, also when it is the same.
     pub state_every: Option<Duration>,
+    focus: Option<crate::protocol::brain::AxFocus>,
     state_sent: Instant,
     front: Option<TargetBinding>,
     /// An app `open` started, until it is seen in front: its name, whether
@@ -252,6 +253,7 @@ impl<T: Transport> Client<T> {
             hold: None,
             sound_playing: None,
             state_every: None,
+            focus: None,
             state_sent: Instant::now(),
             front: None,
             opening: None,
@@ -436,6 +438,10 @@ impl<T: Transport> Client<T> {
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
             return Ok(false);
         }
+        self.focus = self.b.capture.focus().map(|mut focus| {
+            focus.after_cmd = self.results.last().map(|r| r.cmd_id.clone());
+            focus
+        });
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
@@ -1207,6 +1213,7 @@ impl<T: Transport> Client<T> {
     pub fn send_state(&mut self, held: Vec<String>, pointer: Point, front: Option<&FrontApp>) -> Result<(), String> {
         let hold = self.hold.filter(|(_, since)| self.now() - since >= HOLD_REPORTED);
         let state = ClientState {
+            ax_focus: self.focus.clone(),
             held,
             frontmost_app: privacy::frontmost_for_wire(front, &self.cfg.scope),
             pointer,
