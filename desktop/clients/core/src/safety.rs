@@ -95,8 +95,8 @@ pub enum Decision {
     KillAll,
 }
 
-/// How long after the user stops speaking to Flick (or lets go of the talk
-/// key) their input still counts as talking to Flick, in seconds.
+/// How long after the user stops speaking to Flick a moving pointer still
+/// counts as talking to Flick, in seconds.
 pub const AFTER_SPEECH: f64 = 0.5;
 /// Straight-line travel (physical pixels) motion needs inside the window
 /// before it is the user taking over (`MouseMoveTo`).
@@ -108,7 +108,8 @@ const MOVE_COUNT: usize = 3;
 pub struct InputArbiter {
     pub kill: KillSwitch,
     moves: Vec<(f64, Option<(i32, i32)>)>,
-    /// Input before this time (the events' clock) is the user talking to Flick.
+    /// Pointer motion before this time (the events' clock) is the user
+    /// talking to Flick.
     quiet_until: f64,
 }
 
@@ -128,9 +129,10 @@ impl InputArbiter {
     }
 
     /// The user started (`true`) or stopped speaking to Flick at `t` (the
-    /// events' clock). From the start until `AFTER_SPEECH` after the end only
-    /// Esc counts: a hand on the mouse or the talk keys being let go is part
-    /// of talking to Flick.
+    /// events' clock). From the start until `AFTER_SPEECH` after the end a
+    /// hand moving the mouse is part of talking to Flick. A key, a click or a
+    /// scroll still takes over: the microphone stays on, so speech (or a
+    /// television) can go on for as long as the task does.
     pub fn speaking(&mut self, on: bool, t: f64) {
         self.quiet_until = if on { f64::INFINITY } else { t + AFTER_SPEECH };
         self.moves.clear();
@@ -153,7 +155,7 @@ impl InputArbiter {
         if matches!(e.kind, UserEventKind::Modifier | UserEventKind::OwnShortcut) {
             return Decision::Ignore;
         }
-        if e.t < self.quiet_until {
+        if e.t < self.quiet_until && matches!(e.kind, UserEventKind::MouseMove | UserEventKind::MouseMoveTo { .. }) {
             self.moves.clear();
             return Decision::Ignore;
         }
@@ -300,18 +302,21 @@ mod tests {
     }
 
     #[test]
-    fn input_while_speaking_and_half_a_second_after_is_talking_to_flick() {
+    fn a_moving_pointer_while_speaking_is_talking_to_flick_and_the_rest_takes_over() {
         let mut a = InputArbiter::new();
+        let sweep = |a: &mut InputArbiter, t: f64| {
+            (0..5)
+                .map(|i| a.observe(ev(UserEventKind::MouseMoveTo { x: i * 40, y: 0 }, t + f64::from(i) * 0.02), true))
+                .any(|d| d == Decision::Interrupt)
+        };
         a.speaking(true, 10.0);
-        assert_eq!(a.observe(ev(UserEventKind::MouseDown, 10.5), true), Decision::Ignore);
-        assert_eq!(a.observe(key(false, 11.0), true), Decision::Ignore);
+        assert!(!sweep(&mut a, 10.5));
+        assert_eq!(a.observe(ev(UserEventKind::MouseDown, 11.0), true), Decision::Interrupt);
+        assert_eq!(a.observe(ev(UserEventKind::Scroll, 11.1), true), Decision::Interrupt);
+        assert_eq!(a.observe(key(false, 11.2), true), Decision::Interrupt);
         a.speaking(false, 12.0);
-        assert_eq!(
-            a.observe(key(false, 12.3), true),
-            Decision::Ignore,
-            "inside the 0.5 s after"
-        );
-        assert_eq!(a.observe(key(false, 12.6), true), Decision::Interrupt);
+        assert!(!sweep(&mut a, 12.1), "inside the 0.5 s after");
+        assert!(sweep(&mut a, 12.6));
         // Esc twice works while speaking.
         let mut a = InputArbiter::new();
         a.speaking(true, 0.0);

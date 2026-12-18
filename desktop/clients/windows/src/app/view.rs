@@ -4,8 +4,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Ready,
-    /// The microphone is open (hold to talk, or hands-free heard speech).
-    Listening,
     Working,
     /// The user's turn: a confirmation, a sign-in, or a question.
     Waiting,
@@ -21,7 +19,6 @@ impl Phase {
     pub fn word(self) -> &'static str {
         match self {
             Phase::Ready => "Ready",
-            Phase::Listening => "Listening",
             Phase::Working => "Working",
             Phase::Waiting => "Your turn",
             Phase::Paused => "Paused",
@@ -29,6 +26,58 @@ impl Phase {
             Phase::Stopped => "Stopped",
         }
     }
+}
+
+/// The one microphone control (docs/talk.md): off, or always listening.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mic {
+    #[default]
+    Off,
+    /// Turned on; the device or the session is not ready yet.
+    Opening,
+    On,
+}
+
+/// What the brain made of one utterance (docs/talk.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Start,
+    Add,
+    Change,
+    Later,
+    Replace,
+    Answer,
+    Stop,
+    Ignore,
+    Wait,
+}
+
+impl Decision {
+    /// A value this client does not know is one to ignore.
+    pub fn of(word: &str) -> Self {
+        match word {
+            "start" => Self::Start,
+            "add" => Self::Add,
+            "change" => Self::Change,
+            "later" => Self::Later,
+            "replace" => Self::Replace,
+            "answer" => Self::Answer,
+            "stop" => Self::Stop,
+            "wait" => Self::Wait,
+            _ => Self::Ignore,
+        }
+    }
+}
+
+/// Words on the strip for a moment: the user's as they are said, or Flick's
+/// answer to a question about its task.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard {
+    pub text: String,
+    /// Not meant for Flick: shown dimmed.
+    pub quiet: bool,
+    /// Flick's own words: read from their start.
+    pub flick: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,8 +116,13 @@ pub struct View {
     pub step_running: bool,
     pub sheet: Option<Sheet>,
     pub notice: Option<String>,
-    /// Microphone level, 0 to 1, while listening.
-    pub level: f32,
+    pub mic: Mic,
+    /// Sound that may be speech is coming in.
+    pub hearing: bool,
+    /// The words being said, or said just now.
+    pub heard: Option<Heard>,
+    /// The next thing Flick says answers a question (`Decision::Answer`).
+    pub answering: bool,
     /// Full access: no Cancel / Do it before risky actions.
     pub full_access: bool,
     /// Flick's cursor is out on the work: the island's mark dims.
@@ -85,14 +139,93 @@ impl Default for View {
             step_running: false,
             sheet: None,
             notice: None,
-            level: 0.,
+            mic: Mic::Off,
+            hearing: false,
+            heard: None,
+            answering: false,
             full_access: false,
             cursor_out: false,
         }
     }
 }
 
+/// How long words stay on the strip once they are complete, in seconds.
+pub const WORDS_STAY: f32 = 2.5;
+/// Words nothing will come of.
+const QUIET_STAY: f32 = 1.5;
+/// While their transcript, or the rest of the sentence, is still to come.
+pub const WORDS_WAIT: f32 = 8.;
+/// An answer is there to be read.
+pub const ANSWER_STAY: f32 = 6.;
+
 impl View {
+    /// Back to rest: what the last task left goes, the microphone stays.
+    pub fn rest(&mut self) {
+        *self = Self {
+            full_access: self.full_access,
+            asking: self.asking,
+            mic: self.mic,
+            hearing: self.hearing,
+            heard: self.heard.take(),
+            answering: self.answering,
+            ..Self::default()
+        };
+    }
+
+    /// The state word of the strip at rest.
+    pub fn word(&self) -> &'static str {
+        match (self.phase, self.mic) {
+            (Phase::Ready, Mic::Opening) => "Starting mic",
+            (Phase::Ready, Mic::On) => "Mic on",
+            (p, _) => p.word(),
+        }
+    }
+
+    /// An utterance began or ended.
+    pub fn hear(&mut self, on: bool) {
+        self.hearing = on;
+        if on {
+            self.heard = None;
+        }
+    }
+
+    /// The strip shows what the microphone hears, not the last result.
+    pub fn listening(&self) -> bool {
+        self.heard.is_some() || (self.hearing && self.phase == Phase::Ready && self.notice.is_none())
+    }
+
+    /// The user's words: as they are said (None), or with what the brain made
+    /// of them. Returns how long they stay, in seconds (None: nothing new).
+    pub fn words(&mut self, text: &str, decision: Option<Decision>) -> Option<f32> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None; // sound, no words in it so far
+        }
+        if decision.is_some() {
+            self.answering = decision == Some(Decision::Answer);
+        }
+        let (text, quiet, stay) = match decision {
+            None | Some(Decision::Wait | Decision::Answer) => (text.to_string(), false, WORDS_WAIT),
+            Some(Decision::Stop) => ("Stopped".to_string(), false, WORDS_STAY),
+            Some(Decision::Later) => (format!("Next: {text}"), false, WORDS_STAY),
+            Some(Decision::Ignore) => (text.to_string(), true, QUIET_STAY),
+            Some(Decision::Start | Decision::Add | Decision::Change | Decision::Replace) => {
+                (text.to_string(), false, WORDS_STAY)
+            }
+        };
+        self.heard = Some(Heard { text, quiet, flick: false });
+        Some(stay)
+    }
+
+    /// Flick's words as the answer to a question just asked, if they are one.
+    pub fn answer(&mut self, text: &str) -> bool {
+        if !std::mem::take(&mut self.answering) || text.trim().is_empty() {
+            return false;
+        }
+        self.heard = Some(Heard { text: text.trim().to_string(), quiet: false, flick: true });
+        true
+    }
+
     pub fn begin_task(&mut self, said: Option<&str>) {
         self.phase = Phase::Working;
         self.steps.clear();
@@ -100,6 +233,9 @@ impl View {
         self.sheet = None;
         self.notice = None;
         self.transcript.clear();
+        if !self.hearing {
+            self.heard = None; // the title says it now
+        }
         if let Some(s) = said.filter(|s| !s.trim().is_empty()) {
             self.say(Who::You, s);
         }
@@ -182,7 +318,6 @@ impl View {
                 Some(r) => format!("Done: {r}"),
                 None => "Done".to_string(),
             },
-            Phase::Listening => self.last(Who::You).unwrap_or("Listening").to_string(),
             p => p.word().to_string(),
         }
     }
@@ -199,7 +334,6 @@ impl View {
         self.transcript.retain(|l| !l.ack);
         self.step_running = false;
         self.sheet = None;
-        self.level = 0.;
         match result {
             Ok(()) => self.phase = Phase::Done,
             Err(e) => {
@@ -374,6 +508,68 @@ mod tests {
         v.ack("Opening Notes");
         v.finish(Err("Stopped".into()));
         assert!(v.transcript.iter().all(|l| l.text != "Opening Notes"));
+    }
+
+    #[test]
+    fn the_three_states_of_the_microphone_look_different() {
+        let mut v = View::default();
+        assert_eq!((v.word(), v.listening()), ("Ready", false));
+        v.mic = Mic::Opening;
+        assert_eq!(v.word(), "Starting mic");
+        v.mic = Mic::On;
+        assert_eq!((v.word(), v.listening()), ("Mic on", false), "on, and nothing heard");
+        v.hear(true);
+        assert!(v.listening(), "hearing");
+        assert_eq!(v.words("", None), None, "sound without words so far");
+        v.words("open saf", None);
+        v.words("open safari", None);
+        assert_eq!(v.heard.as_ref().unwrap().text, "open safari");
+        // A first clause starts while the user still speaks: both show.
+        v.begin_task(Some("open safari"));
+        assert!(v.phase == Phase::Working && v.listening());
+        v.hear(false);
+        v.begin_task(Some("open safari"));
+        assert!(!v.listening(), "the title says it now");
+        // Sound alone does not cover what a task came to, words do.
+        v.finish(Ok(()));
+        v.hear(true);
+        assert!(!v.listening());
+        v.words("thanks", None);
+        assert!(v.listening());
+        v.rest();
+        assert_eq!((v.phase, v.mic, v.hearing), (Phase::Ready, Mic::On, true), "a task's end leaves the microphone");
+    }
+
+    #[test]
+    fn every_decision_shows_the_words_its_own_way() {
+        let shown = |d: &str| {
+            let mut v = View { mic: Mic::On, ..View::default() };
+            v.begin_task(Some("add 47 and 38"));
+            let stay = v.words("open mail", Some(Decision::of(d))).unwrap();
+            assert_eq!(v.line(), "Add 47 and 38", "{d}: the task goes on");
+            let h = v.heard.unwrap();
+            (h.text, h.quiet, stay)
+        };
+        for d in ["start", "add", "change", "replace"] {
+            assert_eq!(shown(d), ("open mail".into(), false, WORDS_STAY), "{d}");
+        }
+        assert_eq!(shown("later").0, "Next: open mail");
+        assert_eq!(shown("stop").0, "Stopped");
+        assert_eq!(shown("wait"), ("open mail".into(), false, WORDS_WAIT));
+        assert_eq!(shown("ignore"), ("open mail".into(), true, QUIET_STAY));
+        assert_eq!(shown("something new"), shown("ignore"), "an unknown value is ignored");
+    }
+
+    #[test]
+    fn an_answer_takes_the_place_of_the_question_and_the_task_goes_on() {
+        let mut v = View::default();
+        v.begin_task(Some("add 47 and 38"));
+        assert!(!v.answer("Opening Calculator"), "nobody asked");
+        v.words("what are you doing", Some(Decision::Answer));
+        assert!(v.answer("Adding the numbers."));
+        assert_eq!(v.heard.as_ref().unwrap().text, "Adding the numbers.");
+        assert!(!v.answer("And this is the task's."), "one answer");
+        assert_eq!(v.phase, Phase::Working);
     }
 
     #[test]

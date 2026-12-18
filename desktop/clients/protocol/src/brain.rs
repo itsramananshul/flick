@@ -91,11 +91,20 @@ pub struct InputTextAppend {
 pub struct Empty {}
 
 /// The recording is over; `cancel` forgets it, so nothing is transcribed.
+/// The rest is docs/talk.md: `hands_free` ends one utterance of an open
+/// microphone, `pointer` is where the user points as it ends, and `echo` says
+/// it overlapped Flick's own voice.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputAudioEnd {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hands_free: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -598,6 +607,10 @@ pub struct LiveTranscript {
     pub text: String,
     #[serde(rename = "final", default, skip_serializing_if = "Option::is_none")]
     pub is_final: Option<bool>,
+    /// What the brain made of a finished utterance (docs/talk.md); a value
+    /// the client does not know is treated as `ignore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

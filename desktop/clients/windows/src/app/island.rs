@@ -3,7 +3,9 @@
 //! the edge, rounded bottom corners. At rest it is a pure black shape with
 //! the mark and the state word. It opens (grows down and out, into smoked
 //! glass) into ONE line: Ask, Listening, Working, Paused, Your turn,
-//! Confirm or Done, then closes back.
+//! Confirm or Done, then closes back. While the microphone is on, a small
+//! green dot sits right of the mark in every state, brighter while it hears
+//! speech; the words said over a task take the place of its title a moment.
 //!
 //! The window is topmost, never activated (except to type into the field),
 //! has no taskbar button and lets clicks through everywhere outside the
@@ -16,7 +18,7 @@ use super::{
     motion::Spring,
     settings::Side,
     style::{self, Rgba},
-    view::{Phase, Sheet, View, Who},
+    view::{Mic, Phase, Sheet, View},
     widgets::{self, ON_GLASS},
     wnd,
 };
@@ -40,7 +42,7 @@ pub enum Hit {
     /// Cancel (the default) / Do it on a question.
     Cancel,
     DoIt,
-    /// The mic button: talk instead of typing; while it listens, send.
+    /// The mic button: always listening on or off.
     Mic,
     /// Settings.
     Gear,
@@ -58,6 +60,11 @@ const IDLE_GAP: f32 = 10.;
 const OPEN_LEFT: f32 = 14.;
 const OPEN_GAP: f32 = 12.;
 const OPEN_RIGHT: f32 = 10.;
+/// The live dot and the gap between the mark and it.
+const LIVE_DOT: f32 = 6.;
+const LIVE_DOT_GAP: f32 = 7.;
+/// Bars of the waveform beside the words said over a task.
+const SMALL_WAVE: usize = 7;
 
 pub struct Island {
     pub hwnd: HWND,
@@ -101,7 +108,7 @@ fn open_look() -> PanelLook {
 
 /// Whether it is open (smoked glass, one line) or at rest (black).
 pub fn is_open(v: &View) -> bool {
-    v.asking || v.sheet.is_some() || v.notice.is_some() || v.phase != Phase::Ready
+    v.asking || v.sheet.is_some() || v.notice.is_some() || v.phase != Phase::Ready || v.listening()
 }
 
 /// The bottom corners for a height between idle and open.
@@ -198,7 +205,8 @@ impl Island {
         let open = is_open(v) || h > style::ISLAND_IDLE_H + 0.5;
         let _ = self.panel.set_look(&if open { open_look() } else { idle_look() });
         let (pw, ph) = ((w * s).round() as i32, ((h + rad) * s).round() as i32);
-        let animated = matches!(v.phase, Phase::Working | Phase::Listening)
+        let animated = v.phase == Phase::Working
+            || v.hearing
             || (v.asking && self.focused)
             || self.asked.is_some();
         let blink = (self.caret_since.elapsed().as_millis() / 530) % 2 == 1;
@@ -210,6 +218,7 @@ impl Island {
                 && d.0.sheet == key.0.sheet
                 && d.0.full_access == key.0.full_access
                 && d.0.cursor_out == key.0.cursor_out
+                && (d.0.mic, d.0.hearing, &d.0.heard) == (key.0.mic, key.0.hearing, &key.0.heard)
                 && (d.1.as_str(), d.2, d.3, d.4, d.5) == (key.1.as_str(), key.2, key.3, key.4, key.5)
         });
         if same && !animated && !moving {
@@ -327,8 +336,32 @@ fn mark_tip(r: Rect) -> (f32, f32) {
 }
 
 fn idle_size(g: &Gfx, v: &View) -> (f32, f32) {
-    let word = g.text(v.phase.word(), style::STATE, 200., false).map_or(40., |t| t.w);
-    ((2. * IDLE_SIDE + style::ISLAND_MARK + IDLE_GAP + word).round(), style::ISLAND_IDLE_H)
+    let word = g.text(v.word(), style::STATE, 200., false).map_or(40., |t| t.w);
+    ((2. * IDLE_SIDE + style::ISLAND_MARK + dot_room(v) + IDLE_GAP + word).round(), style::ISLAND_IDLE_H)
+}
+
+/// What the live dot adds right of the mark while the microphone is on.
+fn dot_room(v: &View) -> f32 {
+    if v.mic == Mic::On { LIVE_DOT_GAP + LIVE_DOT } else { 0. }
+}
+
+/// The microphone is on: a steady green dot, brighter and a little larger
+/// while it hears speech.
+fn live_dot(cv: &Canvas, v: &View, mark_right: f32, cy: f32) {
+    if v.mic == Mic::On {
+        let (a, k) = if v.hearing { (1., 1.25) } else { (0.75, 1.) };
+        cv.fill_circle(mark_right + LIVE_DOT_GAP + LIVE_DOT / 2., cy, LIVE_DOT / 2. * k, style::GREEN.alpha(a));
+    }
+}
+
+/// The newest `n` bars of the waveform from `x`. Returns where they end.
+fn bars(cv: &Canvas, wave: &VecDeque<f32>, n: usize, x: f32, cy: f32) -> f32 {
+    let (bw, gap) = (style::WAVE_BAR_W, style::WAVE_GAP);
+    for (i, a) in wave.iter().skip(wave.len().saturating_sub(n)).enumerate() {
+        let bh = style::WAVE_MIN + (style::WAVE_MAX - style::WAVE_MIN) * a.clamp(0., 1.);
+        cv.fill_round(Rect::new(x + i as f32 * (bw + gap), cy - bh / 2., bw, bh), 1., style::TEXT_1);
+    }
+    x + n as f32 * (bw + gap)
 }
 
 /// The shape's size for what it shows, in DIPs.
@@ -337,9 +370,9 @@ pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
         return idle_size(g, v);
     }
     let mut w = style::ISLAND_OPEN_W;
-    if let Some(n) = v.notice.as_deref().filter(|_| !v.asking && v.sheet.is_none() && v.phase != Phase::Listening) {
+    if let Some(n) = v.notice.as_deref().filter(|_| !v.asking && v.sheet.is_none() && !v.listening()) {
         // The mark, the red ! or the dot, Stop and the Full access tag.
-        let around = if v.full_access { 170. } else { 90. };
+        let around = if v.full_access { 170. } else { 90. } + dot_room(v);
         let text = g.text(n, style::LINE, 10_000., false).map_or(0., |t| t.w);
         w = (text + around).ceil().clamp(w, style::ISLAND_NOTICE_W);
     }
@@ -408,6 +441,12 @@ fn stop(cv: &Canvas, g: &Gfx, right: f32, cy: f32) -> windows::core::Result<Rect
     Ok(r)
 }
 
+/// The microphone: white while it is on.
+fn mic_button(cv: &Canvas, g: &Gfx, r: Rect, on: bool) {
+    cv.fill_circle(r.x + r.w / 2., r.y + r.h / 2., r.w / 2., if on { style::PRIMARY } else { style::RIM });
+    cv.glyph(g, GLYPH_MIC, r, 11.5, if on { style::INK } else { style::TEXT_1 });
+}
+
 /// The Full access tag ending at `right`. Returns its rectangle.
 fn full_tag(cv: &Canvas, g: &Gfx, right: f32, cy: f32) -> windows::core::Result<Rect> {
     let t = g.text("Full access", style::CHIP, 200., false)?;
@@ -451,14 +490,16 @@ fn draw(
     let room = ((h - style::ISLAND_IDLE_H) / (style::ISLAND_ROW_H - style::ISLAND_IDLE_H)).clamp(0., 1.);
     if !open {
         cv.mark_in(Rect::new(IDLE_SIDE, cy - m / 2., m, m), style::TEXT_1.alpha(mark_alpha));
-        let word = g.text(v.phase.word(), style::STATE, 200., false)?;
-        cv.text(&word, IDLE_SIDE + m + IDLE_GAP, cy - word.h / 2., style::TEXT_2);
+        live_dot(cv, v, IDLE_SIDE + m, cy);
+        let word = g.text(v.word(), style::STATE, 200., false)?;
+        cv.text(&word, IDLE_SIDE + m + dot_room(v) + IDLE_GAP, cy - word.h / 2., style::TEXT_2);
         return Ok(());
     }
     let mut push = |r: Rect, hit: Hit| hits.push((Rect::new(r.x, r.y - top, r.w, r.h), hit));
     cv.set_alpha(room.max(0.15));
     cv.mark_in(Rect::new(OPEN_LEFT, cy - m / 2., m, m), style::TEXT_1.alpha(mark_alpha));
-    let x0 = OPEN_LEFT + m + OPEN_GAP;
+    live_dot(cv, v, OPEN_LEFT + m, cy);
+    let x0 = OPEN_LEFT + m + dot_room(v) + OPEN_GAP;
     let mut right = w - OPEN_RIGHT;
     let line_text = |cv: &Canvas, s: &str, x: f32, right: f32, c: Rgba| -> windows::core::Result<()> {
         let t = g.text(s, style::LINE, (right - x).max(10.), false)?;
@@ -496,7 +537,8 @@ fn draw(
         return Ok(());
     }
 
-    // Ask: a one-line field, the mic, the Auto / Full access chip, the gear.
+    // Ask: a one-line field, the mic (white while it is on), the Auto / Full
+    // access chip, the gear.
     if v.asking {
         let gear = Rect::new(right - style::ICON_BUTTON, cy - style::ICON_BUTTON / 2., style::ICON_BUTTON, style::ICON_BUTTON);
         cv.glyph(g, GLYPH_GEAR, gear, style::ICON_GLYPH, style::TEXT_2);
@@ -514,10 +556,9 @@ fn draw(
         cv.text(&ct, chip.x + (cw - ct.w) / 2., cy - ct.h / 2., if v.full_access { style::INK } else { style::TEXT_2 });
         push(chip, Hit::Access);
         let mic = Rect::new(chip.x - 8. - style::MIC, cy - style::MIC / 2., style::MIC, style::MIC);
-        cv.fill_circle(mic.x + mic.w / 2., cy, mic.w / 2., style::RIM);
-        cv.glyph(g, GLYPH_MIC, mic, 11.5, style::TEXT_1);
+        mic_button(cv, g, mic, v.mic != Mic::Off);
         push(mic, Hit::Mic);
-        let fx = OPEN_LEFT + m + 8.;
+        let fx = OPEN_LEFT + m + dot_room(v) + 8.;
         let fr = Rect::new(fx, cy - style::ASK_FIELD_H / 2., mic.x - 8. - fx, style::ASK_FIELD_H);
         let has_text = !ctx.field.is_empty();
         let cap = if has_text { widgets::keycap_w(g, "\u{21B5}", style::KEYCAP_H) + 6. } else { 0. };
@@ -531,45 +572,46 @@ fn draw(
         return Ok(());
     }
 
-    match v.phase {
-        // Listening: a live 14-bar waveform, the words as they are heard
-        // (cut at the head), a caret, the typing switch, and the microphone,
-        // white while it is on: a click sends what was said.
-        Phase::Listening => {
-            let mic = Rect::new(right - style::MIC, cy - style::MIC / 2., style::MIC, style::MIC);
-            cv.fill_circle(mic.x + mic.w / 2., cy, mic.w / 2., style::PRIMARY);
-            cv.glyph(g, GLYPH_MIC, mic, 11.5, style::INK);
-            push(mic, Hit::Mic);
-            right = mic.x - 10.;
-            let n = ctx.wave.len();
-            let (bw, gap) = (style::WAVE_BAR_W, style::WAVE_GAP);
-            for (i, a) in ctx.wave.iter().enumerate() {
-                let bh = style::WAVE_MIN + (style::WAVE_MAX - style::WAVE_MIN) * a.clamp(0., 1.);
-                let x = x0 + i as f32 * (bw + gap);
-                cv.fill_round(Rect::new(x, cy - bh / 2., bw, bh), 1., style::TEXT_1);
-            }
-            let tx = x0 + n as f32 * (bw + gap) + 10.;
-            let hint = g.text("type", style::CHIP, 100., false)?;
-            let kw = widgets::keycap_w(g, "Ctrl+D", 18.);
-            let hx = right - hint.w;
-            cv.text(&hint, hx, cy - hint.h / 2., style::TEXT_3);
-            widgets::keycap(cv, g, hx - 5. - kw, cy, "Ctrl+D", p, 18.)?;
-            let words = v.transcript.iter().rev().find(|l| l.who == Who::You).map(|l| l.text.as_str());
-            let max = (hx - 5. - kw - 12. - tx).max(10.);
-            match words {
-                Some(wd) => {
-                    let t = tail(g, wd, style::LINE, max - 4.)?;
-                    cv.text(&t, tx, cy - t.h / 2., p.text);
-                    if !ctx.blink {
-                        let x = tx + t.w + 2.;
-                        cv.line((x, cy - 8.), (x, cy + 8.), style::BLUE, 1.5);
-                    }
-                }
-                None => line_text(cv, "Listening", tx, tx + max, style::TEXT_2)?,
-            }
+    // Words that fill the line from `x`, cut at the head, dimmed when they
+    // were not meant for Flick, with a caret while they are being said.
+    let said = |x: f32, right: f32| -> windows::core::Result<()> {
+        let Some(h) = &v.heard else {
+            return line_text(cv, "Hearing you", x, right, style::TEXT_2);
+        };
+        if h.flick {
+            return line_text(cv, &h.text, x, right, p.text);
         }
+        let t = tail(g, &h.text, style::LINE, (right - x - 4.).max(10.))?;
+        cv.text(&t, x, cy - t.h / 2., if h.quiet { style::TEXT_3 } else { p.text });
+        if v.hearing && !ctx.blink {
+            let x = x + t.w + 2.;
+            cv.line((x, cy - 8.), (x, cy + 8.), style::BLUE, 1.5);
+        }
+        Ok(())
+    };
+    let working = matches!(v.phase, Phase::Working | Phase::Waiting | Phase::Paused);
+
+    // Listening: a live 14-bar waveform, the words as they are heard, the
+    // typing switch, and the microphone, white while it is on.
+    if v.listening() && !working {
+        let mic = Rect::new(right - style::MIC, cy - style::MIC / 2., style::MIC, style::MIC);
+        mic_button(cv, g, mic, v.mic != Mic::Off);
+        push(mic, Hit::Mic);
+        let hint = g.text("type", style::CHIP, 100., false)?;
+        let kw = widgets::keycap_w(g, "Ctrl+D", 18.);
+        let hx = mic.x - 10. - hint.w;
+        cv.text(&hint, hx, cy - hint.h / 2., style::TEXT_3);
+        widgets::keycap(cv, g, hx - 5. - kw, cy, "Ctrl+D", p, 18.)?;
+        let tx = bars(cv, ctx.wave, ctx.wave.len(), x0, cy) + 10.;
+        said(tx, hx - 5. - kw - 12.)?;
+        cv.set_alpha(1.);
+        return Ok(());
+    }
+
+    match v.phase {
         // Working: a small white breathing dot, the task's title, Stop.
-        // Paused and Your turn: their line, Stop.
+        // Paused and Your turn: their line, Stop. What the user says over it
+        // shows in place of the title, then the title is back.
         Phase::Working | Phase::Waiting | Phase::Paused => {
             let r = stop(cv, g, right, cy)?;
             push(r, Hit::Stop);
@@ -583,7 +625,10 @@ fn draw(
                 cv.fill_circle(x + style::WORK_DOT / 2., cy, style::WORK_DOT / 2., style::TEXT_1.alpha(a));
                 x += style::WORK_DOT + 14.;
             }
-            line_text(cv, &v.line(), x, right, p.text)?;
+            if v.hearing {
+                x = bars(cv, ctx.wave, SMALL_WAVE, x, cy) + 10.;
+            }
+            if v.heard.is_some() { said(x, right)? } else { line_text(cv, &v.line(), x, right, p.text)? }
         }
         // Done: a green check and the one-line result. Stopped or a notice:
         // the reason, with a red ! for an error.

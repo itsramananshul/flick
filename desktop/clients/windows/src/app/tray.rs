@@ -19,6 +19,7 @@ pub const DRIVE: usize = 4;
 pub const FULL_ACCESS: usize = 5;
 pub const SETTINGS: usize = 6;
 pub const QUIT: usize = 7;
+pub const MIC: usize = 8;
 
 pub struct Tray {
     hwnd: HWND,
@@ -79,7 +80,8 @@ impl Tray {
     }
 
     /// Show the menu at the pointer and return the chosen item (0: none).
-    pub fn menu(&self, mode: Mode, full_access: bool) -> usize {
+    pub fn menu(&self, mode: Mode, full_access: bool, mic: bool, hotkey: &str) -> usize {
+        let mic_text = HSTRING::from(format!("Microphone\t{hotkey}"));
         let item = |m: HMENU, id: usize, text: PCWSTR, checked: bool| {
             let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
             // SAFETY: a live menu of this thread.
@@ -89,7 +91,8 @@ impl Tray {
         // window in front so the menu closes on an outside click.
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return 0 };
-            item(m, ASK, w!("Ask Flick\tCtrl+Alt+Space"), false);
+            item(m, ASK, w!("Ask Flick"), false);
+            item(m, MIC, PCWSTR(mic_text.as_ptr()), mic);
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             item(m, GUIDE, w!("Guide: point the way"), mode == Mode::Guide);
             item(m, DRIVE, w!("Drive: use the mouse and keyboard"), mode == Mode::Drive);

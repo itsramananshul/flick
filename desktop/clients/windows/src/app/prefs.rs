@@ -356,8 +356,8 @@ impl Page {
                     row("Flick's cursor", "Flick's own cursor flies from the island to where it acts, then goes back. It never follows your pointer.", Ctl::None),
                     row("Cursor speed", "", Ctl::Segments(speeds, CursorSpeed::ALL.iter().position(|s| *s == d.s.cursor_speed), Hit::Speed)),
                 ], hits)?;
-                y = self.group(cv, g, gx, y, gw, Some("Open Flick"), &[
-                    row("Hotkey", "Tap it to type, hold it to talk. Or click the island.", Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
+                y = self.group(cv, g, gx, y, gw, Some("Shortcut"), &[
+                    row("Microphone on or off", "To type, click the island.", Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
                 ], hits)?;
             }
             AGENT => {
@@ -407,13 +407,13 @@ impl Page {
                 let mic = match self.mic {
                     Some(false) => "Off for desktop apps in Windows settings. Turn it on there to talk to Flick.",
                     Some(true) => "Allowed in Windows settings.",
-                    None => "Windows decides; Flick asks only when you talk.",
+                    None => "Windows decides when you turn it on.",
                 };
                 y = self.group(cv, g, gx, y, gw, Some("Voice"), &[
-                    row("Talk to Flick", "The microphone is open only while a session runs. Off: you type.", Ctl::Switch(d.s.voice, Hit::Voice)),
-                    row("Push to talk", "Hold the key and talk; let go to send.", Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
-                    row("Switch typing and voice", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
-                    row("Microphone", mic, if self.mic == Some(false) { Ctl::Button("Open settings", Hit::MicSettings) } else { Ctl::None }),
+                    row("Talk to Flick", "Off: you type, and the shortcut opens the text field.", Ctl::Switch(d.s.voice, Hit::Voice)),
+                    row("Microphone on or off", "While it is on, Flick listens the whole time, also while it works. It is off when Flick starts.", Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
+                    row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
+                    row("Windows permission", mic, if self.mic == Some(false) { Ctl::Button("Open settings", Hit::MicSettings) } else { Ctl::None }),
                 ], hits)?;
                 let (note, ctl) = match self.speech.state() {
                     speech::State::Ready => ("Parakeet v3 runs on this PC. Nothing you say leaves it.".to_string(), Ctl::Value("On this PC".into())),
@@ -445,7 +445,7 @@ impl Page {
                     row("Passwords", setup::PASSWORD_WORDS, Ctl::None),
                 ], hits)?;
                 y = self.group(cv, g, gx, y, gw, Some("Privacy"), &[
-                    row("Microphone", "Open only while a session runs.", Ctl::None),
+                    row("Microphone", "Open only while you have it on: a green dot shows beside the mark.", Ctl::None),
                     row("Other apps' sign-ins", "Flick asks each agent CLI's own status command. It never opens their credential files.", Ctl::None),
                     row("API key", "Kept on this PC, encrypted with Windows (DPAPI).", Ctl::None),
                     row("Text on screen", "Always treated as information, never as instructions.", Ctl::None),
@@ -455,10 +455,9 @@ impl Page {
                 let next = Hotkey::ALL.iter().position(|k| *k == d.s.hotkey).map_or(0, |i| (i + 1) % Hotkey::ALL.len());
                 let key = d.s.hotkey.label().to_string();
                 y = self.group(cv, g, gx, y, gw, Some("Keys"), &[
-                    row("Push to talk (hold)", "", Ctl::Keys(vec![key.clone()], Some(("Change", Hit::Hotkey(next))))),
-                    row("Open Flick", "", Ctl::Keys(vec![key], Some(("Change", Hit::Hotkey(next))))),
+                    row("Microphone on or off", "", Ctl::Keys(vec![key], Some(("Change", Hit::Hotkey(next))))),
                     row("Stop everything", "", Ctl::Keys(vec!["Esc".into(), "Esc".into()], None)),
-                    row("Switch typing and voice", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
+                    row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
                     row("Cancel a confirmation", "", Ctl::Keys(vec!["Esc".into()], None)),
                     row("", "Do it is a click only: no key confirms a risky step.", Ctl::None),
                     row("", "Esc twice always stops everything and cannot be changed. Shortcuts Windows already uses are refused.", Ctl::None),

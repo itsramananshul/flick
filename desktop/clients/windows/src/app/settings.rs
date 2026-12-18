@@ -135,7 +135,8 @@ pub struct Settings {
     /// and the rule that on-screen text is never an instruction still hold.
     pub full_access: bool,
     pub hotkey: Hotkey,
-    /// The microphone opens with a session (off: typing only).
+    /// Flick may use the microphone (off: typing only). Whether it is on now
+    /// is never saved: it is off at every start.
     pub voice: bool,
     pub side: Side,
     pub cursor_speed: CursorSpeed,

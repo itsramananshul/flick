@@ -99,6 +99,9 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
 /// `ax.hit`: an `ax.query` with `at` answers the element under that point.
 pub const CAPABILITIES: [&str; 3] = ["ax.query", "ax.elements", "ax.hit"];
+/// A client whose microphone stays on (docs/talk.md): the user's words as
+/// they are said, and what the brain made of each utterance.
+pub const TALK_CAPABILITIES: [&str; 2] = ["talk.transcript", "talk.continuous"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -450,6 +453,7 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    Transcript(brain::LiveTranscript),
     Other(String),
 }
 
@@ -478,6 +482,7 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::LIVE_TRANSCRIPT => BrainEvent::Transcript(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })

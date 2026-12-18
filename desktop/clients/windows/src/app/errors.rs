@@ -48,9 +48,6 @@ pub fn plain(error: &str) -> String {
 
 const TOOK_OVER: &str = "You used the mouse or keyboard, so Flick stopped. Ask again when you are ready.";
 
-/// The user said nothing after the microphone opened.
-pub const NOTHING_HEARD: &str = "I didn't hear anything. Click the microphone and try again.";
-
 /// The name in `no installed app is called "X"`, when it is short.
 fn quoted(detail: &str) -> Option<&str> {
     let name = detail.split('"').nth(1)?.trim();
@@ -161,7 +158,6 @@ mod tests {
         for state in ["failed", "error", "timeout", "stuck", "stopped", "dismissed"] {
             check(task(state), state);
         }
-        check(NOTHING_HEARD, "silence");
     }
 
     #[test]
@@ -183,6 +179,5 @@ mod tests {
             check(&ended(e), e);
         }
         assert_eq!(ended("The brain did not start."), "The brain did not start.");
-        assert_eq!(ended(NOTHING_HEARD), NOTHING_HEARD);
     }
 }

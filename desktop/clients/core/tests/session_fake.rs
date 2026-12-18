@@ -1109,7 +1109,7 @@ fn interactive_confirmation_is_bound_to_one_request_and_expires() {
 }
 
 #[test]
-fn push_to_talk_streams_audio_then_ends_with_the_pointer() {
+fn an_utterance_streams_audio_then_ends_hands_free_with_the_pointer() {
     let (mut c, mut brain, _) = session(Mode::Guide, false);
     c.send_audio(&[1, 0, 2, 0]).unwrap();
     c.send_audio(&[]).unwrap();
@@ -1123,15 +1123,49 @@ fn push_to_talk_streams_audio_then_ends_with_the_pointer() {
         );
     }
     c.end_audio(Some((640, -12))).unwrap();
-    assert_eq!(brain.expect("input.audio.end")["pointer"], json!({"x": 640, "y": -12}));
+    assert_eq!(
+        brain.expect("input.audio.end"),
+        json!({"hands_free": true, "pointer": {"x": 640, "y": -12}})
+    );
     c.end_audio(None).unwrap();
-    assert_eq!(brain.expect("input.audio.end"), json!({}));
+    assert_eq!(brain.expect("input.audio.end"), json!({"hands_free": true}));
+    c.cancel_audio().unwrap();
+    assert_eq!(brain.expect("input.audio.end"), json!({"cancel": true}));
     c.on_user_event(esc(0.0)).unwrap();
     c.on_user_event(esc(0.1)).unwrap();
     assert!(c.stopped());
     while !brain.idle() {}
     c.send_audio(&[4, 0]).unwrap();
     assert!(brain.idle(), "nothing is streamed after a stop");
+}
+
+/// docs/talk.md: only a client with a microphone names the capability, and it
+/// gets the words with the brain's decision.
+#[test]
+fn a_client_that_talks_names_it_and_reads_the_words_and_the_decision() {
+    for talk in [false, true] {
+        let (client_end, brain_end) = mem_pair();
+        let (backends, _h) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("flick-test/0.1");
+        cfg.talk = talk;
+        let mut brain = Brain(brain_end);
+        brain.say("session.created", json!({"session": "s_1", "brain": "flick/0.2"}));
+        let mut c = Client::new(cfg, client_end, backends);
+        c.start(Duration::from_secs(1)).unwrap();
+        let create = brain.expect("session.create");
+        for cap in TALK_CAPABILITIES {
+            assert_eq!(create["capabilities"].as_array().unwrap().contains(&json!(cap)), talk);
+        }
+        brain.say(
+            "live.transcript",
+            json!({"role": "user", "text": "open safari", "final": true, "decision": "start"}),
+        );
+        let Some(BrainEvent::Transcript(t)) = c.pump(T).unwrap() else {
+            panic!("no transcript")
+        };
+        assert_eq!((t.text.as_str(), t.is_final), ("open safari", Some(true)));
+        assert_eq!(t.decision.as_deref(), Some("start"));
+    }
 }
 
 #[test]

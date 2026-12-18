@@ -41,6 +41,9 @@ pub struct ClientConfig {
     /// false: a whole-screen session sends no element table (screenshot
     /// only), to compare the two.
     pub screen_elements: bool,
+    /// The client's microphone can stay on (docs/talk.md): ask for the words
+    /// as they are said and the decision on each utterance.
+    pub talk: bool,
 }
 
 impl ClientConfig {
@@ -54,6 +57,7 @@ impl ClientConfig {
             confirmations: true,
             owner: None,
             screen_elements: true,
+            talk: false,
         }
     }
 }
@@ -263,6 +267,9 @@ impl<T: Transport> Client<T> {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
         capabilities.push(CAPABILITIES[2].to_string()); // ax.hit: the element under a click
+        if self.cfg.talk {
+            capabilities.extend(TALK_CAPABILITIES.map(String::from));
+        }
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
         if self.cfg.platform.as_deref() == Some("windows")
@@ -320,7 +327,7 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
-    /// One chunk of push-to-talk audio: PCM16 24 kHz mono, little endian.
+    /// One chunk of an utterance: PCM16 24 kHz mono, little endian.
     /// Nothing is sent once the session stopped.
     pub fn send_audio(&mut self, pcm: &[u8]) -> Result<(), String> {
         if self.stopped || pcm.is_empty() {
@@ -331,14 +338,25 @@ impl<T: Transport> Client<T> {
             .send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm))
     }
 
-    /// Push to talk released. Carries the pointer at that moment (global
-    /// pixels), so a spoken "click here" lands where the user points.
+    /// One utterance of the open microphone is over (docs/talk.md). Carries
+    /// the pointer at that moment (global pixels), so a spoken "click here"
+    /// lands where the user points.
     pub fn end_audio(&mut self, pointer: Option<(i32, i32)>) -> Result<(), String> {
-        let data = match pointer {
-            Some((x, y)) => json!({ "pointer": { "x": x, "y": y } }),
-            None => json!({}),
-        };
+        let mut data = json!({ "hands_free": true });
+        if let Some((x, y)) = pointer {
+            data["pointer"] = json!({ "x": x, "y": y });
+        }
         self.send(ev::INPUT_AUDIO_END, &data)
+    }
+
+    /// The microphone went off in the middle of an utterance: forget it.
+    pub fn cancel_audio(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({ "cancel": true }))
+    }
+
+    /// No frame is wanted for now: what the capture keeps open may close.
+    pub fn rest_capture(&mut self) {
+        self.b.capture.rest();
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -586,7 +604,7 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::TaskUpdated(_) | BrainEvent::Transcript(_) | BrainEvent::Other(_) => {}
         }
         Ok(())
     }
@@ -1037,9 +1055,9 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": via, "element": read_back }))
     }
 
-    /// The user started or stopped speaking to Flick (the talk key or the
-    /// endpointer), at `t` on the user events' clock: until `AFTER_SPEECH`
-    /// after it ends, only Esc counts (`InputArbiter::speaking`).
+    /// The user started or stopped speaking to Flick (the endpointer), at `t`
+    /// on the user events' clock: until `AFTER_SPEECH` after it ends, moving
+    /// the pointer is not taking over (`InputArbiter::speaking`).
     pub fn speaking(&mut self, on: bool, t: f64) {
         self.arbiter.speaking(on, t);
     }

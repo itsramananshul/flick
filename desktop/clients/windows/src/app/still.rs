@@ -18,7 +18,7 @@ use super::{
     settings::{Provider, Settings},
     style::{self, hex},
     updates::{State, Updates},
-    view::{Phase, Sheet, View, Who},
+    view::{Decision, Mic, Phase, Sheet, View, Who},
 };
 use std::{
     collections::VecDeque,
@@ -159,9 +159,22 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     scenes.push(("island-ask", View { asking: true, ..View::default() }, Field::default(), None));
     scenes.push(("island-ask-typed", View { asking: true, ..View::default() }, field("Add 47 and 38 in Calculator"), None));
     scenes.push(("island-ask-full-access", View { asking: true, full_access: true, ..View::default() }, Field::default(), None));
-    let mut v = View { phase: Phase::Listening, ..View::default() };
-    v.say(Who::You, "add 47 and 38 in calculator");
+    let mic_on = || View { mic: Mic::On, ..View::default() };
+    scenes.push(("island-mic-on", mic_on(), Field::default(), None));
+    let mut v = mic_on();
+    v.hear(true);
+    scenes.push(("island-hearing", v.clone(), Field::default(), None));
+    v.words("add 47 and 38 in calculator", None);
     scenes.push(("island-listening", v, Field::default(), None));
+    let mut v = mic_on();
+    v.words("so I told him we would be there by six", Some(Decision::Ignore));
+    scenes.push(("island-not-for-flick", v, Field::default(), None));
+    scenes.push(("island-ask-mic-on", View { asking: true, ..mic_on() }, Field::default(), None));
+    let mut v = View { mic: Mic::On, ..working("add 47 and 38 in Calculator") };
+    scenes.push(("island-working-mic-on", v.clone(), Field::default(), None));
+    v.hear(true);
+    v.words("no, the second one", None);
+    scenes.push(("island-working-hearing", v, Field::default(), None));
     let mut v = working("add 47 and 38 in Calculator");
     v.step("Pressing 4".into());
     scenes.push(("island-working", v, Field::default(), None));

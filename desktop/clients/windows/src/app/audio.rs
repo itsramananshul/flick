@@ -1,6 +1,6 @@
 //! The microphone: the default capture device through WASAPI, shared mode,
 //! converted by Windows to what the brain takes (PCM16, 24 kHz, mono), in
-//! 20 ms chunks. Open only while a session is active; the Strip shows it.
+//! 20 ms chunks. Open only while the user has it on; the strip shows it.
 
 use super::vad::CHUNK_SAMPLES;
 use std::{
@@ -38,6 +38,11 @@ impl Drop for Mic {
 }
 
 impl Mic {
+    /// It stopped by itself: the device is gone.
+    pub fn ended(&self) -> bool {
+        self.join.as_ref().is_none_or(|j| j.is_finished())
+    }
+
     /// Start capturing; chunks go to `tx` until the Mic is dropped. Fails
     /// with a sentence for the user (no microphone, or access is off).
     pub fn open(tx: Sender<Vec<i16>>) -> Result<Mic, String> {
@@ -109,7 +114,8 @@ fn capture(stop: &AtomicBool, tx: &Sender<Vec<i16>>, ready: &Sender<Result<(), S
         let mut pending: Vec<i16> = Vec::with_capacity(CHUNK_SAMPLES * 4);
         while !stop.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(10));
-            while reader.GetNextPacketSize().unwrap_or(0) > 0 {
+            // An error: unplugged, or Windows took the device back.
+            while reader.GetNextPacketSize().map_err(no_mic)? > 0 {
                 let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
                 if reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).is_err() {
                     break;

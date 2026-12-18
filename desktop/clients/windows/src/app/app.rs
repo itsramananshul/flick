@@ -1,10 +1,10 @@
 //! The app: one UI thread with the island, Flick's cursor, the tray icon and
 //! Settings, the bundled brain on loopback, and at most one session.
 //!
-//! Ctrl+Alt+Space: a tap starts a hands-free session (the microphone stays
-//! open while it lasts) or, during one, stops it; holding it is push to
-//! talk. A click on the island opens a one-line field to type instead. Esc
-//! twice stops everything (the session's keyboard hook).
+//! Ctrl+Alt+Space turns the microphone on or off (docs/talk.md): on, Flick
+//! listens the whole time, also while it works; it is off at launch. A click
+//! on the island opens a one-line field to type. Esc twice stops everything
+//! (the session's keyboard hook).
 //!
 //! Flags for unattended runs: `--task TEXT` asks once at start,
 //! `--mode drive|guide` (Drive, the default: Flick acts in the foreground
@@ -31,7 +31,7 @@ use super::{
     still, style,
     tray::{self, Tray},
     updates::{self, State, Updates},
-    view::{Phase, Sheet, View, Who},
+    view::{self, Mic, Phase, Sheet, View, Who},
     wnd::{self, Edit, WM_APP_CLOSE, WM_APP_LAYOUT, WM_APP_TRAY_POSTED},
     worker::{Brain, Cmd, Plan, Running, Update, data_dir},
 };
@@ -47,17 +47,13 @@ use windows::{
         System::Threading::INFINITE,
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
-            Input::KeyboardAndMouse::{
-                GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE,
-            },
+            Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE},
             WindowsAndMessaging::*,
         },
     },
 };
 
 const HOTKEY: i32 = 1;
-/// Held longer than this, the hotkey is push to talk; shorter, a tap.
-const HOLD: Duration = Duration::from_millis(280);
 
 #[derive(Default, Clone)]
 struct Args {
@@ -122,6 +118,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 /// Local diagnostics only (`%LOCALAPPDATA%\Flick\app.log`), never sent anywhere.
 pub(crate) fn log(line: &str) {
+    if cfg!(test) {
+        return; // the log is the user's, not a test run's
+    }
     if let Some(dir) = data_dir() {
         let _ = std::fs::create_dir_all(&dir);
         if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -138,13 +137,6 @@ pub(crate) fn log(line: &str) {
             );
         }
     }
-}
-
-struct Hotkey {
-    down_at: Instant,
-    /// A session was running when it went down: a tap stops it.
-    had_session: bool,
-    talking: bool,
 }
 
 struct App {
@@ -166,9 +158,19 @@ struct App {
     settings: Settings,
     brain: Option<Brain>,
     session: Option<Running>,
+    /// The session was told to stop and has not ended yet: what is asked
+    /// meanwhile waits for the next one.
+    ending: bool,
+    waiting_text: Option<String>,
+    /// Start the brain again once the session that is ending has ended.
+    fresh_brain: bool,
+    /// The user turned the microphone on and not off again: every session
+    /// listens until then.
+    mic_wanted: bool,
+    /// When the words on the strip go.
+    heard_until: Option<Instant>,
     mode: Mode,
     args: Args,
-    hotkey: Option<Hotkey>,
     /// The app in front when Flick was summoned (Drive acts on it).
     front: Option<String>,
     /// Its window: it gets the keyboard back once a request is typed, so
@@ -275,9 +277,13 @@ fn run(args: Args) -> Result<(), String> {
         settings,
         brain: None,
         session: None,
+        ending: false,
+        waiting_text: None,
+        fresh_brain: false,
+        mic_wanted: false,
+        heard_until: None,
         mode: args.mode.unwrap_or(Mode::Drive),
         args: args.clone(),
-        hotkey: None,
         front: None,
         front_window: 0,
         after_share: None,
@@ -291,8 +297,7 @@ fn run(args: Args) -> Result<(), String> {
         app.demo(scene);
     } else {
         app.register_hotkey();
-        let recorded = super::audio::test_audio().is_some();
-        let first_run = args.task.is_none() && !recorded && !app.settings.onboarded;
+        let first_run = args.task.is_none() && !app.settings.onboarded;
         if first_run || args.setup {
             app.open_setup();
         } else {
@@ -301,10 +306,6 @@ fn run(args: Args) -> Result<(), String> {
         if let Some(task) = args.task.clone() {
             app.front = args.private.clone();
             app.submit(task);
-        } else if recorded {
-            // Recorded speech: listen at once, as after a tap of the hotkey.
-            app.front = args.private.clone();
-            app.listen(false);
         }
     }
     if args.settings || args.demo.as_deref() == Some("settings-mode") {
@@ -418,7 +419,8 @@ impl App {
             )
         };
         let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
-        let access = self.settings.full_access != s.full_access;
+        let session = |x: &Settings| (x.full_access, x.private_app, x.hotkey);
+        let renew = session(&self.settings) != session(&s);
         self.settings = s;
         self.view.full_access = self.settings.full_access;
         self.register_hotkey();
@@ -426,12 +428,31 @@ impl App {
             self.island.side = self.settings.side;
             self.island.layout();
         }
+        if !self.settings.voice {
+            self.set_mic(false);
+        }
         if restart {
+            self.restart_brain();
+        } else if renew {
+            self.renew();
+        }
+    }
+
+    /// Start the brain again, after the session that uses it has ended.
+    fn restart_brain(&mut self) {
+        if self.session.is_some() {
+            self.fresh_brain = true;
             self.stop();
-            self.session = None;
+        } else {
             self.start_brain();
-        } else if access {
-            self.set_full_access(self.settings.full_access);
+        }
+    }
+
+    /// A setting the brain reads as a session starts has changed: the next
+    /// request is in a new one.
+    fn renew(&mut self) {
+        if let Some(s) = &self.session {
+            s.send(Cmd::Renew);
         }
     }
 
@@ -462,24 +483,45 @@ impl App {
         }
     }
 
-    /// Open the microphone in a new session: after a tap of the hotkey, or
-    /// for `one_request` after a click on the strip's microphone.
-    fn listen(&mut self, one_request: bool) -> bool {
-        self.linger = None;
-        self.view.notice = None;
-        self.view.phase = Phase::Listening;
-        self.view.transcript.clear();
-        self.view.steps.clear();
-        let started = self.start_session(None, true, one_request);
-        if !started {
-            // A notice says why, or the sharing text is open.
-            self.view.phase = Phase::Stopped;
-            self.linger.get_or_insert(Instant::now());
+    /// The one microphone control: always listening, or off.
+    fn set_mic(&mut self, on: bool) {
+        if on == self.mic_wanted {
+            return;
         }
-        started
+        log(&format!("microphone {}", if on { "on" } else { "off" }));
+        if on && !self.voice() {
+            self.notice("The microphone is off. Turn on Talk to Flick in Settings > Voice.");
+            return;
+        }
+        self.mic_wanted = on;
+        self.view.mic = if on { Mic::Opening } else { Mic::Off };
+        self.view.heard = None;
+        self.view.hearing = false;
+        if self.ending {
+            return; // the next session starts as it is wanted then
+        }
+        match &self.session {
+            Some(s) => s.send(Cmd::Mic(on)),
+            None if on => {
+                if self.start_session(None) {
+                    self.view.notice = None;
+                } else if self.onboard.is_none() {
+                    self.mic_off(); // a notice says why
+                }
+            }
+            None => {}
+        }
     }
 
-    fn start_session(&mut self, first: Option<String>, voice: bool, one_request: bool) -> bool {
+    fn mic_off(&mut self) {
+        self.mic_wanted = false;
+        self.view.mic = Mic::Off;
+        self.view.hearing = false;
+        self.view.heard = None;
+    }
+
+    fn start_session(&mut self, first: Option<String>) -> bool {
+        let voice = self.mic_wanted;
         let Some(brain) = self.brain.as_mut() else {
             self.notice("The brain is not running. Open Settings and save to start it.");
             return false;
@@ -513,7 +555,6 @@ impl App {
             addr,
             token: brain.token().to_string(),
             voice,
-            one_request,
             first,
             screen_elements: !self.args.no_screen_elements,
         };
@@ -521,6 +562,9 @@ impl App {
             "session: mode {:?}, private {:?}, voice {voice}, full access {}",
             plan.mode, plan.private, plan.settings.full_access
         ));
+        if voice {
+            self.view.mic = Mic::Opening;
+        }
         self.session = Some(Running::start(plan));
         true
     }
@@ -539,21 +583,26 @@ impl App {
         self.give_back();
         self.view.begin_task(Some(&text));
         match &self.session {
+            Some(_) if self.ending => self.waiting_text = Some(text),
             Some(s) => s.send(Cmd::Text(text)),
-            None => {
-                let voice = self.voice();
-                if !self.start_session(Some(text), voice, false) {
-                    self.view.phase = Phase::Stopped;
-                    self.linger.get_or_insert(Instant::now());
-                }
-            }
+            None => self.ask_in_new_session(text),
         }
     }
 
+    fn ask_in_new_session(&mut self, text: String) {
+        if !self.start_session(Some(text)) {
+            self.view.phase = Phase::Stopped;
+            self.linger.get_or_insert(Instant::now());
+        }
+    }
+
+    /// Stop everything, as Esc twice does. The microphone, if it is on, is
+    /// on again in the session after this one.
     fn stop(&mut self) {
         if let Some(s) = &self.session {
             log("stop");
             s.halt();
+            self.ending = true;
         }
     }
 
@@ -585,16 +634,13 @@ impl App {
         self.view.full_access = on;
         let _ = self.settings.save();
         log(&format!("full access {on}"));
-        // The brain reads it when a session starts: end an idle one so the
-        // next request uses it.
-        if self.session.is_some() && !matches!(self.view.phase, Phase::Working | Phase::Waiting) {
-            self.stop();
-        }
+        self.renew();
     }
 
     fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         log(&format!("mode {mode:?}"));
+        self.renew();
     }
 
     /// The app that was in front before the strip took the keyboard, unless
@@ -614,95 +660,25 @@ impl App {
         }
     }
 
-    /// A click on the strip's microphone: take one spoken request. While it
-    /// listens, send what was said at once.
+    /// A click on the strip's microphone, or Ctrl+D while typing.
     fn mic_click(&mut self) {
-        log("microphone clicked");
-        if self.view.phase == Phase::Listening && !self.view.asking {
-            if let Some(s) = &self.session {
-                s.send(Cmd::Send);
-            }
-            return;
+        let on = !self.mic_wanted;
+        if on && self.voice() {
+            // From typing to talking.
+            self.view.asking = false;
+            self.island.focused = false;
+            self.give_back();
         }
-        if !self.voice() {
-            self.notice("The microphone is off. Turn on Talk to Flick in Settings > Voice.");
-            return;
-        }
-        self.view.asking = false;
-        self.island.focused = false;
-        self.give_back();
-        match &self.session {
-            Some(s) => {
-                s.send(Cmd::Listen);
-                if !matches!(self.view.phase, Phase::Working | Phase::Waiting) {
-                    self.linger = None;
-                    self.view.notice = None;
-                    self.view.transcript.clear();
-                    self.view.phase = Phase::Listening;
-                }
-            }
-            None => {
-                self.listen(true);
-            }
-        }
-    }
-
-    /// Ctrl+D: from typing to talking (a session that listens), or back.
-    fn mic(&mut self) {
-        if self.view.phase == Phase::Listening {
-            self.stop();
-            self.view.asking = true;
-            return;
-        }
-        if !self.voice() || self.session.is_some() {
-            return;
-        }
-        self.view.asking = false;
-        self.give_back();
-        self.listen(false);
+        self.set_mic(on);
     }
 
     fn hotkey_down(&mut self) {
         self.remember_front();
-        let had_session = self.session.is_some();
-        self.hotkey = Some(Hotkey {
-            down_at: Instant::now(),
-            had_session,
-            talking: false,
-        });
-        if !had_session && !self.voice() {
+        if self.voice() {
+            self.set_mic(!self.mic_wanted);
+        } else {
             // Voice is off: the hotkey opens the field to type instead.
-            self.hotkey = None;
             self.on_island(Hit::Island, 0.);
-            return;
-        }
-        if !had_session && !self.listen(false) {
-            self.hotkey = None;
-        }
-    }
-
-    /// Watch the held hotkey: push to talk, or a tap.
-    fn hotkey_poll(&mut self) {
-        let Some(h) = &mut self.hotkey else { return };
-        // SAFETY: plain query.
-        let held = unsafe { GetAsyncKeyState(VK_SPACE.0 as i32) } < 0;
-        if held {
-            if !h.talking && h.down_at.elapsed() >= HOLD {
-                h.talking = true;
-                if let Some(s) = &self.session {
-                    s.send(Cmd::Talk(true));
-                }
-            }
-            return;
-        }
-        let (talking, had) = (h.talking, h.had_session);
-        self.hotkey = None;
-        if talking {
-            if let Some(s) = &self.session {
-                s.send(Cmd::Talk(false));
-            }
-        } else if had {
-            self.stop();
         }
     }
 
@@ -713,14 +689,25 @@ impl App {
                 log(&format!("say: {s}{}", if ack { " (ack)" } else { "" }));
                 if ack {
                     self.view.ack(&s);
+                } else if self.view.answer(&s) {
+                    self.heard_until = Some(Instant::now() + Duration::from_secs_f32(view::ANSWER_STAY));
                 } else {
                     self.view.say(Who::Flick, &s);
                 }
                 self.pointer.note(&s);
             }
-            Update::Heard(t) => {
-                log(&format!("heard: {t}"));
-                self.view.say(Who::You, &t);
+            Update::Started(title) => {
+                log(&format!("task: {title}"));
+                self.linger = None;
+                self.view.begin_task(Some(&title));
+            }
+            Update::Words(text, decision) => {
+                if let Some(d) = decision {
+                    log(&format!("heard: {text} ({d:?})"));
+                }
+                if let Some(stay) = self.view.words(&text, decision) {
+                    self.heard_until = Some(Instant::now() + Duration::from_secs_f32(stay));
+                }
             }
             Update::Step(s) => {
                 log(&format!("step: {s}"));
@@ -755,22 +742,22 @@ impl App {
                 log(&format!("point: {x},{y} {label:?} -> {tag:?}"));
                 self.pointer.go(&self.g, self.island.home(), x, y, &tag, typing);
             }
-            Update::Listening(true) => {
-                log("listening: start");
-                self.linger = None;
-                self.view.notice = None;
-                self.view.phase = Phase::Listening;
+            Update::Mic(on) => {
+                log(&format!("microphone {}", if on { "open" } else { "closed" }));
+                if !on {
+                    self.mic_off();
+                } else if self.mic_wanted {
+                    self.view.mic = Mic::On;
+                } else if let Some(s) = &self.session {
+                    s.send(Cmd::Mic(false)); // turned off meanwhile
+                }
             }
-            Update::Listening(false) => {
-                log("listening: end");
-                self.view.begin_task(None);
-                self.view.level = 0.;
+            Update::Hearing(on) => {
+                log(if on { "hearing: start" } else { "hearing: end" });
+                self.view.hear(on);
+                self.heard_until = Some(Instant::now() + Duration::from_secs_f32(view::WORDS_WAIT));
             }
-            Update::Level(db) => {
-                let l = ((db + 55.) / 45.).clamp(0., 1.);
-                self.view.level = l;
-                self.level = Some(l);
-            }
+            Update::Level(db) => self.level = Some(((db + 55.) / 45.).clamp(0., 1.)),
             Update::Failed(e) => log(&format!("step failed: {e}")),
             Update::Notice(n) => self.notice(&n),
             Update::TaskDone(r) => {
@@ -784,15 +771,17 @@ impl App {
             Update::Ended(r) => {
                 log(&format!("session ended: {r:?}"));
                 self.session = None;
-                self.hotkey = None;
+                self.ending = false;
+                self.view.hearing = false;
                 match r {
                     Err(e) => {
+                        self.mic_off();
                         let said = errors::ended(&e);
                         self.view.finish(Err(said.clone()));
                         self.notice(&said);
                     }
                     Ok(()) => {
-                        if matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Listening) {
+                        if matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Paused) {
                             self.view.finish(Err("Stopped".into()));
                         }
                         self.linger
@@ -804,6 +793,16 @@ impl App {
                 self.pointer.go_home(self.island.home());
                 if self.args.exit_when_done {
                     self.quit_at = Some(Instant::now() + Duration::from_secs(2));
+                    return;
+                }
+                if std::mem::take(&mut self.fresh_brain) {
+                    self.start_brain();
+                }
+                if let Some(text) = self.waiting_text.take() {
+                    self.view.begin_task(Some(&text));
+                    self.ask_in_new_session(text);
+                } else if self.mic_wanted && !self.start_session(None) {
+                    self.mic_off();
                 }
             }
         }
@@ -854,9 +853,10 @@ impl App {
     fn on_tray(&mut self, event: u32) {
         if event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == 0x400 /* NIN_SELECT */ || event == WM_LBUTTONUP
         {
-            let choice = self.tray.menu(self.mode, self.settings.full_access);
+            let choice = self.tray.menu(self.mode, self.settings.full_access, self.mic_wanted, self.settings.hotkey.label());
             match choice {
                 tray::ASK => self.on_island(Hit::Island, 0.),
+                tray::MIC => self.mic_click(),
                 tray::GUIDE => self.set_mode(Mode::Guide),
                 tray::DRIVE => self.set_mode(Mode::Drive),
                 tray::FULL_ACCESS => self.set_full_access(!self.settings.full_access),
@@ -934,6 +934,8 @@ impl App {
                     }
                     if let Some(text) = self.after_share.take() {
                         self.submit(text);
+                    } else if self.mic_wanted && self.session.is_none() && !self.start_session(None) {
+                        self.mic_off();
                     }
                 }
                 Outcome::Closed if self.settings.onboarded => {
@@ -941,6 +943,7 @@ impl App {
                     // before the next session.
                     self.onboard = None;
                     self.after_share = None;
+                    self.mic_off();
                     if self.brain.is_none() {
                         self.start_brain();
                     }
@@ -973,9 +976,9 @@ impl App {
                 }
                 WM_KEYDOWN | WM_CHAR if self.island.focused => {
                     self.island.typed();
-                    // Ctrl+D switches typing and voice.
+                    // Ctrl+D: the microphone.
                     if msg.message == WM_KEYDOWN && msg.wParam.0 == b'D' as usize && wnd::ctrl_down() {
-                        self.mic();
+                        self.mic_click();
                         return true;
                     }
                     match wnd::edit(&mut self.island.field, msg) {
@@ -1010,7 +1013,6 @@ impl App {
         for u in updates {
             self.on_update(u);
         }
-        self.hotkey_poll();
         // Typing ends when the island loses the keyboard and holds nothing.
         // SAFETY: plain query.
         if self.island.focused && unsafe { GetForegroundWindow() } != self.island.hwnd {
@@ -1021,26 +1023,26 @@ impl App {
         }
         if let Some(t) = self.linger
             && now >= t
-            && !matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Listening)
+            && !matches!(self.view.phase, Phase::Working | Phase::Waiting)
             && self.view.sheet.is_none()
         {
             self.linger = None;
-            let full = self.view.full_access;
-            self.view = View {
-                full_access: full,
-                asking: self.view.asking,
-                ..View::default()
-            };
+            self.view.rest();
+        }
+        if !self.view.hearing && self.heard_until.is_some_and(|t| now >= t) {
+            self.heard_until = None;
+            self.view.heard = None;
         }
         // The speech model just finished downloading: the brain starts again
-        // with it, between sessions.
+        // with it, between tasks.
         if !self.brain_stt
             && self.brain.is_some()
-            && self.session.is_none()
+            && !self.fresh_brain
+            && !matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Paused)
             && self.speech.state() == speech::State::Ready
         {
             log("speech model ready; restarting the brain with it");
-            self.start_brain();
+            self.restart_brain();
         }
         if self.updates.take_quit() {
             log("quitting for the update");
@@ -1064,7 +1066,7 @@ impl App {
         if let Some(o) = &mut self.onboard {
             o.frame(&self.g);
         }
-        moving || self.hotkey.is_some() || self.session.is_some() || self.view.asking
+        moving || self.session.is_some() || self.view.asking
     }
 
     fn run_loop(&mut self) {
@@ -1119,8 +1121,9 @@ impl App {
                 self.island.field.set("Clean up my downloads folder");
             }
             "listen" => {
-                v.phase = Phase::Listening;
-                v.say(Who::You, "open notepad and type hello");
+                v.mic = Mic::On;
+                v.hear(true);
+                v.words("open notepad and type hello", None);
             }
             "work" => {
                 v.begin_task(Some("open notepad and type hello"));

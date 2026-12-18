@@ -6,7 +6,9 @@
 //!
 //! Capture sessions stay open between frames, so Windows keeps its yellow
 //! capture border around what is being shared for the whole run: the
-//! system's own live indicator, next to the client's disclosure line.
+//! system's own live indicator, next to the client's disclosure line. While
+//! only the microphone is on, nothing is shared: they close (`rest`), and
+//! with them the border.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -344,6 +346,10 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
 impl Capture for WinCapture {
     fn refresh(&mut self) {
         self.refresh_layout();
+    }
+
+    fn rest(&mut self) {
+        self.streams.clear();
     }
 
     fn displays(&self) -> Vec<DisplayInfo> {

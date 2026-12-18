@@ -5,13 +5,13 @@ use super::{
     errors,
     settings::{Provider, Settings},
     vad::{self, Vad},
-    view,
+    view::{self, Decision},
 };
 use flick_client_core::{
     Client, ClientConfig,
     owner::Owner,
     privacy::{CaptureScope, private_display},
-    protocol::{BrainEvent, Mode, Point},
+    protocol::{BrainEvent, Mode, Point, brain::Speaker},
     transport::WsTransport,
 };
 use flick_windows::{CLIENT_NAME, brain, hooks, win};
@@ -40,16 +40,21 @@ pub enum Update {
     /// Flick's words, and whether they only acknowledge a task as it
     /// starts (dropped once the task is over).
     Say(String, bool),
-    /// What the brain took the request to be (the task title).
-    Heard(String),
+    /// The user's words: as they are said (None), or with what the brain
+    /// made of them.
+    Words(String, Option<Decision>),
+    /// A task started: its title, as the brain took the request.
+    Started(String),
     Step(String),
     /// A risky step waits for Cancel / Do it: the summary and the seconds
     /// before it is cancelled on its own.
     Confirm(String, f32),
     Answered,
     Point(i32, i32, String),
-    /// The user is speaking (the endpointer heard speech) or stopped.
-    Listening(bool),
+    /// The microphone is open, or could not be opened or kept open.
+    Mic(bool),
+    /// An utterance began (the endpointer heard speech) or ended.
+    Hearing(bool),
     /// Microphone level in dBFS, about 30 times a second.
     Level(f32),
     /// A step failed, as the client reports it (for the log).
@@ -212,13 +217,11 @@ impl Brain {
 pub enum Cmd {
     /// Typed text: a new request, or an interruption mid-task.
     Text(String),
-    /// The talk key went down or up: while held, everything is speech; its
-    /// release ends the utterance at once.
-    Talk(bool),
-    /// The strip's microphone while it listens: send what was said now.
-    Send,
-    /// The strip's microphone in a session that is open: listen again.
-    Listen,
+    /// The microphone on, always listening, or off.
+    Mic(bool),
+    /// A setting the brain reads only as a session starts has changed: end
+    /// this one once nothing runs.
+    Renew,
     Answer(bool),
     Stop,
 }
@@ -230,71 +233,144 @@ pub struct Plan {
     pub addr: SocketAddr,
     /// The started brain's owner token (proved, never sent).
     pub token: String,
-    /// Open the microphone for the whole session.
+    /// The microphone is on from the start.
     pub voice: bool,
-    /// Started by a click on the strip's microphone: it takes one request,
-    /// and listens again only after another click or the talk key.
-    pub one_request: bool,
     pub first: Option<String>,
     /// false: no whole-screen element table (`--screen-elements off`).
     pub screen_elements: bool,
 }
 
-/// A session ends on its own this long after the last task finished with
-/// nothing said or typed since.
+/// With the microphone off, a session ends on its own this long after the
+/// last task finished with nothing typed since.
 pub const IDLE_END: Duration = Duration::from_secs(20);
-/// Or this long after it began with no request at all (no microphone).
+/// Or this long after it began with no request at all.
 pub const NOTHING_END: Duration = Duration::from_secs(30);
-/// A microphone that opened and heard no speech for this long gives up.
-pub const SILENCE_END: Duration = Duration::from_secs(8);
-/// What the microphone still hears right after a click sent the request is
-/// its tail, not the next request.
-const SENT_QUIET: Duration = Duration::from_secs(1);
+/// The words of an utterance come at the latest this long after it ended (a
+/// noise has none), and frames go on until then.
+const WORDS_WAIT: Duration = Duration::from_secs(8);
+/// A microphone sends silence too: nothing at all for this long and it is
+/// gone (unplugged, the PC slept).
+const MIC_LOST: Duration = Duration::from_secs(3);
 const LEVEL_EVERY: Duration = Duration::from_millis(33);
 /// Frames as the Mac streams them: up to 4 a second, so the brain sees an
 /// action's result within a quarter second. A frame that shows nothing new
 /// keeps the last element table (core `read_table`).
 pub const FRAME_EVERY: Duration = Duration::from_millis(250);
 
-/// When the microphone's words count, and when its silence ends the wait.
+/// Only the microphone is on and no picture was wanted for this long: the
+/// capture closes, and Windows' border around the screen goes.
+const CAPTURE_REST: Duration = Duration::from_secs(4);
+
+/// How often the screen is sent. With only the microphone on (or just turned
+/// off), nothing is: the first frame goes as the user starts to speak, for what they ask for.
+fn frame_every(busy: bool, speaking: bool, words_due: bool, listened: bool) -> Option<Duration> {
+    match (speaking, busy) {
+        // Reading the screen must not hold up the microphone.
+        (true, true) => Some(2 * FRAME_EVERY),
+        (true, false) => Some(4 * FRAME_EVERY),
+        (false, _) => (busy || words_due || !listened).then_some(FRAME_EVERY),
+    }
+}
+
+/// The session's tasks as `task.updated` tells them: the one that runs, and
+/// those that wait for it ("after that ...").
+#[derive(Default)]
+struct Jobs {
+    current: Option<serde_json::Value>,
+    queued: Vec<serde_json::Value>,
+}
+
+impl Jobs {
+    /// Whether this update starts a task, and whether it ends the one shown.
+    fn update(&mut self, id: &serde_json::Value, state: &str) -> (bool, bool) {
+        let waited = self.queued.iter().any(|q| q == id);
+        self.queued.retain(|q| q != id);
+        let current = self.current.as_ref() == Some(id);
+        match state {
+            "active" => {
+                self.current = Some(id.clone());
+                (!current, false)
+            }
+            "queued" => {
+                self.queued.push(id.clone());
+                (false, false)
+            }
+            _ if current => {
+                self.current = None;
+                (false, true)
+            }
+            // Over before it was ever told (an instant command).
+            _ => {
+                let new = self.current.is_none() && !waited;
+                (new, new)
+            }
+        }
+    }
+}
+
+type Heard = (Mic, Receiver<Vec<i16>>);
+
+/// The session's microphone. The device opens on a thread of its own, so a
+/// slow one never holds up the task or Esc.
+#[derive(Default)]
 struct Ear {
-    /// Hands-free speech opens a request.
-    open: bool,
-    /// Only one request per click.
-    once: bool,
-    /// Waiting for the first word since then.
-    waiting: Option<Instant>,
-    /// Sent by a click: deaf until then.
-    deaf: Option<Instant>,
+    on: Option<Heard>,
+    opening: Option<std::thread::JoinHandle<Result<Heard, String>>>,
+    opened: Option<Instant>,
+    last: Option<Instant>,
 }
 
 impl Ear {
-    fn new(mic: bool, once: bool, typed: bool, now: Instant) -> Self {
-        Ear { open: mic, once, waiting: (mic && !typed).then_some(now), deaf: None }
+    fn turn(&mut self, on: bool) {
+        if !on {
+            *self = Self::default();
+        } else if !self.wanted() {
+            self.opening = Some(std::thread::spawn(|| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                Mic::open(tx).map(|m| (m, rx))
+            }));
+        }
     }
 
-    fn hears(&self, held: bool, now: Instant) -> bool {
-        held || (self.open && self.deaf.is_none_or(|t| now >= t))
+    fn wanted(&self) -> bool {
+        self.on.is_some() || self.opening.is_some()
     }
 
-    /// Speech began, or a request was typed.
-    fn heard(&mut self) {
-        self.waiting = None;
+    /// The device just opened, or would not.
+    fn opened(&mut self) -> Option<Result<(), String>> {
+        let result = self.opening.take_if(|t| t.is_finished())?.join();
+        Some(match result.unwrap_or_else(|_| Err("The microphone did not start.".into())) {
+            Ok(heard) => {
+                self.on = Some(heard);
+                (self.opened, self.last) = (Some(Instant::now()), Some(Instant::now()));
+                Ok(())
+            }
+            Err(e) => Err(e),
+        })
     }
 
-    /// The request is complete: after one taken by a click, stop listening.
-    fn sent(&mut self, by_click: bool, now: Instant) {
-        self.waiting = None;
-        self.open &= !self.once;
-        self.deaf = by_click.then(|| now + SENT_QUIET);
+    fn chunks(&mut self) -> Vec<Vec<i16>> {
+        let chunks: Vec<_> = self.on.iter().flat_map(|(_, rx)| rx.try_iter()).collect();
+        if !chunks.is_empty() {
+            self.last = Some(Instant::now());
+        }
+        chunks
     }
 
-    fn listen(&mut self, now: Instant) {
-        (self.open, self.waiting, self.deaf) = (true, Some(now), None);
-    }
-
-    fn gave_up(&self, now: Instant) -> bool {
-        self.waiting.is_some_and(|t| now.duration_since(t) >= SILENCE_END)
+    /// The device is gone. The one Windows uses now is opened in its place,
+    /// unless that went at once too.
+    fn lost(&mut self) -> Option<Result<(), String>> {
+        let quiet = self.last.is_some_and(|t| t.elapsed() > MIC_LOST);
+        if !self.on.as_ref().is_some_and(|(m, _)| quiet || m.ended()) {
+            return None;
+        }
+        let again = self.opened.is_some_and(|t| t.elapsed() > 2 * MIC_LOST);
+        self.turn(false);
+        if !again {
+            return Some(Err("The microphone stopped. Check that it is connected, then turn it on again.".into()));
+        }
+        self.turn(true);
+        Some(Ok(()))
     }
 }
 
@@ -331,6 +407,7 @@ impl Plan {
         cfg.mode = self.mode;
         cfg.confirmations = !self.settings.full_access;
         cfg.screen_elements = self.screen_elements;
+        cfg.talk = true;
         cfg.owner = Some(Owner {
             token: self.token.clone(),
             nonce: random_hex(24),
@@ -369,36 +446,31 @@ impl Plan {
             return Err("Could not capture the screen or the chosen app.".into());
         }
 
-        let (audio_tx, audio) = std::sync::mpsc::channel();
-        let mic = if self.voice {
-            match Mic::open(audio_tx) {
-                Ok(m) => Some(m),
-                Err(e) => {
-                    send(Update::Notice(e));
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let mut ear = Ear::default();
+        ear.turn(self.voice);
         let mut vad = Vad::default();
-        let mut ear = Ear::new(mic.is_some(), self.one_request, self.first.is_some(), Instant::now());
         let mut front = win::front::FrontWatch::default();
         // Why the last step of this request failed, and what the brain said
         // about it: shown if the request ends badly, not while it recovers.
         let mut failed: Option<String> = None;
-        let mut held = false;
-        let mut busy = false;
-        let mut quiet_since = Some(Instant::now());
+        let mut jobs = Jobs::default();
+        // Typed, and its task has not started yet.
+        let mut sent = false;
+        // An utterance ended then, and its words are still to come.
+        let mut words_due: Option<Instant> = None;
+        let mut quiet_since = Instant::now();
         let mut asked = false;
+        let mut renew = false;
+        let mut blind = false;
+        // The microphone was on in this session: between requests the screen
+        // is not sent, also once it is off again.
+        let mut listened = self.voice;
         c.report_front(front.now(), pointer_now())?;
         if let Some(text) = self.first {
             c.send_text(&text)?;
-            busy = true;
-            asked = true;
+            (sent, asked) = (true, true);
         }
         let mut pending: Option<(String, Instant)> = None;
-        let mut heard = false;
         let (mut last_frame, mut last_level) = (Instant::now(), Instant::now());
         loop {
             c.poll_user()?;
@@ -406,47 +478,36 @@ impl Plan {
                 return Ok(());
             }
             c.report_front(front.now(), pointer_now())?;
-            // The user: typed text, the talk key, answers, stop.
+            // The user: typed text, the microphone, answers, stop.
             for cmd in cmds.try_iter() {
                 match cmd {
                     // Through the monitor, as Esc twice: the brain is told
                     // and anything held is released before the loop ends.
                     Cmd::Stop => stop.store(true, Ordering::Release),
                     Cmd::Text(t) => {
+                        // The screen as it is now, when none was sent for a while.
+                        if last_frame.elapsed() > 2 * FRAME_EVERY {
+                            let _ = c.capture_once();
+                            last_frame = Instant::now();
+                        }
                         c.send_text(&t)?;
-                        (busy, asked, heard, quiet_since) = (true, true, false, None);
-                        ear.heard();
+                        sent = jobs.current.is_none();
+                        asked = true;
                         failed = None;
                     }
-                    Cmd::Talk(down) => {
-                        held = down;
-                        c.speaking(down, win::monitor::clock());
-                        if !down && let Some(vad::Event::End) = vad.cut() {
-                            c.end_audio(win_pointer())?;
-                            send(Update::Listening(false));
-                            (busy, asked, heard) = (true, true, false);
-                            ear.sent(false, Instant::now());
-                            failed = None;
+                    Cmd::Mic(on) => {
+                        ear.turn(on);
+                        listened |= on;
+                        if !on {
+                            if vad.reset() {
+                                c.speaking(false, win::monitor::clock());
+                                c.cancel_audio()?;
+                                send(Update::Hearing(false));
+                            }
+                            quiet_since = Instant::now();
                         }
                     }
-                    Cmd::Send => {
-                        if let Some(vad::Event::End) = vad.cut() {
-                            c.speaking(false, win::monitor::clock());
-                            c.end_audio(win_pointer())?;
-                            send(Update::Listening(false));
-                            (busy, asked, heard) = (true, true, false);
-                            ear.sent(true, Instant::now());
-                            failed = None;
-                        } else if ear.waiting.is_some() && !busy {
-                            // Nothing was said: the click closes the microphone.
-                            stop.store(true, Ordering::Release);
-                        }
-                    }
-                    Cmd::Listen => {
-                        if mic.is_some() {
-                            ear.listen(Instant::now());
-                        }
-                    }
+                    Cmd::Renew => renew = true,
                     Cmd::Answer(yes) => {
                         if let Some((id, _)) = pending.take() {
                             // A request the brain already replaced is just gone.
@@ -463,46 +524,50 @@ impl Plan {
                 pending = None;
                 send(Update::Answered);
             }
-            // The microphone, through the endpointer.
-            for chunk in audio.try_iter() {
+            // The microphone, through the endpointer. It goes on through
+            // tasks, model calls and questions (docs/talk.md).
+            match ear.opened() {
+                Some(Ok(())) => send(Update::Mic(true)),
+                Some(Err(e)) => {
+                    send(Update::Notice(e));
+                    send(Update::Mic(false));
+                }
+                None => {}
+            }
+            for chunk in ear.chunks() {
                 if last_level.elapsed() >= LEVEL_EVERY {
                     last_level = Instant::now();
                     send(Update::Level(vad::level_db(&chunk)));
                 }
-                if !ear.hears(held, Instant::now()) {
-                    continue;
-                }
-                for e in vad.push(&chunk, held) {
+                for e in vad.push(&chunk) {
                     match e {
                         vad::Event::Start(pre) => {
                             c.speaking(true, win::monitor::clock());
-                            send(Update::Listening(true));
-                            ear.heard();
-                            quiet_since = None;
+                            send(Update::Hearing(true));
                             for p in pre {
                                 c.send_audio(&p)?;
                             }
                         }
                         vad::Event::Speech(p) => c.send_audio(&p)?,
                         vad::Event::End => {
-                            if !held {
-                                c.speaking(false, win::monitor::clock());
-                            }
+                            c.speaking(false, win::monitor::clock());
                             c.end_audio(win_pointer())?;
-                            send(Update::Listening(false));
-                            (busy, asked, heard) = (true, true, false);
-                            ear.sent(false, Instant::now());
-                            failed = None;
+                            send(Update::Hearing(false));
+                            words_due = Some(Instant::now());
                         }
                     }
                 }
             }
-            if ear.gave_up(Instant::now()) && !vad.speaking() {
-                if !busy {
-                    return Err(errors::NOTHING_HEARD.into());
+            if let Some(lost) = ear.lost() {
+                if vad.reset() {
+                    c.speaking(false, win::monitor::clock());
+                    c.cancel_audio()?;
+                    send(Update::Hearing(false));
                 }
-                send(Update::Notice(errors::NOTHING_HEARD.into()));
-                ear.sent(false, Instant::now());
+                if let Err(e) = lost {
+                    send(Update::Notice(e));
+                    send(Update::Mic(false));
+                }
             }
             let event = c.pump(Duration::from_millis(15))?;
             if c.stopped() {
@@ -517,18 +582,31 @@ impl Plan {
             match event {
                 Some(BrainEvent::Say(s)) => send(Update::Say(s.text, s.ack)),
                 Some(BrainEvent::Label(l)) => send(Update::Label(l.label)),
+                Some(BrainEvent::Transcript(t)) if t.role == Speaker::User => {
+                    let made = t.is_final.unwrap_or(false).then(|| {
+                        words_due = None;
+                        // A brain from before the decisions: only what it takes on is final.
+                        t.decision.as_deref().map_or(Decision::Start, Decision::of)
+                    });
+                    send(Update::Words(t.text, made));
+                }
                 Some(BrainEvent::Error(e)) if audio_error(&e.code) => {
+                    words_due = None;
                     send(Update::Notice(errors::from_brain(&e.message)));
-                    if !busy {
-                        quiet_since.get_or_insert_with(Instant::now);
-                    }
                 }
                 // Brain errors are about one request, not the session; a
                 // closed brain ends it through pump's Err.
                 Some(BrainEvent::Error(e)) => {
                     let said = errors::from_brain(&e.message);
                     failed.get_or_insert_with(|| said.clone());
-                    send(Update::Notice(said));
+                    if std::mem::take(&mut sent) {
+                        // The typed request never became a task.
+                        failed = None;
+                        quiet_since = Instant::now();
+                        send(Update::TaskDone(Err(said)));
+                    } else {
+                        send(Update::Notice(said));
+                    }
                 }
                 Some(BrainEvent::ConfirmRequest(r)) => {
                     let seconds = r.countdown_s.clamp(0., 59.) as f32;
@@ -536,6 +614,10 @@ impl Plan {
                     send(Update::Confirm(r.summary, seconds));
                 }
                 Some(BrainEvent::Commands(batch)) => {
+                    // The question was answered aloud: the brain goes on.
+                    if pending.take().is_some() {
+                        send(Update::Answered);
+                    }
                     for cmd in batch.cmds {
                         if let Some(step) = view::describe(&cmd.line) {
                             send(Update::Step(step));
@@ -543,36 +625,57 @@ impl Plan {
                     }
                 }
                 Some(BrainEvent::TaskUpdated(t)) => {
-                    if !heard && !t.title.trim().is_empty() {
-                        heard = true;
-                        send(Update::Heard(t.title.clone()));
-                    }
-                    let ended = match t.state.as_str() {
-                        "done" | "unverified" => Some(Ok(())),
-                        "stopped" | "failed" | "error" | "timeout" | "stuck" | "dismissed" => {
-                            Some(Err(failed.take().unwrap_or_else(|| errors::task(&t.state).into())))
+                    let (started, ended) = jobs.update(&t.task_id, &t.state);
+                    if started {
+                        (sent, asked) = (false, true);
+                        if !ended {
+                            failed = None;
                         }
-                        _ => None,
-                    };
-                    if let Some(result) = ended {
-                        busy = false;
+                        send(Update::Started(t.title.clone()));
+                    }
+                    if ended {
+                        sent = false;
+                        quiet_since = Instant::now();
+                        if pending.take().is_some() {
+                            send(Update::Answered);
+                        }
+                        send(Update::TaskDone(match t.state.as_str() {
+                            "done" | "unverified" => Ok(()),
+                            state => Err(failed.take().unwrap_or_else(|| errors::task(state).into())),
+                        }));
                         failed = None;
-                        quiet_since = Some(Instant::now());
-                        send(Update::TaskDone(result));
                     }
                 }
                 _ => {}
             }
-            if !vad.speaking() && last_frame.elapsed() >= FRAME_EVERY {
-                c.capture_once()?;
+            let busy = sent || jobs.current.is_some();
+            if words_due.is_some_and(|t| t.elapsed() >= WORDS_WAIT) {
+                words_due = None;
+            }
+            if frame_every(busy, vad.speaking(), words_due.is_some(), listened)
+                .is_some_and(|every| last_frame.elapsed() >= every)
+            {
+                match c.capture_once() {
+                    Ok(_) => blind = false,
+                    Err(e) if busy => return Err(e),
+                    // Only listening: a locked screen does not end that.
+                    Err(e) => {
+                        if !blind {
+                            send(Update::Failed(e));
+                        }
+                        blind = true;
+                    }
+                }
                 last_frame = Instant::now();
             }
-            if !busy
-                && !vad.speaking()
-                && pending.is_none()
-                && let Some(q) = quiet_since
-                && q.elapsed() >= if asked { IDLE_END } else { NOTHING_END }
+            if frame_every(busy, vad.speaking(), words_due.is_some(), listened).is_none()
+                && last_frame.elapsed() >= CAPTURE_REST
             {
+                c.rest_capture();
+            }
+            let idle = !busy && jobs.queued.is_empty() && !vad.speaking() && words_due.is_none() && pending.is_none();
+            let over = !ear.wanted() && quiet_since.elapsed() >= if asked { IDLE_END } else { NOTHING_END };
+            if idle && (renew || over) {
                 return Ok(());
             }
         }
@@ -628,34 +731,40 @@ impl Running {
 mod tests {
     use super::*;
 
-    const S: Duration = Duration::from_secs(1);
+    use serde_json::json;
 
     #[test]
-    fn a_microphone_click_takes_one_request() {
-        let t = Instant::now();
-        let mut ear = Ear::new(true, true, false, t);
-        assert!(ear.hears(false, t));
-        assert!(!ear.gave_up(t + 7 * S) && ear.gave_up(t + 8 * S), "8 s of silence");
-        ear.heard();
-        assert!(!ear.gave_up(t + 60 * S), "speech began");
-        ear.sent(false, t + 5 * S);
-        assert!(!ear.hears(false, t + 10 * S), "one request, then it stops listening");
-        assert!(ear.hears(true, t + 10 * S), "the talk key still works");
-        ear.listen(t + 20 * S);
-        assert!(ear.hears(false, t + 20 * S) && ear.gave_up(t + 28 * S), "another click listens again");
+    fn a_task_starts_and_ends_once_whatever_else_waits() {
+        let mut j = Jobs::default();
+        assert_eq!(j.update(&json!(1), "active"), (true, false));
+        assert_eq!(j.update(&json!(1), "active"), (false, false), "a note on it");
+        // "after that, open mail": it waits, then starts by itself.
+        assert_eq!(j.update(&json!(2), "queued"), (false, false));
+        assert_eq!(j.update(&json!(1), "done"), (false, true));
+        assert_eq!(j.queued, [json!(2)]);
+        assert_eq!(j.update(&json!(2), "active"), (true, false));
+        assert!(j.queued.is_empty());
+        // Replaced: the old one's end may come after the new one's start.
+        assert_eq!(j.update(&json!(3), "active"), (true, false));
+        assert_eq!(j.update(&json!(2), "stopped"), (false, false));
+        assert_eq!(j.update(&json!(3), "done"), (false, true));
     }
 
     #[test]
-    fn the_hotkey_stays_open_and_a_click_cuts_the_tail() {
-        let t = Instant::now();
-        let mut ear = Ear::new(true, false, false, t);
-        ear.heard();
-        ear.sent(true, t);
-        assert!(!ear.hears(false, t + S / 2), "the tail of what was said");
-        assert!(ear.hears(false, t + S), "then the next request");
-        assert!(!ear.gave_up(t + 60 * S), "no word about silence after a request");
-        let typed = Ear::new(true, false, true, t);
-        assert!(!typed.gave_up(t + 60 * S));
-        assert!(!Ear::new(false, false, false, t).hears(false, t), "no microphone");
+    fn a_task_told_only_when_it_is_over_counts_and_a_dropped_one_does_not() {
+        let mut j = Jobs::default();
+        assert_eq!(j.update(&json!("a"), "done"), (true, true), "an instant command");
+        j.update(&json!("b"), "queued");
+        assert_eq!(j.update(&json!("b"), "stopped"), (false, false), "never ran");
+    }
+
+    #[test]
+    fn the_screen_is_not_sent_while_only_the_microphone_is_on() {
+        assert_eq!(frame_every(false, false, false, true), None);
+        assert!(frame_every(false, true, false, true).is_some(), "the user speaks");
+        assert!(frame_every(false, false, true, true).is_some(), "what they said is being understood");
+        assert_eq!(frame_every(true, false, false, true), Some(FRAME_EVERY));
+        assert!(frame_every(true, true, false, true).is_some(), "a task goes on while they speak");
+        assert_eq!(frame_every(false, false, false, false), Some(FRAME_EVERY), "typing, as before");
     }
 }
