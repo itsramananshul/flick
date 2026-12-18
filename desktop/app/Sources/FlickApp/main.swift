@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SystemShortcuts.holds(s, symbolicHotKeys: AppState.symbolicHotKeys, keyboardSources: AppState.keyboardSources)
     }
 
-    /// Listening (start/stop in always listening, hold in push to talk),
+    /// The microphone (on and off),
     /// open the Card, and the optional extra stop shortcut, from Settings.
     /// Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
@@ -158,28 +158,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openHotkey = nil
         chordMonitor = nil
         var taken: [String] = []
-        let talk = state.companion.talk
-        refreshIndicator()  // the tooltip names the chosen talk shortcut
-        // Only the chosen mode's shortcut is live.
+        refreshIndicator()  // the tooltip names the microphone's shortcut
+        // One shortcut for the microphone: on, and off again. Nothing is held.
         let listen = state.listenShortcut
-        let always = state.companion.listening == .always
         if listen.isModifierOnly {
             chordMonitor = ChordMonitor(listen.modifiers) { [weak self] e in
-                guard let self else { return }
-                switch (always, e) {
-                case (true, .released(clean: true)): self.state.toggleHandsFree()
-                case (false, .pressed): self.state.startListening()
-                case (false, .released), (false, .cancelled): self.state.stopListening()
-                default: break
-                }
+                if case .released(clean: true) = e { self?.state.toggleHandsFree() }
             }
         } else {
-            let h = always
-                ? Hotkey(id: 1, keyCode: UInt32(listen.keyCode), modifiers: listen.carbonModifiers,
-                         down: { [weak self] in self?.state.toggleHandsFree() }, up: {})
-                : Hotkey(id: 1, keyCode: UInt32(listen.keyCode), modifiers: listen.carbonModifiers,
-                         down: { [weak self] in self?.state.startListening() },
-                         up: { [weak self] in self?.state.stopListening() })
+            let h = Hotkey(id: 1, keyCode: UInt32(listen.keyCode), modifiers: listen.carbonModifiers,
+                           down: { [weak self] in self?.state.toggleHandsFree() }, up: {})
             if h.registered { hotkey = h } else { taken.append(listen.display) }
         }
         if let stop = state.companion.stop {
@@ -190,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The open shortcut: refused when it is the talk or stop shortcut, or
         // one macOS holds itself; said so in Settings and onboarding.
         let c = state.companion
-        var openProblem = CommandBox.openShortcutProblem(open: c.open, talk: c.talk, stop: c.stop,
+        var openProblem = CommandBox.openShortcutProblem(open: c.open, talk: c.start, stop: c.stop,
                                                          systemHeld: c.open.map(systemHolds) ?? false)
         var movedOpen: Shortcut?
         if let open = c.open, openProblem == nil {
@@ -205,15 +193,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openHotkey = hk
                 movedOpen = alt
             } else {
-                openProblem = CommandBox.openShortcutProblem(open: open, talk: c.talk, stop: c.stop,
+                openProblem = CommandBox.openShortcutProblem(open: open, talk: c.start, stop: c.stop,
                                                              systemHeld: false, registered: false)
             }
         }
         state.openShortcutNote = openProblem
-        let held = !always && systemHolds(talk)
         state.shortcutNote = !taken.isEmpty
             ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
-            : (held ? SystemShortcuts.note(talk) : nil)
+            : nil
         if let movedOpen {
             state.openMovedNote = CompanionSettings.openMovedNote(to: movedOpen)
             state.companion.open = movedOpen  // saved; registers again with it

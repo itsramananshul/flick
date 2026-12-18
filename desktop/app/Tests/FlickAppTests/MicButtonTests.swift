@@ -4,9 +4,17 @@ import FlickCore
 import Testing
 @testable import FlickApp
 
-/// The strip's mic button in push to talk, with a fake microphone fed
-/// synthetic PCM. The bug (0.2.2, live): the button opened the microphone and
-/// nothing ever closed it.
+/// The recorder of one request (kept inside the app, no longer on any
+/// button or key: the microphone has one mode, HandsFreeListeningTests), with
+/// a fake microphone fed synthetic PCM. The bug (0.2.2, live): it opened the
+/// microphone and nothing ever closed it.
+private extension AppState {
+    /// What a click on the mic button did before the one microphone mode.
+    func oneRequestClick() {
+        listening ? stopListening(by: "a click on the mic") : startListening(oneRequest: true)
+    }
+}
+
 private final class FakeMic: MicrophoneStreaming {
     var onChunk: ((Data) -> Void)?
     var onLevel: ((Double) -> Void)?
@@ -44,7 +52,7 @@ private final class Rig {
     var now: TimeInterval = 100
     var mouse = false
 
-    init(_ mode: ListeningMode = .pushToTalk) {
+    init() {
         KeychainStore.service = "dev.flick.desktop.mic-button-tests"
         let suite = "dev.flick.desktop.mic-button-tests"
         let store = UserDefaults(suiteName: suite)!
@@ -59,7 +67,6 @@ private final class Rig {
         s.startAudioWatch = { _ in { } }
         s.session = ClientSession(config: SessionConfig(), overlay: s.overlay)
         s.status = .connected
-        s.companion.listening = mode
         state = s
         s.wire(s.session!)
         s.audioClock = { [unowned self] in self.now }
@@ -77,10 +84,22 @@ private final class Rig {
     }
 }
 
+@MainActor @Test func wordsNotMeantForFlickShowQuietlyAndAreNeverARequest() throws {
+    let r = Rig()
+    r.state.session!.handle(try Envelope(type: EventType.liveTranscript, ts: 0, data: .object([
+        "role": .string("user"), "text": .string("so I told him we would be late"), "final": .bool(true),
+        "decision": .string("ignore")])))
+    let b = try #require(r.state.overlay.model.bubble)
+    #expect(b.quiet && b.text == "so I told him we would be late")
+    r.state.session!.handle(try Envelope(type: EventType.liveTranscript, ts: 0, data: .object([
+        "role": .string("user"), "text": .string("open Safari"), "final": .bool(true), "decision": .string("start")])))
+    #expect(r.state.overlay.model.bubble?.quiet == false && r.state.overlay.model.bubble?.text == "open Safari")
+}
+
 @MainActor @Test func aClickOnTheMicTakesOneRequestAndEndsItself() {
     let r = Rig()
-    r.state.micButtonTapped()
-    #expect(r.state.listening && r.state.finishHint == "Pause to send")
+    r.state.oneRequestClick()
+    #expect(r.state.listening)
     r.mic.say(quiet(1_000))
     #expect(r.sent.isEmpty, "silence stays on the Mac")
     r.mic.say(tone(900, dbfs: -25))
@@ -99,7 +118,7 @@ private final class Rig {
 
 @MainActor @Test func silenceStopsAfterEightSecondsAndSaysSo() {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(7_900))
     #expect(r.state.listening)
     r.mic.say(quiet(200))
@@ -110,44 +129,18 @@ private final class Rig {
 
 @MainActor @Test func aSecondClickSendsWhatWasHeardSoFar() {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(300))
     r.mic.say(tone(800, dbfs: -25))
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     #expect(!r.state.listening && r.ends == 1 && r.sentMs >= 800)
     #expect(r.log.last!.contains("a click on the mic"))
     // Too quiet to count as speech: it goes too, and the brain decides.
     let q = Rig()
-    q.state.micButtonTapped()
+    q.state.oneRequestClick()
     q.mic.say(tone(1_000, dbfs: -58))
-    q.state.micButtonTapped()
+    q.state.oneRequestClick()
     #expect(q.ends == 1 && q.sentMs == 1_000 && q.log.last!.contains("no speech found, sent"))
-}
-
-@MainActor @Test func holdingTheMicButtonSendsOnRelease() {
-    let r = Rig()
-    r.mouse = true
-    r.state.micButtonDown()
-    #expect(r.state.listening)
-    r.mic.say(quiet(300))
-    r.mic.say(tone(700, dbfs: -25))
-    r.now += 1
-    r.mic.say(quiet(2_000))
-    #expect(r.state.listening, "held: a pause does not end it")
-    #expect(r.state.finishHint == "Let go to send")
-    r.mouse = false  // let go; the pressed row is gone, so no view reports it
-    r.mic.say(quiet(40))
-    #expect(!r.state.listening && r.ends == 1)
-    #expect(r.log.last!.contains("letting go"))
-    // A click is down and up at once: Flick goes on listening.
-    let c = Rig()
-    c.mouse = true
-    c.state.micButtonDown()
-    c.now += 0.1
-    c.state.micButtonUp()
-    c.mouse = false
-    c.mic.say(quiet(500))
-    #expect(c.state.listening && c.ends == 0)
 }
 
 @MainActor @Test func theTalkKeyStaysAsItIs() {
@@ -156,7 +149,7 @@ private final class Rig {
     r.mic.say(quiet(9_000))
     r.mic.say(tone(500, dbfs: -25))
     r.mic.say(quiet(2_000))
-    #expect(r.state.listening && r.state.finishHint == "Let go to send")
+    #expect(r.state.listening)
     r.state.stopListening()
     #expect(!r.state.listening && r.ends == 1 && r.sentMs == 11_500)
 }
@@ -171,7 +164,7 @@ private final class Rig {
 
 @MainActor @Test func onlyEscSendsNothing() {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(300))
     r.mic.say(tone(800, dbfs: -25))
     r.state.cancelListening()
@@ -182,7 +175,7 @@ private final class Rig {
 /// Said while the brain was away: kept, and sent whole once it is there.
 @MainActor @Test func aRecordingOutlivesALostConnection() {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(300))
     r.mic.say(tone(600, dbfs: -25))
     let before = r.sentMs
@@ -200,7 +193,7 @@ private final class Rig {
 
 @MainActor @Test func itNeverThinksForever() {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(300))
     r.mic.say(tone(600, dbfs: -25))
     r.mic.say(quiet(1_200))
@@ -211,7 +204,7 @@ private final class Rig {
 
 @MainActor @Test func theWordsShowAsTheyComeAndStayUntilTheNextRequest() throws {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(300))
     r.mic.say(tone(600, dbfs: -25))
     try r.transcript("open wiki", final: false)
@@ -220,16 +213,16 @@ private final class Rig {
     #expect(r.state.waitingForWords)
     try r.transcript("Open Wikipedia.org", final: true)
     #expect(r.state.overlay.model.bubble?.text == "Open Wikipedia.org" && !r.state.waitingForWords)
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     #expect(r.state.overlay.model.bubble == nil, "a new request starts with a clean line")
     r.state.cancelListening()
 }
 
 @MainActor @Test func errorsAboutSpeechReachTheStrip() throws {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(tone(1_000, dbfs: -25))
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.state.session!.handle(try Envelope(type: EventType.error, ts: 0, data: JSONValue.from(
         ErrorEvent(code: "audio", message: "I didn't catch that. Say it again"))))
     #expect(r.state.overlay.model.state == .error && r.line == "I didn't catch that. Say it again")
@@ -256,7 +249,7 @@ private func room(_ ms: Int, dbfs: Double, swing: Double) -> [Int16] {
 
 @MainActor @Test func aNoisyRoomStillEndsTheRequest() {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(room(1_500, dbfs: -38, swing: 7))
     #expect(r.state.listening)
     r.mic.say(zip(tone(1_200, dbfs: -18), room(1_200, dbfs: -38, swing: 7)).map { $0 &+ $1 })
@@ -267,7 +260,7 @@ private func room(_ ms: Int, dbfs: Double, swing: Double) -> [Int16] {
 /// Music as loud as the speech: the words decide.
 @MainActor @Test func noNewWordsEndsItWhenTheRoomIsAsLoudAsTheUser() throws {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(400))
     r.mic.say(tone(2_000, dbfs: -20))
     try r.transcript("Open wikipedia", final: false)
@@ -281,7 +274,7 @@ private func room(_ ms: Int, dbfs: Double, swing: Double) -> [Int16] {
 
 @MainActor @Test func newWordsKeepItListening() throws {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(400))
     for words in ["open", "open the third", "open the third link", "open the third link on", "the third link on this page"] {
         r.mic.say(tone(2_500, dbfs: -20))
@@ -292,7 +285,7 @@ private func room(_ ms: Int, dbfs: Double, swing: Double) -> [Int16] {
 
 @MainActor @Test func noiseWithoutWordsEndsToo() throws {
     let r = Rig()
-    r.state.micButtonTapped()
+    r.state.oneRequestClick()
     r.mic.say(quiet(400))
     for _ in 0..<12 where r.state.listening {
         r.mic.say(tone(1_000, dbfs: -20))

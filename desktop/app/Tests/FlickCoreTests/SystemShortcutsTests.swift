@@ -65,58 +65,18 @@ final class MemoryDefaults: UserDefaults {
         body(MemoryDefaults())
     }
 
-    @Test func aSavedControlSpaceMovesOnceAndSaysSo() {
+    // The talk shortcut is not registered any more (one microphone mode):
+    // a saved one is kept as it was and nothing is moved or said about it.
+    @Test func aSavedTalkShortcutIsKeptAsItWas() {
         withSuite { d in
             var old = CompanionSettings()
             old.talk = controlSpace
             old.memoryEnabled = false
             old.save(to: d)
-
-            let first = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 5)
-            #expect(first.moved)
-            #expect(first.settings.talk == SystemShortcuts.fallbackTalk)
-            #expect(first.settings.memoryEnabled == false)  // the rest of the settings are kept
-            #expect(CompanionSettings.load(from: d).talk == SystemShortcuts.fallbackTalk)  // saved
-            #expect(SystemShortcuts.movedNote().contains("⌃⇧Space"))
-
-            // The next launch says nothing, and choosing ⌃Space on purpose is kept.
-            #expect(!CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 5).moved)
-            old.save(to: d)
-            let again = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 5)
-            #expect(again.settings.talk == controlSpace)
-            #expect(!again.moved)
-        }
-    }
-
-    @Test func aSavedControlSpaceStaysWhereMacOSDoesNotHoldIt() {
-        withSuite { d in
-            var old = CompanionSettings()
-            old.talk = controlSpace
-            old.save(to: d)
-            let one = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 1)
-            #expect(one.settings.talk == controlSpace)
-            #expect(!one.moved)
-            #expect(!d.bool(forKey: CompanionSettings.talkMovedKey))
-        }
-    }
-
-    @Test func neverSavedGetsTheNewDefaultWithoutANotice() {
-        withSuite { d in
-            let fresh = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 2)
-            #expect(fresh.settings.talk == SystemShortcuts.fallbackTalk)
-            #expect(!fresh.moved)
-            #expect(d.data(forKey: CompanionSettings.defaultsKey) == nil)  // still the default, not a saved choice
-        }
-    }
-
-    @Test func aSavedOtherShortcutIsLeftAlone() {
-        withSuite { d in
-            var mine = CompanionSettings()
-            mine.talk = Shortcut(keyCode: 40, modifiers: [.option, .cmd])
-            mine.save(to: d)
-            let got = CompanionSettings.load(from: d, symbolicHotKeys: nil, keyboardSources: 5)
-            #expect(got.settings.talk == mine.talk)
-            #expect(!got.moved)
+            let got = CompanionSettings.load(from: d)
+            #expect(got.talk == controlSpace)
+            #expect(got.memoryEnabled == false)
+            #expect(!got.all.contains(controlSpace), "its keys are free for another shortcut, and for other apps")
         }
     }
 

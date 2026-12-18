@@ -25,6 +25,9 @@ public final class FlickModel: ObservableObject {
         public var text: String
         public var style: Style
         public var start: Double
+        /// Heard, and not meant for Flick: shown dimmed for a moment, never
+        /// as a request or as what a task was about.
+        public var quiet = false
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
@@ -171,6 +174,19 @@ public final class FlickModel: ObservableObject {
 
     public func say(_ text: String) { bubble = Utterance(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Utterance(text: text, style: .transcript, start: Self.now) }
+
+    /// How long words that were not meant for Flick stay on the strip.
+    public static let overheardFor: TimeInterval = 1.6
+
+    /// Words the open microphone heard that Flick does nothing with: dimmed,
+    /// and gone after a moment unless something else took the line.
+    public func overheard(_ text: String) {
+        let u = Utterance(text: text, style: .transcript, start: Self.now, quiet: true)
+        bubble = u
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.overheardFor) { [weak self] in
+            if self?.bubble == u { self?.bubble = nil }
+        }
+    }
 
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {

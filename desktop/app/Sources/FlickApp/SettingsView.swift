@@ -393,40 +393,23 @@ struct SettingsView: View {
 
     var shortcuts: some View {
         Form {
-            Section(header: FormHeader("Listening")) {
-                Picker("Listening", selection: $state.companion.listening) {
-                    ForEach(ListeningMode.allCases, id: \.self) { Text($0.title).tag($0) }
+            Section(header: FormHeader("Microphone")) {
+                Text(Listening.detail).font(T.callout).foregroundStyle(P.ink2)
+                LabeledContent("Microphone on and off") {
+                    ShortcutRecorder(current: state.companion.start,
+                                     others: [state.companion.stop, state.companion.open],
+                                     clearable: false, modifiersAlone: true) { s in
+                        if let s { state.companion.start = s }
+                    }
                 }
-                .pickerStyle(.segmented)
-                Text(state.companion.listening.detail).font(T.callout).foregroundStyle(P.ink2)
-                if state.companion.listening == .always {
-                    LabeledContent("Start and stop listening") {
-                        ShortcutRecorder(current: state.companion.start,
-                                         others: [state.companion.talk, state.companion.stop, state.companion.open],
-                                         clearable: false, modifiersAlone: true) { s in
-                            if let s { state.companion.start = s }
-                        }
-                    }
-                    if state.companion.start != .defaultStart {
-                        Button("Restore \(Shortcut.defaultStart.display)") { state.companion.start = .defaultStart }.buttonStyle(LinkButton())
-                    }
-                } else {
-                    LabeledContent("Push to talk (hold)") {
-                        ShortcutRecorder(current: state.companion.talk,
-                                         others: [state.companion.start, state.companion.stop, state.companion.open],
-                                         clearable: false, modifiersAlone: true) { s in
-                            if let s { state.companion.talk = s }
-                        }
-                    }
-                    if state.companion.talk != .defaultTalk {
-                        Button("Restore \(Shortcut.defaultTalk.display)") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
-                    }
+                if state.companion.start != .defaultStart {
+                    Button("Restore \(Shortcut.defaultStart.display)") { state.companion.start = .defaultStart }.buttonStyle(LinkButton())
                 }
             }
             Section(header: FormHeader("Keys")) {
                 LabeledContent("Open Flick") {
                     ShortcutRecorder(current: state.companion.open,
-                                     others: [state.companion.start, state.companion.talk, state.companion.stop],
+                                     others: [state.companion.start, state.companion.stop],
                                      clearable: true) { s in
                         state.companion.open = s
                     }
@@ -436,12 +419,12 @@ struct SettingsView: View {
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
                     ShortcutRecorder(current: state.companion.stop,
-                                     others: [state.companion.start, state.companion.talk, state.companion.open],
+                                     others: [state.companion.start, state.companion.open],
                                      clearable: true) { s in
                         state.companion.stop = s
                     }
                 }
-                LabeledContent("Switch typing and voice") { Keycap(text: "⌘D") }
+                LabeledContent("Microphone on and off, in Flick") { Keycap(text: "⌘D") }
                 LabeledContent("Cancel a confirmation") { Keycap(text: "Esc") }
                 Text("Do it is a click only: no key confirms a risky step.").font(T.callout).foregroundStyle(P.ink2)
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
@@ -465,14 +448,14 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("Always listening keeps the microphone open from the start keys until you press them again, with echo cancellation so Flick does not hear itself; only your speech is sent, never the silence between. Push to talk opens it while you hold the talk keys. It stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text("The microphone is on from your click or its keys until you turn it off, with echo cancellation so Flick does not hear itself; only speech is sent to the brain, never the silence between. A chosen microphone that is unplugged falls back to the system default.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
+                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Set up the server once: the README section Voice that stays on your Mac.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -524,9 +507,9 @@ struct SettingsView: View {
                 }
                 .disabled(!state.voiceOn)
                 Text(state.voiceEngine == .system
-                     ? "Spoken on this Mac: no key, nothing leaves your computer. The talk keys or Esc stop it at once."
+                     ? "Spoken on this Mac: no key, nothing leaves your computer. Speaking or Esc stops it at once."
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
-                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. The talk keys or Esc stop it at once."
+                        ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. Speaking or Esc stops it at once."
                         : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
                     .font(T.callout).foregroundStyle(P.ink2)
             }

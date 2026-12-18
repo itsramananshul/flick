@@ -1021,7 +1021,13 @@ public final class ClientSession {
             }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { if !t.text.isEmpty { overlay?.model.transcript(t.text) } } else { overlay?.model.say(t.text) }
+                if t.role != "user" {
+                    overlay?.model.say(t.text)
+                } else if t.ignored {
+                    overlay?.model.overheard(t.text)  // not meant for Flick: shown quietly, then gone
+                } else if !t.text.isEmpty {
+                    overlay?.model.transcript(t.text)
+                }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:

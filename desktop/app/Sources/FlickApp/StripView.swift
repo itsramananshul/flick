@@ -198,10 +198,10 @@ struct StripView: View {
             .modifier(MicPress(state: state))
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(!on ? "Talk" : state.handsFree ? "Stop listening" : "Done talking")
+            .accessibilityLabel(on ? "Turn the microphone off" : "Turn the microphone on")
             .accessibilityAction { state.micButtonTapped() }
-            .help(!on ? "Talk (\u{2318}D), or \(state.listenHint.lowercasedFirst) from any app"
-                : state.handsFree ? "Stop listening (\u{2318}D)" : "Send what you said (\u{2318}D)")
+            .help(on ? "Microphone on: Flick is listening. Click to turn it off (\u{2318}D)"
+                : "Turn the microphone on (\u{2318}D), or \(state.listenHint.lowercasedFirst) from any app")
     }
 
     /// Speaking: a live waveform and the words as they come.
@@ -209,7 +209,8 @@ struct StripView: View {
         HStack(spacing: 10) {
             Waveform(level: model.micLevel)
             HStack(spacing: 1) {
-                Text(!heardWords.isEmpty ? heardWords : state.hearing ? "Hearing you" : "Listening")
+                Text(!heardWords.isEmpty ? heardWords : !overheardWords.isEmpty ? overheardWords
+                     : state.hearing ? "Hearing you" : "Microphone on")
                     .font(.system(size: 13.5, weight: heardWords.isEmpty ? .regular : .medium))
                     .foregroundStyle(heardWords.isEmpty ? Theme.Strip.text3 : Theme.Strip.text)
                     .lineLimit(1).truncationMode(.head)
@@ -261,9 +262,23 @@ struct StripView: View {
         .accessibilityLabel("Flick says: \(text)")
     }
 
+    /// The user's words, as a request. Never words that were only overheard.
     var heardWords: String {
-        guard let b = model.bubble, b.style == .transcript else { return "" }
+        guard let b = model.bubble, b.style == .transcript, !b.quiet else { return "" }
         return b.text
+    }
+
+    /// Words the open microphone heard that were not meant for Flick.
+    var overheardWords: String {
+        guard let b = model.bubble, b.style == .transcript, b.quiet else { return "" }
+        return b.text
+    }
+
+    /// Said while a task runs: the words take the step's line while they are
+    /// being said, so talking over a task is seen to be heard.
+    var wordsOverTask: String {
+        if !overheardWords.isEmpty { return overheardWords }
+        return state.hearing ? heardWords : ""
     }
 
     /// Working: the current step, one line, with a small progress dot.
@@ -271,11 +286,20 @@ struct StripView: View {
         Button { withAnimation(Theme.Motion.morph) { strip.details = true } } label: {
             HStack(spacing: 10) {
                 ProgressDot()
-                Text(currentStep).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.Strip.text)
-                    .lineLimit(1).truncationMode(.tail)
-                    .contentTransition(.opacity)
-                    .id(currentStep)
-                    .transition(.opacity.combined(with: .offset(y: 4)))
+                if state.handsFree && (state.hearing || !wordsOverTask.isEmpty) {
+                    // Working and hearing him at once: his words, as they come.
+                    Image(systemName: "mic.fill").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.Strip.go)
+                    Text(wordsOverTask.isEmpty ? "Hearing you" : wordsOverTask)
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundStyle(overheardWords.isEmpty ? Theme.Strip.text : Theme.Strip.text3)
+                        .lineLimit(1).truncationMode(.head)
+                } else {
+                    Text(currentStep).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.Strip.text)
+                        .lineLimit(1).truncationMode(.tail)
+                        .contentTransition(.opacity)
+                        .id(currentStep)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
+                }
                 Spacer(minLength: 6)
             }
             .contentShape(Rectangle())
@@ -697,8 +721,9 @@ struct StripView: View {
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { state.micButtonTapped() }
-            .accessibilityLabel(state.micActive ? "Stop listening" : "Talk")
-            .help("Talk (\u{2318}D), or hold \(state.companion.talk.display) from any app")
+            .accessibilityLabel(state.micActive ? "Turn the microphone off" : "Turn the microphone on")
+            .help(state.micActive ? "Microphone on: Flick is listening. Click to turn it off (\u{2318}D)"
+                : "Turn the microphone on (\u{2318}D), or \(state.listenHint.lowercasedFirst) from any app")
         }
         .padding(.leading, 14)
         .padding(.trailing, 8)
@@ -798,7 +823,6 @@ struct StripView: View {
             HStack(spacing: 10) {
                 InkModeSegments(mode: $state.mode)
                 Spacer(minLength: 4)
-                LiveSwitch(on: Binding(get: { state.live }, set: { state.setLive($0) }))
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
@@ -938,17 +962,27 @@ struct TaskSteps: View {
 /// A small arc that turns (no system spinner on ink).
 /// Always listening is on: a small green dot beside the mark (green is the
 /// status colour for on). Brighter while it hears speech; no idle animation.
+/// The microphone is on: a steady dot. Hearing him: a ring pulses around it,
+/// so the two never look the same, and neither looks like working.
 struct LiveDot: View {
     var hearing: Bool
 
     var body: some View {
-        Circle().fill(Theme.Strip.go)
-            .frame(width: 6, height: 6)
-            .opacity(hearing ? 1 : 0.75)
-            .scaleEffect(hearing ? 1.25 : 1)
-            .animation(.easeOut(duration: 0.18), value: hearing)
-            .accessibilityElement()
-            .accessibilityLabel(hearing ? "Listening, hearing you" : "Listening")
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !hearing)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            let phase = Theme.Motion.reduce ? 0.5 : (t.truncatingRemainder(dividingBy: 0.9)) / 0.9
+            ZStack {
+                if hearing {
+                    Circle().stroke(Theme.Strip.go, lineWidth: 1.2)
+                        .frame(width: 6 + 7 * phase, height: 6 + 7 * phase)
+                        .opacity(1 - phase)
+                }
+                Circle().fill(Theme.Strip.go).frame(width: 6, height: 6)
+            }
+            .frame(width: 13, height: 13)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(hearing ? "Microphone on, hearing you" : "Microphone on")
     }
 }
 
@@ -1060,27 +1094,6 @@ struct InkModeSegments: View {
         .padding(2)
         .background(Capsule(style: .continuous).fill(Theme.Strip.line))
         .animation(Theme.Motion.snappy, value: mode)
-    }
-}
-
-struct LiveSwitch: View {
-    @Binding var on: Bool
-    var body: some View {
-        Button { on.toggle() } label: {
-            HStack(spacing: 7) {
-                Text("Live").font(.system(size: 11.5, weight: .medium)).foregroundStyle(on ? Theme.Strip.text : Theme.Strip.text2)
-                ZStack(alignment: on ? .trailing : .leading) {
-                    Capsule().fill(on ? Theme.Strip.primary : Theme.Strip.lineStrong).frame(width: 28, height: 16)
-                    Circle().fill(on ? Theme.Strip.onPrimary : Theme.Strip.text).frame(width: 12, height: 12).padding(2)
-                        .shadow(color: .black.opacity(0.3), radius: 1, y: 0.5)
-                }
-            }
-            .contentShape(Rectangle())
-            .animation(Theme.Motion.snappy, value: on)
-        }
-        .buttonStyle(.plain)
-        .help("Live: talk while Flick watches and acts")
-        .accessibilityRepresentation { Toggle("Live", isOn: $on) }
     }
 }
 

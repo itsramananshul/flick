@@ -62,7 +62,7 @@ private final class Rig {
     var sent: [Data] = []
     var ends = 0
 
-    init(mode: ListeningMode = .always) {
+    init() {
         KeychainStore.service = "dev.flick.desktop.hands-free-tests"
         let suite = "dev.flick.desktop.hands-free-tests"
         let store = UserDefaults(suiteName: suite)!
@@ -78,7 +78,6 @@ private final class Rig {
         s.session = ClientSession(config: SessionConfig())
         s.session?.speaker = voice
         s.status = .connected
-        s.companion.listening = mode
         state = s
         s.sendUtteranceAudio = { [unowned self] in self.sent.append($0) }
         s.endUtterance = { [unowned self] in self.ends += 1 }
@@ -155,42 +154,37 @@ private final class Rig {
     #expect(!r.state.hearing)
 }
 
-@MainActor @Test func theMicButtonFollowsTheChosenMode() {
+@MainActor @Test func theMicButtonTurnsTheMicrophoneOnAndOffAndSendsNothing() {
     let r = Rig()
-    r.state.micButtonTapped()
+    #expect(!r.state.handsFree, "off when the app starts")
+    r.state.micButtonDown()
     #expect(r.state.handsFree && !r.state.listening)
-    // Push to talk is refused while always listening has the mic.
+    #expect(r.mic.echoAtStart == [true])
+    r.state.micButtonUp()
+    #expect(r.state.handsFree, "nothing is held: letting go changes nothing")
+    r.mic.say(quiet(300))
+    r.mic.say(tone(600, dbfs: -20))
+    r.mic.say(quiet(1_400))
+    #expect(r.ends == 1, "the pause ended the utterance, not a click")
+    r.mic.say(quiet(5_000))
+    #expect(r.state.handsFree, "it stays on after what was said")
+    // The old recorder of one request cannot take the microphone meanwhile.
     r.state.startListening()
     #expect(!r.state.listening)
     r.state.micButtonTapped()
-    #expect(!r.state.handsFree)
-
-    let p = Rig(mode: .pushToTalk)
-    p.state.micButtonTapped()
-    #expect(p.state.listening && !p.state.handsFree)
-    #expect(p.mic.echoAtStart == [false])
-    p.state.micButtonTapped()
-    #expect(!p.state.listening)
+    #expect(!r.state.handsFree && r.ends == 1, "the click that turns it off sends nothing")
 }
 
-@MainActor @Test func switchingToPushToTalkEndsAlwaysListening() {
-    let r = Rig()
-    r.state.startHandsFree()
-    #expect(r.state.handsFree)
-    r.state.companion.listening = .pushToTalk
-    #expect(!r.state.handsFree)
-    #expect(r.mic.stops == 1)
-}
-
-@MainActor @Test func theHintNamesTheChosenKeys() {
+@MainActor @Test func theHintNamesTheOneShortcut() {
     let r = Rig()
     #expect(r.state.listenShortcut == Shortcut.defaultStart)
-    #expect(r.state.listenHint == "Press ⌃⌘ to start listening")
+    #expect(r.state.listenHint == "Press ⌃⌘ to turn the microphone on")
     r.state.startHandsFree()
-    #expect(r.state.listenHint == "Press ⌃⌘ to stop listening")
-    r.state.companion.listening = .pushToTalk
-    #expect(r.state.listenShortcut == Shortcut.defaultTalk)
-    #expect(r.state.listenHint == "Hold ⌃⇧Space to talk")
+    #expect(r.state.listenHint == "Press ⌃⌘ to turn the microphone off")
+    #expect(r.state.finishHint == "Click to turn off")
+    r.state.companion.talk = Shortcut(keyCode: 9, modifiers: [.control])  // a saved ⌃V
+    #expect(r.state.listenShortcut == Shortcut.defaultStart, "the old talk shortcut is not the microphone's")
+    r.state.stopHandsFree()
 }
 
 @MainActor @Test func aMicThatStopsDeliveringEndsAlwaysListening() {

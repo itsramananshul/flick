@@ -290,7 +290,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Flick. Hold the talk keys and tell me what to do."
+    static let testReplyText = "Hi, I'm Flick. Turn the microphone on and tell me what to do."
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -308,11 +308,9 @@ final class AppState: ObservableObject {
     @Published var companion: CompanionSettings {
         didSet {
             companion.save(to: defaults)
-            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open
-                || companion.start != oldValue.start || companion.listening != oldValue.listening {
+            if companion.stop != oldValue.stop || companion.open != oldValue.open || companion.start != oldValue.start {
                 shortcutsChanged?()
             }
-            if companion.listening != oldValue.listening, companion.listening == .pushToTalk { stopHandsFree() }
             if companion.memoryEnabled != oldValue.memoryEnabled { sendMemory() }
         }
     }
@@ -325,7 +323,7 @@ final class AppState: ObservableObject {
     @Published var openShortcutNote: String?
     /// The open shortcut, only when it works on this Mac.
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
-    /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
+    /// Set on the launch where a saved push to talk became the one microphone mode.
     @Published var talkMovedNote: String?
     /// Set on the launch where a saved ⌥Space open shortcut was moved, or
     /// when another app held the open shortcut and a free one was picked.
@@ -449,19 +447,16 @@ final class AppState: ObservableObject {
         self.microphones = microphones
         self.mic = mic
         let d = store
-        // Not ⌃Space on a Mac where macOS switches the input source on it: the
-        // default, and a saved ⌃Space once (the popover says so). Sample and
-        // self-test settings keep the plain default.
+        // Settings saved with push to talk chosen load as the one microphone
+        // mode, and the strip says so once.
         var talkMoved = false
         if d === UserDefaults.standard {
-            let loaded = CompanionSettings.load(from: d, symbolicHotKeys: AppState.symbolicHotKeys,
-                                                keyboardSources: AppState.keyboardSources)
-            talkMoved = loaded.moved
+            talkMoved = CompanionSettings.movedToOneMic(in: d)
             if CompanionSettings.moveLegacyOpen(in: d) {
                 companion = CompanionSettings.load(from: d)
                 openMovedNote = CompanionSettings.openMovedNote()
             } else {
-                companion = loaded.settings
+                companion = CompanionSettings.load(from: d)
             }
         } else {
             companion = CompanionSettings.load(from: d)
@@ -508,7 +503,7 @@ final class AppState: ObservableObject {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
         }
-        if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
+        if talkMoved { talkMovedNote = companion.oneMicNote() }
         Theme.Cursor.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
@@ -889,7 +884,7 @@ final class AppState: ObservableObject {
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance
-        cfg.ownShortcuts = Set([companion.talk, companion.start, companion.open, companion.stop].compactMap { $0 })
+        cfg.ownShortcuts = Set([companion.start, companion.open, companion.stop].compactMap { $0 })
         cfg.capture.includeOwnWindows = letModelSeeFlick
         overlay.setVisibleToCapture(letModelSeeFlick)
         cfg.drawingsVisible = drawingsVisible
@@ -1510,11 +1505,11 @@ final class AppState: ObservableObject {
     /// gives way to the listening row, so its release may never be reported.
     var mouseIsDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
 
-    /// The pointer went down on the strip's mic button.
+    /// The pointer went down on the strip's mic button: the microphone
+    /// turns on or off. Nothing is held and no click sends anything.
     func micButtonDown() {
-        let starts = !micActive && companion.listening == .pushToTalk
         micButtonTapped()
-        pressedAt = starts && listening ? audioClock() : nil
+        pressedAt = nil
     }
 
     /// ... and up. A click leaves Flick listening until the request is over;
@@ -1527,9 +1522,7 @@ final class AppState: ObservableObject {
 
     /// How to finish, beside the words while Flick listens.
     var finishHint: String {
-        if handsFree { return "Click to stop" }
-        guard let r = recording else { return "" }
-        return !r.oneRequest || pressedAt.map({ audioClock() - $0 >= Self.holdAfter }) == true ? "Let go to send" : "Pause to send"
+        handsFree ? "Click to turn off" : ""
     }
 
     // MARK: - The words heard
@@ -1581,12 +1574,7 @@ final class AppState: ObservableObject {
         recordedSpeechStarted = true
         switch talk {
         case .click: break  // a real click on the mic button starts it
-        case .button: micButtonTapped()
-        case .key:
-            recording.onFinished = { [weak self] in
-                DispatchQueue.main.async { self?.stopListening() }
-            }
-            startListening()
+        case .button, .key: _ = recording; micButtonTapped()  // one mode: the microphone turns on
         }
     }
 
@@ -1610,30 +1598,21 @@ final class AppState: ObservableObject {
     /// it into the running task.
     lazy var endUtterance: () -> Void = { [weak self] in self?.session?.endAudio(handsFree: true) }
 
-    /// The shortcut of the chosen listening mode: start (always listening) or talk (hold).
-    var listenShortcut: Shortcut {
-        companion.listening == .always ? companion.start : companion.talk
-    }
+    /// The microphone's one shortcut: on, and off again.
+    var listenShortcut: Shortcut { companion.start }
 
-    /// "Press ⌃⌘ to start listening", "Hold ⌃⇧Space to talk".
+    /// "Press ⌃⌘ to turn the microphone on".
     var listenHint: String {
-        companion.listening == .always
-            ? "Press \(companion.start.display) to \(handsFree ? "stop" : "start") listening"
-            : "Hold \(companion.talk.display) to talk"
+        "Press \(companion.start.display) to turn the microphone \(handsFree ? "off" : "on")"
     }
 
     /// The microphone is open for the user's voice (not Live).
     var micActive: Bool { listening || handsFree }
 
-    /// The strip's mic button (and ⌘D): always listening on or off, or, in push
-    /// to talk, one request: Flick listens until the user is done, or until
-    /// the next click, which sends what was said so far.
+    /// The strip's mic button (and ⌘D): the microphone on or off. On, Flick
+    /// listens until it is turned off, through tasks and after them.
     func micButtonTapped() {
-        if companion.listening == .always {
-            toggleHandsFree()
-        } else {
-            listening ? stopListening(by: "a click on the mic") : startListening(oneRequest: true)
-        }
+        toggleHandsFree()
     }
 
     /// The start shortcut and the strip's mic button in always listening.

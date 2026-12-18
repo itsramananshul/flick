@@ -139,12 +139,16 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
     off.open = nil
     let back = try JSONDecoder().decode(CompanionSettings.self, from: JSONEncoder().encode(off))
     #expect(back.open == nil)
-    // A saved open shortcut equal to talk is dropped, talk wins.
+    // A saved open shortcut equal to the microphone's is dropped, the microphone wins.
     var clash = CompanionSettings()
-    clash.talk = Shortcut.defaultOpen
+    clash.start = Shortcut.defaultOpen
     let loaded = try JSONDecoder().decode(CompanionSettings.self, from: JSONEncoder().encode(clash))
-    #expect(loaded.talk == Shortcut.defaultOpen)
+    #expect(loaded.start == Shortcut.defaultOpen)
     #expect(loaded.open == nil)
+    // The talk shortcut of older versions is not registered: its keys may open Flick.
+    var free = CompanionSettings()
+    free.talk = Shortcut.defaultOpen
+    #expect(try JSONDecoder().decode(CompanionSettings.self, from: JSONEncoder().encode(free)).open == Shortcut.defaultOpen)
 }
 
 @Test func defaultOpenShortcutIsFreeOnAMacWithFiveKeyboardLayouts() {
@@ -165,7 +169,7 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
     #expect(CommandBox.openShortcutProblem(open: open, talk: talk, stop: nil, systemHeld: false) == nil)
     #expect(CommandBox.openShortcutProblem(open: nil, talk: talk, stop: nil, systemHeld: true) == nil)
     #expect(CommandBox.openShortcutProblem(open: open, talk: open, stop: nil, systemHeld: false)?
-        .contains("is your talk shortcut") == true)
+        .contains("turns the microphone on and off") == true)
     #expect(CommandBox.openShortcutProblem(open: open, talk: talk, stop: open, systemHeld: false)?
         .contains("is your stop shortcut") == true)
     #expect(CommandBox.openShortcutProblem(open: open, talk: talk, stop: nil, systemHeld: true)?

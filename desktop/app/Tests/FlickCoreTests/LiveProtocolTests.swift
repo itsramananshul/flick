@@ -13,6 +13,17 @@ import Testing
         let t = try envelope(#"{"type":"live.transcript","id":"e2","ts":1,"data":{"role":"user","text":"search for Jev","final":false}}"#)
         #expect(try t.payload(LiveTranscript.self) == LiveTranscript(role: "user", text: "search for Jev", final: false))
 
+        // One microphone mode: what the brain did with a finished utterance.
+        func said(_ decision: String?, final: Bool = true) throws -> LiveTranscript {
+            let d = decision.map { #","decision":"\#($0)""# } ?? ""
+            return try envelope(#"{"type":"live.transcript","id":"e4","ts":1,"data":{"role":"user","text":"so I told him","final":\#(final)\#(d)}}"#)
+                .payload(LiveTranscript.self)
+        }
+        #expect(try said("ignore").ignored)
+        #expect(try said("some-later-word").ignored, "a value this app does not know counts as ignore")
+        for kept in ["start", "add", "change", "later", "replace", "answer", "stop", "wait"] { #expect(try !said(kept).ignored) }
+        #expect(try !said(nil).ignored && !said("ignore", final: false).ignored, "an older brain, and partial words")
+
         let a = try envelope(#"{"type":"live.activity","id":"e3","ts":1,"data":{"who":"agent","active":false,"interrupted":true}}"#)
         #expect(try a.payload(LiveActivity.self).interrupted == true)
 
@@ -66,7 +77,7 @@ import Testing
 
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .drive, inputBackend: "cgevent")
-        #expect(c.capabilities == ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript"])
+        #expect(c.capabilities == ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript", "talk.continuous"])
     }
 
     @Test func voiceFramesRoundTrip() throws {

@@ -8,7 +8,7 @@ import Testing
 /// `FLICK_TEST_AUDIO` in the app: the first connection listens to the
 /// recording as after the shortcut. No audio device opens, no brain runs.
 @MainActor
-private func rig(_ mode: ListeningMode, mic: any MicrophoneStreaming) -> AppState {
+private func rig(mic: any MicrophoneStreaming) -> AppState {
     KeychainStore.service = "dev.flick.desktop.recorded-speech-tests"
     let suite = "dev.flick.desktop.recorded-speech-tests"
     let store = UserDefaults(suiteName: suite)!
@@ -23,7 +23,6 @@ private func rig(_ mode: ListeningMode, mic: any MicrophoneStreaming) -> AppStat
     s.startAudioWatch = { _ in { } }
     s.session = ClientSession(config: SessionConfig())
     s.status = .connected
-    s.companion.listening = mode
     return s
 }
 
@@ -41,37 +40,23 @@ private func shortRecording() throws -> URL {
     return url
 }
 
-@MainActor @Test func pushToTalkHearsTheRecordingThenLetsGo() async throws {
+/// A recording turns the microphone on once, the way a click does; with
+/// `click`, only a real click does.
+@MainActor @Test func theRecordingTurnsTheMicrophoneOnOnce() async throws {
     let url = try shortRecording()
     defer { try? FileManager.default.removeItem(at: url) }
     let mic = RecordedMicrophone(file: url)
     mic.pace = 0
-    let s = rig(.pushToTalk, mic: mic)
-    s.startRecordedSpeech(.key)
-    #expect(s.listening || s.overlay.model.state == .thinking, "listening started")
-    for _ in 0..<200 where s.listening { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(!s.listening, "the end of the recording lets go of the talk key")
-    #expect(s.overlay.model.state == .thinking)
-    s.startRecordedSpeech(.key)
-    #expect(!s.listening, "once per launch: a reconnect does not play it again")
-}
-
-/// The mic button's path: nobody lets go of anything when the recording ends.
-@MainActor @Test func theButtonPathIsNotReleasedForTheApp() async throws {
-    let url = try shortRecording()
-    defer { try? FileManager.default.removeItem(at: url) }
-    let mic = RecordedMicrophone(file: url)
-    mic.pace = 0
-    let s = rig(.pushToTalk, mic: mic)
+    let s = rig(mic: mic)
     s.startRecordedSpeech(.click)
-    #expect(!s.listening, "a real click starts it")
+    #expect(!s.handsFree, "a real click starts it")
     s.recordedSpeechStarted = false
     s.startRecordedSpeech(.button)
-    #expect(s.listening && s.recording?.oneRequest == true)
-    try await Task.sleep(for: .milliseconds(200))
-    #expect(s.listening && mic.onFinished == nil, "no silence came after it yet: still listening")
+    #expect(s.handsFree && !s.listening && s.recording == nil, "the one mode: no request is recorded to be sent on a click")
+    s.startRecordedSpeech(.button)
+    #expect(s.handsFree, "once per launch: a reconnect does not turn it off again")
     #expect(TestAudio.talk(env: [:]) == .button && TestAudio.talk(env: ["FLICK_TEST_TALK": "click"]) == .click)
-    s.cancelListening()
+    s.stopHandsFree()
 }
 
 @MainActor @Test func alwaysListeningKeepsTheMicrophoneOpenAfterTheRecording() async throws {
@@ -79,7 +64,7 @@ private func shortRecording() throws -> URL {
     defer { try? FileManager.default.removeItem(at: url) }
     let mic = RecordedMicrophone(file: url)
     mic.pace = 0
-    let s = rig(.always, mic: mic)
+    let s = rig(mic: mic)
     s.startRecordedSpeech()
     #expect(s.handsFree)
     try await Task.sleep(for: .milliseconds(200))
@@ -97,7 +82,7 @@ private func shortRecording() throws -> URL {
         func stop() {}
     }
     let mic = Mic()
-    let s = rig(.pushToTalk, mic: mic)
+    let s = rig(mic: mic)
     s.startRecordedSpeech()
-    #expect(mic.starts == 0 && !s.listening)
+    #expect(mic.starts == 0 && !s.listening && !s.handsFree)
 }

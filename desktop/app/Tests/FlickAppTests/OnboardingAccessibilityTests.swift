@@ -83,7 +83,7 @@ let expectedLabels: [OnboardingStep: [String]] = [
              "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Step 2 of 3: Permissions", "Let Flick see, hear and act", "Accessibility: ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
-    .voice: ["Step 3 of 3: Voice", "Talk to it", "Listening: Always listening", "Listening: Push to talk",
+    .voice: ["Step 3 of 3: Voice", "Talk to it",
              "together and just talk", "Speech to text", "Download Parakeet v3",
              "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
              "Play a test reply", "Skip", "Continue"],

@@ -4,11 +4,13 @@ import Foundation
 /// value in UserDefaults so a new field never breaks older saved settings.
 /// Launch at login is not stored here: SMAppService is the source of truth.
 public struct CompanionSettings: Codable, Equatable, Sendable {
-    /// Always listening (the default) or push to talk.
-    public var listening = ListeningMode.always
-    /// Always listening: press once to start, again to stop (default ⌃⌘).
+    /// The microphone's shortcut: press once to turn it on, again to turn it
+    /// off (default ⌃⌘). The one mode there is: a saved "pushToTalk" from
+    /// before 0.2.6 is not read, and loads as this.
     public var start = Shortcut.defaultStart
-    /// Push to talk: hold.
+    /// The hold-to-talk shortcut of versions before 0.2.6. Not registered
+    /// any more, so its keys go to the app in front again; kept in the saved
+    /// settings so an older version finds it.
     public var talk = Shortcut.defaultTalk
     /// An extra stop shortcut. Esc twice always stops too and cannot be turned off.
     public var stop: Shortcut?
@@ -29,26 +31,24 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         return (try? JSONDecoder().decode(CompanionSettings.self, from: data)) ?? CompanionSettings()
     }
 
-    /// Set once the ⌃Space clash was handled on this Mac, so a user who then
-    /// picks ⌃Space on purpose keeps it (with the note in Settings).
-    public static let talkMovedKey = "talkMovedOffControlSpace"
+    /// Set once this Mac was told that the microphone has one mode now.
+    public static let oneMicKey = "toldOneMicrophoneMode"
 
-    /// The settings for this Mac. When macOS switches the input source on
-    /// ⌃Space here (`SystemShortcuts.holds`), a talk shortcut of ⌃Space, the
-    /// default or one saved before the clash was known, becomes ⌃⇧Space, once.
-    /// `moved` is true when a saved ⌃Space was changed: the app says so.
-    public static func load(from d: UserDefaults, symbolicHotKeys: [String: Any]?,
-                            keyboardSources: Int) -> (settings: CompanionSettings, moved: Bool) {
-        var s = load(from: d)
-        guard !d.bool(forKey: talkMovedKey), s.talk == Shortcut.legacyTalk,
-              SystemShortcuts.holds(s.talk, symbolicHotKeys: symbolicHotKeys, keyboardSources: keyboardSources)
-        else { return (s, false) }
-        let stored = d.data(forKey: defaultsKey) != nil
-        s.talk = SystemShortcuts.fallbackTalk
-        if s.stop == s.talk { s.stop = nil }
-        if stored { s.save(to: d) }
-        d.set(true, forKey: talkMovedKey)
-        return (s, stored)
+    /// True once, for settings saved with push to talk chosen: the app then
+    /// says that the microphone is one switch now. Call before the settings
+    /// are saved again (saving writes the one mode).
+    public static func movedToOneMic(in d: UserDefaults) -> Bool {
+        guard !d.bool(forKey: oneMicKey) else { return false }
+        d.set(true, forKey: oneMicKey)
+        guard let data = d.data(forKey: defaultsKey),
+              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        return saved["listening"] as? String == "pushToTalk"
+    }
+
+    /// What the strip says once after that.
+    public func oneMicNote() -> String {
+        "The microphone is one switch now: click it or press \(start.display) and just talk, until you turn it off. \(talk.display) is no longer a Flick shortcut."
     }
 
     /// Set once a saved ⌥Space open shortcut was moved, so a user who then
@@ -63,7 +63,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         d.set(true, forKey: openMovedKey)
         var s = load(from: d)
         guard d.data(forKey: defaultsKey) != nil, s.open == Shortcut.legacyOpen,
-              ShortcutRules.allowed(Shortcut.defaultOpen, others: [s.talk, s.start, s.stop].compactMap { $0 })
+              ShortcutRules.allowed(Shortcut.defaultOpen, others: [s.start, s.stop].compactMap { $0 })
         else { return false }
         s.open = Shortcut.defaultOpen
         s.save(to: d)
@@ -75,7 +75,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
     }
 
     /// Every Flick shortcut but the one being changed, for the conflict rules.
-    public var all: [Shortcut] { [start, talk, stop, open].compactMap { $0 } }
+    public var all: [Shortcut] { [start, stop, open].compactMap { $0 } }
 
     public func save(to d: UserDefaults) {
         if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
@@ -85,7 +85,6 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        listening = (try? c.decodeIfPresent(ListeningMode.self, forKey: .listening)) ?? .always
         start = (try? c.decodeIfPresent(Shortcut.self, forKey: .start)) ?? Shortcut.defaultStart
         talk = (try? c.decodeIfPresent(Shortcut.self, forKey: .talk)) ?? Shortcut.defaultTalk
         stop = try? c.decodeIfPresent(Shortcut.self, forKey: .stop)
@@ -96,14 +95,14 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         memoryEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .memoryEnabled)) ?? true
         // A saved shortcut that became unsafe (rules tightened) falls back.
         if !ShortcutRules.allowed(talk) { talk = Shortcut.defaultTalk }
-        if !ShortcutRules.allowed(start, others: [talk]) { start = Shortcut.defaultStart }
-        if let s = stop, !ShortcutRules.allowed(s, other: talk) || s == start { stop = nil }
-        if let o = open, !ShortcutRules.allowed(o, others: [talk, start, stop].compactMap { $0 }) { open = nil }
+        if !ShortcutRules.allowed(start) { start = Shortcut.defaultStart }
+        if let s = stop, !ShortcutRules.allowed(s) || s == start { stop = nil }
+        if let o = open, !ShortcutRules.allowed(o, others: [start, stop].compactMap { $0 }) { open = nil }
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(listening, forKey: .listening)
+        try c.encode("always", forKey: .listening)  // read by versions before 0.2.6
         try c.encode(start, forKey: .start)
         try c.encode(talk, forKey: .talk)
         try c.encodeIfPresent(stop, forKey: .stop)

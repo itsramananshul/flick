@@ -265,21 +265,36 @@ func audioSamples(_ events: [UtteranceDetector.Event]) -> Int {
 
 // MARK: - Settings
 
-@Test func listeningSettingsRoundTripAndOlderSettingsGetTheDefaults() throws {
-    var s = CompanionSettings()
-    s.listening = .pushToTalk
-    s.start = Shortcut.chord([.option, .cmd])
-    let back = try JSONDecoder().decode(CompanionSettings.self, from: JSONEncoder().encode(s))
-    #expect(back == s)
-    let old = try JSONDecoder().decode(CompanionSettings.self,
-                                       from: Data(#"{"talk":{"keyCode":49,"modifiers":["control"]}}"#.utf8))
-    #expect(old.listening == .always)
-    #expect(old.start == Shortcut.defaultStart)
-    #expect(old.talk == Shortcut.legacyTalk)  // a saved choice is kept
-    // A start equal to talk falls back to the default.
-    let clash = try JSONDecoder().decode(CompanionSettings.self, from: Data(
+@Test func settingsSavedWithPushToTalkLoadAsTheOneMicrophoneMode() throws {
+    // What a version before 0.2.6 saved, with push to talk chosen and ⌃V to hold.
+    let saved = #"{"listening":"pushToTalk","talk":{"keyCode":9,"modifiers":["control"]},"memoryEnabled":false}"#
+    let s = try JSONDecoder().decode(CompanionSettings.self, from: Data(saved.utf8))
+    #expect(s.start == Shortcut.defaultStart)  // the one shortcut of the microphone
+    #expect(s.talk == Shortcut(keyCode: 9, modifiers: [.control]))  // kept, never registered
+    #expect(!s.all.contains(s.talk))
+    #expect(!s.memoryEnabled)  // the rest is kept
+    // Saved again, an older version reads always listening.
+    let again = try JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any]
+    #expect(again?["listening"] as? String == "always")
+    #expect(try JSONDecoder().decode(CompanionSettings.self, from: JSONEncoder().encode(s)) == s)
+    // A start that was also the talk shortcut is fine now: nothing else holds those keys.
+    let same = try JSONDecoder().decode(CompanionSettings.self, from: Data(
         #"{"talk":{"keyCode":40,"modifiers":["option","cmd"]},"start":{"keyCode":40,"modifiers":["option","cmd"]}}"#.utf8))
-    #expect(clash.start == Shortcut.defaultStart)
+    #expect(same.start == Shortcut(keyCode: 40, modifiers: [.option, .cmd]))
+}
+
+@Test func theStripSaysOnceThatPushToTalkBecameTheOneMode() {
+    let d = MemoryDefaults()
+    d.set(Data(#"{"listening":"pushToTalk","talk":{"keyCode":9,"modifiers":["control"]}}"#.utf8), forKey: CompanionSettings.defaultsKey)
+    #expect(CompanionSettings.movedToOneMic(in: d))
+    #expect(!CompanionSettings.movedToOneMic(in: d), "once")
+    let note = CompanionSettings.load(from: d).oneMicNote()
+    #expect(note.contains("⌃⌘") && note.contains("⌃V"))
+    // Always listening already, or never saved: nothing to say.
+    let always = MemoryDefaults()
+    CompanionSettings().save(to: always)
+    #expect(!CompanionSettings.movedToOneMic(in: always))
+    #expect(!CompanionSettings.movedToOneMic(in: MemoryDefaults()))
 }
 
 @Test func aSavedOptionSpaceOpenShortcutMovesOnceAndSaysSo() {

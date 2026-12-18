@@ -1,29 +1,10 @@
 import Foundation
 
-/// How the microphone opens. Chosen in Settings > Shortcuts and in
-/// onboarding's voice step.
-public enum ListeningMode: String, Codable, CaseIterable, Sendable {
-    /// Press the start shortcut once: Flick listens until it is pressed
-    /// again, and every utterance is the next instruction (the default).
-    case always
-    /// Hold the talk shortcut while speaking.
-    case pushToTalk
-
-    public var title: String {
-        switch self {
-        case .always: return "Always listening"
-        case .pushToTalk: return "Push to talk"
-        }
-    }
-
-    public var detail: String {
-        switch self {
-        case .always:
-            return "Press the start keys once and just talk: each thing you say is the next instruction. Speak over Flick to interrupt it; say stop to end a task. Press the keys again to stop listening."
-        case .pushToTalk:
-            return "Hold the talk keys while you speak. The microphone is closed the rest of the time."
-        }
-    }
+/// The microphone has one mode: on or off. While it is on Flick listens the
+/// whole time, also while it works, and sorts what it hears (docs/talk.md).
+public enum Listening {
+    public static let detail =
+        "Click the microphone or press its keys once, and just talk. Flick listens until you turn it off, also while it works: say what you want, add to it, change your mind, or say stop. It acts on the first part of a sentence while you are still speaking, and leaves alone what is not meant for it."
 }
 
 /// A shortcut made of modifier keys alone (⌃⌘), pressed together and let go.

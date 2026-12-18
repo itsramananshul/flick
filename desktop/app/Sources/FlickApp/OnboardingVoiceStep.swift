@@ -2,7 +2,7 @@ import FlickClient
 import FlickCore
 import SwiftUI
 
-/// Step 3, Voice: always listening or push to talk and its keys, then speech to text. The on-device
+/// Step 3, Voice: the microphone's keys, then speech to text. The on-device
 /// models are the installer from Settings > Voice (`SpeechModels`): size,
 /// installed state, the recommended default, download progress and Cancel.
 /// Nothing downloads until the user picks a model, and nothing is bundled in
@@ -12,40 +12,20 @@ import SwiftUI
 extension OnboardingView {
     @ViewBuilder var voiceStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            OBSegments(label: "Listening", options: ListeningMode.allCases.map { ($0, $0.title) },
-                       selection: $state.companion.listening)
-            if state.companion.listening == .always {
-                HStack(spacing: 10) {
-                    Text("Press").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                    if state.companion.start == .defaultStart {
-                        OBKeycap(text: "⌃ control")
-                        Text("+").font(.title3).foregroundStyle(OB.ink2)
-                        OBKeycap(text: "⌘ command")
-                    } else {
-                        OBKeycap(text: state.companion.start.display)
-                    }
-                    Text("and just talk.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+            HStack(spacing: 10) {
+                Text("Press").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                if state.companion.start == .defaultStart {
+                    OBKeycap(text: "⌃ control")
+                    Text("+").font(.title3).foregroundStyle(OB.ink2)
+                    OBKeycap(text: "⌘ command")
+                } else {
+                    OBKeycap(text: state.companion.start.display)
                 }
-                .accessibilityElement(children: .ignore)
-                .obLabel("Press \(state.companion.start.words) together and just talk. Press them again to stop listening. Change them in Settings > Shortcuts.")
-            } else {
-                HStack(spacing: 10) {
-                    Text("Hold").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                    if state.companion.talk == .defaultTalk {
-                        OBKeycap(text: "⌃ control")
-                        Text("+").font(.title3).foregroundStyle(OB.ink2)
-                        OBKeycap(text: "⇧ shift")
-                        Text("+").font(.title3).foregroundStyle(OB.ink2)
-                        OBKeycap(text: "space")
-                    } else {
-                        OBKeycap(text: state.companion.talk.display)
-                    }
-                    Text("to talk, in any app.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                }
-                .accessibilityElement(children: .ignore)
-                .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
+                Text("and just talk.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
             }
-            Text(state.companion.listening.detail).font(.callout).foregroundStyle(OB.ink2)
+            .accessibilityElement(children: .ignore)
+            .obLabel("Press \(state.companion.start.words) together and just talk. Press them again to turn the microphone off. Change them in Settings > Shortcuts.")
+            Text(Listening.detail).font(.callout).foregroundStyle(OB.ink2)
                 .fixedSize(horizontal: false, vertical: true)
 
             speechModelList

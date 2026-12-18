@@ -232,6 +232,16 @@ public struct LiveTranscript: Codable, Equatable, Sendable {
     public var role: String  // user | agent
     public var text: String
     public var final: Bool?
+    /// One microphone mode (docs/talk.md): what the brain did with a finished
+    /// utterance of the user: start, add, change, later, replace, answer,
+    /// stop, ignore, wait. A value this app does not know counts as ignore.
+    public var decision: String?
+
+    /// The words were not meant for Flick, or the brain did nothing with them.
+    public var ignored: Bool {
+        guard final == true, let d = decision else { return false }
+        return !["start", "add", "change", "later", "replace", "answer", "stop", "wait"].contains(d)
+    }
 }
 
 public struct LiveActivity: Codable, Equatable, Sendable {
@@ -722,7 +732,7 @@ public enum Flick {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript"]
+    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript", "talk.continuous"]
     /// Instant commands that need no model or key (src/flick/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

@@ -18,7 +18,6 @@ import Testing
         let s = CompanionSettings.load(from: freshDefaults())
         #expect(s.talk == Shortcut.defaultTalk)
         #expect(s.talk.display == "⌃⇧Space")
-        #expect(s.listening == .always)
         #expect(s.start == Shortcut.defaultStart)
         #expect(s.start.display == "⌃⌘")
         #expect(s.stop == nil)  // Esc twice only
