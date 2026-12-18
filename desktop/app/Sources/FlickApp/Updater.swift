@@ -6,7 +6,8 @@ import Foundation
 import Security
 import SwiftUI
 
-/// Settings > Updates: checks GitHub Releases on launch, every 6 hours and on
+/// Settings > Updates: checks GitHub Releases on launch, about every hour, on
+/// wake from sleep, when the Updates page opens and on
 /// "Check now"; Install downloads the Mac build, checks its SHA-256, its bundle
 /// and its signer, and hands over to a detached helper that swaps the app and
 /// starts the new one, keeping the old copy until the new one runs.
@@ -50,6 +51,16 @@ final class Updater: ObservableObject {
     private var waitLogged: String?
     // Replaced in tests.
     var log: (String) -> Void = { AppLog.write("update: \($0)") }
+    var fetch: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    var random: () -> Double = { Double.random(in: 0..<1) }
+    var wallClock: () -> Date = { Date() }
+    /// Tests: stands in for downloading and checking an offered version.
+    var fetchApp: ((Offer) async throws -> URL)?
+    typealias Offer = (version: String, app: GitHubRelease.Asset, sums: GitHubRelease.Asset)
+    /// The last answer GitHub gave and its ETag: sent back as If-None-Match,
+    /// so an unchanged release costs nothing of GitHub's limit.
+    private var etag: String?
+    private var lastRelease: GitHubRelease?
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var userIdle: () -> TimeInterval = {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
@@ -62,7 +73,7 @@ final class Updater: ObservableObject {
 
     let current: String
     let appURL: URL
-    private var offer: (version: String, app: GitHubRelease.Asset, sums: GitHubRelease.Asset)?
+    private var offer: Offer?
     var staged: (version: String, app: URL)?
     /// Why the last update was rolled back.
     @Published private(set) var lastFailure: String?
@@ -85,7 +96,8 @@ final class Updater: ObservableObject {
         self.automatic = automatic ?? defaults.object(forKey: "autoUpdate") as? Bool ?? true
     }
 
-    /// Checks 5 s after launch, then every 6 hours.
+    /// Checks 5 s after launch, then about every hour (`Updates.nextCheck`),
+    /// and 10 s after the Mac wakes (the network needs a moment).
     func start() {
         guard timer == nil else { return }
         // A helper that had to put this version back: say so, and leave that
@@ -98,9 +110,30 @@ final class Updater: ObservableObject {
         // What the last update left beside the app (its helper and an empty folder).
         try? FileManager.default.removeItem(at: stagingDir)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in Task { await self?.check() } }
-        timer = Timer.scheduledTimer(withTimeInterval: Updates.interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.check() }
+        scheduleNext()
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { Task { @MainActor in await self?.checkIfStale() } }
         }
+    }
+    private var wakeObserver: NSObjectProtocol?
+
+    private func scheduleNext() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: Updates.nextCheck(random: random()), repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                await self?.check()
+                self?.scheduleNext()
+            }
+        }
+    }
+
+    /// Waking up and opening Settings > Updates: a check, unless one was made
+    /// in the last few minutes.
+    func checkIfStale() async {
+        if let last = lastChecked, wallClock().timeIntervalSince(last) < Updates.freshFor { return }
+        await check()
     }
 
     var statusLine: String {
@@ -118,34 +151,57 @@ final class Updater: ObservableObject {
     }
 
     func check() async {
-        guard !working else { return }
-        if case .ready = phase { return }
-        phase = .checking
+        guard !working, !restarting else { return }
+        // A version that waits to be installed stays on offer while a newer
+        // one is looked for: only a newer one changes anything.
+        let waiting: String? = { if case let .ready(v) = phase { return v } else { return nil } }()
+        if waiting == nil { phase = .checking }
         do {
             var req = URLRequest(url: feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             req.setValue("Flick-updater", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: req)
-            lastChecked = Date()
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 404 { phase = .upToDate(current); return }  // no release yet
-            guard code == 200 else { throw UpdateError("GitHub answered \(code)") }
-            let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+            if let etag, lastRelease != nil { req.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+            let (data, response) = try await fetch(req)
+            lastChecked = wallClock()
+            let http = response as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
+            if code == 404 {  // no release yet
+                if waiting == nil { phase = .upToDate(current) }
+                return
+            }
+            let release: GitHubRelease
+            if code == 304, let same = lastRelease {
+                release = same
+            } else {
+                guard code == 200 else { throw UpdateError("GitHub answered \(code)") }
+                release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+                etag = http?.value(forHTTPHeaderField: "ETag")
+                lastRelease = release
+            }
             switch try Updates.check(current: current, release: release) {
             case let .upToDate(v):
+                guard waiting == nil else { return }
                 offer = nil
                 phase = .upToDate(v)
             case let .noMacBuild(v):
+                guard waiting == nil else { return }
                 offer = nil
                 phase = .noMacBuild(v)
             case let .available(v, app, sums):
+                if let waiting {
+                    guard v != waiting else { return }
+                    // Newer than the one that waits: that one is dropped.
+                    log("version \(v) is out; it takes the place of \(waiting), which was waiting")
+                    idleTimer?.invalidate()
+                    staged = nil
+                }
                 offer = (v, app, sums)
                 phase = .available(v)
                 if automatic, v != defaults.string(forKey: "updateFailed") { await install(now: false) }
             }
         } catch {
-            lastChecked = Date()
-            phase = .failed("Couldn't check for updates: \(Self.describe(error))")
+            lastChecked = wallClock()
+            if waiting == nil { phase = .failed("Couldn't check for updates: \(Self.describe(error))") }
         }
     }
 
@@ -166,7 +222,7 @@ final class Updater: ObservableObject {
             defer { working = false }
             phase = .downloading(offer.version)
             do {
-                staged = (offer.version, try await download(offer))
+                if let fetchApp { staged = (offer.version, try await fetchApp(offer)) } else { staged = (offer.version, try await download(offer)) }
             } catch {
                 wantsNow = false
                 phase = .failed("Update not installed: \(Self.describe(error))")
@@ -221,7 +277,7 @@ final class Updater: ObservableObject {
     /// Where a download unpacks: beside the app, so the swap is a rename on one volume.
     var stagingDir: URL { appURL.deletingLastPathComponent().appendingPathComponent(".Flick-update", isDirectory: true) }
 
-    private func download(_ offer: (version: String, app: GitHubRelease.Asset, sums: GitHubRelease.Asset)) async throws -> URL {
+    private func download(_ offer: Offer) async throws -> URL {
         let fm = FileManager.default
         guard fm.isWritableFile(atPath: appURL.deletingLastPathComponent().path) else {
             throw UpdateError("Flick can't write to \(appURL.deletingLastPathComponent().path)")
@@ -414,7 +470,7 @@ struct UpdatesPage: View {
                 Toggle(isOn: $updater.automatic) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Install updates automatically")
-                        Text("Flick checks when it starts and every 6 hours. A new version is downloaded and checked, then Flick restarts once nothing is running and you've been away for 2 minutes.")
+                        Text("Flick checks when it starts, about every hour, when the Mac wakes and when you open this page. A new version is downloaded and checked, then Flick restarts once nothing is running and you've been away for 2 minutes.")
                             .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -426,6 +482,8 @@ struct UpdatesPage: View {
                     .font(T.callout)
             }
         }
+        // Opening the page looks for a new version, unless that was just done.
+        .task { await updater.checkIfStale() }
     }
 
     private var restartButton: some View {

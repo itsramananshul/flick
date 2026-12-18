@@ -228,3 +228,97 @@ private func record(_ state: String, run: String) -> TaskRecord {
     TestHome.use(bundle: URL(fileURLWithPath: "/x/desktop/app/build.noindex/Flick.app"), environment: [:])
     #expect(HistoryStore.folder == before && AppLog.file.path.hasSuffix(".flick/logs/flick-app.log"))
 }
+
+// MARK: - how often, and what a newer version does to one that waits
+
+@MainActor
+private final class Feed {
+    var tag = "v9.9.9"
+    var etag = "\"a\""
+    var requests: [String?] = []  // the If-None-Match of each request
+    var fetched: [String] = []
+    let ready: Ready
+
+    init() throws {
+        ready = try Ready()
+        let u = ready.updater
+        u.fetch = { [weak self] req in
+            guard let self else { throw UpdateError("gone") }
+            let sent = req.value(forHTTPHeaderField: "If-None-Match")
+            self.requests.append(sent)
+            let url = req.url!
+            if sent == self.etag {
+                return (Data(), HTTPURLResponse(url: url, statusCode: 304, httpVersion: nil, headerFields: ["ETag": self.etag])!)
+            }
+            let v = String(self.tag.dropFirst())
+            let json = """
+            {"tag_name": "\(self.tag)", "draft": false, "prerelease": false, "assets": [
+              {"name": "Flick-mac-\(v).zip", "browser_download_url": "https://example.invalid/app.zip", "size": 1000},
+              {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/sums", "size": 100}]}
+            """
+            return (Data(json.utf8), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["ETag": self.etag])!)
+        }
+        u.fetchApp = { [weak self] offer in
+            guard let self else { throw UpdateError("gone") }
+            self.fetched.append(offer.version)
+            let app = self.ready.dir.appendingPathComponent(".Flick-update/unpacked-\(offer.version)/Flick.app")
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+            return app
+        }
+    }
+}
+
+@MainActor @Test func anUnchangedReleaseIsAskedForWithItsETagAndChangesNothing() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    await u.check()
+    #expect(u.phase == .ready("9.9.9") && f.fetched.isEmpty, "the same version that waits: nothing to do")
+    await u.check()
+    #expect(f.requests == [nil, "\"a\""], "the second request is conditional")
+    #expect(u.phase == .ready("9.9.9"))
+}
+
+@MainActor @Test func aNewerVersionTakesThePlaceOfOneThatWaits() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    await u.check()
+    f.tag = "v9.9.10"
+    f.etag = "\"b\""
+    await u.check()
+    #expect(f.fetched == ["9.9.10"])
+    #expect(u.phase == .ready("9.9.10") && u.staged?.version == "9.9.10")
+    #expect(f.ready.log.contains { $0.contains("9.9.10 is out") })
+    // And it is that one the restart goes into.
+    f.ready.away = 600
+    u.restartIfIdle()
+    #expect(u.phase == .installing("9.9.10"))
+    await f.ready.settle(2)  // the hand-over runs a moment later and still needs the rig
+    #expect(f.ready.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func aFailedCheckLeavesTheWaitingVersionReady() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    u.fetch = { _ in throw UpdateError("offline") }
+    await u.check()
+    #expect(u.phase == .ready("9.9.9"))
+}
+
+@MainActor @Test func openingThePageOrWakingChecksOnlyWhenTheLastCheckIsOld() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    u.wallClock = { clock }
+    await u.checkIfStale()
+    await u.checkIfStale()
+    #expect(f.requests.count == 1)
+    clock += Updates.freshFor + 1
+    await u.checkIfStale()
+    #expect(f.requests.count == 2)
+}
+
+@Test func checksComeAboutEveryHour() {
+    #expect(Updates.nextCheck(random: 0) == 3600)
+    #expect(Updates.nextCheck(random: 0.5) == 3900)
+    #expect(Updates.nextCheck(random: 1) == 4200)
+}

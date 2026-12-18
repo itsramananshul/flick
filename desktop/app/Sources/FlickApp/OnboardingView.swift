@@ -339,6 +339,12 @@ struct OnboardingView: View {
                     RoundedRectangle(cornerRadius: 2).fill(OB.action).frame(width: 4).padding(.vertical, 14)
                         .accessibilityHidden(true)
                 }
+            // Where speech goes, in the same words as "What Flick sends".
+            Text(state.speechText)
+                .font(.system(.body)).foregroundStyle(OB.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .obLabel(state.speechText)
             if let new = state.disclosureNewLine {
                 Label(new, systemImage: "exclamationmark.circle.fill")
                     .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
