@@ -159,7 +159,9 @@ def early_clause(text: str) -> tuple[str, str] | None:
     rest = _JOIN.sub("", tail).strip()
     if not said(rest) or _TAKES_BACK.match(said(tail)) or _TAKES_BACK.match(said(rest)):
         return None
-    if not is_command(rest):
+    # A second verb after an explicit command need not be a good wake
+    # word on its own. Keep idle conversation and corrections out of this.
+    if not is_command(rest) and not re.match(r"^(?:add|subtract|multiply|divide|enter|insert|draw|format|resize)\b", said(rest)):
         return None  # "open Safari and Chrome": what follows is no request by itself
     if is_stop(head) or continues(head):
         return None

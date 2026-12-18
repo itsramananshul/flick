@@ -1357,7 +1357,7 @@ class Session:
             text = correct_names(spoken(text), self.app_names())
         return text
 
-    def may_plan_early(self, text):
+    def may_plan_early(self, text, *, after_open=None):
         """Is `text` (an early transcript) a request to start planning now?
         Only what would go to the model as it is, with the turn free and the
         screen flowing: never an instant command (it runs at once anyway), a
@@ -1375,7 +1375,9 @@ class Session:
             # as likely whole: it is planned while it is held for more
             # (CONTINUE_HOLD_S), and dropped unseen if more does come.
             return False
-        if self.talk_on and (self.early_run is not None or self.sorted_idle(text).kind != "start"):
+        if self.talk_on and (
+            (self.early_run is not None and after_open is None) or self.sorted_idle(after_open or text).kind != "start"
+        ):
             return False  # nothing heard by an open microphone reaches a model before it is a request
         if link.route(text) is not None or routines.match(self.routines, text):
             return False
@@ -1412,7 +1414,19 @@ class Session:
                     return
             if self.spec is not None:
                 return
-            if not text or not self.may_plan_early(text):
+            # An early open may already have finished. Plan only the
+            # remaining words, on the new screen. As for an unsplit
+            # request, start() can release only an exact transcript match.
+            after_open = None
+            if self.talk_on and self.early_run is not None:
+                key, _ = self.early_run
+                if key[0] != "open" or talk.early_clause(text) is None:
+                    return
+                rest = talk.rest_after(text, lambda clause: self.clause_key(clause) == key)
+                if not rest or talk.correction(rest) is not None:
+                    return
+                after_open, text = text, rest
+            if not text or not self.may_plan_early(text, after_open=after_open):
                 return
             from ..providers.held import HeldProvider
 
