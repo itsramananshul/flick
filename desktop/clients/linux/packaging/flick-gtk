@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-ROOT="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")"
+ROOT=${FLICK_APPDIR:?Flick application directory missing}
 export GI_TYPELIB_PATH="$ROOT/usr/lib/girepository-1.0"
 export GSETTINGS_SCHEMA_DIR="$ROOT/usr/share/glib-2.0/schemas"
 export FONTCONFIG_FILE="$ROOT/usr/share/fonts.conf"
