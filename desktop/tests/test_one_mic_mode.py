@@ -499,6 +499,130 @@ def test_a_command_replaces_the_task_when_the_model_does_not_answer(monkeypatch)
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+def test_a_correction_is_of_the_utterance_still_being_sorted(monkeypatch):
+    """ "Open example.com." "No, wikipedia.org." over a task, while the first
+    is with the model: example.com never opens, and the task is not told."""
+
+    async def run():
+        session, events, started = talking(monkeypatch)
+        joined = []
+        run_task(session, follow_up=lambda text, kind: joined.append((text, kind)))
+        job = session.job
+        session.planning_next = None
+        session.decider_model = Decider("replace", delay=0.3)
+        try:
+            await session.heard("Open example.com.")
+            first = session.undecided[0]
+            await session.heard("No, wikipedia.org.")
+            await asyncio.sleep(0)
+            assert first.cancelled() or first.cancelling()
+            await decided(session)
+            await settle(session)
+            assert joined == [], "the running task did not take the correction"
+            assert started == ["Open wikipedia.org"]
+            assert ("No, wikipedia.org.", "change") in finals(events)
+            assert "'Open wikipedia.org'" in session.decider_model.prompts[-1]
+        finally:
+            job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_taking_back_the_utterance_still_being_sorted_drops_it(monkeypatch):
+    async def run():
+        session, events, started = talking(monkeypatch)
+        joined = []
+        run_task(session, follow_up=lambda text, kind: joined.append(text))
+        job = session.job
+        session.decider_model = Decider("replace", delay=0.3)
+        try:
+            await session.heard("Open example.com.")
+            await session.heard("No.")
+            await decided(session)
+            await asyncio.sleep(0.4)
+            assert started == [] and joined == [] and not job.done()
+        finally:
+            job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_a_command_over_an_instant_command_needs_no_model(monkeypatch):
+    async def run():
+        session, events, started = talking(monkeypatch)
+        task = session.tasks.add("scroll down", activate=True)
+        session.current = task.id
+        session.job = asyncio.create_task(asyncio.sleep(0.2))  # no planner: an instant command
+        session.decider_model = Decider("ignore")
+        try:
+            await session.heard("open Mail")
+            assert not session.deciding and session.decider_model.prompts == []
+            assert finals(events)[-1] == ("open Mail", "replace")
+            await session.job
+            await settle(session)
+            assert started == ["open Mail"]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_a_correction_just_after_the_request_ran(monkeypatch):
+    """ "Open Safari." It opens. "No, Chrome.": open Chrome, not nothing."""
+
+    async def run():
+        session, events, started = talking(monkeypatch)
+        try:
+            await session.heard("open Safari")
+            await settle(session)
+            await session.heard("No, Chrome.")
+            await settle(session)
+            assert started == ["open Safari", "open Chrome"]
+            monkeypatch.setattr(session_module, "CORRECT_S", 0.0)
+            await session.heard("No, Firefox.")
+            await settle(session)
+            assert started == ["open Safari", "open Chrome"], "long after, it corrects nothing"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_what_was_said_for_afterwards_may_be_an_instant_command(monkeypatch):
+    """ "After that, scroll down" took a model turn (8.7 s live): a queued
+    task is tried as an instant command like any other request."""
+
+    async def run():
+        session, _ = make_session(monkeypatch, ())
+        ran = []
+        session.start_instant = lambda text, intent, mode=None, decider=None, user=False, key=None: ran.append(
+            (text, intent.kind, key)
+        )
+        try:
+            t = session.tasks.add("scroll down", activate=False)
+            await session.start(t.title, key=t.id, user=True, queued=True)
+            assert ran == [("scroll down", "scroll", t.id)]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_the_status_line_ends_in_one_full_stop(monkeypatch):
+    async def run():
+        session, _, _ = talking(monkeypatch)
+        run_task(session, title="Open the calculator.")
+        try:
+            assert session.status_line() == "Still working on: Open the calculator."
+        finally:
+            session.job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 def test_talk_the_model_cannot_place_is_ignored(monkeypatch):
     async def run():
         monkeypatch.setattr(session_module, "DECIDE_S", 0.1)

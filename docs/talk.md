@@ -128,7 +128,10 @@ Full access still never asks; Auto asks where it asked before.
 | "no, …", "not that …", "actually …", "I meant …", "instead …" | `change` |
 | "and …", "also …", "then …", "too", a short phrase that is no command ("the second one", "faster") | `add` |
 | "after that …", "afterwards …", "when you are done …", "once that is done …", "later …" | `later` |
-| a command of its own ("open Mail") | by its meaning: `replace` or `later`; a model call decides, and `replace` if it does not answer in 4 s |
+| a command of its own ("open Mail") over a planner task | by its meaning: `replace`, `later` or `add`; a model call decides, and `replace` if it does not answer in 4 s. No rule can tell "open the report" as a step of the task from a new request, and a wrong `replace` ends the task |
+| a command of its own over an instant command ("scroll down" is running) | `replace`, by rule: it starts when the instant command has ended |
+| "no, wikipedia.org" while "open example.com" is still with the model | `change`, of that utterance, not of the task: the model call is dropped and "open wikipedia.org" is sorted in its place. "no" alone drops it |
+| "no, Chrome" while the instant command "open Safari" runs, or up to 8 s after it began | "open Chrome" |
 | "what are you doing", "why …", "how long …" | `answer` |
 | a lone word, a long stretch of talk, talk that is no request | `ignore` |
 
@@ -150,6 +153,9 @@ room also says sentences that begin with a verb:
   …", "check out …", "take a look …") are not commands;
 - a question is answered only when it is about the screen, or said to
   "Flick".
+
+A queued task ("after that, scroll down") is tried as an instant command
+when its turn comes, like a request said to an idle Flick.
 
 What this cannot do: tell his voice from another voice. A short command
 said by a video after a few seconds of quiet ("open the door") still

@@ -254,6 +254,8 @@ HANDS_FREE_WAIT_S = 20.0
 # One microphone mode: how long the model may take to sort an utterance said
 # over a task. Past it a command replaces the task and anything else is ignored.
 DECIDE_S = 4.0
+# A correction this soon after a request that already ran is of that request.
+CORRECT_S = 8.0
 # "keep scrolling": a page at a time, this long apart, until the page stops
 # moving (two steps with no change on screen), the user says anything else,
 # or the task's own time limit (max_seconds) is up.
@@ -375,6 +377,8 @@ class Session:
         self.later = []  # ids of queued tasks said with "after that", in order
         self.later_job = None
         self.deciding = set()  # utterances a model is sorting, beside the task
+        self.undecided = None  # (job, Sorted) of the newest of them: a correction is of it
+        self.last_said = None  # (request, when) last held to start: "no, Chrome" just after corrects it
         self.decider_model = None  # the provider that sorts them (tests set one)
         self._words = set()  # partial transcripts being acted on
         # Transcribes push to talk in the pause before the keys are released
@@ -908,6 +912,7 @@ class Session:
         """Into the held sentence: it starts the next task once the user is
         done and the turn is free (act_on_sentence)."""
         self.sentence.add(text, time.monotonic() if ended is None else ended)
+        self.last_said = (text, time.monotonic())
         if self.sentence_job is None or self.sentence_job.done():
             self.sentence_job = asyncio.create_task(self.act_on_sentence())
 
@@ -950,6 +955,8 @@ class Session:
             await self.heard_busy(text, ended)
             return
         s = self.sorted_idle(text)
+        if s.kind == "ignore" and (again := self.corrects_last(text)) is not None:
+            s = talk.Sorted("start", again, "corrects the last request")
         self.sorted_event(s.kind, "rule", ended)
         await self.show_heard(text, True, s.kind)
         if s.kind == "start":
@@ -958,14 +965,43 @@ class Session:
         elif s.kind == "ignore" and talk.counts_as_talk(text):
             self.talk_ended = time.monotonic() if ended is None else ended
 
+    def corrects_last(self, text):
+        """The request meant when `text` corrects the one that started a few
+        seconds ago and has already ended ("Open Safari." "No, Chrome."), or None."""
+        fix = talk.correction(talk.without_name(text) if talk.addressed(text) else text)
+        if not fix or self.last_said is None or time.monotonic() - self.last_said[1] > CORRECT_S:
+            return None
+        request = talk.corrected(self.last_said[0], fix)
+        return request if talk.is_request(request) else None
+
     async def heard_busy(self, text, ended):
         """Said while a task runs. The task is not held up: a rule answers at
         once, and what no rule settles goes to a model call beside it."""
         s = talk.sort_busy(text)
+        fix = talk.correction(s.text) if s.kind == "change" else None
+        if fix is not None and self.undecided is not None and not self.undecided[0].done():
+            # "Open example.com." "No, wikipedia.org": the correction is of
+            # the utterance still being sorted, not of the task that runs.
+            job, was = self.undecided
+            self.undecided = None
+            job.cancel()
+            self.sorted_event("change", "rule", ended)
+            await self.show_heard(text, True, "change")
+            request = talk.corrected(was.text, fix)
+            if talk.said(request):
+                await self.sort_over_task(talk.sort_busy(request), request, ended)
+            return
+        await self.sort_over_task(s, text, ended)
+
+    async def sort_over_task(self, s, text, ended):
+        if s.kind == "command" and not self.replaceable() and not self.scrolling_on():
+            # Over an instant command, which ends in a moment: next, by rule.
+            s = talk.Sorted("replace", s.text, s.why)
         if s.kind in ("command", "unsure"):
             job = asyncio.create_task(self.decide(s, text, ended, self.current))
             self.deciding.add(job)
             job.add_done_callback(self.deciding.discard)
+            self.undecided = (job, s)
             return
         self.sorted_event(s.kind, "rule", ended)
         await self.apply_sorted(s.kind, s.text, text, ended)
@@ -975,7 +1011,15 @@ class Session:
         match kind:
             case "add" | "change":
                 if not self.join(request, kind):
-                    self.hold(request, ended)  # no planner task to take it: next, when the turn is free
+                    # No planner task to take it: next, when the turn is free.
+                    # A correction of an instant command ("open Safari" runs,
+                    # "no, Chrome") is that command with the new name.
+                    fix = talk.correction(request) if kind == "change" else None
+                    t = self.tasks.get(self.current) if self.current is not None else None
+                    if fix and t is not None:
+                        request = talk.corrected(t.title, fix)
+                    if fix != "":
+                        self.hold(request, ended)
             case "later":
                 await self.queue_later(request)
             case "replace":
@@ -1012,7 +1056,7 @@ class Session:
             return "Nothing is running."
         b = self.planning
         last = b.said[-1] if b is not None and b.said else ""
-        line = f"Still working on: {t.title[:120]}."
+        line = f"Still working on: {t.title[:120].rstrip(' .!?')}."
         return f"{line} {last[:160]}".strip()
 
     async def queue_later(self, text):
@@ -1048,7 +1092,7 @@ class Session:
             if t is None or t.status != "queued" or key in self.stopped or self.guard_tripped():
                 continue
             try:
-                await self.start(t.title, key=key, user=True)
+                await self.start(t.title, key=key, user=True, queued=True)
             except MissingKey as exc:
                 self.last_error = str(exc)
                 await self.emit("error", code="missing_key", message=str(exc))
@@ -1946,11 +1990,14 @@ class Session:
         planned=False,
         listed=True,
         spec=None,
+        queued=False,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not.
         planned=True: never an instant command (one already tried these words).
+        queued=True: `key` is a task said for afterwards ("after that, scroll
+        down"), which is an instant command as readily as any other request.
         listed=False: nor a press of a listed control (that was tried too)."""
         self.idle()
         if not text.strip():
@@ -1972,7 +2019,7 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
-        if routine is None and key is None and provider is None:
+        if routine is None and (key is None or queued) and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
@@ -2006,7 +2053,7 @@ class Session:
                     await spec.drop()  # it lets go of the acting lock before the instant lines need it
                 if user and intent.kind == "open":
                     self.acknowledge(text)
-                return self.start_instant(text, intent, mode, decider, user=user)
+                return self.start_instant(text, intent, mode, decider, user=user, key=key)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -2266,10 +2313,11 @@ class Session:
         "guide_mode": "Guide mode never acts; switch to Drive to run it",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False):
-        """Run an instant command as a task of its own (src/flick/instant.py)."""
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, key=None):
+        """Run an instant command as a task of its own (src/flick/instant.py),
+        or as the queued task `key`."""
         self.mode = mode or self.mode
-        t = self.tasks.add(text, activate=True)
+        t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if user:
             self.user_tasks.add(t.id)
         if self.telemetry:
