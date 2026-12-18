@@ -619,6 +619,10 @@ pub struct LiveTranscript {
     /// the client does not know is treated as `ignore`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
+    /// Why a clear request was ignored (docs/talk.md); only for a client that
+    /// declares `talk.hint`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
