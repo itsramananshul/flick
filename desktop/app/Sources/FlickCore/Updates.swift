@@ -192,11 +192,15 @@ public enum Updates {
     /// the old one back and start it again. Paths are passed as arguments, not
     /// written into the script.
     ///
-    ///   sh swap.sh PID CURRENT_APP NEW_APP BACKUP_APP LOG [SETTLE_S]
+    /// A copy that moves itself into Applications (`Install`) uses the same
+    /// helper: when nothing is installed yet there is nothing to keep aside,
+    /// and ORIGIN, the copy it came from, is removed once the new one runs.
+    ///
+    ///   sh swap.sh PID CURRENT_APP NEW_APP BACKUP_APP LOG [SETTLE_S] [ORIGIN_APP]
     public static let swapScript = #"""
     #!/bin/sh
-    # Flick's update helper. Arguments: pid current new backup log [settle seconds]
-    pid="$1"; cur="$2"; new="$3"; bak="$4"; log="$5"; settle="${6:-8}"
+    # Flick's update helper. Arguments: pid current new backup log [settle seconds] [origin]
+    pid="$1"; cur="$2"; new="$3"; bak="$4"; log="$5"; settle="${6:-8}"; origin="${7:-}"
     say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
     # Only the app goes to the background, with no tie to this script's output.
     start() { cd "$HOME" || return 1; nohup "$1/Contents/MacOS/Flick" >> "$log" 2>&1 < /dev/null & echo $!; }
@@ -206,18 +210,34 @@ public enum Updates {
       sleep 0.1
     done
     rm -rf "$bak"
-    mv "$cur" "$bak" || { say "update: could not move the old Flick aside; nothing changed"; start "$cur" >/dev/null; exit 1; }
+    had=0
+    if [ -e "$cur" ]; then
+      mv "$cur" "$bak" || { say "update: could not move the old Flick aside; nothing changed"; start "$cur" >/dev/null; exit 1; }
+      had=1
+    fi
     if ! mv "$new" "$cur"; then
-      say "update: could not move the new Flick in; the old one is back"
-      mv "$bak" "$cur"; start "$cur" >/dev/null; exit 1
+      if [ "$had" = 1 ]; then
+        say "update: could not move the new Flick in; the old one is back"
+        mv "$bak" "$cur"; start "$cur" >/dev/null
+      else
+        say "update: could not move the new Flick in; nothing changed"
+      fi
+      exit 1
     fi
     npid="$(start "$cur")"
     sleep "$settle"
     if kill -0 "$npid" 2>/dev/null; then
-      rm -rf "$bak"; say "update: the new Flick is running ($npid); the old copy is removed"
-    else
+      rm -rf "$bak"
+      case "$origin" in
+        *.app) if [ "$origin" != "$cur" ] && [ -d "$origin" ]; then rm -rf "$origin"; say "update: removed $origin"; fi ;;
+      esac
+      say "update: the new Flick is running ($npid); the old copy is removed"
+    elif [ "$had" = 1 ]; then
       say "update: the new Flick stopped at once; the old one is back"
       rm -rf "$cur"; mv "$bak" "$cur"; start "$cur" >/dev/null; exit 1
+    else
+      say "update: the new Flick stopped at once; it is removed again"
+      rm -rf "$cur"; exit 1
     fi
     """#
 }

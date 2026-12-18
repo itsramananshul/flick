@@ -121,14 +121,14 @@ import Testing
     }
 
     /// Runs the helper as Flick does, for an "old Flick" that is the given pid.
-    func swap(_ d: URL, pid: Int32, settle: String = "1") throws -> Int32 {
+    func swap(_ d: URL, pid: Int32, settle: String = "1", origin: URL? = nil) throws -> Int32 {
         let script = d.appendingPathComponent("swap.sh")
         try Updates.swapScript.write(to: script, atomically: true, encoding: .utf8)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = [script.path, String(pid), d.appendingPathComponent("Flick.app").path,
                        d.appendingPathComponent("stage/Flick.app").path, d.appendingPathComponent(".Flick-backup.app").path,
-                       d.appendingPathComponent("log").path, settle]
+                       d.appendingPathComponent("log").path, settle] + (origin.map { [$0.path] } ?? [])
         try p.run()
         p.waitUntilExit()
         return p.terminationStatus
@@ -191,5 +191,37 @@ import Testing
         #expect(eventually(ran, "0.2.1\n0.2.0\n"))
         let log = try String(contentsOf: d.appendingPathComponent("log"), encoding: .utf8)
         #expect(log.contains("the old one is back"))
+    }
+
+    /// A copy that moves itself into Applications: nothing is installed yet,
+    /// and the copy it came from goes once the new one runs.
+    @Test func aFirstInstallNeedsNoOldCopyAndRemovesTheOrigin() throws {
+        let d = try tempDir()
+        let ran = d.appendingPathComponent("ran")
+        defer { stopStarted(ran); try? FileManager.default.removeItem(at: d) }
+        let origin = d.appendingPathComponent("Downloads/Flick.app")
+        try fakeApp(at: origin, version: "0.2.1", ran: ran)
+        try fakeApp(at: d.appendingPathComponent("stage/Flick.app"), version: "0.2.1", ran: ran)
+        #expect(try swap(d, pid: 999_999, origin: origin) == 0)
+        #expect(installedVersion(d) == "0.2.1")
+        #expect(eventually(ran, "0.2.1\n"))
+        #expect(!FileManager.default.fileExists(atPath: origin.path))
+        #expect(!FileManager.default.fileExists(atPath: d.appendingPathComponent(".Flick-backup.app").path))
+        let log = try String(contentsOf: d.appendingPathComponent("log"), encoding: .utf8)
+        #expect(log.contains("the new Flick is running"))
+    }
+
+    @Test func aFirstInstallThatStopsAtOnceLeavesTheOriginAlone() throws {
+        let d = try tempDir()
+        let ran = d.appendingPathComponent("ran")
+        defer { stopStarted(ran); try? FileManager.default.removeItem(at: d) }
+        let origin = d.appendingPathComponent("Downloads/Flick.app")
+        try fakeApp(at: origin, version: "0.2.1", ran: ran)
+        try fakeApp(at: d.appendingPathComponent("stage/Flick.app"), version: "0.2.1", ran: ran, crash: true)
+        #expect(try swap(d, pid: 999_999, origin: origin) == 1)
+        #expect(!FileManager.default.fileExists(atPath: d.appendingPathComponent("Flick.app").path))
+        #expect(FileManager.default.fileExists(atPath: origin.path))
+        let log = try String(contentsOf: d.appendingPathComponent("log"), encoding: .utf8)
+        #expect(log.contains("it is removed again"))
     }
 }

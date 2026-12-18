@@ -102,7 +102,7 @@ import Testing
         #expect(BrainLaunch.localEndpoint("not a url") == nil)
     }
 
-    let app = "/src/flick/app/build/Flick.app"
+    let app = "/src/flick/app/build.noindex/Flick.app"
 
     func command(_ install: BrainLaunch.Install?, files: Set<String>) throws -> BrainLaunch.Command {
         try BrainLaunch.command(install: install, bundlePath: app, uvCandidates: ["/u/.local/bin/uv", "/opt/homebrew/bin/uv"],
@@ -120,7 +120,7 @@ import Testing
 
     @Test func prefersTheBrainBundledInTheApp() throws {
         let bundled = BrainLaunch.bundledPython(bundlePath: app)
-        #expect(bundled == "/src/flick/app/build/Flick.app/Contents/Resources/brain/python/bin/python3")
+        #expect(bundled == "/src/flick/app/build.noindex/Flick.app/Contents/Resources/brain/python/bin/python3")
         // Even with a recorded venv and a repo next to the app, the DMG build uses its own brain.
         let cmd = try command(.init(python: "/x/.venv/bin/python", root: "/x"),
                               files: [bundled, "/x/.venv/bin/python", "/x/pyproject.toml", "/src/flick/pyproject.toml"])

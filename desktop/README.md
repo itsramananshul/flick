@@ -11,10 +11,10 @@ Use an Apple silicon Mac with macOS 14 or newer, Swift 6 (Command Line Tools or 
 ```sh
 cd desktop
 make app
-open app/build/Flick.app
+open app/build.noindex/Flick.app
 ```
 
-Keep the app in the checkout. It finds its Python environment in `.venv` there. The build is ad-hoc signed. Flick does not check for or install updates. Rebuild from a reviewed revision or check [releases](https://github.com/itsramananshul/flick/releases) manually. Windows and Linux clients are source previews in [clients](clients/).
+Keep the app in the checkout. It finds its Python environment in `.venv` there. The build is ad-hoc signed. A build in `app/build.noindex/` runs from there: it never moves itself into Applications, and the `.noindex` folder keeps it out of Spotlight and Launchpad. To install Flick like any other Mac app, use the release zip from [releases](https://github.com/itsramananshul/flick/releases): unzip it and open Flick, and it moves itself to Applications. Windows and Linux clients are source previews in [clients](clients/).
 
 The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Flick plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
 
@@ -142,7 +142,7 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
 - **Providers.** `live_provider` in `flick.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
 
-Turn it on with **Live** in the app's popover, or headless with `app/build/flick-client connect --target-app FixtureApp --capture app --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `flick bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
+Turn it on with **Live** in the app's popover, or headless with `app/build.noindex/flick-client connect --target-app FixtureApp --capture app --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `flick bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
 Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
 
@@ -151,7 +151,7 @@ Live mode is a preview. Results with real models are still being measured, and t
 Flick for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Flick brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
 
 ```bash
-make app                             # .venv brain + app/build/Flick.app, ad-hoc signed
+make app                             # .venv brain + app/build.noindex/Flick.app, ad-hoc signed
 make app-debug                       # same with a faster debug build
 ```
 
@@ -205,8 +205,8 @@ The package includes `FixtureApp`, a small test app for checking Drive and Acces
 For scripts and CI there is a headless client with the same stack and no UI:
 
 ```bash
-app/build/flick-client doctor           # permissions, displays, keyboard layout
-app/build/flick-client connect --brain ws://127.0.0.1:8765 --target-app FixtureApp --capture app
+app/build.noindex/flick-client doctor           # permissions, displays, keyboard layout
+app/build.noindex/flick-client connect --brain ws://127.0.0.1:8765 --target-app FixtureApp --capture app
 ```
 
 Swift tests run offline (no capture, no microphone, no posted input; one test starts the brain from `.venv` on a free local port when it exists):
@@ -389,7 +389,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **Do I need Xcode?** No. The Command Line Tools build and test everything.
 
-**The app says it cannot find its brain.** Run `make app` in `desktop/` and keep the app in `app/build/`, then click Retry. `make doctor` explains anything else that is missing.
+**The app says it cannot find its brain.** Run `make app` in `desktop/` and keep the app in `app/build.noindex/`, then click Retry. `make doctor` explains anything else that is missing.
 
 ## Contributing
 

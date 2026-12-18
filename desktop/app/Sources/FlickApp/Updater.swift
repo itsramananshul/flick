@@ -47,10 +47,14 @@ final class Updater: ObservableObject {
     private var idleTimer: Timer?
     private var working = false
 
-    init(bundle: Bundle = .main) {
+    /// The release to compare with: GitHub's latest, or a test's own feed.
+    let feed: URL
+
+    init(bundle: Bundle = .main, feed: URL = Updates.latestURL, automatic: Bool? = nil) {
         current = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? Flick.version
         appURL = bundle.bundleURL
-        automatic = UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
+        self.feed = feed
+        self.automatic = automatic ?? UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
     }
 
     /// Checks 5 s after launch, then every 6 hours.
@@ -83,7 +87,7 @@ final class Updater: ObservableObject {
         if case .ready = phase { return }
         phase = .checking
         do {
-            var req = URLRequest(url: Updates.latestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            var req = URLRequest(url: feed, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             req.setValue("Flick-updater", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await URLSession.shared.data(for: req)
@@ -179,21 +183,32 @@ final class Updater: ObservableObject {
     /// process to exit before it touches the app.
     private func restart(into app: URL, version: String) {
         phase = .installing(version)
-        let script = stagingDir.appendingPathComponent("swap.sh")
-        let backup = appURL.deletingLastPathComponent().appendingPathComponent(".Flick-backup.app", isDirectory: true)
-        let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flick/logs/flick-app.log")
         do {
-            try Updates.swapScript.write(to: script, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-            // `sh -c '... &'` exits at once, so the helper belongs to launchd, not to Flick.
-            try Self.run("/bin/sh", ["-c", "nohup /bin/sh \"$0\" \"$@\" >/dev/null 2>&1 &", script.path,
-                                     String(getpid()), appURL.path, app.path, backup.path, log.path])
+            try Self.handOver(staging: stagingDir, current: appURL, new: app)
         } catch {
             phase = .failed("Update not installed: \(Self.describe(error))")
             return
         }
         NSLog("update: restarting into \(version)")
         NSApp.terminate(nil)
+    }
+
+    /// Writes the swap helper into `staging` and starts it detached: once
+    /// this process exits it puts `new` in place of `current` (keeping the old
+    /// copy until the new one runs) and starts it. `origin`, a copy that moved
+    /// itself in, is removed after that.
+    static func handOver(staging: URL, current: URL, new: URL, origin: URL? = nil) throws {
+        let script = staging.appendingPathComponent("swap.sh")
+        let backup = current.deletingLastPathComponent().appendingPathComponent(".Flick-backup.app", isDirectory: true)
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flick/logs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let log = logs.appendingPathComponent("flick-app.log")
+        try Updates.swapScript.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        var args = [String(getpid()), current.path, new.path, backup.path, log.path]
+        if let origin { args += ["8", origin.path] }
+        // `sh -c '... &'` exits at once, so the helper belongs to launchd, not to Flick.
+        try run("/bin/sh", ["-c", "nohup /bin/sh \"$0\" \"$@\" >/dev/null 2>&1 &", script.path] + args)
     }
 
     // MARK: - checks
@@ -338,5 +353,37 @@ enum UpdatesRender {
                                 to: out.appendingPathComponent("mac-settings-updates-\(name).png")) && ok
         }
         return ok
+    }
+}
+
+/// `Flick --install-update FEED_URL`: compares this copy with the release JSON
+/// at FEED_URL (GitHub's releases/latest format) and installs what it offers at
+/// once, with no window, through the same download, checks and swap helper as
+/// Settings > Updates. For the end-to-end update test on a throwaway copy.
+/// Exits 0 when the helper has taken over or nothing is newer, 1 otherwise.
+@MainActor
+enum UpdateRun {
+    static func run(feed: String) {
+        guard let url = URL(string: feed), url.scheme != nil else {
+            FileHandle.standardError.write(Data("--install-update needs a URL\n".utf8))
+            exit(2)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let updater = Updater(feed: url, automatic: false)
+        Task { @MainActor in
+            await updater.check()
+            print(updater.statusLine)
+            switch updater.phase {
+            case .upToDate, .noMacBuild: exit(0)
+            case .available: break
+            default: exit(1)
+            }
+            // Restarts at once: the helper starts and this process quits.
+            await updater.install(now: true)
+            print(updater.statusLine)
+            exit(1)
+        }
+        app.run()
     }
 }

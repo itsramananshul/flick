@@ -17,10 +17,10 @@
 # Without FLICK_SIGN_ID the app and DMG are ad-hoc signed and notarization is
 # skipped (said clearly at the end). With FLICK_SIGN_ID and only part of the
 # notary key set, the build stops. Output: dist/Flick.dmg, dist/SHA256SUMS.
-# Intermediate files: build/dmg/ (FLICK_DMG_WORK to move it).
+# Intermediate files: build.noindex/dmg/ (FLICK_DMG_WORK to move it).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${FLICK_DMG_WORK:-$ROOT/build/dmg}"
+WORK="${FLICK_DMG_WORK:-$ROOT/build.noindex/dmg}"
 DIST="${FLICK_DMG_DIST:-$ROOT/dist}"
 DMG="$DIST/Flick.dmg"
 CHECK=0
@@ -66,7 +66,7 @@ mkdir -p "$WORK" "$DIST"
 STAGE="$WORK/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-ditto "$ROOT/app/build/Flick.app" "$STAGE/Flick.app"
+ditto "$ROOT/app/build.noindex/Flick.app" "$STAGE/Flick.app"
 APP="$STAGE/Flick.app"
 # Debug symbols carry this machine's build paths (object files, home folder):
 # strip them before signing. check_dmg.sh greps the result for the build root.

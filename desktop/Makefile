@@ -1,4 +1,4 @@
-# Flick: one-word entry points. Everything stays inside this folder (.venv, app/build).
+# Flick: one-word entry points. Everything stays inside this folder (.venv, app/build.noindex).
 PY := .venv/bin/python
 CLI := $(PY) -m flick.cli
 
@@ -8,7 +8,7 @@ help:
 	@echo "make app         Python brain + Flick.app in one go"
 	@echo "make app-debug   same, with a faster debug build of the app"
 	@echo "make app-stable  same, signed with a local identity so rebuilds keep macOS permissions"
-	@echo "make open        open app/build/Flick.app"
+	@echo "make open        open app/build.noindex/Flick.app"
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
@@ -38,7 +38,7 @@ brain-only: $(PY)
 	$(CLI) --version
 
 open:
-	open app/build/Flick.app
+	open app/build.noindex/Flick.app
 
 $(PY):
 	@if command -v uv >/dev/null 2>&1; then uv venv --python ">=3.11,<3.14" .venv; else $$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3) -m venv .venv; fi
@@ -68,7 +68,7 @@ test-swift:
 	app/scripts/test.sh
 
 clean:
-	rm -rf .venv app/build app/.build build/dmg dist
+	rm -rf .venv app/build.noindex app/.build build.noindex dist
 
 # ---------------------------------------------------------------- monorepo parts (clients/MONOREPO.md)
 # These targets never write the installed app's brain path: `make venv` builds

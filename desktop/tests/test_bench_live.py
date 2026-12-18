@@ -137,11 +137,11 @@ def test_bench_picks_bundled_native_client_or_override(monkeypatch, tmp_path, ov
 
     root = tmp_path / "repo"
     monkeypatch.setattr(bench_live, "__file__", str(root / "src/flick/bench_live.py"))
-    build = root / "app/build"
+    build = root / "app/build.noindex"
     build.mkdir(parents=True)
     (build / "FixtureApp.app").mkdir()
     # Spelled as one path so the public export renames it with the default.
-    expected = tmp_path / "chosen-client" if override else root / "app/build/flick-client"
+    expected = tmp_path / "chosen-client" if override else root / "app/build.noindex/flick-client"
     expected.touch()
     argv = ["bench", "live", "--wav", "synthetic.wav", "--out-dir", str(tmp_path)]
     if override:
@@ -235,8 +235,8 @@ def test_bench_runs_each_client_and_writes_the_summary(monkeypatch, tmp_path):
     from flick.cli import build_parser
 
     monkeypatch.setattr(bench_live, "__file__", str(tmp_path / "src/flick/bench_live.py"))
-    (tmp_path / "app/build/FixtureApp.app").mkdir(parents=True)
-    (tmp_path / "app/build/flick-client").touch()
+    (tmp_path / "app/build.noindex/FixtureApp.app").mkdir(parents=True)
+    (tmp_path / "app/build.noindex/flick-client").touch()
     monkeypatch.setattr(bench_live, "read_wav", lambda _path: (b"\x00\x00" * 480, 24000))
     monkeypatch.setattr(bench_live.subprocess, "run", lambda *a, **k: None)
     seen = []
@@ -289,8 +289,8 @@ def test_bench_refuses_an_unknown_client_before_any_run(monkeypatch, tmp_path):
     from flick.cli import build_parser
 
     monkeypatch.setattr(bench_live, "__file__", str(tmp_path / "src/flick/bench_live.py"))
-    (tmp_path / "app/build/FixtureApp.app").mkdir(parents=True)
-    (tmp_path / "app/build/flick-client").touch()
+    (tmp_path / "app/build.noindex/FixtureApp.app").mkdir(parents=True)
+    (tmp_path / "app/build.noindex/flick-client").touch()
     monkeypatch.setattr(bench_live, "read_wav", lambda _path: (b"\x00\x00" * 480, 24000))
 
     class FakeBench(bench_live.Bench):

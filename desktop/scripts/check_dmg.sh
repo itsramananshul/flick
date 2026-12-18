@@ -8,7 +8,7 @@
 #
 # Uses only tools every Mac has (hdiutil, codesign, plutil, grep). Writes the
 # self-test output (result.json, brain.log, three onboarding PNGs) to
-# a new run directory under build/dmg/check/ (FLICK_CHECK_OUT to move it). Nothing is clicked or
+# a new run directory under build.noindex/dmg/check/ (FLICK_CHECK_OUT to move it). Nothing is clicked or
 # typed, no permission is asked, no key is read, the user's settings and
 # history are untouched (see app/Sources/FlickApp/SelfTest.swift).
 set -eu
@@ -16,8 +16,8 @@ set -eu
 # checkout reached through a symlink is still found by the leak check below.
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 DMG="${1:-$ROOT/dist/Flick.dmg}"
-OUTPUT_ROOT="${FLICK_CHECK_OUT:-$ROOT/build/dmg/check}"
-MNT="$ROOT/build/dmg/mnt"
+OUTPUT_ROOT="${FLICK_CHECK_OUT:-$ROOT/build.noindex/dmg/check}"
+MNT="$ROOT/build.noindex/dmg/mnt"
 CLEAN_PATH=/bin:/sbin
 
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }

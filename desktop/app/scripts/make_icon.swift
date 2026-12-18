@@ -2,7 +2,7 @@
 // Run from app/. Flick.svg is the single source for every icon size.
 import AppKit
 
-let outPath = "build/AppIcon.icns"
+let outPath = "build.noindex/AppIcon.icns"
 guard let mark = NSImage(contentsOfFile: "Resources/Flick.svg") else {
     fatalError("Cannot read Resources/Flick.svg")
 }

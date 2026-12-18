@@ -34,6 +34,10 @@ In both modes, pressing Esc twice stops Flick at once. Text on the screen is alw
 
 Flick works with the agent CLIs already on your machine, including Claude Code, Codex (ChatGPT), OpenCode, Gemini CLI, Qwen Code, Cursor Agent and Pi, and with any OpenAI-compatible endpoint such as a LiteLLM proxy. Setup scans for installed CLIs and lets you choose the CLI and the model.
 
+## Install
+
+**Mac:** download `Flick-mac-<version>.zip` from the [latest release](https://github.com/itsramananshul/flick/releases/latest), unzip it and open Flick. On its first launch Flick moves itself to Applications and starts again from there, so it is in Finder, Spotlight and Launchpad like any other app (in your own `~/Applications` when the main Applications folder can't be written). An older Flick already in Applications is replaced, and new versions arrive through Settings > Updates.
+
 ## Build
 
 **Mac**
@@ -41,7 +45,7 @@ Flick works with the agent CLIs already on your machine, including Claude Code, 
 ```sh
 cd desktop
 python3 -m venv .venv && .venv/bin/pip install -e .
-cd app && scripts/bundle.sh        # builds build/Flick.app
+cd app && scripts/bundle.sh        # builds build.noindex/Flick.app
 ```
 
 **Android:** `cd android && ./gradlew --no-daemon assembleDebug`

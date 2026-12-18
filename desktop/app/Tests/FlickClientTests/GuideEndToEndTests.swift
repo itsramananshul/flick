@@ -24,7 +24,7 @@ import UniformTypeIdentifiers
 @Suite(.serialized) struct GuideEndToEndTests {
     static let env = ProcessInfo.processInfo.environment
     static let root = BrainProcessTests.root
-    static let fixture = root + "/app/build/FixtureApp.app"
+    static let fixture = root + "/app/build.noindex/FixtureApp.app"
     static var enabled: Bool {
         env["FLICK_E2E_GUIDE"] == "1" && BrainProcessTests.hasVenv && FileManager.default.fileExists(atPath: fixture)
             && AXIsProcessTrusted()

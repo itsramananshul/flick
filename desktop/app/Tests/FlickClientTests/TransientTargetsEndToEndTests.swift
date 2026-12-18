@@ -16,7 +16,7 @@ import Testing
 ///   FLICK_E2E_TRANSIENT=1 app/scripts/test.sh --filter TransientTargetsEndToEndTests
 @Suite(.serialized) struct TransientTargetsEndToEndTests {
     static let env = ProcessInfo.processInfo.environment
-    static let fixture = BrainProcessTests.root + "/app/build/FixtureApp.app"
+    static let fixture = BrainProcessTests.root + "/app/build.noindex/FixtureApp.app"
     static var enabled: Bool {
         env["FLICK_E2E_TRANSIENT"] == "1" && FileManager.default.fileExists(atPath: fixture) && AXIsProcessTrusted()
     }

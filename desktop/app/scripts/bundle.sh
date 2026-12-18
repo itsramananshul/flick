@@ -1,5 +1,8 @@
 #!/bin/sh
-# Build Flick.app and FixtureApp.app into app/build/.
+# Build Flick.app and FixtureApp.app into app/build.noindex/. The .noindex
+# suffix keeps Spotlight out, so these test builds never show up in Spotlight
+# or Launchpad beside the installed /Applications/Flick.app, and a build here
+# never moves itself into Applications (FlickCore/Install.swift).
 #
 #   scripts/bundle.sh                  release build, ad-hoc signature
 #   FLICK_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
@@ -26,7 +29,7 @@ case "$VERSION" in
 esac
 SIGN_ID="${FLICK_SIGN_ID:-}"
 # FLICK_BUILD_OUT puts the apps elsewhere (a release build beside the installed one).
-OUT="${FLICK_BUILD_OUT:-build}"
+OUT="${FLICK_BUILD_OUT:-build.noindex}"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
 SIGN_KC=""
@@ -89,9 +92,9 @@ make_app() {
   echo "    built $app ($(codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Signature)' | tr '\n' ' '))"
 }
 
-mkdir -p "$OUT"
+mkdir -p "$OUT" build.noindex
 swift scripts/make_icon.swift
-make_app "Flick" FlickApp Resources/Flick-Info.plist Resources/Flick.entitlements build/AppIcon.icns
+make_app "Flick" FlickApp Resources/Flick-Info.plist Resources/Flick.entitlements build.noindex/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
 cp "$BIN/flick-client" "$OUT/flick-client"

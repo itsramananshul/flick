@@ -22,7 +22,7 @@ trap cleanup EXIT INT TERM
 
 echo "== FixtureApp (opened in the background, never activated)"
 pkill -x FixtureApp 2>/dev/null || true
-open -g -n "$APP/build/FixtureApp.app"
+open -g -n "$APP/build.noindex/FixtureApp.app"
 sleep 2
 FIELD="$("$FLICK_CLIENT" locate --app FixtureApp --id search-field --in-app-frame)"
 echo "   search-field at frame px $FIELD"

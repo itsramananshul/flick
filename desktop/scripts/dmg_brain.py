@@ -272,7 +272,7 @@ def write_lock(root: Path = ROOT, target: str = "macos") -> None:
     lock_path, uv_platform, _, _, minor = TARGETS[target]
     lock_file = root / lock_path.relative_to(ROOT)
     pins = target_pins(target, root)
-    work = root / "build" / "dmg" / "lock"
+    work = root / "build.noindex" / "dmg" / "lock"
     work.mkdir(parents=True, exist_ok=True)
     req = work / f"in-{target}.txt"
     req.write_text("".join(f"{n}=={v}\n" for n, v in sorted(pins.items())), encoding="utf-8")

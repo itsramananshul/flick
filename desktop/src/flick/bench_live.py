@@ -619,8 +619,8 @@ def _fmt(v, nd=0):
 
 async def bench_live(args, cfg: Config) -> int:
     root = Path(__file__).resolve().parents[2]
-    flick = Path(args.flick or root / "app/build/flick-client")
-    fixture = Path(args.fixture or root / "app/build/FixtureApp.app")
+    flick = Path(args.flick or root / "app/build.noindex/flick-client")
+    fixture = Path(args.fixture or root / "app/build.noindex/FixtureApp.app")
     for p in (flick, fixture):
         if not p.exists():
             print(f"missing {p}: build with `FLICK_CONFIG=debug app/scripts/bundle.sh`")

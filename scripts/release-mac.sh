@@ -4,7 +4,7 @@
 #   scripts/release-mac.sh 0.2.1
 #
 # 1. desktop/app/scripts/bundle.sh with FLICK_LOCAL_SIGN=1, stamped <ver>,
-#    into desktop/build/release-mac/ (the installed app/build/Flick.app is
+#    into desktop/build.noindex/release-mac/ (the installed app/build.noindex/Flick.app is
 #    left alone).
 # 2. The brain inside the app: the pinned Python runtime and the hash-locked
 #    wheels (scripts/dmg_brain.py stage), so the downloaded app runs on its own.
@@ -29,7 +29,7 @@ VER="${1#v}"
 TAG="v$VER"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DESKTOP="$ROOT/desktop"
-OUT="$DESKTOP/build/release-mac"
+OUT="$DESKTOP/build.noindex/release-mac"
 WORK="$OUT/work"
 APP="$OUT/Flick.app"
 ZIPNAME="Flick-mac-$VER.zip"
@@ -58,7 +58,7 @@ strip -S "$APP/Contents/MacOS/Flick"
 [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$VER" ] || fail "the app is not stamped $VER"
 
 step "2/5 the brain inside the app"
-"$HOST_PY" -I "$DESKTOP/scripts/dmg_brain.py" stage --app "$APP" --cache "$DESKTOP/build/dmg/cache"
+"$HOST_PY" -I "$DESKTOP/scripts/dmg_brain.py" stage --app "$APP" --cache "$DESKTOP/build.noindex/dmg/cache"
 
 step "3/5 signature (local identity) and leak check"
 IDENTITY="$("$DESKTOP/app/scripts/local-identity.sh")"
@@ -82,7 +82,8 @@ if [ -n "$LATEST" ] && [ "$(printf '%s\n%s\n' "${LATEST#v}" "$VER" | sort -V | t
   MARK=--latest=false
 fi
 gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
-  gh release create "$TAG" --repo "$REPO" --title "Flick $VER" --notes "Flick $VER." "$MARK"
+  gh release create "$TAG" --repo "$REPO" --title "Flick $VER" \
+    --notes "Flick $VER. Mac: unzip $ZIPNAME and open Flick; it moves itself to Applications." "$MARK"
 write_sums() {
   rm -f "$WORK/$SUMS"
   if gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -qx "$SUMS"; then

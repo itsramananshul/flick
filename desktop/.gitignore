@@ -12,6 +12,7 @@ clients/windows/packaging/out/
 .DS_Store
 *.egg-info/
 build/
+build.noindex/
 dist/
 .pytest_cache/
 *.sqlite

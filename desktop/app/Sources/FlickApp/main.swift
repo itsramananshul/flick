@@ -9,12 +9,16 @@ import SwiftUI
 // its own cursor (the logo) that flies out of the Strip to act, and a
 // menu-bar item. Onboarding, settings and history are plain windows.
 //
-//   Flick.app                      normal launch
+//   Flick.app                      normal launch; opened outside the Applications folders it
+//                                     moves itself into /Applications first (Relocation.swift)
 //   FlickApp --shot NAME [--theme light|dark] [--frame-file PATH]
 //                                     render one surface with sample data for screenshots
 //                                     (no brain connection, no microphone, no prompts; Shots.swift)
 //   Flick --self-test DIR          onboarding to the Demo model and a dry run with the
 //                                     app's own brain, settings isolated (see SelfTest.swift)
+//   Flick --install-update URL     install the release the JSON at URL offers (GitHub's
+//                                     releases/latest format) at once, headless: the updater's
+//                                     end-to-end test on a throwaway copy (Updater.swift)
 //   FlickApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
@@ -453,10 +457,15 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { LinkRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-updates"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { UpdatesRender.run(to: argv[i + 1]) } ? 0 : 1)
+} else if let i = argv.firstIndex(of: "--install-update"), i + 1 < argv.count {
+    MainActor.assumeIsolated { UpdateRun.run(feed: argv[i + 1]) }
 } else if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
+} else if MainActor.assumeIsolated({ Relocation.moveIfNeeded() }) {
+    // Moved into Applications: the copy there starts once this one quits.
+    exit(0)
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
