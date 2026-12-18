@@ -1,4 +1,9 @@
-<p align="center"><img src="brand/flick-mark.svg" width="96" alt="Flick"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/flick-mark-white.svg">
+    <img src="brand/flick-mark.svg" width="96" alt="Flick">
+  </picture>
+</p>
 
 <h1 align="center">Flick</h1>
 
