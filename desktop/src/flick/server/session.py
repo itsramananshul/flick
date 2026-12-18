@@ -423,6 +423,7 @@ class Session:
         self.early_run = None  # (what it does, its words): the clause that ran before the utterance ended
         self.stop_heard = False  # "stop" acted from a partial: the rest of that utterance is dropped
         self.talk_ended = None  # when talk that was ignored last ended (monotonic)
+        self.task_finished_at = None
         self.asked_at = None  # when a task last ended on a question to the user (monotonic)
         # The user's task that was stopped half way (their mouse or a key, Esc,
         # "stop"), kept while the label is Paused: "go on" continues it (resume).
@@ -923,6 +924,7 @@ class Session:
         now = time.monotonic()
         return talk.sort_idle(
             text,
+            recent_task=self.task_finished_at is not None and now - self.task_finished_at < talk.ANSWER_S,
             awaiting=self.asked_at is not None and now - self.asked_at < talk.ANSWER_S,
             since_talk=None if self.talk_ended is None else now - self.talk_ended,
             knows=self.knows,
@@ -2587,6 +2589,7 @@ class Session:
                 self.follow_up_late(b, result)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
+            self.task_finished_at = time.monotonic()
             if result.status in ("done", "asked"):
                 self.asked_at = time.monotonic() if result.status == "asked" else None
                 self.tasks.note(result.summary or result.status, t.id)
