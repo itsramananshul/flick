@@ -48,6 +48,7 @@ targets:
     info:
       path: Flick/Info.plist
       properties:
+        FlickModelServer: $(FLICK_MODEL_SERVER)
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:

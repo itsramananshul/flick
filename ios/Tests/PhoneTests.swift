@@ -141,7 +141,27 @@ final class PhoneTests: XCTestCase {
         XCTAssertNil(Proxy.api("http://proxy.example"))
         XCTAssertNil(Proxy.api("https://token@proxy.example"))
         XCTAssertNil(Proxy.api("https://proxy.example?token=secret"))
-        XCTAssertEqual(Proxy.api(Proxy.base), Proxy.api(Proxy.base + "/v1"))
+        XCTAssertEqual(Proxy.api("https://proxy.example"), Proxy.api("https://proxy.example/v1"))
+        XCTAssertNil(Proxy.api(""))
+    }
+
+    func testDefaultAddressComesFromTheBuildSetting() {
+        XCTAssertEqual(Proxy.address(nil), "")
+        XCTAssertEqual(Proxy.address(" "), "")
+        XCTAssertEqual(Proxy.address("models.example.com"), "https://models.example.com")
+        XCTAssertEqual(Proxy.address("models.example.com:8443/v1"), "https://models.example.com:8443/v1")
+        // "https://…" in the file is cut off at "//", and is no address.
+        XCTAssertEqual(Proxy.address("https:"), "")
+    }
+
+    func testSavedAddressStaysWithoutADefault() throws {
+        let key = Proxy(endpoint: try XCTUnwrap(Proxy.api("https://models.example.com")), key: "k")
+        let kept = try XCTUnwrap(Proxy.savedBase(edited: nil, original: "", key: key))
+        XCTAssertEqual(Proxy.api(kept), key.endpoint)
+        XCTAssertNil(Proxy.savedBase(edited: nil, original: "", key: nil))
+        XCTAssertNil(Proxy.savedBase(edited: "https://other.example", original: "", key: key))
+        XCTAssertNil(Proxy.savedBase(edited: "", original: "", key: key), "a cleared address stays cleared")
+        XCTAssertNil(Proxy.savedBase(edited: nil, original: "https://models.example.com", key: key))
     }
 }
 
@@ -188,9 +208,11 @@ extension PhoneTests {
 extension PhoneTests {
     func testModelMigrationOnlyRepairsOriginalDefault() {
         XCTAssertEqual(Proxy.model, "opencode/qwen3.8-flash")
-        XCTAssertEqual(Proxy.migratedModel("qwen3.8-flash", base: Proxy.base + "/v1"), Proxy.model)
-        XCTAssertEqual(Proxy.migratedModel("custom", base: Proxy.base), "custom")
-        XCTAssertEqual(Proxy.migratedModel("qwen3.8-flash", base: "https://example.com"), "qwen3.8-flash")
+        let original = "https://models.example.com"
+        XCTAssertEqual(Proxy.migratedModel("qwen3.8-flash", base: original + "/v1", original: original), Proxy.model)
+        XCTAssertEqual(Proxy.migratedModel("custom", base: original, original: original), "custom")
+        XCTAssertEqual(Proxy.migratedModel("qwen3.8-flash", base: "https://example.com", original: original), "qwen3.8-flash")
+        XCTAssertEqual(Proxy.migratedModel("qwen3.8-flash", base: "", original: ""), "qwen3.8-flash")
         let error = ActionModelError.http(status: 400, message: "Invalid model name passed in request")
         XCTAssertEqual(SessionLog.issue(error), "Model error 400: Check model name")
     }

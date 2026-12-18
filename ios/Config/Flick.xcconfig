@@ -1,2 +1,4 @@
 FLICK_BUNDLE_ID = dev.flick.remote
+// The default model server, without "https://". Set it in Local.xcconfig.
+FLICK_MODEL_SERVER =
 #include? "Local.xcconfig"

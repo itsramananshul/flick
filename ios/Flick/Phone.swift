@@ -55,12 +55,30 @@ enum Vault: String {
 }
 
 struct Proxy: Codable {
-    static let base = "https://ai.anshullabs.com"
+    /// The default model server: FLICK_MODEL_SERVER in Config/Local.xcconfig,
+    /// which git ignores. Empty in a public build, so nothing is sent anywhere
+    /// until the user enters an address in Settings.
+    static let base = address(Bundle.main.object(forInfoDictionaryKey: "FlickModelServer") as? String)
     static let model = "opencode/qwen3.8-flash"
     static let userAgent = "Flick/2.0 (iOS)"
 
-    static func migratedModel(_ value: String, base: String) -> String {
-        value == "qwen3.8-flash" && api(base) == api(Self.base) ? model : value
+    /// The setting has no "https://": a build settings file reads "//" as a comment.
+    static func address(_ server: String?) -> String {
+        let server = server?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !server.isEmpty, !server.hasSuffix(":"), api("https://" + server) != nil else { return "" }
+        return "https://" + server
+    }
+
+    static func migratedModel(_ value: String, base: String, original: String = Self.base) -> String {
+        guard let original = api(original) else { return value }
+        return value == "qwen3.8-flash" && api(base) == original ? model : value
+    }
+
+    /// The address to start with when the user has never edited it and this
+    /// build has no default: the one their saved key belongs to. Builds up to
+    /// 2.0 had a default address, which the phone never stored.
+    static func savedBase(edited: String?, original: String = Self.base, key: Proxy?) -> String? {
+        edited == nil && original.isEmpty ? key?.endpoint.absoluteString : nil
     }
 
     let endpoint: URL

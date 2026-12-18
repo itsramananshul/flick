@@ -89,6 +89,8 @@ final class Assistant: ObservableObject {
         self.voice = voice
         self.remote = remote
         paired = remote != nil
+        if let saved = Proxy.savedBase(edited: UserDefaults.standard.string(forKey: "base"),
+                                       key: Vault.proxy.read(Proxy.self)) { base = saved }
         let migrated = Proxy.migratedModel(model, base: base)
         if model != migrated { model = migrated }
         voice.preview = { [weak self] words in

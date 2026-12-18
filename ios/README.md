@@ -105,7 +105,13 @@ python3 Bridge/test_bridge.py
 
 Use the name of a simulator you have. Run `./generate.sh` again after you change `project.yml` or add a file. The tests use stand-ins for speech and the runner.
 
-With `LITELLM_API_KEY` set, `tools/push_keys.sh "$PHONE"` starts a Debug build and hands it the key without writing it to a file. The key is saved for the address in `Proxy.base` in `Flick/Phone.swift`, so set that to your own server first. Add `--sim` after a simulator's name to use one.
+With `LITELLM_API_KEY` set, `tools/push_keys.sh "$PHONE"` starts a Debug build and hands it the key without writing it to a file. The key is saved for the address the build was made with. Put it in `Config/Local.xcconfig`, which git ignores, then build and install:
+
+```
+FLICK_MODEL_SERVER = models.example.com
+```
+
+Leave out `https://`, because these files read `//` as a comment. Without this line the app starts with no address, and the script stops without saving a key. Add `--sim` after a simulator's name to use one.
 
 ### Logs
 
