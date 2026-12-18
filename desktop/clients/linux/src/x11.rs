@@ -609,6 +609,7 @@ impl Capture for X11Capture {
 /// the focused window. Refuses while the user holds a modifier.
 pub struct XTestInput {
     held: flick_client_core::plan::Held,
+    borrowed: HashMap<u32, (u8, u8)>,
     x: X11,
 }
 
@@ -621,6 +622,7 @@ impl XTestInput {
         Ok(XTestInput {
             x,
             held: Default::default(),
+            borrowed: HashMap::new(),
         })
     }
 
@@ -647,7 +649,26 @@ impl XTestInput {
         Ok(())
     }
 
-    fn key(&self, keysym: u32, press: bool) -> Result<(), String> {
+    fn restore_mapping(&mut self, keysym: u32) -> Result<(), String> {
+        if let Some(&(code, per)) = self.borrowed.get(&keysym) {
+            self.x
+                .conn
+                .change_keyboard_mapping(1, code, per, &vec![0; per as usize])
+                .map_err(e)?
+                .check()
+                .map_err(e)?;
+            self.borrowed.remove(&keysym);
+        }
+        Ok(())
+    }
+
+    fn key(&mut self, keysym: u32, press: bool) -> Result<(), String> {
+        // A borrowed symbol is now in the server map. Release that exact
+        // code before doing a fresh lookup, otherwise it stays mapped.
+        if !press && let Some(&(code, _)) = self.borrowed.get(&keysym) {
+            self.fake(xproto::KEY_RELEASE_EVENT, code, 0, 0)?;
+            return self.restore_mapping(keysym);
+        }
         let kind = if press {
             xproto::KEY_PRESS_EVENT
         } else {
@@ -679,24 +700,26 @@ impl XTestInput {
             .find(|(_, c)| c.iter().all(|s| *s == 0))
             .map(|(i, _)| min + i as u8)
             .ok_or("bad_command: no free keycode for this character")?;
-        let set = |sym: u32| -> Result<(), String> {
-            self.x
-                .conn
-                .change_keyboard_mapping(1, spare, per, &vec![sym; per_n])
-                .map_err(e)?
-                .check()
-                .map_err(e)
-        };
-        if press {
-            set(keysym)?;
-            self.x.conn.sync().map_err(e)?;
-            self.fake(kind, spare, 0, 0)?;
-        } else {
-            self.fake(kind, spare, 0, 0)?;
-            self.x.conn.sync().map_err(e)?;
-            set(0)?;
+        if !press {
+            return Err("Key is no longer mapped".into());
         }
-        Ok(())
+        self.x
+            .conn
+            .change_keyboard_mapping(1, spare, per, &vec![keysym; per_n])
+            .map_err(e)?
+            .check()
+            .map_err(e)?;
+        self.borrowed.insert(keysym, (spare, per));
+        self.fake(kind, spare, 0, 0)
+    }
+}
+
+impl Drop for XTestInput {
+    fn drop(&mut self) {
+        let _ = self.let_go();
+        for sym in self.borrowed.keys().copied().collect::<Vec<_>>() {
+            let _ = self.key(sym, false);
+        }
     }
 }
 

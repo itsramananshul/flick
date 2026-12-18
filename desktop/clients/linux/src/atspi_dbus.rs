@@ -38,7 +38,6 @@ pub struct DbusSource {
 impl DbusSource {
     /// Connect to the accessibility bus (its address comes from the session
     /// bus), turning toolkit accessibility on for apps that wait for it.
-    /// Called only for Private mode (an element table of the bound target);
     /// X11 also uses this for password geometry.
     pub fn connect() -> Result<DbusSource, String> {
         let session = Connection::session().map_err(e)?;
