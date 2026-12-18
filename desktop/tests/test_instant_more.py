@@ -94,6 +94,7 @@ def test_a_web_search_goes_through_the_address_bar(text, query):
         "press return",
     ]
     assert lines(text, platform="windows", app="chrome.exe")[0] == "press control+l"
+    assert lines(text, platform="windows", app="Roo") == lines(text, platform="windows", app="Google Chrome")
 
 
 @pytest.mark.parametrize(

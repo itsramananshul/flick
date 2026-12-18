@@ -56,7 +56,7 @@ pub fn exe_stem(path: &str) -> String {
 /// Browsers by program file, the Windows names of the brain's list
 /// (`flick/instant.py`, `_BROWSER_NAMES`).
 pub fn is_browser(exe: &str) -> bool {
-    const BROWSERS: [&str; 16] = [
+    const BROWSERS: [&str; 17] = [
         "chrome",
         "chromium",
         "msedge",
@@ -71,6 +71,7 @@ pub fn is_browser(exe: &str) -> bool {
         "floorp",
         "dia",
         "comet",
+        "roo",
         "thorium",
         "whale",
     ];

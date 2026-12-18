@@ -26,6 +26,7 @@ NOT_BROWSERS = [
     "Outlook",
     "Finder",
     "Arcade",  # a name that only starts like a browser
+    "Root Certificate Manager",
     "",
     None,  # the brain does not know the app (no target, nothing reported)
 ]
@@ -47,6 +48,9 @@ BROWSERS = [
     "Vivaldi",
     "Orion",
     "Zen",
+    "Roo",
+    "roo.exe",
+    "RooNav",
 ]
 
 

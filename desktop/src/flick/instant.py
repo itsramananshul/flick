@@ -342,6 +342,8 @@ _BROWSER_NAMES = frozenset(
         "sigmaos",
         "dia",
         "comet",
+        "roo",
+        "roonav",
         "thorium",
         "yandex",
         "whale",
