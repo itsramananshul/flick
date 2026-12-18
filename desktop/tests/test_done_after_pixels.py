@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from flick.brain.loop import numbers
 from flick.types import Frame
 from test_brain import DISPLAY, make
 
@@ -151,3 +152,44 @@ def test_a_click_where_the_list_has_no_control_is_looked_at():
     brain.table = None
     brain._turn_actions = ["click 300 300"]
     assert not brain._unseen(), "a client without a list"
+
+
+def test_a_result_is_traced_back_to_the_steps_before_it_is_reported():
+    """Live: "=" left out between two steps, 198 read off the screen, reported."""
+    brain, provider = live(
+        [
+            'type "17*23"\ntype "+150"\n',
+            'say "It is 198."\ndone "198"\n',
+            'press escape\ntype "17*23="\ntype "+150="\n',
+            'say "It is 541."\n',
+            'say "It is 541."\n',
+        ],
+        early_done_threshold=None,
+    )
+    result = asyncio.run(brain.run("work out 17 times 23 plus 150"))
+    assert (result.status, brain.said) == ("asked", ["It is 541."])
+    look = provider.calls[2]["messages"][1].content
+    assert "lead to it" in look and 'type "17*23" (ok); type "+150" (ok)' in look
+    assert len(provider.calls) == 5
+
+
+@pytest.mark.parametrize(
+    "steps, done",
+    [
+        ('type "Maya, 3 tickets"', "Filled in the form with 3 tickets."),  # what was asked or entered
+        ('type "weather"', "It is 14 degrees."),  # nothing was worked out from a number
+        ('type "1250"', "Set to 1,250."),
+    ],
+)
+def test_other_numbers_cost_no_extra_turn(steps, done):
+    brain, provider = live([steps + "\n", f'done "{done}"\n'], early_done_threshold=None)
+    assert asyncio.run(brain.run("do it")).status == "done"
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "text, found",
+    [("1,250.50 and 3", {"1250.50", "3"}), ("17*23+150", {"17", "23", "150"}), ("1 000 000", {"1000000"}), ("none", set())],
+)
+def test_numbers_are_compared_without_their_grouping(text, found):
+    assert numbers(text) == found

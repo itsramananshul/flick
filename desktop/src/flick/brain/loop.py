@@ -330,6 +330,18 @@ FINAL_LOOK = (
     "reply with done alone. If you cannot tell, inspect that part; if you still cannot, write done \"unconfirmed: \" "
     "and what you could not confirm. Never say it worked when the pictures do not show it."
 )
+NUMBER = re.compile(r"\d+(?:[.,\u2009\u202f' ]\d{3})*(?:[.,]\d+)?")
+# A short label is what its key enters: a calculator's 7 or =, a dial's digit.
+KEY_LABEL = re.compile(r'^(?:press|click) #\d+ "([^"]{1,3})"')
+# Sent before a number the task's own input led to is reported as its result.
+RESULT_LOOK = (
+    "You are about to report a result the app showed after what you entered. Reading it off correctly is not enough: "
+    "it is only right if the steps that ran lead to it. 1. Go through them in order, from what the app showed before "
+    "the first one: {steps}. Was something left from before and not cleared, a step that completes an entry (=, "
+    "return, a submit button) left out, a step run twice, or the order wrong? 2. Work the result out yourself from "
+    "the task where that is possible: does it agree? If anything is off, clear what is there, do all the steps again "
+    "and report what the app shows then. If it is right, reply with the same lines again."
+)
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
 
@@ -491,6 +503,11 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
         return False
     keys = chord_keys(cmd.args["keys"])
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
+
+
+def numbers(text: str) -> set[str]:
+    """The numbers written in `text`, without grouping: 1,250 is 1250."""
+    return {re.sub(r"[,.\u2009\u202f' ](?=\d{3}(?!\d))", "", n) for n in NUMBER.findall(text)}
 
 
 def same_app(opened: str, front: str, app: bool = False) -> bool:
@@ -782,9 +799,12 @@ class Brain:
         self._ever_edited = False
         self._told_not_in_front = False  # said once per `open` that the app did not come forward
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
+        self._claim = ""  # what this turn was about to say right before its done
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
         self._tried = False  # something of this task was carried out
+        self._entered = ""  # what this task typed, or pressed as keys with short labels
+        self._results_checked: set[str] = set()  # reported numbers the model has traced back to its steps
         self._unsaid: str | None = None  # a "couldn't" that was not said aloud: another way comes first
 
     # ------------------------------------------------------------------ utils
@@ -1964,6 +1984,7 @@ class Brain:
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._tried = True
+                self._note_entered(cmd)
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
@@ -2405,6 +2426,7 @@ class Brain:
         watchers: list[asyncio.Task] = []
 
         async def dispatcher() -> None:
+            self._claim = ""
             claim = None  # a `say` held until it is known whether `done` follows it
             while True:
                 item = await queue.get()
@@ -2415,11 +2437,12 @@ class Brain:
                         # looked. The final look comes first (`run`).
                         if held[2] is not None:
                             held[2].cancel()
+                        self._claim = held[0].args["text"]
                         self._log("claim_held", turn=turn, line=held[0].raw)
                     elif (
                         item is None
                         and self._turn_verbs <= {"say", "note", "task"}
-                        and self._gives_up(held[0].args["text"], turn)
+                        and (self._gives_up(held[0].args["text"], turn) or self._new_result(held[0].args["text"], turn))
                     ):
                         if held[2] is not None:
                             held[2].cancel()
@@ -2432,7 +2455,12 @@ class Brain:
                 if (
                     cmd.verb == "say"
                     and not cmd.args["text"].rstrip().endswith("?")
-                    and (self._edited or self._changes_content() or self._gives_up(cmd.args["text"], turn))
+                    and (
+                        self._edited
+                        or self._changes_content()
+                        or self._gives_up(cmd.args["text"], turn)
+                        or self._new_result(cmd.args["text"], turn)
+                    )
                 ):
                     claim = item
                     continue
@@ -2646,6 +2674,37 @@ class Brain:
             and (not tried or self._tried)
             and GAVE_UP.search(text) is not None
         )
+
+    def _note_entered(self, cmd: Command) -> None:
+        """Keep what a step entered, for `_new_result`."""
+        if cmd.verb in ("type", "el_type"):
+            self._entered += f"{cmd.args.get('text', '')} "
+        elif m := KEY_LABEL.match(cmd.as_written):
+            self._entered += m[1]
+        elif cmd.as_written.startswith("press ") and len(key := cmd.as_written[6:].strip()) == 1:
+            self._entered += key
+
+    def _new_result(self, text: str, turn: int) -> set[str]:
+        """The numbers in `text` that are in neither the request nor what was
+        entered, when the task did enter numbers: a result the app worked out
+        from them (a sum, a conversion, a total). It is only as good as the
+        steps before it, and nobody has traced it back to them yet. Live: 198
+        read off a calculator correctly, with an "=" left out on the way."""
+        if self.cfg.guide or self.cfg.dry_run or turn >= self.cfg.max_turns or self._looks >= LOOKS_MAX:
+            return set()
+        entered = numbers(self._entered)
+        if not entered:
+            return set()
+        return numbers(text) - entered - numbers(" ".join([self.task, *self.transcript])) - self._results_checked
+
+    def _check_result(self, found: set[str], turn: int) -> None:
+        self._looks += 1
+        self._results_checked |= found
+        self._looking = self._want_picture = self._show_before = True
+        self._edited = False
+        self.print("result not reported yet: it is traced back to the steps that ran")
+        self._log("result_look", turn=turn, steps=len(self.confirmed))
+        self.feedback.append(RESULT_LOOK.format(steps="; ".join(self.confirmed[-60:])))
 
     def _another_way(self, unsure: bool = False) -> None:
         """Once per task: one way that failed, or a result that is not there,
@@ -3420,8 +3479,11 @@ class Brain:
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
             if self._unsaid is not None:
-                self._unsaid = None
-                self._another_way()
+                said, self._unsaid = self._unsaid, None
+                if self._gives_up(said, turn):
+                    self._another_way()
+                else:
+                    self._check_result(self._new_result(said, turn), turn)
                 continue
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
@@ -3479,6 +3541,10 @@ class Brain:
                     summary, turn, tried=False
                 ):
                     self._another_way(unsure=bool(unsure))
+                    self._done_summary = None
+                    continue
+                if not unsure and (found := self._new_result(f"{summary} {self._claim}", turn)):
+                    self._check_result(found, turn)
                     self._done_summary = None
                     continue
                 if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and (self._edited or (unsure and not self._looks)):
