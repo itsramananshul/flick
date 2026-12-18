@@ -210,7 +210,7 @@ class Strip:
         screen.connect("monitors-changed", self.reposition)
         if wayland:
             self.show("error", "Use Stop to interrupt. Wayland can’t auto-pause." if layer
-                      else "Regular window. Use Stop to interrupt.")
+                      else "Drag the arrow to move Flick. Alt+Tab to return.")
         if prefs.get("always"):
             GLib.idle_add(self.toggle_mic)
 
@@ -356,6 +356,14 @@ class Strip:
         logo.set_size_request(px(15), px(15))
         logo.set_valign(Gtk.Align.CENTER)
         logo.connect("draw", lambda _, cr: mark(cr, px(15)))
+        if wayland and not layer:
+            # The compositor owns placement of ordinary GNOME windows.
+            logo.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+            def move(_, event):
+                if event.button == 1:
+                    self.win.begin_move_drag(1, int(event.x_root), int(event.y_root), event.time)
+                    return True
+            logo.connect("button-press-event", move)
         row.pack_start(logo, False, False, 0)
 
         def line(text):
@@ -547,6 +555,14 @@ def start_strip():
 
 
 Gtk.StyleContext.add_provider_for_screen(screen, style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+if wayland:
+    try:
+        register_appimage()
+    except (ValueError, OSError, GLib.Error):
+        dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.OK,
+            text="Flick couldn’t register a stop shortcut. Use Guide or sign in to X11.")
+        dialog.run()
+        dialog.destroy()
 if CONFIG.exists() and prefs.get("provider"):
     start_strip()
 else:

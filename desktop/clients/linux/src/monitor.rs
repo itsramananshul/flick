@@ -50,7 +50,8 @@ pub fn is_xtest_device(name: &str) -> bool {
 
 /// Shortcut id bound through the GlobalShortcuts portal.
 pub const STOP_SHORTCUT_ID: &str = "flick-stop";
-pub const STOP_SHORTCUT_TRIGGER: &str = "LOGO+Escape";
+// GNOME reserves Super+Escape for restoring inhibited shortcuts.
+pub const STOP_SHORTCUT_TRIGGER: &str = "CTRL+ALT+period";
 
 /// What the OS side sends to the session.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +83,7 @@ pub fn bound_trigger(shortcuts: &[(String, String)]) -> Result<String, String> {
 /// host app with "An app id is required". The portal accepts an id only when
 /// a `.desktop` file of that basename is installed, so FLICK_APP_ID names
 /// another one (for example the id a package manager gave the AppImage).
-pub const DEFAULT_APP_ID: &str = "dev.flick.desktop";
+pub const DEFAULT_APP_ID: &str = "dev.flick.Flick";
 
 pub fn app_id(env: Option<String>) -> String {
     env.map(|s| s.trim().to_string())

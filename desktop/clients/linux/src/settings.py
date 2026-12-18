@@ -30,6 +30,10 @@ def set_startup(enabled):
     if not enabled:
         STARTUP.unlink(missing_ok=True)
         return
+    write_launcher(STARTUP)
+
+
+def write_launcher(destination):
     path = os.environ["APPIMAGE"]
     if not os.path.isabs(path) or any(c in path for c in "\r\n"):
         raise ValueError("Move Flick to your Applications folder and reopen it.")
@@ -38,8 +42,20 @@ def set_startup(enabled):
     entry = GLib.KeyFile()
     for key, value in (("Type", "Application"), ("Name", "Flick"), ("Exec", '"' + escaped + '"')):
         entry.set_string("Desktop Entry", key, value)
-    STARTUP.parent.mkdir(parents=True, exist_ok=True)
-    entry.save_to_file(str(STARTUP))
+    entry.set_string("Desktop Entry", "Icon", "flick")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    entry.save_to_file(str(destination))
+
+
+def register_appimage():
+    # The portal Registry looks up this ID in the user's applications.
+    if not os.getenv("APPIMAGE") or not os.getenv("FLICK_APPDIR"):
+        return
+    data = Path(GLib.get_user_data_dir())
+    icon = data / "icons/hicolor/scalable/apps/flick.svg"
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(os.environ["FLICK_APPDIR"]) / "flick.svg", icon)
+    write_launcher(data / "applications/dev.flick.Flick.desktop")
 
 
 AGENTS = {
@@ -57,7 +73,7 @@ CUSTOM = "openai-compatible"
 
 def clean_env():
     env = os.environ.copy()
-    for k in ("LD_LIBRARY_PATH", "GI_TYPELIB_PATH", "GSETTINGS_SCHEMA_DIR", "GDK_PIXBUF_MODULE_FILE",
+    for k in ("LD_LIBRARY_PATH", "GIO_MODULE_DIR", "GI_TYPELIB_PATH", "GSETTINGS_SCHEMA_DIR", "GDK_PIXBUF_MODULE_FILE",
               "FONTCONFIG_FILE", "GTK_PATH", "FLICK_OWNER_TOKEN", "PYTHONHOME"):
         env.pop(k, None)
     return env
@@ -303,7 +319,7 @@ class Preferences(Gtk.Window):
         pack(self.voice, self.mic, self.always, self.voice_note, action("Download speech model", self.install))
         if not initial:
             pack(self.add_page("Shortcuts"), label("Use the microphone button on Wayland" if wayland else "Ctrl+Alt+Space    Turn the microphone on or off"),
-                 label("Ctrl+D    Microphone while typing"), label("Portal stop shortcut · requested Super+Esc" if wayland else "Esc twice    Stop everything"),
+                 label("Ctrl+D    Microphone while typing"), label("Portal stop shortcut · requested Ctrl+Alt+." if wayland else "Esc twice    Stop everything"),
                  label("Only a click can confirm a risky action.", "hint"))
             self.updates = self.add_page("Updates")
             self.update_button=action("Check for updates", self.update)
@@ -558,6 +574,8 @@ def confirm_question(raw):
 
 
 def plain_error(message):
+    if "at-spi:" in message.lower():
+        return "Can’t check password fields. Reopen the app and retry."
     if message == "Cancelled":
         return "Cancelled. Ask again to try another way."
     if "command failed or denied" in message.lower():

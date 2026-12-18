@@ -52,6 +52,22 @@ impl Portal {
         Ok(Portal { conn, tokens: 0 })
     }
 
+    fn register(&self) -> (String, Result<(), String>) {
+        let app_id = monitor::app_id(std::env::var("FLICK_APP_ID").ok());
+        let registered = self
+            .conn
+            .call_method(
+                Some(DESTINATION),
+                OBJECT,
+                Some("org.freedesktop.host.portal.Registry"),
+                "Register",
+                &(app_id.as_str(), Options::new()),
+            )
+            .map(|_| ())
+            .map_err(e);
+        (app_id, registered)
+    }
+
     fn token(&mut self) -> String {
         self.tokens += 1;
         format!("flick_{}_{}", std::process::id(), self.tokens)
@@ -138,6 +154,7 @@ impl Portal {
     pub fn start(mut self, private: bool, remote: bool) -> Result<PortalSession, String> {
         const SC: &str = "org.freedesktop.portal.ScreenCast";
         const RD: &str = "org.freedesktop.portal.RemoteDesktop";
+        let _ = self.register();
         let session = self.create_session(if remote { RD } else { SC })?;
         let handle = ObjectPath::from(&session);
         if remote {
@@ -196,6 +213,7 @@ impl Portal {
             handle: session,
             stream,
             fd: Some(fd),
+            shortcut: None,
         })
     }
 }
@@ -268,6 +286,7 @@ pub struct PortalSession {
     pub stream: Stream,
     /// The PipeWire remote; taken by the frame source.
     pub fd: Option<OwnedFd>,
+    pub(crate) shortcut: Option<Connection>,
 }
 
 impl PortalSession {
@@ -290,6 +309,11 @@ impl PortalSession {
 
 impl Drop for PortalSession {
     fn drop(&mut self) {
+        // Also end the signal iterator. Otherwise each task leaves a binding
+        // behind that may receive the next task's emergency stop.
+        if let Some(conn) = self.shortcut.take() {
+            let _ = conn.close();
+        }
         let _ = self.conn.call_method(
             Some(DESTINATION),
             &self.handle,
@@ -490,25 +514,14 @@ impl Input for RemoteInput {
 
 /// Bind the stop shortcut through the GlobalShortcuts portal and report its
 /// activations from a thread. Fails when the portal backend lacks it.
-pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
+pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<Connection, String> {
     const GS: &str = "org.freedesktop.portal.GlobalShortcuts";
     let mut p = Portal::connect()?;
     // An unsandboxed client must name an app id on the bus before it can bind
     // GlobalShortcuts; GNOME refuses with "An app id is required" (public
     // #906). Registering must be the connection's first portal call, and it
     // is best-effort: older portals have no Registry (monitor::bind_error).
-    let app_id = monitor::app_id(std::env::var("FLICK_APP_ID").ok());
-    let registered = p
-        .conn
-        .call_method(
-            Some(DESTINATION),
-            OBJECT,
-            Some("org.freedesktop.host.portal.Registry"),
-            "Register",
-            &(app_id.as_str(), Options::new()),
-        )
-        .map(|_| ())
-        .map_err(e);
+    let (app_id, registered) = p.register();
     let session = p.create_session(GS)?;
     let token = p.token();
     let mut o = Options::new();
@@ -539,6 +552,7 @@ pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<(), String>
         .build()
         .map_err(e)?;
     let activated = proxy.receive_signal("Activated").map_err(e)?;
+    let conn = p.conn.clone();
     std::thread::Builder::new()
         .name("flick-stop-shortcut".into())
         .spawn(move || {
@@ -561,5 +575,5 @@ pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<(), String>
             }
         })
         .map_err(|err| format!("shortcut thread: {err}"))?;
-    Ok(())
+    Ok(conn)
 }

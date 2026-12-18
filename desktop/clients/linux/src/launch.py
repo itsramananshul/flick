@@ -5,7 +5,7 @@ from gi.repository import Gio
 
 # Native apps must load their own libraries and desktop resources.
 if os.getenv("FLICK_APPDIR"):
-    for key in ("LD_LIBRARY_PATH", "GTK_PATH", "FONTCONFIG_FILE", "GI_TYPELIB_PATH",
+    for key in ("LD_LIBRARY_PATH", "GIO_MODULE_DIR", "GTK_PATH", "FONTCONFIG_FILE", "GI_TYPELIB_PATH",
                 "GSETTINGS_SCHEMA_DIR", "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_MODULE_DIR", "SPA_PLUGIN_DIR"):
         os.environ.pop(key, None)
     for key in ("PATH", "XDG_DATA_DIRS"):

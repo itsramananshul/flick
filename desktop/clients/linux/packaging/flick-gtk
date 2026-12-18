@@ -5,5 +5,7 @@ export GI_TYPELIB_PATH="$ROOT/usr/lib/girepository-1.0"
 export GSETTINGS_SCHEMA_DIR="$ROOT/usr/share/glib-2.0/schemas"
 export FONTCONFIG_FILE="$ROOT/usr/share/fonts.conf"
 export XDG_DATA_DIRS="$ROOT/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+# Host GIO extensions may require a newer GLib than the image provides.
+export GIO_MODULE_DIR="$ROOT/usr/lib/gio/modules"
 export GTK_PATH="$ROOT/usr/lib/gtk-3.0"
 exec "$ROOT/python/bin/python3" "$@"
