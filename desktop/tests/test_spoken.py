@@ -143,3 +143,40 @@ def test_a_typed_spelled_out_address_opens_too(text):
 def test_a_quoted_name_keeps_its_words():
     intent = instant.match('open "notes dot com"', platform="macos")
     assert intent is None or intent.text == "notes dot com"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["what's on my screen", "What is on my screen?", "what am I looking at", "describe this page", "summarize this"],
+)
+def test_a_question_about_the_screen_is_acknowledged_at_once(text):
+    assert instant.match(text, platform="macos") is None  # the model answers it
+    assert instant.acknowledgement(text) == "Looking at your screen"
+
+
+@pytest.mark.parametrize("text", ["what's the weather", "what is the capital of France", "read my email and reply to it"])
+def test_other_questions_get_no_word_about_the_screen(text):
+    assert instant.acknowledgement(text) is None
+
+
+@pytest.mark.parametrize("text", ["who are you", "What can you do?", "bye", "never mind"])
+def test_more_small_talk_needs_no_model(text):
+    intent = instant.match(text, platform="macos")
+    assert intent is not None and intent.kind == "say" and intent.text
+
+
+def test_the_apps_fast_planner_flags(monkeypatch):
+    from flick.cli import apply_fast_planner
+    from flick.config import Config
+
+    monkeypatch.setenv("FLICK_LITELLM_BASE_URL", "https://elsewhere.example/v1")
+    cfg = Config(fast_provider="litellm:from-the-config-file")
+    apply_fast_planner(cfg, None, None)  # a brain started by hand: untouched
+    assert cfg.fast_provider == "litellm:from-the-config-file"
+    apply_fast_planner(cfg, "off", "https://ignored.example/v1")  # the app's setting is off
+    assert cfg.fast_provider == "" and "litellm" not in cfg.base_urls
+    apply_fast_planner(cfg, "litellm:small", "https://models.example/v1/")
+    assert cfg.fast_provider == "litellm:small"
+    assert cfg.base_url("litellm") == "https://models.example/v1"  # the address the app named, not the inherited one
+    with pytest.raises(ValueError):
+        apply_fast_planner(Config(), "litellm:small", "http://models.example/v1")  # cleartext to another computer

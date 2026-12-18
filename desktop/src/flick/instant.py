@@ -118,6 +118,13 @@ _GERUNDS = {
     "scroll": "Scrolling", "switch": "Switching", "mute": "Muting", "unmute": "Unmuting", "pause": "Pausing",
 }
 _ACK_MAX = 48
+# A question about what is on the screen: the model has to look, which takes
+# a few seconds. Say so at once.
+_SCREEN_QUESTION = re.compile(
+    r"^(?:what(?:'s| is| am i| are we)|what do you see|describe|read|summari[sz]e|explain|tell me (?:about|what(?:'s| is)))\b"
+    r".*\b(?:(?:my|the|this) (?:screen|page|window|tab)|on screen|(?:looking|look) at|this|here)\b",
+    re.I,
+)
 
 
 def acknowledgement(text: str) -> str | None:
@@ -126,6 +133,8 @@ def acknowledgement(text: str) -> str | None:
     question): the model answers those itself."""
     s = plain(text).rstrip(" .!?")
     words = s.split()
+    if words and len(words) <= 12 and _SCREEN_QUESTION.match(s.replace("’", "'")):
+        return "Looking at your screen"
     if not words or words[0].lower() not in _GERUNDS:
         return None
     rest = re.split(r"\s+(?:and|then)\s+|,", " ".join(words[1:]), maxsplit=1, flags=re.I)[0].strip()
@@ -178,6 +187,12 @@ _SMALL_TALK = (
      "Hi! How can I help?"),
     (re.compile(rf"^(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+are\s+you\s+doing)(?:\s+today)?{_NAME}$", re.I),
      "Doing well. What can I do for you?"),
+    (re.compile(rf"^(?:who\s+are\s+you|what\s+are\s+you|what'?s\s+your\s+name|what\s+is\s+your\s+name){_NAME}$", re.I),
+     "I'm Flick. I use this computer for you: tell me what to do."),
+    (re.compile(rf"^(?:what\s+can\s+you\s+do|what\s+do\s+you\s+do|how\s+can\s+you\s+help(?:\s+me)?){_NAME}$", re.I),
+     "I can open apps and sites, click, type, scroll, search and answer questions about your screen."),
+    (re.compile(rf"^(?:bye|goodbye|good\s+night|see\s+you(?:\s+later)?|that'?s\s+all|never\s*mind|nothing){_NAME}$", re.I),
+     "Okay."),
     (re.compile(rf"^(?:thanks|thank\s+you|thanks\s+a\s+lot|thank\s+you\s+so\s+much|thank\s+you\s+very\s+much|cheers){_NAME}$", re.I),
      "You're welcome."),
 )  # fmt: skip

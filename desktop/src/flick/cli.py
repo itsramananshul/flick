@@ -1377,6 +1377,13 @@ def build_parser() -> argparse.ArgumentParser:
     for key in ("provider", "decider", "stt", "config"):
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
+    serve.add_argument(
+        "--fast-provider",
+        metavar="SPEC",
+        help="a faster planner for simple steps, e.g. litellm:MODEL; `off`: none, whatever the config file or "
+        "environment says (Flick.app always passes one or the other, so only its own setting counts)",
+    )
+    serve.add_argument("--fast-base-url", metavar="URL", help="the server of --fast-provider's vendor")
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)
@@ -1623,12 +1630,38 @@ def _exit_with_parent(signal, threading) -> bool:
     return True
 
 
+def apply_fast_planner(cfg, spec, base_url) -> None:
+    """--fast-provider and --fast-base-url onto `cfg`. `off` (or `none`)
+    turns the fast planner off and its address is ignored, so nothing the
+    config file or the environment names is used. The address replaces the
+    vendor's from any other source; ValueError when it may not be used
+    (cleartext to another computer)."""
+    if spec is None:
+        return
+    spec = spec.strip()
+    if spec.lower() in ("", "off", "none"):
+        cfg.fast_provider = ""
+        return
+    vendor = split_spec(spec)[0]
+    if base_url:
+        from .config import check_base_url
+
+        check_base_url(vendor, base_url.strip())
+        os.environ.pop(f"FLICK_{vendor.upper().replace('-', '_')}_BASE_URL", None)
+        cfg.base_urls[vendor] = base_url.strip().rstrip("/")
+    cfg.fast_provider = spec
+
+
 def cmd_serve(args):
     from .server import serve
 
     cfg = _config_from_args(args)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
+    try:
+        apply_fast_planner(cfg, getattr(args, "fast_provider", None), getattr(args, "fast_base_url", None))
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     print(interpreter_line(), flush=True)
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)

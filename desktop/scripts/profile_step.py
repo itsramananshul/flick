@@ -20,6 +20,13 @@ logs, never their text.
 `--mock-tps`): it shows what Flick itself adds around a direct HTTP model
 when the network and the model cost nothing.
 
+`--models VENDOR` lists what an OpenAI-compatible server offers, and `--all
+VENDOR` times every one of them (`--match NAME` keeps only those whose name
+contains NAME) on the same prompt, with a list at the end, fastest first:
+
+    PYTHONPATH=src .venv/bin/python scripts/profile_step.py --models litellm
+    PYTHONPATH=src .venv/bin/python scripts/profile_step.py --all litellm --match flash --match mini --runs 5
+
 `--connect URL` times a TLS connection to a model server and a second
 request on the same connection, with no key and no prompt (a cold against a
 warm connection).
@@ -96,6 +103,11 @@ async def mock_server(ttft_s: float, tps: float, reply: str) -> tuple[asyncio.Ab
                     if line.lower().startswith(b"content-length:"):
                         length = int(line.split(b":")[1])
                 await reader.readexactly(length)
+                if not head.startswith(b"POST "):
+                    # The warm-up (HEAD) and a model list: an answer with no body.
+                    writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")
+                    await writer.drain()
+                    continue
                 writer.write(
                     b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n"
                 )
@@ -184,6 +196,62 @@ async def profile(spec: str, runs: int, args, msgs: list[Message]) -> list[dict]
     return rows
 
 
+async def list_models(vendor: str) -> list[str]:
+    """The model names the vendor's server lists at /models (an
+    OpenAI-compatible server, e.g. a LiteLLM proxy), sorted. The key comes
+    from the vendor's environment variable and is sent to that server only."""
+    import httpx
+
+    cfg = load_config()
+    base = cfg.base_url(vendor)
+    if not base:
+        raise SystemExit(f'no address for {vendor}: set [base_urls] {vendor} = "https://.../v1" in the config file')
+    key = cfg.api_key(vendor)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(base + "/models", headers=headers)
+    if r.status_code != 200:
+        raise SystemExit(f"{vendor}: listing models failed with HTTP {r.status_code}")
+    return model_names(r.json())
+
+
+def model_names(body) -> list[str]:
+    """The ids in a /models answer ({"data": [{"id": ...}]}), sorted, each once."""
+    rows = body.get("data", []) if isinstance(body, dict) else []
+    return sorted({str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")})
+
+
+def right(row: dict) -> bool:
+    """Did the reply start with a command line? (The made-up screen can be
+    answered several ways, so only the form is checked.)"""
+    from flick.commands import parse_line
+
+    try:
+        # Prose parses to nothing. An element line is "rejected" here only
+        # because no element table is given: it is still a command line.
+        return parse_line(row.get("line", "")) is not None
+    except Exception:
+        return False
+
+
+def ranking(results: dict[str, list[dict]]) -> str:
+    """The specs by median time to the first complete line, fastest first;
+    one whose replies were not all command lines is marked."""
+    rows = []
+    for spec, runs in results.items():
+        good = [r for r in runs if "error" not in r and r.get("first_line") is not None]
+        if good:
+            rows.append((statistics.median(r["first_line"] for r in good), spec, all(right(r) for r in good), len(good), len(runs)))
+    rows.sort()
+    out = ["Fastest first (median ms to the first complete line):"]
+    for ms, spec, ok, n, total in rows:
+        out.append(f"  {ms:6.0f}  {spec}" + ("" if ok else "  (a reply was not a command line)") + (f"  ({n} of {total} runs)" if n < total else ""))
+    failed = [spec for spec, runs in results.items() if all("error" in r for r in runs)]
+    if failed:
+        out.append("  failed: " + ", ".join(failed))
+    return "\n".join(out)
+
+
 def med(values: list[float]) -> str:
     values = [v for v in values if v is not None]
     return f"{statistics.median(values):.0f}" if values else "-"
@@ -267,12 +335,24 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("specs", nargs="*", help="provider specs (chatgpt:, claude-code:, litellm:MODEL, mock:)")
     ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--models", metavar="VENDOR", help="list the models VENDOR's server offers (/v1/models) and stop")
+    ap.add_argument("--all", metavar="VENDOR", help="time every model VENDOR's server lists (see --match)")
+    ap.add_argument("--match", action="append", default=[], help="with --all: only models whose name contains this (repeatable)")
     ap.add_argument("--logs", help="a folder of run logs (log_sessions) to read stage times from")
     ap.add_argument("--connect", help="a URL to time a new and a reused connection to")
     ap.add_argument("--mock-ttft", type=float, default=0.35, help="mock server: seconds before its first token")
     ap.add_argument("--mock-tps", type=float, default=80.0, help="mock server: tokens per second")
     args = ap.parse_args()
 
+    if args.models:
+        print("\n".join(asyncio.run(list_models(args.models))))
+        return 0
+    if args.all:
+        names = asyncio.run(list_models(args.all))
+        if args.match:
+            names = [n for n in names if any(m.lower() in n.lower() for m in args.match)]
+        args.specs = list(args.specs) + [f"{args.all}:{n}" for n in names]
+        print(f"{len(names)} models from {args.all}", file=sys.stderr)
     msgs, build_ms = messages()
     if args.specs:
         results = {}
@@ -280,6 +360,9 @@ def main() -> int:
             results[spec] = asyncio.run(profile(spec, args.runs, args, msgs))
         chars = sum(len(m.content) for m in msgs)
         print(provider_table(results, build_ms))
+        if len(results) > 1:
+            print()
+            print(ranking(results))
         print(f"Prompt: {chars} characters ({len(msgs[0].content)} fixed, {len(msgs[1].content)} per turn).")
     if args.logs:
         print()
