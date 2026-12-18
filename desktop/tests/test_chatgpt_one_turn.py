@@ -114,7 +114,9 @@ def methods(sent):
     return [m["method"] for m in sent if m.get("method", "").startswith(("thread/", "turn/"))]
 
 
-def test_the_next_screen_answers_the_call_and_the_picture_is_steered_in():
+def test_the_next_screen_answers_the_call_or_comes_with_its_picture():
+    """Live: with the words in the tool's answer, before the picture, the model
+    planned on the picture alone and never used what a lookup had found."""
     async def steps(task, read):
         assert await read(screen(1)) == ["press #1\n"]
         assert await read(screen(2, ['#1 button "Stop" @5,5 4x4']), [FRAME]) == ["press tab\n", "wait 100\n"]
@@ -127,7 +129,9 @@ def test_the_next_screen_answers_the_call_and_the_picture_is_steered_in():
     assert steer["input"][0] == {"type": "image", "url": FRAME.data_url()}
     answers = [m["result"]["contentItems"] for m in sent if "result" in m]
     assert len(answers) == 2 and all([i["type"] for i in a] == ["inputText"] for a in answers)
-    assert '"Stop"' in answers[0][0]["text"]
+    words = steer["input"][-1]["text"]
+    assert words.startswith(chatgpt.NEW_PICTURE) and '"Stop"' in words and "Turn 2 of 9" in words
+    assert answers[0][0]["text"] == chatgpt.NEXT_SCREEN
     # The same list is named, not sent again; the rest of the turn still is.
     assert '"Stop"' not in answers[1][0]["text"] and "same list" in answers[1][0]["text"]
     assert "Turn 3 of 9" in answers[1][0]["text"]
@@ -147,9 +151,9 @@ def test_several_pictures_are_named_one_by_one():
     sent, _ = play([["press #1"], ['done "ok"']], steps)
     said = [i.get("text", "picture") for i in next(m for m in sent if m.get("method") == "turn/steer")["params"]["input"]]
     assert said[:4] == ["Image 1, the screen as it is now:", "picture", "Image 2, the screen before your first change:", "picture"]
-    assert said[4:] == [chatgpt.NEW_PICTURES] and "now, not" in said[4]
+    assert len(said) == 5 and said[4].startswith(chatgpt.NEW_PICTURES) and "now, not" in said[4] and "Turn 2 of 9" in said[4]
     answer = next(m["result"]["contentItems"] for m in sent if "result" in m)
-    assert len(answer) == 1 and "Turn 2 of 9" in answer[0]["text"] and "same list" in answer[0]["text"]
+    assert [i["text"] for i in answer] == [chatgpt.NEXT_SCREEN] and "same list" in said[4]
 
 
 def test_a_stopped_step_starts_over_with_the_whole_screen():
@@ -178,6 +182,23 @@ def test_other_rules_or_a_refused_picture_start_a_new_thread(second):
     assert codex.threads == 2
     again = [m for m in sent if m.get("method") == "turn/start"][1]["params"]
     assert [i["type"] for i in again["input"]] == ["image", "text"] and '"Go"' in again["input"][1]["text"]
+    # The old call is not told of a next screen that never came there.
+    assert chatgpt.NEXT_SCREEN not in str(sent)
+
+
+def test_a_turn_that_ends_after_the_picture_was_taken_is_planned_again_with_the_whole_screen():
+    """The next screen was promised and steered in, and the turn closed before
+    the model read it: the step is not lost."""
+
+    async def steps(task, read):
+        await read(screen(1))
+        assert await read(screen(2), [FRAME]) == ["press b\n"]
+
+    nothing = [note("turn/completed", turn={"status": "interrupted"})]
+    sent, codex = play([["press a"], nothing, ["press b"]], steps)
+    assert codex.threads == 2
+    again = [m for m in sent if m.get("method") == "turn/start"][1]["params"]["input"]
+    assert [i["type"] for i in again] == ["image", "text"] and '"Go"' in again[1]["text"] and "Turn 2 of 9" in again[1]["text"]
 
 
 def test_a_turn_the_model_closed_goes_on_in_the_same_thread():

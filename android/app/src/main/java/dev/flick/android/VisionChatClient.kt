@@ -13,14 +13,35 @@ import org.json.JSONObject
 import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 /** One finished back-and-forth, kept as text only (like the Mac app, only the newest turn carries a screenshot). */
 data class ConversationExchange(val userQuestion: String, val assistantReply: String)
 
 /** Its message is already scrubbed of the API key, so it is safe to show and log. */
 class VisionChatException(message: String, val httpStatusCode: Int? = null) : IOException(message)
+
+/** What Flick says when a step fails. What the user can fix in Settings comes first, in their words. */
+internal fun friendlyErrorCaption(stepException: Exception, apiKey: String): String = when {
+    // No scheme, a scheme that isn't the web's, or plain http, which release builds don't allow.
+    stepException is MalformedURLException || stepException is ClassCastException ||
+        stepException.message.orEmpty().contains("cleartext", ignoreCase = true) ->
+        "the model's address has to start with https. check the endpoint in flick's settings."
+    stepException is VisionChatException && stepException.httpStatusCode in listOf(401, 403) ->
+        "your ai didn't accept the key. check it in flick's settings."
+    stepException is VisionChatException ->
+        "that didn't work: " + SecretRedactor.redact(stepException.message.orEmpty(), listOf(apiKey)).take(160)
+    stepException is SocketTimeoutException -> "your ai took too long to answer. try again, or pick a faster model."
+    stepException is UnknownHostException || stepException is ConnectException || stepException is SSLException ->
+        "i couldn't reach your ai. is the phone online, and is the endpoint address right?"
+    else -> "something went wrong while i was thinking. try again?"
+}
 
 /** Everything one look at the screen sends. */
 class ScreenTurnRequest(

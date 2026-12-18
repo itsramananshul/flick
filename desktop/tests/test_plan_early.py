@@ -301,3 +301,21 @@ def test_a_preview_of_the_task_list_has_the_new_task_under_its_coming_id():
     ids = iter(range(40, 50))
     shared = TaskStore(next_id=lambda: next(ids))
     assert shared.reserve_id() == 40 and shared.add("x").id == 41  # a reserved id is never given out again
+
+
+def test_a_request_that_ends_on_a_number_is_planned_while_it_is_held_for_more(monkeypatch):
+    """ "Add 47 and 38" may go on ("... and 12"), so it is held a little
+    longer; the model is asked meanwhile and the reply kept back."""
+    stt, model = CountingSTT(text="tidy this up and work out 478 plus 356"), Asked()
+    setup(monkeypatch, stt, model)
+
+    async def run():
+        async with client() as (ws, s):
+            s.cfg.stt_early = "on"
+            await speak(ws, voiced(600), quiet(400))
+            seen = await quiet_client(ws)
+            assert s.spec is not None and len(model.asked_at) == 1
+            assert not ACTING & set(seen), seen
+            await s.stop()
+
+    asyncio.run(run())

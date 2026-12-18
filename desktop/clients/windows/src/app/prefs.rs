@@ -459,6 +459,7 @@ impl Page {
                     row("Sent to", to, Ctl::None),
                     row("Your voice", speech::words(self.speech.state() == speech::State::Ready), Ctl::None),
                     row("Passwords", setup::PASSWORD_WORDS, Ctl::None),
+                    row("Sound on this PC", "While the microphone is on, Flick checks how loud other apps are, so a video cannot give it a task. Nothing is recorded, and the level stays on this PC.", Ctl::None),
                 ], hits)?;
                 y = self.group(cv, g, gx, y, gw, Some("Privacy"), &[
                     row("Microphone", "Open only while you have it on, with a green dot beside the mark. Closed while the PC is locked or asleep.", Ctl::None),

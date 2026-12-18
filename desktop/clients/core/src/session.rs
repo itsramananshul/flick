@@ -80,6 +80,13 @@ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
 /// How long after `open` the app may take to come to the front.
 const OPENED_FRONT_WAIT: Duration = Duration::from_secs(5);
 
+/// Frames held back this long are reported (`frames_held`), as on the Mac:
+/// confirming where a password field is takes less.
+pub const HOLD_REPORTED: f64 = 2.0;
+
+/// What `report_front` last told the brain.
+type Reported = (Option<String>, Vec<String>, Option<bool>, Option<&'static str>);
+
 /// Frames whose mapping a command may still name: 16 s at 4 frames a
 /// second, longer than a slow model turn (a turn names the frame it saw).
 const KEEP_FRAMES: usize = 64;
@@ -180,11 +187,16 @@ pub struct Client<T: Transport> {
     pointer: Option<Box<dyn FnMut(i32, i32, String)>>,
     /// Microphone chunks sent (their own sequence, as on macOS).
     audio_seq: u32,
-    /// The app in front, the held keys and `sound_playing`, as last
-    /// reported (`report_front`).
-    reported: Option<(Option<String>, Vec<String>, Option<bool>)>,
+    /// The app in front, the held keys, `sound_playing` and why pictures
+    /// are held back, as last reported (`report_front`).
+    reported: Option<Reported>,
+    /// Pictures are held back (`Capture::held`): why, and since when.
+    hold: Option<(&'static str, f64)>,
     /// Another app plays sound, or just did. None: the client cannot tell.
     pub sound_playing: Option<bool>,
+    /// Report the state again after this long, also when it is the same.
+    pub state_every: Option<Duration>,
+    state_sent: Instant,
     front: Option<TargetBinding>,
     /// An app `open` started, until it is seen in front: its name, whether
     /// it was open already, and when.
@@ -231,7 +243,10 @@ impl<T: Transport> Client<T> {
             pointer: None,
             audio_seq: 0,
             reported: None,
+            hold: None,
             sound_playing: None,
+            state_every: None,
+            state_sent: Instant::now(),
             front: None,
             opening: None,
             opened: None,
@@ -364,7 +379,14 @@ impl<T: Transport> Client<T> {
 
     /// No frame is wanted for now: what the capture keeps open may close.
     pub fn rest_capture(&mut self) {
+        self.hold = None;
         self.b.capture.rest();
+    }
+
+    /// Why the last frame was held back, and for how many seconds frames
+    /// have been: a password field that could not be hidden.
+    pub fn frames_held(&self) -> Option<(&'static str, f64)> {
+        self.hold.map(|(why, since)| (why, self.now() - since))
     }
 
     /// Capture and send one frame if the scope allows it, then the target's
@@ -389,7 +411,20 @@ impl<T: Transport> Client<T> {
         // Commands run in this same loop, so every input acknowledged so far
         // was posted before this instant and none during the grab.
         let captured = self.now();
-        let frame = self.b.capture.grab(display, &plan)?;
+        let frame = match (self.b.capture.grab(display, &plan), self.b.capture.held()) {
+            (Ok(f), _) => f,
+            (Err(_), Some(why)) => {
+                if self.hold.is_none_or(|(before, _)| before != why) {
+                    self.log.push(why.into());
+                }
+                self.hold = Some((why, self.hold.map_or(captured, |(_, since)| since)));
+                return Ok(false);
+            }
+            (Err(e), None) => return Err(e),
+        };
+        if self.hold.take().is_some_and(|(_, since)| captured - since >= HOLD_REPORTED) {
+            self.log.push("frames flow again".into());
+        }
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
             self.log
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
@@ -1111,7 +1146,7 @@ impl<T: Transport> Client<T> {
     }
 
     /// Tell the brain which app is in front and what the agent holds, when
-    /// either changed since the last report.
+    /// either changed since the last report (or `state_every` is over).
     ///
     /// An app `open` just brought forward is reported by the name it was
     /// opened by: the Start menu's "Outlook (classic)" calls itself
@@ -1138,8 +1173,10 @@ impl<T: Transport> Client<T> {
             privacy::frontmost_for_wire(front.as_ref(), &self.cfg.scope),
             self.b.input.held(),
             self.sound_playing,
+            self.frames_held().filter(|(_, s)| *s >= HOLD_REPORTED).map(|(why, _)| why),
         );
-        if self.reported.as_ref() == Some(&now) {
+        let due = self.state_every.is_some_and(|every| self.state_sent.elapsed() >= every);
+        if self.reported.as_ref() == Some(&now) && !due {
             return Ok(());
         }
         self.send_state(now.1.clone(), pointer, front.as_ref())?;
@@ -1150,6 +1187,7 @@ impl<T: Transport> Client<T> {
     /// `client.state` with the pointer and held keys. `front` is the app in
     /// front; what of it is sent is `privacy::frontmost_for_wire`'s choice.
     pub fn send_state(&mut self, held: Vec<String>, pointer: Point, front: Option<&FrontApp>) -> Result<(), String> {
+        let hold = self.hold.filter(|(_, since)| self.now() - since >= HOLD_REPORTED);
         let state = ClientState {
             held,
             frontmost_app: privacy::frontmost_for_wire(front, &self.cfg.scope),
@@ -1160,7 +1198,10 @@ impl<T: Transport> Client<T> {
                 CaptureScope::FullScreen { .. } => front.and_then(|f| f.browser),
             },
             sound_playing: self.sound_playing,
+            frames_held: hold.map(|(why, _)| why.to_string()),
+            frames_held_since: hold.map(|(_, since)| since),
         };
+        self.state_sent = Instant::now();
         self.send(ev::CLIENT_STATE, &state)
     }
 }

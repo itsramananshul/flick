@@ -309,6 +309,7 @@ def sort_idle(
     knows=lambda text: False,
     playing: bool = False,
     paused: bool = False,
+    shelved: bool = False,
 ) -> Sorted:
     """An utterance said while nothing runs.
 
@@ -320,11 +321,13 @@ def sort_idle(
     music, a call): the microphone hears that too, so only "Flick, ..." and
     an answer to what Flick asked start anything. `paused`: a task is paused
     and the strip says "go on" continues it: those words do, for as long as
-    it says so (kind "resume"); with sound playing, only with the name."""
+    it says so (kind "resume"); with sound playing, only with the name.
+    `shelved`: a task was paused so long ago that the strip no longer says
+    so: only "Flick, go on" still continues it."""
     if is_stop(text):
         return Sorted("stop", why="stop word")
     named = addressed(text)
-    if paused and go_on(text):
+    if go_on(text) and (paused or (shelved and named)):
         return Sorted("resume", why="go on after a pause") if named or not playing else Sorted("ignore", why=SOUND_WHY)
     if is_fragment(text):
         return Sorted("ignore", why="fragment")

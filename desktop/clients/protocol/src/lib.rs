@@ -101,7 +101,7 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 pub const CAPABILITIES: [&str; 3] = ["ax.query", "ax.elements", "ax.hit"];
 /// A client whose microphone stays on (docs/talk.md): the user's words as
 /// they are said, and what the brain made of each utterance.
-pub const TALK_CAPABILITIES: [&str; 2] = ["talk.transcript", "talk.continuous"];
+pub const TALK_CAPABILITIES: [&str; 3] = ["talk.transcript", "talk.continuous", "talk.hint"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -288,6 +288,12 @@ pub struct ClientState {
     /// (never the client's own voice). None: unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sound_playing: Option<bool>,
+    /// While pictures are held back (a password field that cannot be
+    /// hidden): why, and since when on the session's clock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames_held: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames_held_since: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -322,6 +328,13 @@ pub struct AxElement {
     /// The title of the dialog the element sits in (an `ax.query` at a point).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dialog: Option<String>,
+    /// `Some(true)` for a button of the system's own prompt; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<bool>,
+    /// `Some(true)` beside `system` when that prompt wants what only the user
+    /// has (a password, a PIN, a fingerprint); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<bool>,
     pub x: i64,
     pub y: i64,
     pub w: i64,

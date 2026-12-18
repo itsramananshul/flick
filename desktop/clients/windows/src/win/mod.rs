@@ -10,6 +10,7 @@ pub mod jpeg;
 pub mod launch;
 pub mod monitor;
 pub mod probe;
+pub mod secure;
 pub mod shortcut;
 pub mod sound;
 pub mod update;

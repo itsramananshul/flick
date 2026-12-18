@@ -287,7 +287,7 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     /// The title and text of the sheet, dialog or alert it sits in.
     public var dialog: String?
     /// true for a button of the system's own prompt (open a downloaded app, allow access), which belongs to
-    /// no app (`ax.query` with `at` only; omitted otherwise). The brain asks before it is pressed, or in Full
+    /// no app (`ax.query` with `at`, and the element table; omitted otherwise). The brain asks before it is pressed, or in Full
     /// access names it to the user.
     public var system: Bool?
     /// true when that prompt is answered with a password, a fingerprint or a passkey: only the user does.
@@ -746,7 +746,7 @@ public enum Flick {
     /// Info.plist); the fallback is for tests and the headless client.
     public static let version: String = {
         guard Bundle.main.bundleIdentifier == "dev.flick.desktop",
-              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.2.9" }
+              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.2.10" }
         return v
     }()
     public static let clientName = "Flick.app/0.2"

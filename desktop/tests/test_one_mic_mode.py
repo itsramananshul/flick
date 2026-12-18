@@ -1225,7 +1225,7 @@ def test_go_on_continues_the_task_the_user_paused(monkeypatch, words):
             assert finals(events)[-1][1] == "start"
             (text, kw), = started
             assert text == "add 47 and 38 in Calculator" and kw["key"] == task.id and kw["user"] is True
-            assert kw["resume"] == ["open Calculator (ok)", 'press #4 "4" (ok)']
+            assert kw["resume"].confirmed == ["open Calculator (ok)", 'press #4 "4" (ok)'], "the paused run itself"
             assert session.paused is None
         finally:
             await session.close()
@@ -1233,10 +1233,26 @@ def test_go_on_continues_the_task_the_user_paused(monkeypatch, words):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_the_planner_is_told_what_ran_before_the_pause():
-    hint = session_module.resume_hint(["open Calculator (ok)", 'press #4 "4" (ok)'])
-    assert "- open Calculator (ok)\n- press #4" in hint and "Do not repeat" in hint
-    assert "(nothing yet)" in session_module.resume_hint([])
+def test_the_run_that_goes_on_takes_over_what_the_paused_one_ran():
+    """Live: told only in a hint that Calculator had been opened, the model
+    wrote done "478 + 356 = 834." without pressing a key, and nothing traced
+    the number back, because the new run had entered nothing."""
+    from flick.brain.loop import Brain
+
+    old = SimpleNamespace(
+        confirmed=['open "Calculator" (ok)', 'press #11 "4" (ok)'],
+        transcript=["No, make the first number 20."],
+        said_at=[(1, "No, make the first number 20.")],
+        _entered="4",
+        _tried=True,
+        _arrows_landed=False,
+    )
+    new = SimpleNamespace(feedback=[], confirmed=[], transcript=[], heard=0, said_at=[], _entered="", _tried=False)
+    Brain.carries_on(new, old)
+    assert new.confirmed == old.confirmed and new.confirmed is not old.confirmed
+    assert new.transcript == old.transcript and new.heard == 1 and new.said_at == old.said_at
+    assert new._entered == "4" and new._tried and new._want_picture
+    assert "said to go on" in new.feedback[0] and "Do not start over" in new.feedback[0]
 
 
 def test_typed_go_on_continues_too(monkeypatch):
@@ -1325,6 +1341,72 @@ def test_only_a_task_the_user_started_is_continued(monkeypatch):
             await session.heard("go on")
             await settle(session)
             assert started == []
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_after_ten_minutes_the_line_goes_and_only_the_name_or_typing_continues(monkeypatch):
+    async def run():
+        monkeypatch.setattr(session_module, "PAUSED_S", 0.05)
+        session, events, started, task = pausing(monkeypatch)
+        try:
+            await session.stop()
+            assert session.status == "Paused"
+            await asyncio.sleep(0.15)
+            assert session.status == "Listening" and session.paused is None
+            assert [e["data"]["label"] for e in events if e["type"] == "computer.label.updated"][-1] == "Listening"
+            # Said to someone in the room an hour later: ordinary talk.
+            await session.heard("go on")
+            await settle(session)
+            assert started == [] and finals(events)[-1][1] == "ignore"
+            await session.heard("Flick, go on")
+            assert [(t, kw["key"]) for t, kw in started] == [("add 47 and 38 in Calculator", task.id)]
+            assert session.shelved is None
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_after_the_line_has_gone_typed_go_on_continues_and_a_new_task_or_stop_ends_it(monkeypatch):
+    async def run():
+        monkeypatch.setattr(session_module, "PAUSED_S", 0.05)
+        session, _, started, task = pausing(monkeypatch)
+        try:
+            await session.stop()
+            await asyncio.sleep(0.15)
+            await session.take_over("go on")
+            assert [kw.get("key") for _, kw in started] == [task.id]
+            # Paused again, the line gone again, then "never mind": over for good.
+            session.job = None
+            run_task(session, "add 47 and 38 in Calculator", confirmed=[])
+            session.user_tasks.add(session.current)
+            await session.stop()
+            await asyncio.sleep(0.15)
+            assert session.shelved is not None
+            await session.heard("Never mind.")
+            assert session.shelved is None
+            await session.heard("Flick, go on")
+            await settle(session)
+            assert started[-1] == ("go on", {"user": True}), "nothing to continue: the words themselves"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_a_pause_that_was_gone_on_with_keeps_its_line_no_timer_left(monkeypatch):
+    async def run():
+        monkeypatch.setattr(session_module, "PAUSED_S", 0.2)
+        session, _, started, task = pausing(monkeypatch)
+        try:
+            await session.stop()
+            await session.heard("go on")
+            assert len(started) == 1 and session.pause_timer is None
+            await asyncio.sleep(0.3)
+            assert session.status == "Thinking", "the old timer must not put the label back"
         finally:
             await session.close()
 

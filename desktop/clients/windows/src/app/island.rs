@@ -594,6 +594,12 @@ fn draw(
         if h.flick {
             return line_text(cv, &h.text, x, right, p.text);
         }
+        let mut right = right;
+        if let Some(hint) = h.hint {
+            let t = g.text(hint, style::LINE, 300., false)?;
+            cv.text(&t, right - t.w, cy - t.h / 2., p.text);
+            right -= t.w + NEXT_GAP;
+        }
         let t = tail(g, &h.text, style::LINE, (right - x - 4.).max(10.))?;
         cv.text(&t, x, cy - t.h / 2., if h.quiet { style::TEXT_3 } else { p.text });
         if v.hearing && !ctx.blink {
@@ -610,6 +616,13 @@ fn draw(
         let mic = Rect::new(right - style::MIC, cy - style::MIC / 2., style::MIC, style::MIC);
         mic_button(cv, g, mic, v.mic != Mic::Off);
         push(mic, Hit::Mic);
+        if v.heard.as_ref().is_some_and(|h| h.hint.is_some()) {
+            // What to say takes the place of the typing switch.
+            let tx = bars(cv, ctx.wave, ctx.wave.len(), x0, cy) + 10.;
+            said(tx, mic.x - 12.)?;
+            cv.set_alpha(1.);
+            return Ok(());
+        }
         let hint = g.text("type", style::CHIP, 100., false)?;
         let kw = widgets::keycap_w(g, "Ctrl+D", 18.);
         let hx = mic.x - 10. - hint.w;

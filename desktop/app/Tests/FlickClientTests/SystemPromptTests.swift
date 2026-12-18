@@ -1,3 +1,5 @@
+import Darwin
+import FlickCore
 import Testing
 @testable import FlickClient
 
@@ -29,6 +31,19 @@ import Testing
     ])
     func passwordAndFingerprintPromptsAreTheUsers(path: String) {
         #expect(SystemPrompt.authenticates(path: path))
+    }
+
+    /// The alert was in front, so its button was pressed by its number and not at a point.
+    @Test(arguments: [true, false])
+    func itsListedButtonsAreMarked(secret: Bool) {
+        func entry(_ title: String, pid: pid_t) -> ElementEntry<Int> {
+            ElementEntry(info: AXElementInfo(role: "AXButton", title: title, x: 10, y: 10, w: 80, h: 20), actionable: true,
+                         snapshot: ElementSnapshot(role: "AXButton", name: title, frame: [10, 10, 80, 20], enabled: true, pid: pid), ref: 0)
+        }
+        var entries = [entry("Open", pid: 7), entry("Finder", pid: 8)]
+        ScreenElementReader.markPrompt(&entries, pid: 7, secret: secret)
+        #expect(entries[0].info.system == true && entries[0].info.secret == (secret ? true : nil))
+        #expect(entries[1].info.system == nil && entries[1].info.secret == nil)
     }
 
     @Test func otherPromptsAreNot() {

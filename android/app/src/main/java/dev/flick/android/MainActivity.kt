@@ -406,11 +406,14 @@ private fun FlickSettingsPage(
             )
         }
 
+        val withHint = { explanation: String, step: SetupStep ->
+            listOfNotNull(explanation, restrictedSettingHint(step).takeUnless { status.isDone(step) }).joinToString(" ")
+        }
         SectionLabel("Permissions")
         SetupCard {
             PermissionRow(
                 title = "Float over apps",
-                explanation = "So the Strip and the cursor can sit on top of anything.",
+                explanation = withHint("So the Strip and the cursor can sit on top of anything.", SetupStep.FloatOverApps),
                 isDone = status.canDrawOverApps,
                 onAllow = { onAllow(SetupStep.FloatOverApps) },
             )
@@ -424,12 +427,7 @@ private fun FlickSettingsPage(
             Hairline()
             PermissionRow(
                 title = "Tap for you",
-                explanation = "Lets Flick tap, type and scroll to do what you ask." +
-                    if (status.canTapForUser) {
-                        ""
-                    } else {
-                        " If Android says it's restricted, open Flick's app info, tap ⋮ and allow restricted settings."
-                    },
+                explanation = withHint("Lets Flick tap, type and scroll to do what you ask.", SetupStep.TapForYou),
                 isDone = status.canTapForUser,
                 onAllow = { onAllow(SetupStep.TapForYou) },
             )

@@ -164,6 +164,8 @@ fn client_payloads_fit_the_spec() {
             drive_consent: Some(false),
             front_is_browser: Some(true),
             sound_playing: Some(true),
+            frames_held: Some("frame held".into()),
+            frames_held_since: Some(1.5),
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };

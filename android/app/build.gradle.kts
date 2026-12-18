@@ -20,6 +20,15 @@ fun releaseSecret(environmentName: String, propertyName: String): String? =
 val releaseStorePassword = releaseSecret("RELEASE_STORE_PASSWORD", "storePassword")
 val releaseKeyPassword = releaseSecret("RELEASE_KEY_PASSWORD", "keyPassword")
 
+// The app carries the repository's VERSION, like the Mac and Windows apps. versionCode is
+// MAJOR * 1,000,000 + MINOR * 1,000 + PATCH, so 0.2.10 (2010) is above 0.2.9 (2009) and Android
+// installs it as an update. scripts/release-android.sh checks both in the built APK.
+val flickVersion: String = providers.fileContents(rootProject.layout.projectDirectory.file("../VERSION")).asText.get().trim()
+val flickVersionCode: Int = Regex("""(\d{1,4})\.(\d{1,3})\.(\d{1,3})""").matchEntire(flickVersion)
+    ?.destructured?.let { (major, minor, patch) -> major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt() }
+    ?.takeIf { it in 1..2_100_000_000 }
+    ?: error("VERSION says \"$flickVersion\", not MAJOR.MINOR.PATCH with MINOR and PATCH below 1000")
+
 android {
     namespace = "dev.flick.android"
     // AndroidX core and Compose now require the Android 17 (API 37.2) SDK to compile against.
@@ -36,8 +45,11 @@ android {
         minSdk = 30
         // Tested on Android 16 (API 36).
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = flickVersionCode
+        versionName = flickVersion
+        // Every phone with Android 11 or newer, and x86_64 for Chromebooks and emulators. The
+        // speech library also brings 32-bit x86, which no such phone has.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
@@ -75,6 +87,10 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // Compressed in the APK: it is downloaded from GitHub, where nothing splits it per phone,
+    // and the speech library alone is 30 MB uncompressed.
+    packaging { jniLibs.useLegacyPackaging = true }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true

@@ -8,6 +8,7 @@ import pytest
 from brain_host import as_brain_host
 from flick.commands import parse_line
 from flick.decide.fake import FakeDecider
+from flick.elements import parse_table
 from flick.safety.gate import SafetyGate
 from test_brain import make
 
@@ -143,6 +144,52 @@ def test_a_listed_button_of_the_systems_prompt_counts_too(monkeypatch):
     assert asyncio.run(gate.assess(cmd, targets=[dict(OPEN, role="button", secret=True)])).action == "deny"
 
 
+@pytest.mark.parametrize("secret, full, want", [(False, False, "confirm"), (False, True, "confirm"), (True, False, "confirm"), (True, True, "deny")])
+def test_its_button_in_the_element_table_is_no_way_around_the_question(secret, full, want):
+    """Live: the alert was what is in front, its Open was pressed as `press #2`, and nothing marked it as the system's."""
+    rows = [dict(n=1, role="AXButton", title="Cancel", system=True, x=580, y=350, w=90, h=24), dict(OPEN, n=2, **({"secret": True} if secret else {}))]
+    table = parse_table({"table": "e1", "frame_seq": 1, "frame": [1280, 740], "elements": rows})
+    assert "(a prompt of the system)" in table.lines()[1]
+    gate = SafetyGate(FakeDecider({"risk": 0}), confirmations=not full)
+    press = lambda n: asyncio.run(gate.assess(parse_line(f"press #{n}", width=1280, height=740, elements=table)))  # noqa: E731
+    assert press(2).action == want and press(1).action == "allow"
+
+
+class Behind(SafetyGate):
+    """A gate whose client last listed `rows` of a prompt in front."""
+
+    def __init__(self, rows, full):
+        super().__init__(FakeDecider({"risk": 0}), confirmations=not full)
+        self.rows = rows
+
+    def front_prompt(self):
+        return self.rows
+
+
+CANCEL = dict(role="AXButton", title="Cancel", x=580, y=350, w=90, h=24, system=True, dialog=DOWNLOADED)
+PASSWORD = [dict(e, secret=True, dialog="Garden Notes wants to make changes.") for e in (CANCEL, dict(OPEN, title="OK"))]
+
+
+@pytest.mark.parametrize("line", ["press return", "press space", "hold return", "press cmd+return", 'type "yes"', "press y", "click 690 362", "double 690 362"])
+def test_no_key_or_click_is_a_way_around_the_question(line):
+    """Whatever the route, and also when the prompt came up after the line was written."""
+    run = lambda rows, full: verdict(Behind(rows, full), line)  # noqa: E731
+    assert run([CANCEL, OPEN], False).action == "confirm" and run([CANCEL, OPEN], False).reason.startswith("a prompt of the system: ")
+    full = run([CANCEL, OPEN], True)
+    assert full.action == "allow" and full.reason.startswith("a prompt of the system: ") and "downloaded" in full.reason
+    assert run(PASSWORD, True).action == "deny" and "only the user gives" in run(PASSWORD, True).reason
+    assert run(PASSWORD, False).action == ("deny" if line in ('type "yes"', "press y") else "confirm"), "a password is never typed"
+    assert "system" not in run([], True).reason, "with no prompt in front it is as before"
+
+
+@pytest.mark.parametrize("line", ["press escape", "click 600 362", "press cmd+tab", "press cmd+space", 'open "Notes"', "wait 500", "click 100 700"])
+def test_backing_out_and_going_elsewhere_do_not_ask_for_the_prompt(line):
+    for rows in ([CANCEL, OPEN], PASSWORD):
+        for full in (True, False):
+            v = verdict(Behind(rows, full), line)
+            assert "system" not in v.reason and v.action != "deny"
+
+
 def full_access(scripts, found):
     brain, provider, ran = live(scripts, front="Finder")
     brain.gate = AtPoint(found, confirmations=False)
@@ -152,11 +199,20 @@ def full_access(scripts, found):
 
 def test_the_user_is_told_which_prompt_was_answered():
     brain, provider, ran = full_access(["click 690 362\n", 'done "Opened it. I allowed Editor."\n'], OPEN)
-    result = asyncio.run(brain.run("open the file in Editor"))
+    result = asyncio.run(brain.run("open the file"))
     system, told = (m.content for m in provider.calls[1]["messages"][:2])
     assert ran[0] == "click 690 362" and result.summary == "Opened it. I allowed Editor."
     assert 'You answered a prompt of the system: button "Open" in' in told and "Name it in the done summary" in told
     assert "press the button that lets the task go on" in system and "is for the user to answer" not in system
+    # The model was told to name it and did not: "Editor" is only the request's own word.
+    brain, _, _ = full_access(["click 690 362\n", 'done "The file is in Editor."\n'], OPEN)
+    result = asyncio.run(brain.run("open the file in Editor"))
+    assert result.summary.startswith('The file is in Editor. (Answered for you: button "Open" in')
+    # Live: Return did not reach the prompt, which was still there: nothing was answered.
+    brain, provider, _ = full_access(["press return\n", 'done "Finished."\n'], OPEN)
+    brain.gate.front_prompt = lambda: [OPEN]
+    result = asyncio.run(brain.run("open the file in Editor"))
+    assert result.summary == "Finished." and "If it is still there, it was not answered" in provider.calls[1]["messages"][1].content
     # Done in the same turn as the press: there is no turn left to name it in.
     brain, _, _ = full_access(['click 690 362\ndone "Opened."\n'], OPEN)
     brain._result_unseen = brain._changes_content = lambda: False

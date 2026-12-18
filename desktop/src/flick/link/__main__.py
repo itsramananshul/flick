@@ -4,7 +4,8 @@
   on | off                       turn Link on or off (the running brain follows)
   invite                         open an invitation: code, addresses, QR link
   cancel                         close the open invitation
-  join HOST CODE [--port N]      pair with the desktop at HOST that shows CODE
+  join HOST CODE [--port N]      pair with the desktop at HOST that shows CODE, and
+                                 turn Link on here
   join-link URL                  the same from a flick://link/pair link
   nearby                         Flick desktops on this network (Bonjour)
   remove ID                      forget a paired device (and tell it)
@@ -197,11 +198,11 @@ def main(argv=None) -> int:
             case "join":
                 port = args.port or home.load()["port"]
                 out = asyncio.run(join(home, args.host.strip(), args.code, port=port, pin=args.pin))
-                set_enabled(home, True)
+                out |= set_enabled(home, True)
             case "join-link":
                 info = codes.parse_pair_url(args.url)
                 out = asyncio.run(join(home, info["host"], info["code"], port=info["port"], pin=info["pin"]))
-                set_enabled(home, True)
+                out |= set_enabled(home, True)
             case "nearby":
                 me = home.load()["node"]["id"]
                 out = dict(nodes=[n for n in asyncio.run(mdns.browse()) if n["id"] != me])
@@ -243,6 +244,8 @@ def _print(cmd, out):
             print(f"  {peer['id']}  {peer['name']}  {peer['kind']}{mark}")
     else:
         print(json.dumps(out, indent=1))
+        if cmd in ("join", "join-link"):
+            print("Link is on here now: your paired devices can reach this computer while Flick runs.")
 
 
 if __name__ == "__main__":

@@ -9,3 +9,5 @@
 # Vosk uses JNA direct mapping. Native entry points are resolved by name.
 -keep class com.sun.jna.** { *; }
 -keep class org.vosk.** { *; }
+# JNA's helpers for desktop windows name AWT, which Android doesn't have. Nothing here calls them.
+-dontwarn java.awt.**

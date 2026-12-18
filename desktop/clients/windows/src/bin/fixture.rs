@@ -11,7 +11,8 @@
 //! another window class (or of Flick's own window class).
 //!
 //! `flick-fixture titled`: the same window with a title bar (and its Close
-//! button), for the query at a point.
+//! button), for the query at a point. `flick-fixture prompt`: that without
+//! the password field, as Windows' own prompts look.
 
 #[cfg(not(windows))]
 fn main() {
@@ -24,8 +25,9 @@ fn main() {
     let run = match std::env::args().nth(1).as_deref() {
         Some("cover") => app::cover(false),
         Some("cover-flick") => app::cover(true),
-        Some("titled") => app::run(true),
-        _ => app::run(false),
+        Some("titled") => app::run(true, true),
+        Some("prompt") => app::run(true, false),
+        _ => app::run(false, true),
     };
     if let Err(e) = run {
         eprintln!("fixture: {e}");
@@ -158,7 +160,7 @@ mod app {
         }
     }
 
-    pub fn run(titled: bool) -> windows::core::Result<()> {
+    pub fn run(titled: bool, password: bool) -> windows::core::Result<()> {
         // SAFETY: a plain Win32 window on this thread with its message loop.
         unsafe {
             let instance = GetModuleHandleW(None)?;
@@ -199,16 +201,18 @@ mod app {
                 NAME_ID,
                 [100, 12, 300, 26],
             )?;
-            child(hwnd, w!("STATIC"), w!("Password"), 0, 101, [12, 56, 80, 20])?;
-            let secret: Vec<u16> = SECRET.encode_utf16().chain(Some(0)).collect();
-            child(
-                hwnd,
-                w!("EDIT"),
-                PCWSTR(secret.as_ptr()),
-                (WS_BORDER | WS_TABSTOP).0 | (ES_PASSWORD | ES_AUTOHSCROLL) as u32,
-                PASSWORD_ID,
-                [100, 52, 300, 26],
-            )?;
+            if password {
+                child(hwnd, w!("STATIC"), w!("Password"), 0, 101, [12, 56, 80, 20])?;
+                let secret: Vec<u16> = SECRET.encode_utf16().chain(Some(0)).collect();
+                child(
+                    hwnd,
+                    w!("EDIT"),
+                    PCWSTR(secret.as_ptr()),
+                    (WS_BORDER | WS_TABSTOP).0 | (ES_PASSWORD | ES_AUTOHSCROLL) as u32,
+                    PASSWORD_ID,
+                    [100, 52, 300, 26],
+                )?;
+            }
             child(
                 hwnd,
                 w!("BUTTON"),

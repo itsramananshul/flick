@@ -33,7 +33,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_ValuePatternId,
 };
 
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, WS_CAPTION,
     WS_EX_TRANSPARENT, WindowFromPoint,
@@ -42,6 +42,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::core::{BSTR, Interface};
 
 use super::probe;
+use crate::prompt::Prompt;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
 use crate::winlist::{self, RawWindow};
 
@@ -66,18 +67,18 @@ const _: () = {
 };
 
 /// The window class of every window Flick's app makes (app::wnd::CLASS).
-const FLICK_CLASS: &str = "FlickWindow";
+pub(super) const FLICK_CLASS: &str = "FlickWindow";
 
 /// The taskbar's windows: the main one, and one on every other display.
-const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+pub(super) const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 /// The desktop and its icons: Explorer's windows, but no window of the app
 /// "File Explorer".
-const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+pub(super) const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
 
 /// The child window every Chromium draws a page in, in a browser and in any
 /// app that shows one.
-const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
+pub(super) const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
 /// How long a page's elements may take after they were first asked for.
 const PAGE_WAIT: Duration = Duration::from_millis(40);
 const PAGE_TRIES: usize = 5;
@@ -384,6 +385,77 @@ impl WinAx {
         }
     }
 
+    /// What a click at `point` presses, for the brain's safety gate
+    /// (`uia::at_point`): ElementFromPoint, then up the control view to
+    /// the dialog it sits in, if any (one UI Automation calls a dialog, or
+    /// a classic #32770 dialog box). `only`: that app's elements only.
+    /// `named`: the window counts as a dialog.
+    fn pressed_at(
+        &self,
+        point: (f64, f64),
+        region: [f64; 4],
+        frame: [u32; 2],
+        only: Option<TargetBinding>,
+        named: bool,
+    ) -> Option<AxElement> {
+        let pt = POINT {
+            x: point.0.floor() as i32,
+            y: point.1.floor() as i32,
+        };
+        // SAFETY: plain UIA reads at a screen point and up its ancestors, and
+        // plain window queries (a stale handle answers 0 or an empty class).
+        unsafe {
+            let first = self.uia.ElementFromPoint(pt).ok()?;
+            if let Some(t) = only {
+                let pid = first.CurrentProcessId().ok()? as u32;
+                if pid != t.pid || probe::start_time(pid) != Some(t.start_time) {
+                    return None;
+                }
+            }
+            let walker = self.uia.ControlViewWalker().ok()?;
+            let root = self.uia.GetRootElement().ok()?;
+            let mut chain = Vec::new();
+            let mut dialog = None;
+            let mut next = Some(first);
+            for depth in 0..MAX_DEPTH {
+                let Some(e) = next.take() else { break };
+                if self.uia.CompareElements(&e, &root).is_ok_and(|b| b.as_bool()) {
+                    break;
+                }
+                if depth <= uia::AT_POINT_DEPTH {
+                    chain.push(Self::current(&e));
+                }
+                if e.cast::<IUIAutomationElement9>()
+                    .and_then(|e9| e9.CurrentIsDialog())
+                    .is_ok_and(|b| b.as_bool())
+                {
+                    dialog = Some(Self::dialog_name(&e));
+                    break;
+                }
+                next = walker.GetParentElement(&e).ok();
+            }
+            let top = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+            if dialog.is_none()
+                && !top.0.is_null()
+                && (named || probe::class_name(top) == "#32770")
+                && let Ok(e) = self.uia.ElementFromHandle(top)
+            {
+                dialog = Some(Self::dialog_name(&e));
+            }
+            uia::at_point(&chain, dialog, region, frame)
+        }
+    }
+
+    /// A password field anywhere in the window; not known counts as one.
+    fn holds_password(&self, h: HWND) -> bool {
+        // SAFETY: plain UIA reads of a window.
+        unsafe {
+            let password = self.uia.CreatePropertyCondition(UIA_IsPasswordPropertyId, &true.into());
+            let (Ok(password), Ok(window)) = (password, self.uia.ElementFromHandle(h)) else { return true };
+            window.FindAll(TreeScope_Subtree, &password).and_then(|all| all.Length()).map_or(true, |n| n > 0)
+        }
+    }
+
     /// A dialog's title, or "dialog" when it has none (it is still one).
     fn dialog_name(e: &IUIAutomationElement) -> String {
         // SAFETY: a plain UIA read of a live element.
@@ -489,7 +561,7 @@ impl Accessibility for WinAx {
         self.store.clear();
         self.last.clear();
         let start = probe::memo_start_time();
-        let mut read: Vec<(Option<&'static str>, UiaElement)> = Vec::new();
+        let mut read: Vec<(Option<&'static str>, Option<Prompt>, UiaElement)> = Vec::new();
         // The taskbar first: it is small, and MAX_NODES then cuts a huge app, not it.
         let mut bars: Vec<isize> = Vec::new();
         let raws = probe::raw_windows();
@@ -497,7 +569,7 @@ impl Accessibility for WinAx {
             if w.visible && !w.cloaked && TASKBAR_CLASSES.contains(&w.class.as_str()) {
                 bars.push(w.hwnd);
                 if let Some(e) = self.read_window(w.hwnd)? {
-                    read.push((Some(TASKBAR_LAYER), e));
+                    read.push((Some(TASKBAR_LAYER), None, e));
                 }
             }
         }
@@ -519,28 +591,31 @@ impl Accessibility for WinAx {
             let mut hollow: Vec<(isize, [i32; 4])> = Vec::new();
             for (h, layer) in order {
                 let Some(mut e) = self.read_window(h)? else { continue };
+                let prompt = probe::prompt(probe::hwnd(h)).map(|p| if uia::has_password(&e) { Prompt::Secret } else { p });
                 let mut lifted = Vec::new();
                 uia::keep_seen(&mut e, h, &on_top, &hollow, &mut lifted);
                 if e.children.is_empty() {
                     hollow.extend(raws.iter().find(|w| w.hwnd == h).map(|w| (h, w.bounds)));
                 }
-                read.extend(lifted.into_iter().map(|(_, e)| (Some("menu"), e)));
-                read.push((layer, e));
+                read.extend(lifted.into_iter().map(|(_, e)| (Some("menu"), prompt, e)));
+                read.push((layer, prompt, e));
             }
         }
-        for (_, e) in &mut read {
+        for (_, _, e) in &mut read {
             map_rects(e, region, frame);
         }
         let parts = read
             .iter()
-            .map(|(layer, e)| ScreenPart {
+            .map(|(layer, prompt, e)| ScreenPart {
                 layer: *layer,
                 roots: vec![uia::to_ax(e, &start)],
+                system: prompt.is_some(),
+                secret: *prompt == Some(Prompt::Secret),
             })
             .collect();
         self.parts = read
             .iter()
-            .map(|(layer, e)| {
+            .map(|(layer, _, e)| {
                 let mut pids = Vec::new();
                 uia::processes(e, &mut pids);
                 if layer.is_none() {
@@ -550,7 +625,7 @@ impl Accessibility for WinAx {
                 (*layer, pids)
             })
             .collect();
-        self.last = read.into_iter().map(|(_, e)| e).collect();
+        self.last = read.into_iter().map(|(_, _, e)| e).collect();
         Ok(Some(parts))
     }
 
@@ -595,10 +670,8 @@ impl Accessibility for WinAx {
         Ok(act.via())
     }
 
-    /// What a click at `point` presses, for the brain's safety gate
-    /// (`uia::at_point`): ElementFromPoint, then up the control view to
-    /// the dialog it sits in, if any (one UI Automation calls a dialog, or
-    /// a classic #32770 dialog box). `only`: that app's elements only.
+    /// What a click at `point` presses (`pressed_at`), marked when it is in a
+    /// prompt of Windows itself, also when that does not say what is there.
     fn element_at(
         &mut self,
         point: (f64, f64),
@@ -610,49 +683,18 @@ impl Accessibility for WinAx {
             x: point.0.floor() as i32,
             y: point.1.floor() as i32,
         };
-        // SAFETY: plain UIA reads at a screen point and up its ancestors, and
-        // plain window queries (a stale handle answers 0 or an empty class).
-        unsafe {
-            let first = self.uia.ElementFromPoint(pt).ok()?;
-            if let Some(t) = only {
-                let pid = first.CurrentProcessId().ok()? as u32;
-                if pid != t.pid || probe::start_time(pid) != Some(t.start_time) {
-                    return None;
-                }
-            }
-            let walker = self.uia.ControlViewWalker().ok()?;
-            let root = self.uia.GetRootElement().ok()?;
-            let mut chain = Vec::new();
-            let mut dialog = None;
-            let mut next = Some(first);
-            for depth in 0..MAX_DEPTH {
-                let Some(e) = next.take() else { break };
-                if self.uia.CompareElements(&e, &root).is_ok_and(|b| b.as_bool()) {
-                    break;
-                }
-                if depth <= uia::AT_POINT_DEPTH {
-                    chain.push(Self::current(&e));
-                }
-                if e.cast::<IUIAutomationElement9>()
-                    .and_then(|e9| e9.CurrentIsDialog())
-                    .is_ok_and(|b| b.as_bool())
-                {
-                    dialog = Some(Self::dialog_name(&e));
-                    break;
-                }
-                next = walker.GetParentElement(&e).ok();
-            }
-            if dialog.is_none() {
-                let top = GetAncestor(WindowFromPoint(pt), GA_ROOT);
-                if !top.0.is_null()
-                    && probe::class_name(top) == "#32770"
-                    && let Ok(e) = self.uia.ElementFromHandle(top)
-                {
-                    dialog = Some(Self::dialog_name(&e));
-                }
-            }
-            uia::at_point(&chain, dialog, region, frame)
-        }
+        // SAFETY: plain window queries.
+        let top = unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) };
+        let prompt = if only.is_some() { None } else { probe::prompt(top) };
+        let found = self.pressed_at(point, region, frame, only, prompt.is_some());
+        let Some(prompt) = prompt else { return found };
+        let mut e = found.unwrap_or_else(|| {
+            let [x, y, w, h] = uia::frame_rect([point.0, point.1, 1., 1.], region, frame);
+            AxElement { role: "button".into(), x, y, w, h, ..Default::default() }
+        });
+        e.system = Some(true);
+        e.secret = (prompt == Prompt::Secret || self.holds_password(top)).then_some(true);
+        Some(e)
     }
 
     fn address_field_ready(&mut self) -> bool {

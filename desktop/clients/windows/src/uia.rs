@@ -364,6 +364,11 @@ fn locate_where<'a>(
     roots.iter().find_map(|r| walk(r, el, start_time, keep))
 }
 
+/// A password field anywhere in a read subtree.
+pub fn has_password(e: &UiaElement) -> bool {
+    e.is_password || e.children.iter().any(has_password)
+}
+
 /// Every process in a read subtree (a Store app's frame host and the app,
 /// a browser's processes), each once.
 pub fn processes(e: &UiaElement, out: &mut Vec<u32>) {

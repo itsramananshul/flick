@@ -32,6 +32,8 @@ enum SystemPrompt {
         authenticates(path: path(of: pid)) || holdsSecureField(near: button)
     }
 
+    static func authenticates(_ pid: pid_t) -> Bool { authenticates(path: path(of: pid)) }
+
     static func authenticates(path: String) -> Bool {
         ["/SecurityAgent", "LocalAuthentication", "coreauth", "AuthenticationServices", "/AuthKit"].contains { path.contains($0) }
     }

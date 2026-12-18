@@ -40,6 +40,7 @@ from ..commands import (
     element_is_named,
     element_name,
     element_describe,
+    element_dialog,
     element_is_named,
     element_role,
     parse_line,
@@ -194,6 +195,9 @@ NAMED_WAIT_MAX_S = 3600.0
 # The longest wait after a `say` in the same turn: the user was told what is
 # waiting for them (a password, a fingerprint). It ends when the screen changes.
 USER_WAIT_MAX_S = 120.0
+# In the reason of a client that holds the screen back for a prompt it can
+# neither show nor press, and says so to the user itself.
+ONLY_USER_HOLD = "only the user can answer"
 WAIT_LINE = re.compile(r"^\s*wait\s+(\d+(?:\.\d+)?)\s*(ms|s|secs?|seconds?)?\s*$", re.I)
 
 
@@ -828,6 +832,7 @@ class Brain:
         self._showed = False  # guide: this turn had a line that was not refused
         self._settings_at_start: bool | None = None  # the system's settings were in front when the task began
         self._accepted: list[str] = []  # prompts of the system this task answered, until the model was told to name them
+        self._answered: list[str] = []  # all of them, until a done summary names them
         self._asked_system = False  # told once that the request names no system setting
         self._held_turn = False  # that happened this turn: skip the rest of it
         self._refused_turn = False  # private drive: a system shortcut was refused, skip the rest of the turn
@@ -943,6 +948,26 @@ class Brain:
             if text.strip() != self.task.strip():
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
+
+    def carries_on(self, earlier: "Brain") -> None:
+        """This run goes on with the task `earlier` was stopped in ("go on"
+        after a pause): the commands that ran, what the user said on the way
+        and what was entered count as this run's own, so the planner sees
+        them as in any later turn and a result is still traced back to them."""
+        self.confirmed = list(earlier.confirmed)
+        self.transcript = list(earlier.transcript)
+        self.heard = len(self.transcript)
+        self.said_at = [(at, text) for at, text in earlier.said_at if at <= len(self.confirmed)]
+        self._entered = earlier._entered
+        self._tried = earlier._tried
+        self._arrows_landed = earlier._arrows_landed
+        self._want_picture = True  # the user had the screen meanwhile
+        self.feedback.append(
+            "The user paused this task at this point and has now said to go on. They may have changed something "
+            "meanwhile: plan from the screen as it is now. Keep the steps that ran and are still right, and carry "
+            "out every step that is still missing in the app itself; a result counts only once the app shows it. "
+            "Do not start over."
+        )
 
     def follow_up(self, text: str, kind: str = "latest") -> None:
         """Always listening: the user spoke again while this task runs. The
@@ -2325,7 +2350,9 @@ class Brain:
         self.print(f"waiting: the app is holding screen frames ({reason})")
         self._log("frames_held", reason=reason)
         # Told what is waiting for them, the user may be typing that password now.
-        most = USER_WAIT_MAX_S if {"say", "wait"} <= self._turn_verbs else 0
+        # (Windows' administrator prompt: the client tells them.)
+        told = {"say", "wait"} <= self._turn_verbs or ONLY_USER_HOLD in reason
+        most = USER_WAIT_MAX_S if told else 0
         deadline = self.clock.now() + max(most, self.cfg.frames_held_max_s)
         while self.frames_held and (held := self.frames_held()) is not None:
             reason, since = held
@@ -2887,11 +2914,29 @@ class Brain:
         self._log("system_prompt", pressed=what)
         if not self.gate.confirmations:
             self._accepted.append(what)
-            self.feedback.append(f"You answered a prompt of the system: {what}. Name it in the done summary.")
+            self._answered.append(what)
+            if not what.startswith(("press ", "hold ", "typed text")):
+                self.feedback.append(f"You answered a prompt of the system: {what}. Name it in the done summary.")
+            else:  # a key or text can go to another window than the prompt that shows
+                self.feedback.append(
+                    f"That went to a prompt of the system, if it had the keyboard: {what}. If it is gone now, name it in the done "
+                    "summary. If it is still there, it was not answered."
+                )
 
     def _with_accepted(self, summary: str) -> str:
-        """The done summary, with the prompts the model had no turn to name."""
-        told, self._accepted = self._accepted, []
+        """The done summary, with the prompts it does not name: none of a
+        prompt's own words are in it, apart from its button's and the request's."""
+        telling = lambda text: {w for w in re.findall(r"\w+", text.casefold()) if len(w) > 3 or not w.isascii()}  # noqa: E731
+        said = telling(summary) - telling(self.task)
+        there = [quote(element_dialog(e)[:160]) for e in self.gate.front_prompt() if element_dialog(e)]
+        told = []
+        for what in self._answered:
+            if any(dialog in what for dialog in there):
+                continue  # it is still waiting: nothing was answered
+            button, _, says = what.partition(" in ")
+            if not said & (telling(says) - telling(button)):
+                told.append(what)
+        self._answered, self._accepted = [], []
         return f"{summary} (Answered for you: {'; '.join(told)})" if told else summary
 
     def _asked(self) -> bool:

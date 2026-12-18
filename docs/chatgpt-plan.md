@@ -69,8 +69,11 @@ test client that skipped `wait` lines.
 Flick used to start a new Codex thread for every step and send everything
 again: the rules, the task, the screen. Now a task keeps one Codex turn open
 (`chatgpt.PlanTask`). The model calls Flick's tool with its next lines; the
-answer to that call is the screen after they ran. A new picture is steered into
-the running turn (`turn/steer`). An element list that did not change is named,
+answer to that call is the screen after they ran. With a new picture, the
+picture and then the screen's text are steered into the running turn
+(`turn/steer`): with the text in the tool's answer, before the picture, the
+model planned on the picture alone and did not use Flick's feedback (0 of 6
+steps, 6 of 6 this way). An element list that did not change is named,
 not repeated.
 
 Ten steps on a test page, half of them readable only in the picture, terra on

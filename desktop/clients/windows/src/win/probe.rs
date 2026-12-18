@@ -8,6 +8,13 @@ use flick_client_core::privacy::{ProcessProbe, WindowInfo};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, RECT, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
+};
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     QueryFullProcessImageNameW, WaitForSingleObject,
@@ -18,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, PWSTR};
 
+use crate::prompt::{self, Prompt};
 use crate::winlist::{self, RawWindow};
 
 struct Process(HANDLE);
@@ -80,6 +88,57 @@ pub fn image_path(pid: u32) -> Option<String> {
     // SAFETY: buf holds len u16s; len is updated to the written length.
     unsafe { QueryFullProcessImageNameW(p.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.ok()?;
     Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// The prompt of Windows itself that this window is, told by the program
+/// that owns it (`crate::prompt`).
+pub fn prompt(h: HWND) -> Option<Prompt> {
+    let mut buf = [0u16; 260];
+    // SAFETY: a plain query into a buffer of that length. Not %WINDIR%: a
+    // program that starts Flick could change that.
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    let windows = String::from_utf16_lossy(buf.get(..len)?);
+    let pid = owner_of(h).0;
+    let Some(path) = image_path(pid) else {
+        // The administrator's question tells nobody its path.
+        return running(prompt::ADMINISTRATOR).contains(&pid).then_some(Prompt::Secret);
+    };
+    // Tests only: a folder that stands for Windows' own, with the fixture in it.
+    let stand_in = std::env::var("FLICK_TEST_SYSTEM").ok();
+    prompt::of(&path, &windows).or_else(|| prompt::of(&path, &stand_in?))
+}
+
+/// The processes of a program, by its file's name.
+fn running(exe: &str) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut e = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a sized struct, and a snapshot closed when it is dropped.
+    unsafe {
+        let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map(Process) else { return found };
+        let mut more = Process32FirstW(all.0, &mut e);
+        while more.is_ok() {
+            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(exe) {
+                found.push(e.th32ProcessID);
+            }
+            more = Process32NextW(all.0, &mut e);
+        }
+    }
+    found
+}
+
+/// Windows asks for an administrator on a screen of its own, which no other
+/// program can see or press.
+pub fn administrator_asked() -> bool {
+    // SAFETY: plain calls; the desktop is closed once.
+    let reachable = unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) }
+        // SAFETY: as above.
+        .map(|d| unsafe { CloseDesktop(d) })
+        .is_ok();
+    !reachable && !running(prompt::ADMINISTRATOR).is_empty()
 }
 
 /// What a program calls itself ("Google Chrome"), from its file's version

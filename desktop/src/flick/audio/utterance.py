@@ -183,6 +183,15 @@ _GOES_ON = re.compile(
 )
 
 
+_ON_A_NUMBER = re.compile(r"(?:\d|\b(?:" + "|".join(w for w in _NUMBER_WORDS if w != "point") + r"))$", re.IGNORECASE)
+
+
+def ends_on_number(text: str) -> bool:
+    """The words end on a number ("work out 478 plus 356"): held a little
+    longer like any sum that may go on, but as likely the whole request."""
+    return bool(_ON_A_NUMBER.search(clean_transcript(text).rstrip(" .!?…").strip()))
+
+
 def continues(text: str) -> bool:
     """The words end on an operator, "and", "then", a comma or a number: the
     user is most likely pausing inside a sentence, not done."""

@@ -12,6 +12,7 @@ use flick_client_core::{
     owner::Owner,
     privacy::{CaptureScope, private_display},
     protocol::{BrainEvent, Mode, Point, brain::Speaker},
+    session::HOLD_REPORTED,
     transport::WsTransport,
 };
 use flick_windows::{CLIENT_NAME, brain, hooks, win};
@@ -43,8 +44,8 @@ pub enum Update {
     /// starts (dropped once the task is over).
     Say(String, bool),
     /// The user's words: as they are said (None), or with what the brain
-    /// made of them.
-    Words(String, Option<Decision>),
+    /// made of them, and its hint for the user (docs/talk.md).
+    Words(String, Option<Decision>, Option<String>),
     /// A task started: its title, as the brain took the request.
     Started(String),
     /// What waits for the running task ("Next: open Notes"), or nothing.
@@ -268,6 +269,24 @@ pub const FRAME_EVERY: Duration = Duration::from_millis(250);
 /// capture closes, and Windows' border around the screen goes.
 const CAPTURE_REST: Duration = Duration::from_secs(4);
 
+/// While the microphone is on the brain hears this often whether the PC
+/// plays sound (docs/talk.md: at least twice a second).
+const STATE_EVERY: Duration = Duration::from_millis(400);
+
+/// A picture held back for a password field is tried again this soon.
+const HELD_EVERY: Duration = Duration::from_millis(60);
+
+/// What the strip says while pictures are held back (the Mac's words).
+fn paused_text(why: &str) -> &'static str {
+    if why == win::secure::NO_BOUNDS {
+        "Screen paused: a password field is focused."
+    } else if why == win::secure::ADMINISTRATOR {
+        "Windows asks for your permission. Answer it, then Flick goes on."
+    } else {
+        "Flick can't check the focused field for a password. Click into the app to continue."
+    }
+}
+
 /// How often the screen is sent. With only the microphone on (or just turned
 /// off), nothing is: the first frame goes as the user starts to speak, for what they ask for.
 fn frame_every(busy: bool, speaking: bool, words_due: bool, listened: bool) -> Option<Duration> {
@@ -467,7 +486,7 @@ impl Plan {
         if c.stopped() {
             return Ok(());
         }
-        if !c.capture_once()? {
+        if !c.capture_once()? && c.frames_held().is_none() {
             return Err("Could not capture the screen or the chosen app.".into());
         }
 
@@ -488,6 +507,8 @@ impl Plan {
         let mut asked = false;
         let mut renew = false;
         let mut blind = false;
+        // Why pictures are held back, once the strip says so.
+        let mut paused: Option<&'static str> = None;
         // The microphone was on in this session: between requests the screen
         // is not sent, also once it is off again.
         let mut listened = self.voice;
@@ -503,7 +524,9 @@ impl Plan {
             if c.stopped() {
                 return Ok(());
             }
+            sound.listen(ear.wanted());
             c.sound_playing = sound.playing();
+            c.state_every = ear.wanted().then_some(STATE_EVERY);
             c.report_front(front.now(), pointer_now())?;
             // The user: typed text, the microphone, answers, stop.
             for cmd in cmds.try_iter() {
@@ -620,7 +643,7 @@ impl Plan {
                         // A brain from before the decisions: only what it takes on is final.
                         t.decision.as_deref().map_or(Decision::Start, Decision::of)
                     });
-                    send(Update::Words(t.text, made));
+                    send(Update::Words(t.text, made, t.hint));
                 }
                 Some(BrainEvent::Error(e)) if audio_error(&e.code) => {
                     words_due = None;
@@ -689,10 +712,20 @@ impl Plan {
                 words_due = None;
             }
             if frame_every(busy, vad.speaking(), words_due.is_some(), listened)
+                .map(|every| if c.frames_held().is_some() { HELD_EVERY } else { every })
                 .is_some_and(|every| last_frame.elapsed() >= every)
             {
                 match c.capture_once() {
-                    Ok(_) => blind = false,
+                    Ok(_) => {
+                        blind = false;
+                        let long = c.frames_held().filter(|(_, s)| *s >= HOLD_REPORTED).map(|(why, _)| why);
+                        if let Some(why) = long
+                            && paused != long
+                        {
+                            send(Update::Notice(paused_text(why).into()));
+                        }
+                        paused = long;
+                    }
                     Err(e) if busy => return Err(e),
                     // Only listening: a locked screen does not end that.
                     Err(e) => {

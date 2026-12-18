@@ -270,6 +270,8 @@ pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) 
             selected: n.selected.then_some(true),
             layer: None,
             dialog: None,
+            system: None,
+            secret: None,
             x: n.rect[0],
             y: n.rect[1],
             w: n.rect[2],
@@ -296,6 +298,9 @@ pub struct ScreenPart {
     /// top of it. `taskbar`: the system's own bar.
     pub layer: Option<&'static str>,
     pub roots: Vec<AxNode>,
+    /// A prompt of the system itself, and one only the user can answer.
+    pub system: bool,
+    pub secret: bool,
 }
 
 /// Layers that sit on top of the window in front: listed first.
@@ -337,13 +342,13 @@ fn screen_group(n: &AxNode, layer: Option<&str>) -> Option<u8> {
 /// and what is in a window behind comes after it in its group. Secure fields and their
 /// subtrees, and nodes whose centre is outside the frame, are dropped.
 pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, bool) {
-    let mut found: Vec<(u8, Option<&'static str>, &AxNode)> = Vec::new();
+    let mut found: Vec<(u8, &ScreenPart, &AxNode)> = Vec::new();
     let mut ranks: Vec<usize> = Vec::new();
     fn walk<'a>(
         n: &'a AxNode,
-        layer: Option<&'static str>,
+        part: &'a ScreenPart,
         frame: [u32; 2],
-        out: &mut Vec<(u8, Option<&'static str>, &'a AxNode)>,
+        out: &mut Vec<(u8, &'a ScreenPart, &'a AxNode)>,
     ) {
         if n.secure {
             return; // the whole subtree
@@ -351,16 +356,16 @@ pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, b
         let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);
         let inside =
             n.rect[2] > 0 && n.rect[3] > 0 && cx >= 0 && cy >= 0 && cx < frame[0] as i64 && cy < frame[1] as i64;
-        if let (Some(g), true) = (screen_group(n, layer), inside) {
-            out.push((g, layer, n));
+        if let (Some(g), true) = (screen_group(n, part.layer), inside) {
+            out.push((g, part, n));
         }
         for c in &n.children {
-            walk(c, layer, frame, out);
+            walk(c, part, frame, out);
         }
     }
     for (rank, p) in parts.iter().enumerate() {
         for r in &p.roots {
-            walk(r, p.layer, frame, &mut found);
+            walk(r, p, frame, &mut found);
         }
         ranks.resize(found.len(), rank);
     }
@@ -393,7 +398,7 @@ pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, b
     let table = found
         .into_iter()
         .enumerate()
-        .map(|(i, (_, layer, n))| AxElement {
+        .map(|(i, (_, part, n))| AxElement {
             n: Some(i as u32 + 1),
             role: n.role.clone(),
             title: n.title.clone(),
@@ -404,8 +409,10 @@ pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, b
             enabled: (!n.enabled).then_some(false),
             focused: n.focused.then_some(true),
             selected: n.selected.then_some(true),
-            layer: layer.map(str::to_string),
+            layer: part.layer.map(str::to_string),
             dialog: None,
+            system: part.system.then_some(true),
+            secret: part.secret.then_some(true),
             x: n.rect[0],
             y: n.rect[1],
             w: n.rect[2],
@@ -653,9 +660,9 @@ mod tests {
             node("text", "12:00", OTHER, [350, 270, 40, 20]),
         ];
         let parts = [
-            ScreenPart { layer: Some(TASKBAR_LAYER), roots: vec![bar] },
-            ScreenPart { layer: None, roots: vec![window] },
-            ScreenPart { layer: Some("menu"), roots: vec![menu] },
+            ScreenPart { layer: Some(TASKBAR_LAYER), roots: vec![bar], ..Default::default() },
+            ScreenPart { layer: None, roots: vec![window], ..Default::default() },
+            ScreenPart { layer: Some("menu"), roots: vec![menu], ..Default::default() },
         ];
         let (table, truncated) = screen_table(&parts, [400, 300]);
         let rows: Vec<_> = table
@@ -686,8 +693,8 @@ mod tests {
     #[test]
     fn a_window_behind_comes_after_the_one_in_front() {
         let parts = [
-            ScreenPart { layer: None, roots: vec![node("button", "Replace", APP, [10, 200, 50, 20])] },
-            ScreenPart { layer: None, roots: vec![node("button", "Bold", APP, [10, 10, 50, 20])] },
+            ScreenPart { layer: None, roots: vec![node("button", "Replace", APP, [10, 200, 50, 20])], ..Default::default() },
+            ScreenPart { layer: None, roots: vec![node("button", "Bold", APP, [10, 10, 50, 20])], ..Default::default() },
         ];
         let (table, _) = screen_table(&parts, [400, 300]);
         let names: Vec<_> = table.iter().map(|e| e.title.as_deref().unwrap()).collect();
@@ -700,8 +707,8 @@ mod tests {
         let buttons: Vec<AxNode> = (0..100).map(|i| node("button", "b", APP, [i, 10, 1, 1])).collect();
         let pins: Vec<AxNode> = (0..40).map(|i| node("button", "pin", OTHER, [i, 290, 1, 1])).collect();
         let parts = [
-            ScreenPart { layer: None, roots: [texts, buttons].concat() },
-            ScreenPart { layer: Some(TASKBAR_LAYER), roots: pins },
+            ScreenPart { layer: None, roots: [texts, buttons].concat(), ..Default::default() },
+            ScreenPart { layer: Some(TASKBAR_LAYER), roots: pins, ..Default::default() },
         ];
         let (table, truncated) = screen_table(&parts, [400, 300]);
         let count = |title: &str| table.iter().filter(|e| e.title.as_deref() == Some(title)).count();
@@ -713,8 +720,8 @@ mod tests {
         let many: Vec<AxNode> = (0..300).map(|i| node("button", "b", APP, [i, 10, 1, 1])).collect();
         let pins: Vec<AxNode> = (0..40).map(|i| node("button", "pin", OTHER, [i, 290, 1, 1])).collect();
         let parts = [
-            ScreenPart { layer: None, roots: many },
-            ScreenPart { layer: Some(TASKBAR_LAYER), roots: pins },
+            ScreenPart { layer: None, roots: many, ..Default::default() },
+            ScreenPart { layer: Some(TASKBAR_LAYER), roots: pins, ..Default::default() },
         ];
         let (table, _) = screen_table(&parts, [400, 300]);
         let count = |title: &str| table.iter().filter(|e| e.title.as_deref() == Some(title)).count();
@@ -723,7 +730,7 @@ mod tests {
 
     #[test]
     fn an_element_is_found_again_where_it_was_or_where_it_moved() {
-        let table = |nodes: Vec<AxNode>| screen_table(&[ScreenPart { layer: None, roots: nodes }], [400, 300]).0;
+        let table = |nodes: Vec<AxNode>| screen_table(&[ScreenPart { layer: None, roots: nodes, ..Default::default() }], [400, 300]).0;
         let before = table(vec![node("button", "Send", APP, [10, 10, 50, 20]), node("button", "Open", APP, [10, 40, 50, 20])]);
         let send = before[0].clone();
         // The same place, a pixel off.

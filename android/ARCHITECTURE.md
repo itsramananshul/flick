@@ -69,3 +69,9 @@ Text on the screen is given to the model as content, not as instructions. Errors
 If Flick isn't allowed to tap for you, it only points and explains.
 
 Flick uses these permissions: drawing over other apps, microphone, screen sharing, the accessibility service and notifications.
+
+## Releases
+
+`scripts/release-android.sh` builds the APK from the release's tag, checks it, and in a second step signs and uploads it. The version comes from the `VERSION` file in the repository's root, for the app as for the computers. One APK serves every phone. Most of its 54 MB is the English speech model and the speech library.
+
+A release build refuses addresses without `https`, drops info logs, and is minified. So try the APK the script makes, not only a debug build. The licences of everything inside are in `app/src/main/assets/licenses.txt`.
