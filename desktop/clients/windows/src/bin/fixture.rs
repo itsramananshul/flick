@@ -9,6 +9,9 @@
 //! `flick-fixture cover` (or `cover-flick`) is a second window instead: a
 //! topmost one that never takes the keyboard, over the fixture's button, of
 //! another window class (or of Flick's own window class).
+//!
+//! `flick-fixture titled`: the same window with a title bar (and its Close
+//! button), for the query at a point.
 
 #[cfg(not(windows))]
 fn main() {
@@ -21,7 +24,8 @@ fn main() {
     let run = match std::env::args().nth(1).as_deref() {
         Some("cover") => app::cover(false),
         Some("cover-flick") => app::cover(true),
-        _ => app::run(),
+        Some("titled") => app::run(true),
+        _ => app::run(false),
     };
     if let Err(e) = run {
         eprintln!("fixture: {e}");
@@ -43,7 +47,7 @@ mod app {
         RegisterClassW, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow,
         TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY,
         WM_ENTERMENULOOP, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
 
@@ -154,7 +158,7 @@ mod app {
         }
     }
 
-    pub fn run() -> windows::core::Result<()> {
+    pub fn run(titled: bool) -> windows::core::Result<()> {
         // SAFETY: a plain Win32 window on this thread with its message loop.
         unsafe {
             let instance = GetModuleHandleW(None)?;
@@ -172,7 +176,11 @@ mod app {
                 WINDOW_EX_STYLE(0),
                 class,
                 w!("Flick Fixture"),
-                WS_POPUP | WS_BORDER | WS_VISIBLE,
+                if titled {
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE
+                } else {
+                    WS_POPUP | WS_BORDER | WS_VISIBLE
+                },
                 120,
                 120,
                 440,

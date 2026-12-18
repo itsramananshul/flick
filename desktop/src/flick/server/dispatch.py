@@ -123,6 +123,10 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+# How long the gate waits for the client to say what is under a pixel click.
+HIT_TIMEOUT_S = 1.0
+
+
 class WireGate(SafetyGate):
     def __init__(self, session, decider):
         self.s = session
@@ -169,6 +173,19 @@ class WireGate(SafetyGate):
 
     def mouse_held(self, held=()):
         return super().mouse_held(set(held) | self.reported_held())
+
+    async def target_at(self, x, y):
+        """What a click at frame point (x, y) presses, from a client with the
+        ax.hit capability (ax.query with `at`): its one element, or None (no
+        such client, no answer within HIT_TIMEOUT_S, nothing nameable there:
+        the click is then checked as before)."""
+        s = self.s
+        if "ax.hit" not in getattr(s, "capabilities", ()):
+            return None
+        key = "hit_" + uuid.uuid4().hex
+        reply = await s.request(key, "ax.query", HIT_TIMEOUT_S, query_id=key, at=[int(x), int(y)])
+        found = reply.get("elements") if isinstance(reply, dict) else None
+        return next((e for e in found if isinstance(e, dict)), None) if isinstance(found, list) else None
 
     async def ask(self, cmd, verdict):
         s = self.s

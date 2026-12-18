@@ -315,6 +315,43 @@ pub fn classify_hit(flick: bool, pid: Option<u32>, target: &[u32]) -> Hit {
     }
 }
 
+/// Ancestors of the element under a point that may stand for it (the icon
+/// or text inside a button is the button).
+pub const AT_POINT_DEPTH: usize = 4;
+
+/// What a click at a point presses, from the element UI Automation finds
+/// there and its ancestors (innermost first, at most AT_POINT_DEPTH + 1):
+/// the nearest button, menu item, tab, link, checkbox or radio button, else
+/// the innermost element. Its role and own names, rect mapped to frame
+/// pixels, `dialog` when it sits in one. None when nothing is there or any
+/// of them is a password field (never named).
+pub fn at_point(chain: &[UiaElement], dialog: Option<String>, region: [f64; 4], frame: [u32; 2]) -> Option<AxElement> {
+    let chain = &chain[..chain.len().min(AT_POINT_DEPTH + 1)];
+    if chain.iter().any(|e| e.is_password) {
+        return None;
+    }
+    let pressed = ["button", "menuitem", "tab", "link", "checkbox", "radio"];
+    let e = chain
+        .iter()
+        .find(|e| pressed.contains(&role(e.control_type)))
+        .or(chain.first())?;
+    let r = e.rect.map(|v| v as f64);
+    let [x, y, w, h] = frame_rect(r, region, frame);
+    Some(AxElement {
+        role: role(e.control_type).to_string(),
+        title: non_empty(&e.name),
+        label: non_empty(&e.help_text),
+        id: non_empty(&e.automation_id),
+        enabled: (!e.is_enabled).then_some(false),
+        dialog: dialog.and_then(|d| non_empty(&d)),
+        x,
+        y,
+        w,
+        h,
+        ..Default::default()
+    })
+}
+
 /// What the backend does through UI Automation for one action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiaAct {
@@ -685,5 +722,43 @@ mod tests {
             plan_act(&field, &AxAction::Insert("x".into())).unwrap(),
             UiaAct::Type(_)
         ));
+    }
+
+    #[test]
+    fn a_point_names_the_button_it_presses_and_never_a_password_field() {
+        let el = |control_type, name: &str, rect| UiaElement {
+            control_type,
+            name: name.into(),
+            is_enabled: true,
+            rect,
+            ..Default::default()
+        };
+        let region = [0.0, 0.0, 2000.0, 1000.0];
+        let frame = [1000, 500];
+        // The glyph inside the title bar's Close button stands for the button.
+        let chain = [
+            el(control::TEXT, "", [1900, 0, 40, 30]),
+            UiaElement {
+                automation_id: "Close".into(),
+                ..el(control::BUTTON, "Close Calculator", [1880, 0, 60, 30])
+            },
+            el(control::WINDOW, "Calculator", [1000, 0, 940, 600]),
+        ];
+        let got = at_point(&chain, None, region, frame).unwrap();
+        assert_eq!(got.role, "button");
+        assert_eq!(got.title.as_deref(), Some("Close Calculator"));
+        assert_eq!(got.id.as_deref(), Some("Close"));
+        assert_eq!([got.x, got.y, got.w, got.h], [940, 0, 30, 15]);
+        assert_eq!(got.dialog, None);
+        // Nothing pressable: the innermost element, with its dialog.
+        let got = at_point(&chain[2..], Some("Save As".into()), region, frame).unwrap();
+        assert_eq!((got.role.as_str(), got.dialog.as_deref()), ("window", Some("Save As")));
+        // A password field, or anything in one, is never named.
+        let pw = UiaElement {
+            is_password: true,
+            ..el(control::EDIT, "Password", [0, 0, 100, 20])
+        };
+        assert!(at_point(&[pw], None, region, frame).is_none());
+        assert!(at_point(&[], None, region, frame).is_none());
     }
 }

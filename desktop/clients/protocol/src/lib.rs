@@ -97,7 +97,8 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
-pub const CAPABILITIES: [&str; 2] = ["ax.query", "ax.elements"];
+/// `ax.hit`: an `ax.query` with `at` answers the element under that point.
+pub const CAPABILITIES: [&str; 3] = ["ax.query", "ax.elements", "ax.hit"];
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -307,6 +308,9 @@ pub struct AxElement {
     /// whole-screen table.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layer: Option<String>,
+    /// The title of the dialog the element sits in (an `ax.query` at a point).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<String>,
     pub x: i64,
     pub y: i64,
     pub w: i64,
@@ -419,6 +423,9 @@ pub struct AxQuery {
     pub query_id: String,
     #[serde(default)]
     pub app: Option<String>,
+    /// A point in frame pixels (`ax.hit`): answer only the element under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[i64; 2]>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

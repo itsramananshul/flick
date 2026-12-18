@@ -8,17 +8,20 @@ alike (the red close button). Full access (confirmations off) never asks
 about these buttons or anything else; Auto asks."""
 
 import asyncio
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 from brain_host import as_brain_host
-from test_elements import table
+from test_elements import client, table
 from test_gate_bypasses import FIELD, run
+from test_server import send
 
 from flick.commands import parse_line
 from flick.decide.fake import FakeDecider
+from flick.providers.fake import FakeProvider
 from flick.safety import gate as g
 from flick.safety.gate import SafetyGate, close_name, closes_element
 
@@ -192,6 +195,99 @@ def test_over_the_wire_pressing_close_asks_and_a_no_posts_nothing(monkeypatch, p
 def test_over_the_wire_a_click_on_the_close_button_names_it(monkeypatch):
     ran, asked = run(monkeypatch, [FIELD, WIN_CLOSE], 'click 110 7\ndone "closed"\n', platform="windows")
     assert asked == ['click 110 7 (button "Close")'] and not any(r.startswith("click") for r in ran), (ran, asked)
+
+
+# A pixel click on a Close button the table leaves out. Live (Windows, Auto,
+# 17 December 2026): `click 1889 113` on Calculator's title-bar X closed it
+# without asking, at risk 0.5: the whole-screen table holds no title-bar
+# buttons, so the gate had no target. The gate now asks the client what is
+# under the point (ax.query with `at`, capability ax.hit).
+X_BUTTON = dict(role="button", title="Close Calculator", id="Close", x=100, y=0, w=28, h=10)
+
+
+class AtPoint(SafetyGate):
+    """A gate whose client answers `found` for every point it is asked about."""
+
+    def __init__(self, found, **kw):
+        super().__init__(FakeDecider({"risk": 0}), platform="windows", **kw)
+        self.found, self.asked = found, []
+
+    async def target_at(self, x, y):
+        self.asked.append((x, y))
+        return self.found
+
+
+@pytest.mark.parametrize("line", ["click 110 4", "double 110 4"])
+def test_a_pixel_click_the_table_does_not_name_asks_the_client_what_is_there(monkeypatch, line):
+    as_brain_host(monkeypatch, "windows")
+    auto = AtPoint(X_BUTTON)
+    v = auto.ordered_verdict(parse_line(line), asyncio.run(auto.assess(parse_line(line))))
+    assert v.action == "confirm" and v.reason == 'quits or closes: button "Close Calculator"', v
+    assert auto.asked == [(110, 4)]
+    # A tab in the table can hold a close button the table leaves out.
+    auto = AtPoint(dict(role="button", title="Close", x=108, y=2, w=8, h=8))
+    v = asyncio.run(auto.assess(parse_line(line), targets=[el(3, "tab", "Inbox", 60, 0, w=60)]))
+    assert v.action == "confirm" and v.reason == 'quits or closes: button "Close"', v
+    # Full access never asks, so the gate does not ask the client either.
+    full = AtPoint(X_BUTTON, confirmations=False)
+    v = full.ordered_verdict(parse_line(line), asyncio.run(full.assess(parse_line(line))))
+    assert v.action == "allow" and not full.asked, v
+
+
+def test_what_the_client_finds_at_the_point_asks_only_when_it_closes(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    for found in (None, dict(X_BUTTON, title="Minimize", id="Minimize"), dict(X_BUTTON, dialog="Save As")):
+        gate = AtPoint(found)
+        v = asyncio.run(gate.assess(parse_line("click 110 4")))
+        assert v.action == "allow" and gate.asked, (found, v)
+    # A button the table names is taken as it is: no round trip.
+    gate = AtPoint(X_BUTTON)
+    v = asyncio.run(gate.assess(parse_line("click 75 4"), targets=[WIN_MINIMIZE]))
+    assert v.action == "allow" and not gate.asked, v
+    # Lines that are not pixel clicks never ask the client.
+    for line in ("press a", 'type "x"', "move 110 4", "press enter"):
+        gate = AtPoint(X_BUTTON)
+        asyncio.run(gate.assess(parse_line(line)))
+        assert not gate.asked, line
+
+
+def test_over_the_wire_a_click_on_an_x_the_table_leaves_out_is_asked_about(monkeypatch):
+    """The live run's line, from a client with ax.hit: the brain asks what
+    is under the point, and the confirmation names the button."""
+
+    async def go():
+        monkeypatch.setenv("FLICK_FAKE_ANSWERS", json.dumps({"risk": 0.5 * 4, "step_done": 1.0}))
+        planner = FakeProvider(script=['click 110 4\ndone "closed"\n'])
+        monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
+        ran, asked, queried = [], [], []
+        async with client(decider="fake", platform="windows") as (ws, s):
+            s.capabilities.add("ax.hit")
+            await send(ws, "input.text.append", text="Close the calculator.")
+            async with asyncio.timeout(5):
+                while True:
+                    event = json.loads(await ws.recv())
+                    kind, data = event["type"], event["data"]
+                    if kind == "ax.query":
+                        found = [X_BUTTON] if "at" in data else []
+                        queried += [data["at"]] if "at" in data else []
+                        await send(ws, "ax.result", query_id=data["query_id"], app=None, elements=found)
+                    elif kind == "computer.commands":
+                        for c in data["cmds"]:
+                            ran.append(c["line"])
+                            await send(
+                                ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)]
+                            )
+                    elif kind == "confirm.request":
+                        asked.append(data["summary"])
+                        await send(ws, "confirm.reply", confirm_id=data["confirm_id"], approved=False)
+                    elif kind == "task.updated" and data.get("state") in ("done", "failed", "stopped", "cancelled"):
+                        return ran, asked, queried
+
+    as_brain_host(monkeypatch, "windows")
+    ran, asked, queried = asyncio.run(go())
+    assert queried == [[110, 4]], queried
+    assert asked == ['click 110 4 (button "Close Calculator")'], asked
+    assert not any(r.startswith("click") for r in ran), ran
 
 
 RUST = Path(__file__).resolve().parents[1] / "clients/brain/gate/src/rules.rs"

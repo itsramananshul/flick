@@ -117,7 +117,7 @@ fn fixture() -> Fixture {
     fixture_with(&[])
 }
 
-/// `cover` or `cover-flick`: the fixture's cover window instead (see the fixture).
+/// `cover` or `cover-flick`: the fixture's cover window instead; `titled`: with a title bar.
 fn fixture_with(args: &[&str]) -> Fixture {
     let mut child = Command::new(env!("CARGO_BIN_EXE_flick-fixture"))
         .args(args)
@@ -522,6 +522,105 @@ fn full_screen_click_refuses_a_covered_element_and_never_clicks_flicks_own_windo
         "the cover saw input"
     );
     drop(own);
+}
+
+#[test]
+fn a_query_at_a_point_names_the_title_bar_close_button_and_presses_nothing() {
+    // The brain's safety gate asks before a pixel click on a Close button.
+    // With no table entry for the point, it asks the client what is there.
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let fx = fixture_with(&["titled"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let target = loop {
+        match win::find_target("flick-fixture") {
+            Ok(t) if t.pid == fx.pid => break t,
+            Ok(_) | Err(_) if Instant::now() > deadline => panic!("the fixture never showed"),
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    win::front::bring(target).unwrap();
+    let (client_end, mut brain) = mem_pair();
+    let say = |brain: &mut MemTransport, kind: &str, data: serde_json::Value| {
+        let env = serde_json::json!({"type": kind, "id": "evt_b", "session": "s_1", "ts": 1.0, "data": data});
+        brain.send_text(env.to_string()).unwrap();
+    };
+    let next = |brain: &mut MemTransport, kind: &str| loop {
+        match brain
+            .recv(Duration::from_secs(5))
+            .unwrap()
+            .expect("the client sent nothing")
+        {
+            Incoming::Text(t) => {
+                let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                if v["type"] == kind {
+                    break v["data"].clone();
+                }
+            }
+            Incoming::Binary(_) => {}
+            Incoming::Closed => panic!("closed"),
+        }
+    };
+    say(
+        &mut brain,
+        "session.created",
+        serde_json::json!({"session": "s_1", "brain": "flick/0.2"}),
+    );
+    let mut cfg = ClientConfig::new(CLIENT_NAME);
+    cfg.mode = Mode::Drive;
+    let mut c = Client::new(cfg, client_end, win::backends(None).unwrap());
+    c.start(Duration::from_secs(1)).unwrap();
+    assert!(c.capture_once().unwrap(), "first frame: {:?}", c.log);
+    let meta = next(&mut brain, "media.frame.meta");
+    let table = next(&mut brain, "ax.elements");
+    let elements = table["elements"].as_array().expect("a whole-screen table").clone();
+    // The title bar's buttons are not in the table: the X from the window rect.
+    let (_, window) = win::probe::windows()
+        .into_iter()
+        .find(|(_, w)| w.owner.pid == fx.pid && w.on_screen)
+        .expect("the fixture's window");
+    let display = meta["display"].as_u64().unwrap() as u32;
+    let region = win::backends(None)
+        .unwrap()
+        .capture
+        .display_bounds(display)
+        .expect("display bounds");
+    let size = [meta["width"].as_f64().unwrap(), meta["height"].as_f64().unwrap()];
+    let [left, top, width, _] = window.rect;
+    let x_button = serde_json::json!([
+        ((left + width - 30.0 - region[0]) * size[0] / region[2]) as i64,
+        ((top + 15.0 - region[1]) * size[1] / region[3]) as i64
+    ]);
+    let centre = |name: &str| {
+        let e = elements
+            .iter()
+            .find(|e| e["title"] == name || e["id"] == name)
+            .unwrap_or_else(|| panic!("{name} not in {elements:?}"));
+        let at = |k: &str| e[k].as_i64().unwrap();
+        serde_json::json!([at("x") + at("w") / 2, at("y") + at("h") / 2])
+    };
+    let mut ask = |at: serde_json::Value| {
+        say(&mut brain, "ax.query", serde_json::json!({"query_id": "h", "at": at}));
+        c.pump(Duration::from_secs(5)).unwrap();
+        next(&mut brain, "ax.result")["elements"].clone()
+    };
+    let close = ask(x_button);
+    assert_eq!(close.as_array().map(Vec::len), Some(1), "{close}");
+    assert_eq!(close[0]["role"], "button", "{close}");
+    assert!(close[0]["title"] == "Close" || close[0]["id"] == "Close", "{close}");
+    assert!(close[0].get("dialog").is_none(), "{close}");
+    let button = ask(centre("Press me"));
+    assert_eq!(button[0]["title"], "Press me", "{button}");
+    assert!(
+        fx.out.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a query pressed something"
+    );
+    assert!(
+        win::find_target("flick-fixture").is_ok_and(|t| t.pid == fx.pid),
+        "the fixture closed"
+    );
 }
 
 #[test]

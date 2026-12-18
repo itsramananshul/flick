@@ -1287,3 +1287,68 @@ fn flicks_own_window_over_an_element_is_no_cover_and_is_never_clicked() {
     assert!(posted.iter().all(|e| !e.starts_with("mouse")), "{posted:?}");
     assert_eq!(posted.last().map(String::as_str), Some("unicode 5 chars"));
 }
+
+#[test]
+fn a_query_at_a_point_answers_the_element_a_click_there_would_press() {
+    // The brain's gate asks before a pixel click on a Close button; it
+    // needs to know what is under the point when no table names it.
+    let (mut c, mut brain, h) = screen_client(false);
+    let close = AxElement {
+        role: "button".into(),
+        title: Some("Close".into()),
+        id: Some("Close".into()),
+        x: 1240,
+        y: 0,
+        w: 40,
+        h: 30,
+        ..Default::default()
+    };
+    *h.at.borrow_mut() = Some(close);
+    brain.say("ax.query", json!({"query_id": "h1", "at": [1259, 10]}));
+    c.pump(T).unwrap();
+    let res = brain.expect("ax.result");
+    assert_eq!(res["query_id"], json!("h1"));
+    assert_eq!(
+        res["elements"],
+        json!([{"role": "button", "title": "Close", "id": "Close", "x": 1240, "y": 0, "w": 40, "h": 30}])
+    );
+    let asked = h.asked_at.borrow().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].1, None, "the whole screen is shared: any app");
+    // Outside the frame: nothing, and nothing is read.
+    brain.say("ax.query", json!({"query_id": "h2", "at": [99999, 10]}));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("ax.result")["elements"], json!([]));
+    assert_eq!(h.asked_at.borrow().len(), 1);
+}
+
+#[test]
+fn a_private_query_at_a_point_reads_only_the_target() {
+    let (mut c, mut brain, h) = session(Mode::Background, true);
+    // No frame yet: no mapping, nothing is read.
+    brain.say("ax.query", json!({"query_id": "h0", "at": [10, 10]}));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("ax.result")["elements"], json!([]));
+    assert!(h.asked_at.borrow().is_empty());
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    brain.expect("ax.elements");
+    brain.say("ax.query", json!({"query_id": "h1", "at": [10, 10]}));
+    c.pump(T).unwrap();
+    assert_eq!(brain.expect("ax.result")["elements"], json!([]));
+    assert_eq!(h.asked_at.borrow()[0].1, Some(APP), "only the bound target is read");
+    assert!(h.ax_reads.borrow().iter().all(|b| *b == APP));
+}
+
+#[test]
+fn every_session_says_it_answers_queries_at_a_point() {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, _) = fakes::backends(None);
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "flick/0.2"}));
+    let mut c = Client::new(ClientConfig::new("flick-test/0.1"), client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    let caps = brain.expect("session.create")["capabilities"].clone();
+    assert_eq!(caps, json!(["ax.query", "ax.hit"]));
+}

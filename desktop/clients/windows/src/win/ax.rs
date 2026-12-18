@@ -20,21 +20,23 @@ use flick_client_core::privacy::{AxNode, ScreenPart, TASKBAR_LAYER, TargetBindin
 use flick_client_core::protocol::AxElement;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationExpandCollapsePattern,
-    IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
-    TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
-    UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
-    UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
-    UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId,
-    UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
+    CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationElement9,
+    IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern,
+    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Subtree,
+    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId, UIA_InvokePatternId,
+    UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId,
+    UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId,
+    UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
+    UIA_ValuePatternId,
 };
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, WS_EX_TRANSPARENT, WindowFromPoint,
 };
+use windows::core::Interface;
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -259,6 +261,37 @@ impl WinAx {
             }
         }
     }
+    /// One element's own properties, read live (no cache), screen rect.
+    fn current(e: &IUIAutomationElement) -> UiaElement {
+        // SAFETY: plain UIA reads of a live element.
+        unsafe {
+            let r = e.CurrentBoundingRectangle().unwrap_or_default();
+            UiaElement {
+                control_type: e.CurrentControlType().map(|c| c.0).unwrap_or(0),
+                name: e.CurrentName().map(|s| s.to_string()).unwrap_or_default(),
+                automation_id: e.CurrentAutomationId().map(|s| s.to_string()).unwrap_or_default(),
+                help_text: e.CurrentHelpText().map(|s| s.to_string()).unwrap_or_default(),
+                is_enabled: e.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
+                is_password: e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true), // unknown: treat as secret
+                process_id: e.CurrentProcessId().unwrap_or(0) as u32,
+                rect: [
+                    r.left as i64,
+                    r.top as i64,
+                    (r.right - r.left) as i64,
+                    (r.bottom - r.top) as i64,
+                ],
+                ..Default::default()
+            }
+        }
+    }
+
+    /// A dialog's title, or "dialog" when it has none (it is still one).
+    fn dialog_name(e: &IUIAutomationElement) -> String {
+        // SAFETY: a plain UIA read of a live element.
+        let name = unsafe { e.CurrentName() }.map(|s| s.to_string()).unwrap_or_default();
+        if name.trim().is_empty() { "dialog".into() } else { name }
+    }
+
     /// One pattern action on a live element (never `Type`: the caller types).
     fn perform(live: &IUIAutomationElement, act: &UiaAct) -> Result<(), String> {
         // SAFETY: pattern calls on a live element the session picked from a table.
@@ -431,6 +464,66 @@ impl Accessibility for WinAx {
         let act = uia::plan_act(&e, action)?;
         Self::perform(&live, &act)?;
         Ok(act.via())
+    }
+
+    /// What a click at `point` presses, for the brain's safety gate
+    /// (`uia::at_point`): ElementFromPoint, then up the control view to
+    /// the dialog it sits in, if any (one UI Automation calls a dialog, or
+    /// a classic #32770 dialog box). `only`: that app's elements only.
+    fn element_at(
+        &mut self,
+        point: (f64, f64),
+        region: [f64; 4],
+        frame: [u32; 2],
+        only: Option<TargetBinding>,
+    ) -> Option<AxElement> {
+        let pt = POINT {
+            x: point.0.floor() as i32,
+            y: point.1.floor() as i32,
+        };
+        // SAFETY: plain UIA reads at a screen point and up its ancestors, and
+        // plain window queries (a stale handle answers 0 or an empty class).
+        unsafe {
+            let first = self.uia.ElementFromPoint(pt).ok()?;
+            if let Some(t) = only {
+                let pid = first.CurrentProcessId().ok()? as u32;
+                if pid != t.pid || probe::start_time(pid) != Some(t.start_time) {
+                    return None;
+                }
+            }
+            let walker = self.uia.ControlViewWalker().ok()?;
+            let root = self.uia.GetRootElement().ok()?;
+            let mut chain = Vec::new();
+            let mut dialog = None;
+            let mut next = Some(first);
+            for depth in 0..MAX_DEPTH {
+                let Some(e) = next.take() else { break };
+                if self.uia.CompareElements(&e, &root).is_ok_and(|b| b.as_bool()) {
+                    break;
+                }
+                if depth <= uia::AT_POINT_DEPTH {
+                    chain.push(Self::current(&e));
+                }
+                if e.cast::<IUIAutomationElement9>()
+                    .and_then(|e9| e9.CurrentIsDialog())
+                    .is_ok_and(|b| b.as_bool())
+                {
+                    dialog = Some(Self::dialog_name(&e));
+                    break;
+                }
+                next = walker.GetParentElement(&e).ok();
+            }
+            if dialog.is_none() {
+                let top = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+                if !top.0.is_null()
+                    && probe::class_name(top) == "#32770"
+                    && let Ok(e) = self.uia.ElementFromHandle(top)
+                {
+                    dialog = Some(Self::dialog_name(&e));
+                }
+            }
+            uia::at_point(&chain, dialog, region, frame)
+        }
     }
 
     /// After a whole-screen `type #N`: the field that has the keyboard now,

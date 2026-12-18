@@ -88,6 +88,9 @@ pub struct FakeAccessibility {
     /// What `hit` answers, and every point it was asked about.
     pub hit: Rc<RefCell<Hit>>,
     pub hits: Rc<RefCell<Vec<(Option<String>, (f64, f64))>>>,
+    /// What `element_at` answers, and every point and app it was asked about.
+    pub at: Rc<RefCell<Option<AxElement>>>,
+    pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -124,6 +127,16 @@ impl Accessibility for FakeAccessibility {
             AxAction::Press => "ax-press",
             _ => "ax-focus",
         })
+    }
+    fn element_at(
+        &mut self,
+        point: (f64, f64),
+        _region: [f64; 4],
+        _frame: [u32; 2],
+        only: Option<TargetBinding>,
+    ) -> Option<AxElement> {
+        self.asked_at.borrow_mut().push((point, only));
+        self.at.borrow().clone()
     }
 }
 
@@ -250,6 +263,8 @@ pub struct FakeHandles {
     pub screen: Rc<RefCell<Option<Vec<ScreenPart>>>>,
     pub hit: Rc<RefCell<Hit>>,
     pub hits: Rc<RefCell<Vec<(Option<String>, (f64, f64))>>>,
+    pub at: Rc<RefCell<Option<AxElement>>>,
+    pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -286,6 +301,8 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         screen: ax.screen.clone(),
         hit: ax.hit.clone(),
         hits: ax.hits.clone(),
+        at: ax.at.clone(),
+        asked_at: ax.asked_at.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

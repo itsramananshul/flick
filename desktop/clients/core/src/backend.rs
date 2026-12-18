@@ -83,6 +83,21 @@ pub trait Accessibility {
     fn act_screen(&mut self, _element: &AxElement, _action: &AxAction) -> Result<&'static str, String> {
         Err("covered_target".into())
     }
+    /// The element a click at this global point would press (`ax.query`
+    /// with `at`), for the brain's safety gate: a Close or Quit button asks
+    /// in Auto. Rect in pixels of the frame that shows `region` at `frame`
+    /// size. `only`: answer only an element of this app (Private mode).
+    /// None: nothing there, a password field, another app, or this client
+    /// cannot tell. Windows: UI Automation's ElementFromPoint.
+    fn element_at(
+        &mut self,
+        _point: (f64, f64),
+        _region: [f64; 4],
+        _frame: [u32; 2],
+        _only: Option<TargetBinding>,
+    ) -> Option<AxElement> {
+        None
+    }
 }
 
 /// What a whole-screen click would land on.

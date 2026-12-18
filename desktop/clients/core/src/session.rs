@@ -238,6 +238,7 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
+        capabilities.push(CAPABILITIES[2].to_string()); // ax.hit: the element under a click
         // The brain uses the first display until the frame metadata arrives.
         let mut displays = self.b.capture.displays();
         if self.cfg.platform.as_deref() == Some("windows")
@@ -527,12 +528,25 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
-                let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
-                    (Some(target), Some(m)) => {
+                // With `at`: only the element under that point, the bound target's in
+                // Private mode, whatever app shows there with the whole screen shared.
+                let newest = self.frames.back().map(|(_, m)| *m);
+                let (elements, frame) = match (q.at, self.binding(), newest) {
+                    (Some([x, y]), only, Some(m))
+                        if only.is_some() || matches!(self.cfg.scope, CaptureScope::FullScreen { .. }) =>
+                    {
+                        let found = match m.to_global(x, y) {
+                            Ok(point) => self.b.ax.element_at(point, m.region, m.frame, only),
+                            Err(_) => None,
+                        };
+                        (found.into_iter().collect(), Some(m.frame))
+                    }
+                    (Some(_), _, _) => (Vec::new(), None),
+                    (None, Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
                     }
-                    _ => (Vec::new(), None),
+                    (None, _, _) => (Vec::new(), None),
                 };
                 let app = match &self.cfg.scope {
                     CaptureScope::Private { name, .. } => Some(name.clone()),

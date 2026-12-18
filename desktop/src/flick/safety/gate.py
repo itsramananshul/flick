@@ -428,6 +428,10 @@ _NOT_QUIT_NAME = re.compile(NOT_QUIT_NAME)
 # button going down or up on it, Space or Return (or typed text with a space
 # or line break) on the focused element. Never focusing or typing into it.
 CLOSE_PRESS_VERBS = frozenset({"el_press", "click", "double", "hold", "release", "press", "type"})
+# Table roles a pixel click is taken to press as they are: anything else under
+# the point (a tab, a row, nothing at all) has the client asked what the
+# click presses (`SafetyGate.target_at`, ax.query with `at`).
+AT_POINT_LEAVES = frozenset({"button", "menuitem", "link", "checkbox", "radio"})
 
 
 def close_name(name: str) -> bool:
@@ -1686,6 +1690,15 @@ class SafetyGate:
             return v
         if v is None:
             v = self.closing_target(cmd, targets)
+        if v is None and self.confirmations and self.asks_what_is_at(cmd, targets):
+            # A pixel click the turn's table does not name a button for (no
+            # table, or one that leaves the point out: a title bar's Close, a
+            # tab's close button, a Store app's frame). Ask the client what is
+            # under the point; a Close or Quit there asks like Alt+F4. Full
+            # access would run it anyway, so it skips the round trip.
+            el = await self.target_at(cmd.args["x"], cmd.args["y"])
+            if el is not None:
+                v = self.closing_target(cmd, [el])
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -1800,6 +1813,20 @@ class SafetyGate:
         if len(line) > TYPED_LINE_CAP:
             line, self.typed_overflow = line[-TYPED_LINE_CAP:], True
         self.typed_line = line
+
+    @staticmethod
+    def asks_what_is_at(cmd: Command, targets: Sequence[dict] = ()) -> bool:
+        """A pixel click whose table target (if any) is not itself a button,
+        menu item, link, checkbox or radio button: a tab or a row can hold a
+        close button the table leaves out."""
+        if cmd.verb not in ("click", "double") or "x" not in cmd.args:
+            return False
+        return not any(str(el.get("role") or "") in AT_POINT_LEAVES for el in targets if isinstance(el, dict))
+
+    async def target_at(self, x: int, y: int) -> dict | None:
+        """The element a click at frame point (x, y) presses, as the client
+        reads it now; None when it cannot tell. The base gate has no client."""
+        return None
 
     def closing_target(self, cmd: Command, targets: Sequence[dict] = ()) -> Verdict | None:
         """Asks when the line presses a Close, Quit or Exit button or menu item
