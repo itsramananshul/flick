@@ -1194,3 +1194,138 @@ def test_the_run_log_says_why_idle_words_were_left_alone(monkeypatch):
         assert sorts[1]["kind"] == "start"
 
     asyncio.run(asyncio.wait_for(run(), 5))
+
+
+# ---------------------------------------------------------- go on after a pause
+def pausing(monkeypatch):
+    """A session whose user task is in flight, and the starts that follow."""
+    session, events, _ = talking(monkeypatch)
+    started = []
+
+    async def start(text, **kw):
+        started.append((text, kw))
+        await session.label("Thinking")
+
+    session.start = start
+    task = run_task(session, "add 47 and 38 in Calculator", confirmed=["open Calculator (ok)", 'press #4 "4" (ok)'])
+    session.user_tasks.add(task.id)
+    return session, events, started, task
+
+
+@pytest.mark.parametrize("words", ["go on", "Go on.", "Continue.", "carry on", "Keep going.", "Okay, go on.", "Flick, go on"])
+def test_go_on_continues_the_task_the_user_paused(monkeypatch, words):
+    async def run():
+        session, events, started, task = pausing(monkeypatch)
+        try:
+            await session.stop()  # the user's mouse or a key: the strip says "Paused. Say or type go on"
+            assert session.status == "Paused" and session.resumable()["key"] == task.id
+            # Much later than an answer counts (ANSWER_S): the strip still says it.
+            monkeypatch.setattr(time, "monotonic", lambda at=time.monotonic(): at + 90)
+            await session.heard(words)
+            assert finals(events)[-1][1] == "start"
+            (text, kw), = started
+            assert text == "add 47 and 38 in Calculator" and kw["key"] == task.id and kw["user"] is True
+            assert kw["resume"] == ["open Calculator (ok)", 'press #4 "4" (ok)']
+            assert session.paused is None
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_the_planner_is_told_what_ran_before_the_pause():
+    hint = session_module.resume_hint(["open Calculator (ok)", 'press #4 "4" (ok)'])
+    assert "- open Calculator (ok)\n- press #4" in hint and "Do not repeat" in hint
+    assert "(nothing yet)" in session_module.resume_hint([])
+
+
+def test_typed_go_on_continues_too(monkeypatch):
+    async def run():
+        session, _, started, task = pausing(monkeypatch)
+        try:
+            await session.stop()
+            await session.take_over("go on")
+            assert [(t, kw.get("key")) for t, kw in started] == [("add 47 and 38 in Calculator", task.id)]
+            # With nothing paused it is typed text like any other.
+            session.job = None
+            await session.label("Listening")
+            await session.take_over("go on")
+            assert started[-1] == ("go on", {"user": True})
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("words", ["stop", "Never mind."])
+def test_stop_or_never_mind_ends_a_paused_task(monkeypatch, words):
+    async def run():
+        session, events, started, _ = pausing(monkeypatch)
+        try:
+            await session.stop()
+            await session.heard(words)
+            assert session.paused is None and session.status == "Listening"
+            await session.heard("go on")
+            await settle(session)
+            assert started == [] and finals(events)[-1][1] == "ignore", "ordinary talk again"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_a_new_request_after_a_pause_starts_as_usual_and_go_on_is_talk_after_it(monkeypatch):
+    async def run():
+        session, events, started, _ = pausing(monkeypatch)
+        try:
+            await session.stop()
+            await session.heard("open Mail")
+            await settle(session)
+            assert [(t, kw.get("key")) for t, kw in started] == [("open Mail", None)]
+            assert session.paused is None  # the strip moved on
+            session.job = None
+            await session.label("Listening")
+            await session.heard("go on")
+            await settle(session)
+            assert len(started) == 1 and finals(events)[-1][1] == "ignore"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_go_on_with_nothing_paused_or_over_sound_starts_nothing(monkeypatch):
+    async def run():
+        session, events, started, task = pausing(monkeypatch)
+        session.capabilities |= {"talk.hint"}
+        try:
+            # Nothing was ever paused.
+            assert talk.sort_idle("go on").kind == "ignore"
+            await session.stop()
+            # While the computer plays sound a video may have said it: only with the name.
+            session.state["sound_playing"] = True
+            await session.heard("go on")
+            assert started == [] and finals(events)[-1][1] == "ignore" and hints(events)[-1] == "name"
+            assert session.resumable() is not None, "still paused"
+            await session.heard("Flick, go on")
+            assert [kw.get("key") for _, kw in started] == [task.id]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_only_a_task_the_user_started_is_continued(monkeypatch):
+    async def run():
+        session, events, started, task = pausing(monkeypatch)
+        session.user_tasks.discard(task.id)  # a model-made or delegated task
+        try:
+            await session.stop()
+            assert session.resumable() is None
+            await session.heard("go on")
+            await settle(session)
+            assert started == []
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))

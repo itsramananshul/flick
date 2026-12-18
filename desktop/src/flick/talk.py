@@ -230,8 +230,8 @@ def resolve(text: str) -> str:
 # ------------------------------------------------------------------ sorting
 @dataclass(frozen=True)
 class Sorted:
-    """kind: stop | start | change | add | later | ask | command | unsure |
-    ignore | wait. `text`: the request it carries, without the words that
+    """kind: stop | start | resume | change | add | later | ask | command |
+    unsure | ignore | wait. `text`: the request it carries, without the words that
     only said which kind it is ("after that, open Mail" -> "open Mail")."""
 
     kind: str
@@ -287,6 +287,19 @@ def sort_busy(text: str) -> Sorted:
 # Why words were left alone while the computer played sound.
 SOUND_WHY = "the computer is playing sound"
 
+# "Go on", said or typed while a task is paused (the strip says so): the task
+# carries on. With nothing paused these words are ordinary talk.
+_GO_ON = re.compile(
+    r"^(?:(?:ok|okay|yes|yeah|yep|alright|all right|please|and|now|you can|you may) )*"
+    r"(?:go on|go ahead|continue|carry on|keep going|resume)"
+    r"(?: (?:please|now|then|thanks|thank you|with (?:it|that|the task)))*$"
+)
+
+
+def go_on(text: str) -> bool:
+    """ "Go on", "continue", "carry on", "keep going", with or without the name."""
+    return bool(_GO_ON.match(said(without_name(text) if addressed(text) else text)))
+
 
 def sort_idle(
     text: str,
@@ -295,6 +308,7 @@ def sort_idle(
     since_talk: float | None = None,
     knows=lambda text: False,
     playing: bool = False,
+    paused: bool = False,
 ) -> Sorted:
     """An utterance said while nothing runs.
 
@@ -304,12 +318,16 @@ def sort_idle(
     without a model (a greeting, "scroll down", "what's on my screen").
     `playing`: the computer itself is playing sound, or just was (a video,
     music, a call): the microphone hears that too, so only "Flick, ..." and
-    an answer to what Flick asked start anything."""
+    an answer to what Flick asked start anything. `paused`: a task is paused
+    and the strip says "go on" continues it: those words do, for as long as
+    it says so (kind "resume"); with sound playing, only with the name."""
     if is_stop(text):
         return Sorted("stop", why="stop word")
+    named = addressed(text)
+    if paused and go_on(text):
+        return Sorted("resume", why="go on after a pause") if named or not playing else Sorted("ignore", why=SOUND_WHY)
     if is_fragment(text):
         return Sorted("ignore", why="fragment")
-    named = addressed(text)
     body = without_name(text) if named else clean_transcript(text).strip()
     if named:
         return Sorted("start", resolve(body), "said to Flick") if said(body) else Sorted("wait", why="only the name")

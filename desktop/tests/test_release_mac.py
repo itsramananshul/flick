@@ -46,7 +46,7 @@ def test_the_release_is_the_mac_zip_and_the_shared_sums():
     assert "ditto -c -k --keepParent Flick.app" in text
     assert 'SUMS="SHA256SUMS.txt"' in text
     assert "FLICK_LOCAL_SIGN=1" in text
-    assert "--draft" not in text and "--prerelease" not in text
+    assert "--draft" not in text
     assert "actions" not in text.lower().replace("no github actions", "")
 
 
@@ -107,3 +107,13 @@ write_sums
         f"{new}  Flick-mac-0.2.10.zip",
         f"{new}  Flick-mac.zip",
     ]
+
+
+def test_a_new_release_is_a_pre_release_and_the_script_never_marks_one_latest():
+    """Latest is set by hand, once every platform's files are on the release:
+    the front page and the updaters read releases/latest."""
+    text = SCRIPT.read_text()
+    commands = [line for line in text.splitlines() if not line.lstrip().startswith(("#", "echo"))]
+    create = text[text.index("gh release create") :].split("\n\n")[0]
+    assert "--prerelease" in create.split('--target "$SHA"')[0]
+    assert not [line for line in commands if "--latest" in line or "release edit" in line]
