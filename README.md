@@ -21,7 +21,7 @@
   <a href="assets/flick-video.mp4"><img src="assets/flick-video-poster.png" width="720" alt="Watch the Flick video (42 seconds, with sound)"></a>
 </p>
 
-<p align="center"><sub>An animated preview, not a screen recording. Starting before you finish the sentence, and changing your mind halfway, are coming in the next version.</sub></p>
+<p align="center"><sub>An animated preview, not a screen recording.</sub></p>
 <!-- /video -->
 
 ---
