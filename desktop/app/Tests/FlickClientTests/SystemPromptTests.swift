@@ -21,4 +21,18 @@ import Testing
             path: "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent",
             regularApp: false))
     }
+
+    @Test(arguments: [
+        "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
+        "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreauthd",
+        "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/MacOS/coreautha",
+    ])
+    func passwordAndFingerprintPromptsAreTheUsers(path: String) {
+        #expect(SystemPrompt.authenticates(path: path))
+    }
+
+    @Test func otherPromptsAreNot() {
+        #expect(!SystemPrompt.authenticates(path: "/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent"))
+        #expect(!SystemPrompt.authenticates(path: "/System/Library/CoreServices/UserNotificationCenter.app/Contents/MacOS/UserNotificationCenter"))
+    }
 }

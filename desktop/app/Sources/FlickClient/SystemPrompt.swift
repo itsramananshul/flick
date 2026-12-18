@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import FlickCore
 
 /// Prompts of macOS itself ("is an app downloaded from the Internet", "would
 /// like to access", a password or installer question) are shown by helpers of
@@ -22,6 +23,30 @@ enum SystemPrompt {
         // A web page's own process is not a prompt, wherever the browser lives.
         guard !path.contains("/WebKit.framework/") else { return false }
         return !surfaces.contains((path as NSString).lastPathComponent)
+    }
+
+    /// The prompt on screen is answered with something only the user has: a
+    /// password, a fingerprint, a passkey. One of the system's helpers for
+    /// that shows it, or it holds a password field.
+    static func asksForSecret(_ button: AXNode, pid: pid_t) -> Bool {
+        authenticates(path: path(of: pid)) || holdsSecureField(near: button)
+    }
+
+    static func authenticates(path: String) -> Bool {
+        ["/SecurityAgent", "LocalAuthentication", "coreauth", "AuthenticationServices", "/AuthKit"].contains { path.contains($0) }
+    }
+
+    /// Looks through the button's window, within `PointQuery.refineBudget`.
+    private static func holdsSecureField(near button: AXNode) -> Bool {
+        let deadline = Date().addingTimeInterval(PointQuery.refineBudget)
+        var top = button
+        while let up = top.parent, up.role != "AXApplication", Date() < deadline { top = up }
+        var stack = [top]
+        while let n = stack.popLast(), Date() < deadline {
+            if ElementContext.isSecure(role: n.role, subrole: n.subrole) { return true }
+            stack.append(contentsOf: n.children)
+        }
+        return false
     }
 
     private static func path(of pid: pid_t) -> String {

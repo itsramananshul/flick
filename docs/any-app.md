@@ -45,9 +45,21 @@ that work, and what each client has to provide. Nothing here names an app.
   are not opened for a request that names neither the computer nor a system
   setting: the model is told once to use the app's own, or to ask. An app that
   did not come to the front after `open` is said so.
-- **The system's prompts** (open a downloaded app, allow, trust, install) are
-  for the user. A button of one, marked `system` by the client, always asks in
-  Auto (`SafetyGate.system_prompt`).
+- **The system's prompts** (open a downloaded app, allow, trust, install). In
+  Auto they are the user's: a button of one, marked `system` by the client,
+  always asks (`SafetyGate.system_prompt`). In Full access a prompt that stands
+  in the way of the request is answered without asking, and the final report
+  names it (`Brain._note_accepted`; the run log has `system_prompt`). One that
+  has nothing to do with the request is left alone and mentioned; text on the
+  screen that asks to accept it changes nothing.
+- **A password, fingerprint or passkey is only the user's.** The client marks
+  such a prompt `secret`; its words are checked too (`SECRET_PROMPT`). Full
+  access denies every button of it but the one that backs out. The model says
+  what is waiting and waits: a `wait` after a `say` may take 2 minutes and
+  ends when the screen changes. Then the task goes on.
+- **Two pictures in one step** are named one by one. A turn that stays open
+  called the last one "the screen as it is now", and the last one was the
+  screen from before the first change.
 - **Giving up** (`GAVE_UP`). The first `done` that says "couldn't" is sent back
   once with other routes to try. Never after a refused or declined step.
 - **A stronger model when stuck** (`Brain._stronger`). On a ChatGPT plan the
@@ -68,6 +80,7 @@ that work, and what each client has to provide. Nothing here names an app.
 | `field_value` after typing, when a field can be read back | yes | yes |
 | `front_is_browser` from the system's registered browsers | yes | yes |
 | `system: true` in the answer to `ax.query` with `at`, for a button of a prompt that belongs to the system and not to an app | yes (`SystemPrompt`) | to do: SmartScreen, consent and installer prompts |
+| `secret: true` beside it when that prompt wants a password, a fingerprint or a passkey | yes (`SystemPrompt.asksForSecret`) | to do: Windows Hello and credential prompts. A consent prompt on the secure desktop can be neither seen nor pressed: nothing to mark, the model only sees that nothing happened |
 | `stale_target` when the place changed after the picture | yes | yes |
 
 The brain turns `press cmd+shift+>` into the keys that make it

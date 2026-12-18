@@ -31,7 +31,10 @@ enum PointQuery {
                              id: n.identifier.nilIfEmpty, x: a.x, y: a.y, w: max(1, b.x - a.x), h: max(1, b.y - a.y),
                              enabled: n.enabled ? nil : false, help: help.nilIfEmpty,
                              dialog: ElementContext.inheritedDialogText(n).nilIfEmpty)
-        if SystemPrompt.owns(hit.pid) { info.system = true }
+        if SystemPrompt.owns(hit.pid) {
+            info.system = true
+            if SystemPrompt.asksForSecret(n, pid: hit.pid) { info.secret = true }
+        }
         return info
     }
 

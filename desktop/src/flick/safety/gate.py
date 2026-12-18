@@ -440,6 +440,15 @@ AT_POINT_LEAVES = frozenset(
 
 # The reason a click on one of the system's own prompts asks.
 SYSTEM_PROMPT = "a prompt of the system"
+SECRET_ONLY_USER = "the system asks for the user's password, fingerprint or passkey, which only the user gives"
+# A prompt that is confirmed with something only the user has: never pressed
+# in Full access, whoever asks for it. Clients that know it say `secret`.
+SECRET_PROMPT = re.compile(
+    r"passw|passcode|passphrase|passkey|security key|\bpin\b|touch ?id|face ?id|optic ?id|fingerprint|windows hello|biometr"
+    r"|kennwort|fingerabdruck|mot de passe|empreinte|contraseñ|huella|senha|impress(?:ão|ao) digital|parola d|impronta"
+    r"|пароль|отпечат|पासवर्ड|फ़िंगरप्रिंट|密码|密碼|指纹|指紋|パスワード|パスコード|암호|비밀번호|지문|كلمة المرور|كلمة السر|بصمة",
+    re.I,
+)
 
 
 def close_name(name: str) -> bool:
@@ -1698,15 +1707,18 @@ class SafetyGate:
             return v
         if v is None:
             v = self.closing_target(cmd, targets)
-        if v is None and self.confirmations and self.asks_what_is_at(cmd, targets):
+        if v is None:
+            v = next((p for el in self._elements(cmd, targets) if (p := self.system_prompt(el))), None)
+        if v is None and self.asks_what_is_at(cmd, targets):
             # A pixel click the turn's table does not name a button for (no
             # table, or one that leaves the point out: a title bar's Close, a
             # tab's close button, a Store app's frame). Ask the client what is
-            # under the point; a Close or Quit there asks like Alt+F4. Full
-            # access would run it anyway, so it skips the round trip.
+            # under the point; a Close or Quit there asks like Alt+F4. In
+            # Full access that runs anyway, but a prompt of the system is
+            # named to the user, and one for a password is not pressed.
             el = await self.target_at(cmd.args["x"], cmd.args["y"])
             if el is not None:
-                v = self.closing_target(cmd, [el]) or self.system_prompt(el)
+                v = (self.closing_target(cmd, [el]) if self.confirmations else None) or self.system_prompt(el)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -1836,20 +1848,24 @@ class SafetyGate:
         reads it now; None when it cannot tell. The base gate has no client."""
         return None
 
-    @staticmethod
-    def system_prompt(el: dict) -> Verdict | None:
+    def system_prompt(self, el: dict) -> Verdict | None:
         """Asks before any button of a prompt that belongs to the operating
         system (open a downloaded app, allow access, trust, install), except
         one that backs out. The client marks it (`system`): the prompt is no
         app's, so it is in no element table. Live: a click at the Open button
-        of "is an app downloaded from the Internet" ran without asking."""
+        of "is an app downloaded from the Internet" ran without asking.
+
+        In Full access (the owner's decision) it runs like every confirm, and
+        the user is told which one; a prompt for a password, a fingerprint or
+        a passkey is denied there: only the user answers it."""
         if el.get("system") is not True or BACKS_OUT.match(element_name(el)):
             return None
         dialog = element_dialog(el)
-        return Verdict(
-            "confirm",
-            f"{SYSTEM_PROMPT}: {element_describe(el)}" + (f" in {quote(dialog[:160])}" if dialog else ""),
-        )
+        what = f"{element_describe(el)}" + (f" in {quote(dialog[:160])}" if dialog else "")
+        secret = el.get("secret") is True or SECRET_PROMPT.search(normalize(f"{element_name(el)} {dialog}"))
+        if secret and not self.confirmations:
+            return Verdict("deny", f"{SECRET_ONLY_USER}: {what}")
+        return Verdict("confirm", f"{SYSTEM_PROMPT}: {what}")
 
     def closing_target(self, cmd: Command, targets: Sequence[dict] = ()) -> Verdict | None:
         """Asks when the line presses a Close, Quit or Exit button or menu item

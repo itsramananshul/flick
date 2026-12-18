@@ -229,10 +229,11 @@ def test_a_pixel_click_the_table_does_not_name_asks_the_client_what_is_there(mon
     auto = AtPoint(dict(role="button", title="Close", x=108, y=2, w=8, h=8))
     v = asyncio.run(auto.assess(parse_line(line), targets=[el(3, "tab", "Inbox", 60, 0, w=60)]))
     assert v.action == "confirm" and v.reason == 'quits or closes: button "Close"', v
-    # Full access never asks, so the gate does not ask the client either.
+    # Full access never asks. The client still says what is there: a prompt of
+    # the system is named to the user, one for a password is not pressed.
     full = AtPoint(X_BUTTON, confirmations=False)
     v = full.ordered_verdict(parse_line(line), asyncio.run(full.assess(parse_line(line))))
-    assert v.action == "allow" and not full.asked, v
+    assert v.action == "allow" and not v.reason and full.asked, v
 
 
 def test_what_the_client_finds_at_the_point_asks_only_when_it_closes(monkeypatch):
@@ -261,7 +262,7 @@ def test_on_a_mac_the_red_button_under_a_pixel_click_asks_in_auto(monkeypatch):
     assert v.action == "confirm" and v.reason == 'quits or closes: button "close button"', v
     full = AtPoint(MAC_RED, platform="macos", confirmations=False)
     v = full.ordered_verdict(line, asyncio.run(full.assess(line)))
-    assert v.action == "allow" and not full.asked, v
+    assert v.action == "allow" and not v.reason and full.asked, v
     # A listed button is taken as it is; a browser tab (a radio button) is not.
     listed = AtPoint(MAC_RED, platform="macos")
     asyncio.run(listed.assess(line, targets=[el(1, "AXButton", "Send")]))

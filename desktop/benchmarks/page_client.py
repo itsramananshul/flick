@@ -417,7 +417,12 @@ class Client:
                         r["error"] = error
                     await self.send("computer.command.results", results=[r])
             elif kind == "ax.query":
-                await self.send("ax.result", query_id=d["query_id"], app="Google Chrome", elements=[], frame=[FRAME_W, FRAME_H])
+                # A page that plays a desktop says what is at a point (window.at), as the Mac client does.
+                at = d.get("at")
+                el = await self.page.js(f"window.at?window.at({at[0] / SCALE},{at[1] / SCALE}):null") if at and self.a.hits else None
+                if el:
+                    el.update(x=int(at[0]) - 5, y=int(at[1]) - 5, w=10, h=10)
+                await self.send("ax.result", query_id=d["query_id"], app="Google Chrome", elements=[el] if el else [], frame=[FRAME_W, FRAME_H])
             elif kind == "screen.query":
                 asyncio.ensure_future(self.read_screen(d))
             elif kind == "confirm.request":
@@ -440,7 +445,7 @@ class Client:
         async with connect(a.brain, max_size=None, proxy=None) as ws:
             self.ws = ws
             receiver = asyncio.create_task(self.receive())
-            caps = ["ax.query", "ax.elements"] + (["screen.read"] if a.screen_read else [])
+            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else [])
             owner = {}
             if a.token:
                 nonce = secrets.token_hex(32)
@@ -500,6 +505,7 @@ async def main():
     p.add_argument("--full-access", action="store_true", help="never ask; otherwise questions are declined")
     p.add_argument("--approve", action="store_true", help="answer yes to every question")
     p.add_argument("--front", default="Google Chrome", help="the app the brain is told is in front")
+    p.add_argument("--hits", action="store_true", help="answer what is at a point from the page's window.at(x, y)")
     p.add_argument("--pretend-open", action="store_true", help='`open "App"` says it worked and opens nothing')
     p.add_argument("--screen-read", action="store_true", help="offer screen.read (text and zoom)")
     p.add_argument("--flick-client", default="", help="the Mac flick-client binary, for its text reader")

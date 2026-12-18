@@ -631,7 +631,11 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error == "stale_target":
+            if timing.extra.get("only_user") and self._recoveries < MAX_RECOVERIES:
+                # A prompt for a password or a fingerprint (gate.system_prompt):
+                # the model was told to leave it to the user and wait for them.
+                self._recoveries += 1
+            elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif error and error.startswith("held:") and self._recoveries < MAX_RECOVERIES:

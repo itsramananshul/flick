@@ -58,6 +58,8 @@ from ..safety.gate import (
     CLOSE_REASON,
     FOCUS_KEYS,
     MODIFIER_KEYS,
+    SECRET_ONLY_USER,
+    SYSTEM_PROMPT,
     SafetyGate,
     Verdict,
     leaves_field_at,
@@ -189,6 +191,9 @@ NUMBER_WORDS = {
 }  # fmt: skip
 # The longest wait run in full for a time the user named.
 NAMED_WAIT_MAX_S = 3600.0
+# The longest wait after a `say` in the same turn: the user was told what is
+# waiting for them (a password, a fingerprint). It ends when the screen changes.
+USER_WAIT_MAX_S = 120.0
 WAIT_LINE = re.compile(r"^\s*wait\s+(\d+(?:\.\d+)?)\s*(ms|s|secs?|seconds?)?\s*$", re.I)
 
 
@@ -822,6 +827,7 @@ class Brain:
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
         self._settings_at_start: bool | None = None  # the system's settings were in front when the task began
+        self._accepted: list[str] = []  # prompts of the system this task answered, until the model was told to name them
         self._asked_system = False  # told once that the request names no system setting
         self._held_turn = False  # that happened this turn: skip the rest of it
         self._refused_turn = False  # private drive: a system shortcut was refused, skip the rest of the turn
@@ -1965,6 +1971,13 @@ class Brain:
             timing.extra["risk_backend"] = verdict.backend
         if verdict.action == "deny":
             self._gave_up = True  # refused, not failed: never asked for a way around it
+            if only_user := verdict.reason.startswith(SECRET_ONLY_USER):
+                # Not the end of the task: the user is told and waited for.
+                timing.extra["only_user"] = True
+                self.feedback.append(
+                    'Only the user can answer that. Tell them with one say "..." what is waiting, write wait 120000 after '
+                    "it, and go on with the task once it is gone. Never type or confirm it yourself."
+                )
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)
             timing.dispatched_t = self.clock.now()
@@ -1979,7 +1992,10 @@ class Brain:
             elif mouse and cmd.verb == "hold":
                 self._planned_held.discard("mouse")  # the button never went down
             self._not_run(cmd)  # the planned focus never happened
-            self._stop_on_refused(cmd, f"{cmd.verb} denied")  # after the let-go above, which a stop would skip
+            if only_user:
+                self.interrupt("command rejected")
+            else:
+                self._stop_on_refused(cmd, f"{cmd.verb} denied")  # after the let-go above, which a stop would skip
             return
         self._send_to = None
         await self._settle_after_shortcut(cmd)
@@ -2058,6 +2074,8 @@ class Brain:
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
+                if verdict.reason.startswith(SYSTEM_PROMPT):
+                    self._note_accepted(verdict.reason)
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._tried = True
                 self._note_entered(cmd)
@@ -2306,7 +2324,9 @@ class Brain:
         reason, since = held or ("waiting for a fresh frame after capture resumed", self.clock.now())
         self.print(f"waiting: the app is holding screen frames ({reason})")
         self._log("frames_held", reason=reason)
-        deadline = self.clock.now() + self.cfg.frames_held_max_s
+        # Told what is waiting for them, the user may be typing that password now.
+        most = USER_WAIT_MAX_S if {"say", "wait"} <= self._turn_verbs else 0
+        deadline = self.clock.now() + max(most, self.cfg.frames_held_max_s)
         while self.frames_held and (held := self.frames_held()) is not None:
             reason, since = held
             if self.clock.now() >= deadline or self.killswitch.stopped:
@@ -2387,9 +2407,14 @@ class Brain:
         if (why := self._app_check()) and not self._told_not_in_front:
             self._told_not_in_front = self._want_picture = True
             self.feedback.append(
-                f"{why}. It may still be starting, or something is in the way: look at the picture. A prompt of the "
-                "system that asks to open, trust, allow or install something is for the user to answer: do not press "
-                "its button, say what it asks and stop. Do not do the task in another app instead."
+                f"{why}. It may still be starting, or something is in the way: look at the picture. "
+                + (
+                    "A prompt of the system that asks to open, trust, allow or install something is for the user to "
+                    "answer: do not press its button, say what it asks and stop. "
+                    if self.gate.confirmations
+                    else "If a prompt of the system asks whether to open it, answer it and go on. "
+                )
+                + "Do not do the task in another app instead."
             )
         picture = self._picture(table)
         self._want_picture = False
@@ -2451,7 +2476,7 @@ class Brain:
         logged = build_context(
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         )
-        self.feedback = []
+        self.feedback, self._accepted = [], []
         # Element first: a rich list is the screen, and the screenshot goes
         # along only when the turn needs it (`_picture`), as a lighter copy.
         shots = [lighter(f) for f in frames] if table is not None and table.rich else list(frames)
@@ -2477,6 +2502,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            full_access=not self.gate.confirmations,
             menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),
         )
         messages = [Message("system", prompt), Message("user", context)]
@@ -2844,10 +2870,29 @@ class Brain:
             )
             + "One way that failed is not the end. If another may work (the app's menus by name, a keyboard shortcut, "
             "its own search or Help, closing or moving the app's own panel that is in the way, undoing your own step "
-            "and starting over), do it now. A security or permission prompt of the system is the user's to answer: "
-            "never press its button. If only the user can go on, or nothing is left to try, reply with the same done "
+            "and starting over), do it now. "
+            + (
+                "A security or permission prompt of the system is the user's to answer: never press its button. "
+                if self.gate.confirmations
+                else "A password, fingerprint or passkey is the user's alone. "
+            )
+            + "If only the user can go on, or nothing is left to try, reply with the same done "
             "alone."
         )
+
+    def _note_accepted(self, reason: str) -> None:
+        """A prompt of the system was answered (by the user's yes in Auto,
+        without asking in Full access): the user hears which one."""
+        what = reason.removeprefix(f"{SYSTEM_PROMPT}: ").removesuffix(" (confirmations off)")
+        self._log("system_prompt", pressed=what)
+        if not self.gate.confirmations:
+            self._accepted.append(what)
+            self.feedback.append(f"You answered a prompt of the system: {what}. Name it in the done summary.")
+
+    def _with_accepted(self, summary: str) -> str:
+        """The done summary, with the prompts the model had no turn to name."""
+        told, self._accepted = self._accepted, []
+        return f"{summary} (Answered for you: {'; '.join(told)})" if told else summary
 
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
@@ -3258,7 +3303,8 @@ class Brain:
             asked <= MAX_WAIT_MS / 1000 if named is None else abs(asked - named) <= 0.1 * named or named > asked == MAX_WAIT_MS / 1000
             for named in named_times(" ".join([self.task, *self.transcript[-1:]]))
         )
-        deadline = start + (min(asked, NAMED_WAIT_MAX_S) if timed else min(asked, WAIT_MAX_S))
+        most = NAMED_WAIT_MAX_S if timed else USER_WAIT_MAX_S if "say" in self._turn_verbs else WAIT_MAX_S
+        deadline = start + min(asked, most)
         since = getattr(self.ring, "changes_since", None)
         base, seen, still_since = self._wait_from, 0, start
         while (now := self.clock.now()) < deadline and not self._stopping():
@@ -3505,6 +3551,7 @@ class Brain:
                 and not self._turn_rejected  # the same for a line that never ran
                 and not self._looking  # the planner was just asked to look at the result itself
                 and not self._edited  # only the planner's own look compares it with what was there
+                and not self._accepted  # the planner still has to say which prompt of the system it answered
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
@@ -3781,7 +3828,7 @@ class Brain:
                         f"(the latest screenshot does not show the claimed effect; {why})"
                     )
                     break
-                result.status, result.summary = "done", summary
+                result.status, result.summary = "done", self._with_accepted(summary)
                 break
             # Let the screen react before the next observation.
             self._unverified_dones = 0  # a turn that did not claim done ends the run of refusals

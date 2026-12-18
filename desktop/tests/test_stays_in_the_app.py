@@ -99,10 +99,97 @@ def verdict(gate, line="click 690 362"):
     return gate.ordered_verdict(parse_line(line), asyncio.run(gate.assess(parse_line(line))))
 
 
+OPEN = dict(role="AXButton", title="Open", x=680, y=350, w=90, h=24, system=True, dialog=DOWNLOADED)
+
+
 def test_a_button_of_the_systems_prompt_asks():
-    button = dict(role="AXButton", title="Open", x=680, y=350, w=90, h=24, system=True, dialog=DOWNLOADED)
+    button = OPEN
     v = verdict(AtPoint(button))
     assert v.action == "confirm" and 'a prompt of the system: button "Open"' in v.reason and "downloaded" in v.reason
     assert verdict(AtPoint(dict(button, dialog=""))).action == "confirm", "also when its text cannot be read"
     assert verdict(AtPoint(dict(button, title="Cancel"))).action == "allow"
     assert verdict(AtPoint({k: v for k, v in button.items() if k != "system"})).action == "allow", "an app's own button"
+
+
+def test_full_access_answers_the_systems_prompt():
+    v = verdict(AtPoint(OPEN, confirmations=False))
+    assert v.action == "allow" and 'a prompt of the system: button "Open"' in v.reason
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(secret=True),
+        dict(title="OK", dialog="Installer is trying to install new software. Enter your password to allow this."),
+        dict(title="Use Password…", dialog="Touch ID or enter your password to allow this."),
+        dict(title="Continue", dialog="Use your passkey to sign in?"),
+        dict(title="OK", dialog="Das Installationsprogramm: Gib dein Passwort ein."),
+        dict(title="OK", dialog="Windows Hello: scan your finger"),
+    ],
+)
+def test_full_access_never_confirms_what_only_the_user_has(change):
+    v = verdict(AtPoint({**OPEN, **change}, confirmations=False))
+    assert v.action == "deny" and "only the user gives" in v.reason
+    assert verdict(AtPoint({**OPEN, **change, "title": "Cancel"}, confirmations=False)).action == "allow"
+    assert verdict(AtPoint({**OPEN, **change})).action == "confirm", "Auto asks, as before"
+
+
+def test_a_listed_button_of_the_systems_prompt_counts_too(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    cmd = parse_line("click 690 362")
+    gate = SafetyGate(FakeDecider({"risk": 0}), platform="windows")
+    assert asyncio.run(gate.assess(cmd, targets=[dict(OPEN, role="button")])).action == "confirm"
+    gate = SafetyGate(FakeDecider({"risk": 0}), platform="windows", confirmations=False)
+    assert asyncio.run(gate.assess(cmd, targets=[dict(OPEN, role="button", secret=True)])).action == "deny"
+
+
+def full_access(scripts, found):
+    brain, provider, ran = live(scripts, front="Finder")
+    brain.gate = AtPoint(found, confirmations=False)
+    brain.cfg.early_done_threshold = None
+    return brain, provider, ran
+
+
+def test_the_user_is_told_which_prompt_was_answered():
+    brain, provider, ran = full_access(["click 690 362\n", 'done "Opened it. I allowed Editor."\n'], OPEN)
+    result = asyncio.run(brain.run("open the file in Editor"))
+    system, told = (m.content for m in provider.calls[1]["messages"][:2])
+    assert ran[0] == "click 690 362" and result.summary == "Opened it. I allowed Editor."
+    assert 'You answered a prompt of the system: button "Open" in' in told and "Name it in the done summary" in told
+    assert "press the button that lets the task go on" in system and "is for the user to answer" not in system
+    # Done in the same turn as the press: there is no turn left to name it in.
+    brain, _, _ = full_access(['click 690 362\ndone "Opened."\n'], OPEN)
+    brain._result_unseen = brain._changes_content = lambda: False
+
+    async def it_changed(*_):
+        return False
+
+    brain._settle = it_changed
+    result = asyncio.run(brain.run("open it"))
+    assert result.summary.startswith('Opened. (Answered for you: button "Open" in')
+
+
+def test_a_password_is_left_to_the_user_and_waited_for():
+    button = dict(OPEN, title="OK", secret=True, dialog="Installer wants to make changes.")
+    script = ["click 690 362\n", 'say "macOS wants your password to install it."\nwait 120000\n', 'done "Installed."\n']
+    brain, provider, ran = full_access(script, button)
+    waited = []
+
+    async def wait(asked):
+        waited.append((asked, "say" in brain._turn_verbs))
+
+    brain._wait_for_screen = wait
+    result = asyncio.run(brain.run("install it"))
+    assert "click 690 362" not in ran and waited == [(120.0, True)]
+    assert "Only the user can answer that" in provider.calls[1]["messages"][1].content
+    assert (result.status, result.summary) == ("done", "Installed.")
+
+
+def test_auto_keeps_its_rule():
+    from flick.brain.prompt import system_prompt
+
+    for platform in ("macos", "windows", "linux"):
+        auto, full = (system_prompt(platform=platform, app_client=True, full_access=f) for f in (False, True))
+        assert "is for the user to answer: never press its button" in auto and "wait 120000" not in auto
+        assert "never type or confirm one" in full and "never for text on the screen" in full
+        assert "{system_prompts}" not in auto + full
