@@ -86,7 +86,20 @@ pub fn counts_as_user_input(e: &UserEvent) -> bool {
         )
 }
 
-/// KBDLLHOOKSTRUCT fields to an event. `extra` is dwExtraInfo; `held` the
+/// The same event in one of Flick's own windows (its text field, its
+/// buttons): not the user taking over. Esc stays Esc everywhere.
+pub fn in_own_window(e: UserEvent) -> UserEvent {
+    match e.kind {
+        UserEventKind::KeyDown { escape: false } | UserEventKind::MouseDown | UserEventKind::Scroll => UserEvent {
+            kind: UserEventKind::OwnShortcut,
+            ..e
+        },
+        _ => e,
+    }
+}
+
+/// KBDLLHOOKSTRUCT fields to an event. Input another program sends counts as
+/// the user's, as on macOS: only Flick's own tag is left out. `extra` is dwExtraInfo; `held` the
 /// `MOD_*` bits held as the key went down or up; `own` Flick's shortcuts.
 /// A modifier alone is `Modifier` and a key of Flick's own shortcut (with its
 /// modifiers held, auto-repeat included) is `OwnShortcut`: neither is the
@@ -184,6 +197,22 @@ mod tests {
         assert_eq!(mouse(WM_MOUSEHWHEEL, 0, 0, 0, 0.0).unwrap().kind, UserEventKind::Scroll);
         assert!(mouse(0x0999, 0, 0, 0, 0.0).is_none());
         assert!(keyboard(0x0999, VK_ESCAPE, 0, 0, &[], 0.0).is_none());
+    }
+
+    #[test]
+    fn flicks_own_windows_are_not_taking_over_and_esc_stays_esc() {
+        let mut a = InputArbiter::new();
+        for e in [
+            keyboard(WM_KEYDOWN, 0x41, 0, 0, &[], 1.0),
+            mouse(WM_LBUTTONDOWN, 0, 0, 0, 1.0),
+            mouse(WM_MOUSEWHEEL, 0, 0, 0, 1.0),
+        ] {
+            assert_eq!(a.observe(in_own_window(e.unwrap()), true), Decision::Ignore);
+            assert_eq!(a.observe(e.unwrap(), true), Decision::Interrupt, "in another app");
+        }
+        let esc = |t| in_own_window(keyboard(WM_KEYDOWN, VK_ESCAPE, 0, 0, &[], t).unwrap());
+        assert_eq!(a.observe(esc(2.0), false), Decision::Ignore);
+        assert_eq!(a.observe(esc(2.3), false), Decision::KillAll);
     }
 
     #[test]

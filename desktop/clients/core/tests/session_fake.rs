@@ -8,7 +8,7 @@ use flick_client_core::fakes::{self, FakeHandles};
 use flick_client_core::media;
 use flick_client_core::privacy::{AxNode, CaptureScope, FrontApp, ScreenPart, TargetBinding};
 use flick_client_core::protocol::*;
-use flick_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
+use flick_client_core::safety::{ConfirmPolicy, Decision, EVENT_TAG, UserEvent, UserEventKind};
 use flick_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
 use flick_client_core::{Client, ClientConfig};
 use serde_json::{Value, json};
@@ -788,6 +788,115 @@ fn the_runner_loop_sees_takeover_while_the_agent_holds_a_key() {
     assert_eq!(c.poll_user().unwrap(), Decision::Ignore);
 }
 
+fn label(brain: &mut Brain, c: &mut Client<MemTransport>, text: &str) {
+    brain.say("computer.label.updated", json!({ "label": text }));
+    c.pump(T).unwrap();
+}
+
+fn moved(x: i32, t: f64) -> UserEvent {
+    UserEvent {
+        kind: UserEventKind::MouseMoveTo { x, y: 500 },
+        tag: 0,
+        t,
+    }
+}
+
+#[test]
+fn the_user_takes_over_while_the_brain_plans_or_waits() {
+    // Nothing queued, nothing held: the brain thinks, or waits for a page.
+    let key = UserEvent {
+        kind: UserEventKind::KeyDown { escape: false },
+        ..CLICK
+    };
+    for (during, input) in [
+        ("Thinking", vec![moved(100, 1.0), moved(106, 1.05), moved(112, 1.1)]),
+        ("Working", vec![moved(100, 1.0), moved(106, 1.05), moved(112, 1.1)]),
+        ("Thinking", vec![key]),
+        ("Working", vec![CLICK]),
+        ("Thinking", vec![esc(1.0)]),
+    ] {
+        let (mut c, mut brain, h) = drive_session();
+        label(&mut brain, &mut c, during);
+        c.set_user_monitor(monitor(vec![input.clone(), vec![CLICK]]));
+        assert_eq!(c.poll_user().unwrap(), Decision::Interrupt, "{during} {input:?}");
+        assert_eq!(
+            brain.expect("computer.input.nack"),
+            json!({"scope": "user-input", "cmd_ids": [], "released": []})
+        );
+        // Once per task: the hand goes on moving and nothing more is sent.
+        assert_eq!(c.poll_user().unwrap(), Decision::Ignore);
+        // Planned before the brain heard of it: never runs, also when a late
+        // label says the task still works.
+        label(&mut brain, &mut c, "Working");
+        brain.say("computer.commands", json!({"cmds": [cmd("late", "press a")]}));
+        c.pump(T).unwrap();
+        c.pump(Duration::ZERO).unwrap();
+        assert!(h.posted.borrow().is_empty());
+        assert!(brain.idle());
+        // "Go on": the same task acts again, and the user can take over again.
+        label(&mut brain, &mut c, "Paused");
+        label(&mut brain, &mut c, "Thinking");
+        assert!(command(&mut brain, &mut c, json!([cmd("c1", "press a")]))[0]["ok"] == json!(true));
+        assert_eq!(c.on_user_event(CLICK).unwrap(), Decision::Interrupt);
+        brain.expect("computer.input.nack");
+        // An instant command is tried once more after a bump: the brain says
+        // Listening, not Paused, and sends it again.
+        label(&mut brain, &mut c, "Listening");
+        assert!(command(&mut brain, &mut c, json!([cmd("c2", "press a")]))[0]["ok"] == json!(true));
+    }
+}
+
+#[test]
+fn small_bumps_and_flicks_own_input_never_pause_a_planning_task() {
+    let (mut c, mut brain, _h) = drive_session();
+    label(&mut brain, &mut c, "Thinking");
+    let ours = |kind| UserEvent {
+        kind,
+        tag: EVENT_TAG,
+        t: 3.0,
+    };
+    c.set_user_monitor(monitor(vec![
+        // A resting hand: many events, hardly any way.
+        (0..12).map(|i| moved(100 + i % 3, 1.0 + 0.02 * f64::from(i))).collect(),
+        // Two events are a bump, however far.
+        vec![moved(100, 2.0), moved(160, 2.02)],
+        vec![
+            ours(UserEventKind::MouseDown),
+            ours(UserEventKind::KeyDown { escape: false }),
+            ours(UserEventKind::MouseMoveTo { x: 900, y: 0 }),
+        ],
+        // The talk key, a follow-up typed in Flick's own field, a modifier.
+        [UserEventKind::OwnShortcut, UserEventKind::Modifier, UserEventKind::KeyUp, UserEventKind::MouseUp]
+            .map(|kind| UserEvent { kind, ..CLICK })
+            .to_vec(),
+    ]));
+    for _ in 0..4 {
+        assert_eq!(c.poll_user().unwrap(), Decision::Ignore);
+    }
+    assert!(brain.idle());
+}
+
+#[test]
+fn no_task_a_question_or_guide_mode_is_no_takeover() {
+    let sweep = || vec![moved(100, 1.0), moved(140, 1.05), moved(180, 1.1), CLICK];
+    let (mut c, mut brain, _h) = drive_session();
+    // Before a task, while Allow is asked (the hand goes there), and after it.
+    for text in ["Listening", "Waiting for you", "Paused", "Listening"] {
+        label(&mut brain, &mut c, text);
+        c.set_user_monitor(monitor(vec![sweep()]));
+        assert_eq!(c.poll_user().unwrap(), Decision::Ignore, "{text}");
+    }
+    for mode in [Mode::Guide, Mode::Background] {
+        let (mut c, mut brain, _h) = session(mode, true);
+        c.capture_once().unwrap();
+        while !brain.idle() {}
+        label(&mut brain, &mut c, "Thinking");
+        c.set_user_monitor(monitor(vec![sweep(), vec![esc(2.0), esc(2.2)]]));
+        assert_eq!(c.poll_user().unwrap(), Decision::Ignore, "{mode:?}");
+        assert_eq!(c.poll_user().unwrap(), Decision::KillAll, "Esc twice in every mode");
+    }
+}
+
 #[test]
 fn background_mode_never_takes_over_but_esc_twice_still_stops() {
     let (mut c, mut brain, h) = session(Mode::Background, true);
@@ -1075,6 +1184,8 @@ fn stop_cuts_a_wait_short_and_drops_what_follows() {
     assert_eq!(refused[1]["error"], json!("bad_command: interrupted by the user"));
 
     // The brain ends the task: nothing is sent back, and Shift comes up.
+    brain.say("computer.label.updated", json!({"label": "Paused"}));
+    c.pump(T).unwrap();
     brain.say("computer.commands", batch);
     c.pump(T).unwrap();
     brain.expect("computer.command.results");

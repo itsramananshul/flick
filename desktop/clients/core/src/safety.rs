@@ -68,7 +68,8 @@ pub enum UserEventKind {
     /// over (live, it stopped "open Safari" on the Mac).
     Modifier,
     /// A key of one of the client's own shortcuts (the talk key with its
-    /// modifiers, and its auto-repeat while held): the user talking to Flick.
+    /// modifiers, and its auto-repeat while held), or a key, click or scroll
+    /// in one of its own windows: the user talking to Flick.
     OwnShortcut,
     /// Pointer motion with where it went (physical pixels). Counts only when
     /// it travels `MIN_TRAVEL`, so a resting hand's jitter never stops a task.

@@ -272,6 +272,13 @@ After 10 minutes of `Paused` the label goes back to `Listening` and the line
 goes: "go on" is then talk like any other, said to whoever is in the room.
 "Flick, go on", or "go on" typed, still continues the task until another
 task starts or "stop" is said.
+
+The mouse and keys count from the moment the task starts until it ends, also
+while Flick thinks or waits; not while it waits for an answer to a
+confirmation. A short bump of the mouse does not count, and neither does what
+Flick itself sends. Input another program sends (a remote desktop, a macro
+tool) counts as the user's.
+
 A task the user did not start here, and Guide mode, are not continued.
 
 ## For the Windows client
