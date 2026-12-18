@@ -29,6 +29,7 @@ from ..audio.utterance import (
     clean_transcript,
     confirm_answer,
     continues,
+    ends_on_number,
     heard_speech,
     is_fragment,
     is_new_instruction,
@@ -1302,7 +1303,12 @@ class Session:
             return False
         if self.draw_notes or self.fresh_after is not None or self.frame_hold() is not None:
             return False
-        if self.ring.newest() is None or is_stop(text) or is_fragment(text) or continues(text):
+        if self.ring.newest() is None or is_stop(text) or is_fragment(text):
+            return False
+        if continues(text) and not ends_on_number(text):
+            # Half a sentence. One that ends on a number ("add 47 and 38") is
+            # as likely whole: it is planned while it is held for more
+            # (CONTINUE_HOLD_S), and dropped unseen if more does come.
             return False
         if self.talk_on and (self.early_run is not None or self.sorted_idle(text).kind != "start"):
             return False  # nothing heard by an open microphone reaches a model before it is a request
