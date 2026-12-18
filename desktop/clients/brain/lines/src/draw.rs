@@ -341,6 +341,55 @@ pub fn parse(
     bounds: Bounds,
     elements: Option<&Elements>,
 ) -> Option<Parsed> {
+    let p = parse_once(verb, verb_word, rest, raw, index, bounds, elements);
+    if verb == "answer"
+        && matches!(p, Some(Parsed::Rejected(_)))
+        && let Some(joined) = inner_quotes_escaped(rest)
+    {
+        // `answer "It shows the "Keyboard" article"`: the model quoted a
+        // title inside its answer. The text runs to the line's last quote.
+        let q = parse_once(verb, verb_word, &joined, raw, index, bounds, elements);
+        if matches!(q, Some(Parsed::Command(_))) {
+            return q;
+        }
+    }
+    p
+}
+
+/// `"a "b" c"` as `"a \"b\" c"` when the line ends on the quote that closes
+/// the text and the quotes inside come in pairs; None for anything else.
+fn inner_quotes_escaped(rest: &str) -> Option<String> {
+    let s = text::rstrip(rest);
+    let first = s.find('"')?;
+    let body = s[first + 1..].strip_suffix('"')?;
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut inside = 0;
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            '"' => {
+                inside += 1;
+                out.push_str("\\\"");
+            }
+            _ => out.push(c),
+        }
+    }
+    (inside > 0 && inside % 2 == 0).then(|| format!("{}\"{out}\"", &s[..first]))
+}
+
+fn parse_once(
+    verb: &str,
+    verb_word: &str,
+    rest: &str,
+    raw: &str,
+    index: i64,
+    bounds: Bounds,
+    elements: Option<&Elements>,
+) -> Option<Parsed> {
     let prose_ok = verb_word.chars().next().is_some_and(|c| c.is_ascii_uppercase());
     let bad = |reason: String| if prose_ok { None } else { rejected(raw, reason, index) };
     if verb == "clear" {
