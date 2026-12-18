@@ -115,7 +115,7 @@ These common commands start almost at once, because they don't need the AI:
 |---|---|
 | Open an app or a site | "Open Safari", "open wikipedia.org" |
 | Search the web (with a browser in front) | "Search for mechanical keyboards" |
-| Scroll | "Scroll down", "scroll up a little", "keep scrolling", "scroll to the bottom" |
+| Scroll | "Scroll down", "scroll up a little", "keep scrolling", "scroll down until the end" |
 | Move around a browser | "Go back", "go forward", "refresh", "new tab", "next tab", "close tab" |
 | Press something you can see | "Click Sign in", "press the Send button" |
 | Edit | "Copy", "paste", "select all", "undo", "redo" |
@@ -148,7 +148,7 @@ Flick isn't limited to a list of apps. It reads the buttons and text on your scr
 | Stop everything | Esc twice | Esc twice |
 | Cancel a question | Click Cancel | Esc |
 
-You can change them in **Settings > Shortcuts**, except for Esc twice.
+In **Settings > Shortcuts** you can change the microphone key and, on a Mac, the one that opens Flick. The others are fixed.
 
 ## Auto and Full access
 
@@ -248,7 +248,7 @@ Still stuck? [Open an issue](https://github.com/itsramananshul/flick/issues) wit
 
 ```sh
 cd desktop
-python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev,local-stt]"
 cd app && scripts/bundle.sh
 open build.noindex/Flick.app
 ```
@@ -275,7 +275,7 @@ The app takes the pictures, hears you, and does the clicking and typing. A share
 | [`desktop/src/flick`](desktop/src/flick) | The brain |
 | [`android`](android) | The Android app |
 | [`ios`](ios) | The iPhone app |
-| [`docs`](docs) | How the parts work, and [screenshots](docs/screenshots) |
+| [`docs`](docs/README.md) | A list of all the docs, and [screenshots](docs/screenshots) |
 
 Want to help? Start with [`desktop/CONTRIBUTING.md`](desktop/CONTRIBUTING.md). To report a security problem, see [`desktop/SECURITY.md`](desktop/SECURITY.md).
 
