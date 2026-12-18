@@ -80,7 +80,7 @@ private final class Rig {
 @MainActor @Test func aClickOnTheMicTakesOneRequestAndEndsItself() {
     let r = Rig()
     r.state.micButtonTapped()
-    #expect(r.state.listening && r.state.finishHint == "Pause or click to send")
+    #expect(r.state.listening && r.state.finishHint == "Pause to send")
     r.mic.say(quiet(1_000))
     #expect(r.sent.isEmpty, "silence stays on the Mac")
     r.mic.say(tone(900, dbfs: -25))

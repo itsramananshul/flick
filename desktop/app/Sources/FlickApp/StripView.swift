@@ -215,19 +215,26 @@ struct StripView: View {
                     .lineLimit(1).truncationMode(.head)
                 Caret()
             }
+            .layoutPriority(1)  // the words get the room, then the space after them
             Spacer(minLength: 6)
-            Text(state.finishHint).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Strip.text3)
-                .fixedSize()
+            if notch.present { finishHint }
             if state.micActive { micButton }
             if state.listening {
                 Button("") { state.cancelListening() }
                     .buttonStyle(.plain).keyboardShortcut(.cancelAction)
                     .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
             }
-            if !notch.present { trailingControls }
+            // In the place of the ask line's controls, so the mic does not move
+            // from under the pointer: the second click has to land on it.
+            if !notch.present { askControls.fixedSize().hidden().overlay(alignment: .leading) { finishHint } }
         }
         .padding(.trailing, 4)
         .frame(height: 34)
+    }
+
+    var finishHint: some View {
+        Text(state.finishHint).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Strip.text3)
+            .fixedSize()
     }
 
     /// Flick's reply (AppState.reply) takes the island's line until the user
@@ -358,9 +365,21 @@ struct StripView: View {
     @ViewBuilder var trailingControls: some View {
         HStack(spacing: 4) {
             if model.state.busy && model.state != .listening { stopButton }
-            if island == .ask { LinkTargetChip(); AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 })) }
-            if island == .ask || island == .done { iconButton("gearshape", help: "Settings", action: openSettings) }
+            if island == .ask { askControls }
+            if island == .done { settingsButton }
         }
+    }
+
+    var settingsButton: some View { iconButton("gearshape", help: "Settings", action: openSettings) }
+
+    /// Wide enough for the hint that takes their place while Flick listens.
+    var askControls: some View {
+        HStack(spacing: 4) {
+            LinkTargetChip()
+            AccessChip(fullAccess: Binding(get: { state.fullAccess }, set: { state.fullAccess = $0 }))
+            settingsButton
+        }
+        .frame(minWidth: 84, alignment: .trailing)
     }
 
     // MARK: - Header: the Strip itself

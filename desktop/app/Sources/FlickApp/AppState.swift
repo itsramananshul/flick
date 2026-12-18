@@ -1467,9 +1467,9 @@ final class AppState: ObservableObject {
 
     /// How to finish, beside the words while Flick listens.
     var finishHint: String {
-        if handsFree { return "Click the mic to stop" }
+        if handsFree { return "Click to stop" }
         guard let r = recording else { return "" }
-        return !r.oneRequest || pressedAt.map({ audioClock() - $0 >= Self.holdAfter }) == true ? "Let go to send" : "Pause or click to send"
+        return !r.oneRequest || pressedAt.map({ audioClock() - $0 >= Self.holdAfter }) == true ? "Let go to send" : "Pause to send"
     }
 
     // MARK: - The words heard

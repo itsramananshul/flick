@@ -8,6 +8,7 @@ enum AppLog {
 
     static func write(_ line: String) {
         NSLog("Flick: %@", line)
+        guard Bundle.main.bundleIdentifier == "dev.flick.desktop" else { return }  // tests have no say in the user's log
         var out = stat(), log = stat()
         if fstat(STDERR_FILENO, &out) == 0, stat(file.path, &log) == 0, out.st_ino == log.st_ino, out.st_dev == log.st_dev { return }
         // The folder is the brain's; none yet means there is no log to add to.
