@@ -63,7 +63,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, keys_only, system_prompt
+from .prompt import ARROW_KEYS, build_context, keys_only, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -597,6 +597,9 @@ class Brain:
         self.ax_chain = ax_chain
         self.user_idle = user_idle
         self.confirmed: list[str] = []
+        # A turn of arrow keys changed the screen: the moves of a "play N
+        # moves" task have begun (keys_only). Arrows a popup swallowed do not count.
+        self._arrows_landed = False
         self.feedback: list[str] = []
         self.transcript: list[str] = []
         # How much of `transcript` a prompt has carried: the rest arrived
@@ -1562,16 +1565,20 @@ class Brain:
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
-        if keys_only(self.task, self.confirmed, cmd.verb, cmd.args.get("keys") or ()):
+        if keys_only(self.task, self.confirmed, cmd.verb, cmd.args.get("keys") or (), self._arrows_landed):
             self._not_run(cmd)
             if assessment is not None:
                 assessment.cancel()
             await self.gate.finalize(cmd, Verdict("deny", "moves are played with the arrow keys"))
             timing.dispatched_t = self.clock.now()
             timing.extra["verdict"] = "deny"
+            # Skipped, not refused: the turn's arrow keys still run, and a
+            # session does not stop on it (SessionBrain._dispatch returns early).
+            timing.extra["skipped"] = "keys_only"
             self.confirmed.append(f"{cmd.as_written} (skipped: the moves are played with the arrow keys only)")
             self.feedback.append(
-                f"{cmd.as_written} skipped: the user asked for a number of moves; press arrow keys only."
+                f"{cmd.as_written} skipped: the user asked for a number of moves; press arrow keys only "
+                "(escape closes a popup that takes the arrow keys)."
             )
             self.print(f"  SKIPPED {cmd.raw}: arrow keys only")
             self._log("keys_only_skipped", line=cmd.raw)
@@ -2317,6 +2324,8 @@ class Brain:
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = self._moved_at(changes0, acts)
+        if moved and not self._arrows_landed and self._arrow_turn(acts):
+            self._arrows_landed = self._changed_on_purpose(changes0)
         if acts == self._prev_actions and not moved:
             self._repeat_streak += 1
         else:
@@ -2473,14 +2482,38 @@ class Brain:
         rect = f.meta.get("changed_rect")
         if not (isinstance(rect, list) and len(rect) == 4 and all(isinstance(v, (int, float)) for v in rect)):
             return False
-        x, y, w, h = rect
-        known = any(
-            x >= ax - margin and y >= ay - margin and x + w <= ax + aw + margin and y + h <= ay + ah + margin
-            for ax, ay, aw, ah in self._changing_areas
-        )
+        known = self._inside_changing(rect, margin)
         if not known:
             self._changing_areas = (self._changing_areas + [list(rect)])[-16:]
         return known
+
+    def _inside_changing(self, rect: list, margin: int = 8) -> bool:
+        """`rect` lies inside an area that changed on its own earlier in this task."""
+        x, y, w, h = rect
+        return any(
+            x >= ax - margin and y >= ay - margin and x + w <= ax + aw + margin and y + h <= ay + ah + margin
+            for ax, ay, aw, ah in self._changing_areas
+        )
+
+    @staticmethod
+    def _arrow_turn(acts: list[str]) -> bool:
+        """The turn pressed an arrow key."""
+        return any(len(p := line.split()) == 2 and p[0] == "press" and p[1] in ARROW_KEYS for line in acts)
+
+    def _changed_on_purpose(self, changes0: int | None) -> bool:
+        """The screen changed during the turn outside the areas that change
+        on their own (an ad or a video, recorded while the turn was planned).
+        True when the client did not say where a frame changed. Live: 2048's
+        welcome popup took the arrows while an ad beside the board played,
+        and the ad's changes counted as the moves beginning."""
+        since = getattr(self.ring, "changes_since", None)
+        if changes0 is None or since is None:
+            return True
+        for meta in since(changes0):
+            rect = meta.get("changed_rect") if meta is not None else None
+            if not (isinstance(rect, list) and len(rect) == 4) or not self._inside_changing(rect):
+                return True
+        return False
 
     async def _same_elements(self, f: Frame, base: Frame | None) -> bool:
         """True when the accessibility table read for frame `f` is the one

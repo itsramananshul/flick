@@ -387,6 +387,8 @@ def element_first(prompt: str) -> str:
 
 
 _KEY_PRESS = re.compile(r"press ([^#\s]\S*) \(ok")
+# A line that acts on a control or a place: a click, or any line on a listed element.
+_CONTROL_ACTION = re.compile(r"(?:click|double|drag|open) |\w+ #\d")
 
 
 _MOVES = re.compile(
@@ -395,21 +397,29 @@ _MOVES = re.compile(
     re.I,
 )
 ARROW_KEYS = frozenset({"up", "down", "left", "right"})
+# Keys that still run once the moves began: the arrows, and Escape, which
+# closes a popup that keeps the arrows from the game and never restarts it.
+_MOVE_KEYS = ARROW_KEYS | {"escape", "esc"}
 # Lines that change nothing on screen: still fine while the moves are played.
 _QUIET_VERBS = frozenset({"wait", "say", "done", "note", "inspect", "point", "task"})
 
 
-def keys_only(task: str, confirmed: list[str], verb: str, keys: list[str] | tuple[str, ...] = ()) -> bool:
+def keys_only(
+    task: str, confirmed: list[str], verb: str, keys: list[str] | tuple[str, ...] = (), landed: bool = True
+) -> bool:
     """True when `verb` must not run: the task asks for a number of moves
-    ("play 30 moves in 2048") and the moves have begun (a key press ran),
-    so from then on only arrow keys are pressed. Live on Windows: asked for
-    30 moves, the planner pressed the game's New Game element mid-game and
-    the score went back to zero. A click to focus the game before the
-    first move is still fine."""
-    if not _MOVES.search(task) or not any(_KEY_PRESS.match(line) for line in confirmed):
+    ("play 30 moves in 2048") and the moves have begun (a key press ran and
+    `landed`: a turn of arrow keys changed the screen), so from then on only
+    arrow keys (and Escape) are pressed. Live on Windows: asked for 30
+    moves, the planner pressed the game's New Game element mid-game and the
+    score went back to zero. A click to focus the game, or to close the
+    popup that took the first arrows, is still fine: live on the Mac the
+    first 12 arrows went to 2048's welcome popup, nothing moved, and its
+    close button was then refused as a mid-game click."""
+    if not _MOVES.search(task) or not landed or not any(_KEY_PRESS.match(line) for line in confirmed):
         return False
     if verb == "press":
-        return not keys or not set(keys) <= ARROW_KEYS
+        return not keys or not set(keys) <= _MOVE_KEYS
     return verb not in _QUIET_VERBS
 
 
@@ -418,16 +428,30 @@ def key_presses(confirmed: list[str]) -> str:
     list is longer than the context shows. Live: asked for 30 moves in 2048,
     the planner saw only its last batch of 12, lost count, played on to game
     over and started a new game to be sure (99 s instead of about 20).
+
+    The count starts again after a click or a press of a control: presses
+    before it may have gone to something else. Live on the Mac: 2048's
+    welcome popup took the first 12 arrows; after closing it the planner
+    counted them as moves and stopped 12 moves short of 30.
     """
     counts: dict[str, int] = {}
+    earlier, after = 0, ""
     for line in confirmed:
         if m := _KEY_PRESS.match(line):
             counts[m[1]] = counts.get(m[1], 0) + 1
+        elif _CONTROL_ACTION.match(line) and line.endswith("(ok)"):
+            earlier += sum(counts.values())
+            counts, after = {}, line[: -len(" (ok)")]
     if not counts:
         return ""
     total = sum(counts.values())
     by_key = ", ".join(f"{key} {n}" for key, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
-    return f"Key presses that ran in this task: {total} ({by_key})"
+    if not earlier:
+        return f"Key presses that ran in this task: {total} ({by_key})"
+    return (
+        f"Key presses that ran after {after}: {total} ({by_key}); the {earlier} before it may not have "
+        "reached the game, so they are not counted as moves"
+    )
 
 
 def build_context(
