@@ -85,13 +85,20 @@ public enum Updates {
     public static let sumsName = "SHA256SUMS.txt"
     /// Checked on launch and then this often, plus up to `spread` chosen at
     /// random each time, so that copies do not all ask in the same second.
-    /// Each check is a conditional request (If-None-Match): an unchanged
-    /// answer is a 304, which GitHub does not count against its limit.
+    /// Each check is a conditional request (If-None-Match), so an unchanged
+    /// answer is a short 304. Without a sign-in GitHub still counts a 304
+    /// against its limit of 60 requests an hour for one address, so the
+    /// number of checks is what keeps Flick under it: one an hour by the
+    /// timer, and waking or opening Settings > Updates adds at most one
+    /// every `freshFor`, 13 an hour at the very most (`mostChecksAnHour`).
     public static let interval: TimeInterval = 3600
     public static let spread: TimeInterval = 600
     /// A check asked for by waking up or opening Settings > Updates is
     /// skipped when the last one is newer than this.
     public static let freshFor: TimeInterval = 300
+    /// The most checks one running copy can make in an hour: the timer's,
+    /// and one every `freshFor` for waking and opening the Updates page.
+    public static var mostChecksAnHour: Int { Int((3600 / interval).rounded(.up) + (3600 / freshFor).rounded(.up)) }
 
     /// Seconds until the next check; `random` in 0..<1.
     public static func nextCheck(random: Double) -> TimeInterval { interval + spread * min(max(random, 0), 1) }

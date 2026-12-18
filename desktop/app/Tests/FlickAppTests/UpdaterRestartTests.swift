@@ -322,3 +322,19 @@ private final class Feed {
     #expect(Updates.nextCheck(random: 0.5) == 3900)
     #expect(Updates.nextCheck(random: 1) == 4200)
 }
+
+/// Without a sign-in GitHub counts every request, a 304 too, against 60 an
+/// hour for one address: the number of checks has to stay far below that.
+@MainActor @Test func anHourOfWakingAndOpeningThePageStaysFarUnderGitHubsLimit() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    u.wallClock = { clock }
+    // The page is opened or the Mac wakes every 10 seconds for an hour.
+    for _ in 0..<360 {
+        await u.checkIfStale()
+        clock += 10
+    }
+    #expect(f.requests.count <= 12, "\(f.requests.count) requests in an hour")
+    #expect(Updates.mostChecksAnHour == 13 && Updates.mostChecksAnHour <= 20)
+}
