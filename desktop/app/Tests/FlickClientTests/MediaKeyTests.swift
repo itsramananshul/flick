@@ -11,6 +11,8 @@ struct MediaKeyTests {
         #expect(MediaKey("volumeup")?.keyType == 0)
         #expect(MediaKey("volumedown")?.keyType == 1)
         #expect(MediaKey("mute")?.keyType == 7)
+        #expect(MediaKey("playpause")?.keyType == 16)  // NX_KEYTYPE_PLAY: "pause", "play"
+        #expect(Keys.normalize("playpause") == "playpause")
         #expect(MediaKey("a") == nil && MediaKey("return") == nil)
         let down = try #require(MediaKey("volumedown"))
         #expect(down.data1(down: true) == 0x10A00)

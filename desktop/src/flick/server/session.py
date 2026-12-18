@@ -1369,11 +1369,14 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0])
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, planned=False):
+    async def start(
+        self, text, mode=None, provider=None, decider=None, key=None, user=False, planned=False, listed=True
+    ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not.
-        planned=True: never an instant command (one already tried these words)."""
+        planned=True: never an instant command (one already tried these words).
+        listed=False: nor a press of a listed control (that was tried too)."""
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -1392,14 +1395,16 @@ class Session:
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
-        if routine is None and key is None and provider is None and not planned:
+        if routine is None and key is None and provider is None:
             # Browser shortcuts need the app input goes to: the target, else
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
-            intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
-            )
+            intent = None
+            if not planned:
+                intent = instant.match(
+                    text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                )
             if (
                 intent is not None
                 and intent.kind == "open"
@@ -1414,6 +1419,11 @@ class Session:
                 # address where a web address may.
                 site = instant.known_site(intent.text)
                 intent = replace(intent, text=site) if site and self.opens_here(site) else None
+            if intent is None and listed and self.mode != "guide":
+                # "click Sign in", "press the Send button": the one control of
+                # that name in the element table, also for an "open X" that
+                # turned out to be no app (planned).
+                intent = self.element_intent(text)
             if intent is not None:
                 if user and intent.kind == "open":
                     self.acknowledge(text)
@@ -1444,6 +1454,16 @@ class Session:
         if user and not key and not routine:
             self.acknowledge(text)
         return self.describe(t)
+
+    def element_intent(self, text):
+        """An instant press of the one listed control `text` names
+        (instant.element_line), or None: no table for the screen as it is
+        now, no such control, or more than one."""
+        frame = self.ring.newest()
+        if frame is None or not self.element_tables:
+            return None
+        line = instant.element_line(text, self.elements.for_frame(frame.width, frame.height))
+        return instant.Intent("element", text=line) if line else None
 
     def acknowledge(self, text):
         """Say at once what is being done ("Opening Safari", "Searching for
@@ -1693,7 +1713,9 @@ class Session:
                 # which a hold (a field that may be a password) leaves as it
                 # was: it goes ahead. "Keep scrolling" watches the page move,
                 # so it waits for frames like a model turn.
-                b.executor.frame_free = intent.kind != "scroll_on"
+                # A press by element id is planned on the table, like a
+                # model's line: it is held with the frames too.
+                b.executor.frame_free = intent.kind not in ("scroll_on", "element")
                 if (intent.kind == "scroll_on" or self.ring.newest() is None) and (
                     why := await b._wait_frames()
                 ) is not None:
@@ -1712,8 +1734,13 @@ class Session:
                         # Once more, after the user has been still a moment.
                         await asyncio.sleep(max(0.0, self.input_nacked_at + INPUT_STILL_S - time.monotonic()))
                         b = self.brain(decider=decider, model=NoModel())
-                        b.executor.frame_free = True
+                        b.executor.frame_free = intent.kind != "element"
                         await b.raw(lines)
+                if intent.kind == "element" and self._missed(b):
+                    # The control moved, is covered or is gone (stale_target,
+                    # wrong_element, covered_target, a hold): nothing was
+                    # pressed, and the model plans the request on a new list.
+                    to_model = True
                 if intent.kind == "open" and not instant.instant_link(intent.text) and self._not_found(b):
                     # "open YouTube": no app by that name. A well-known site
                     # opens at its address; any other name goes to the model.
@@ -1725,8 +1752,15 @@ class Session:
                     else:
                         to_model = True
             if to_model:
-                self.tasks.note("instant: no app by that name; the model takes it", t.id)
-                self._to_model_after(asyncio.current_task(), t.title, t.id in self.user_tasks)
+                self.tasks.note(
+                    "instant: the control could not be pressed; the model takes it"
+                    if intent.kind == "element"
+                    else "instant: no app by that name; the model takes it",
+                    t.id,
+                )
+                self._to_model_after(
+                    asyncio.current_task(), t.title, t.id in self.user_tasks, listed=intent.kind != "element"
+                )
                 status = "handed"
                 raise _Handed
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
@@ -1783,6 +1817,15 @@ class Session:
         """A line of the instant command failed because the user's own mouse or keys interrupted it."""
         return any(m.extra.get("error") == "user_input" for m in b.timings)
 
+    @staticmethod
+    def _missed(b):
+        """An instant element press did not run for a reason of the screen
+        (not the user's own input, and not a No from the safety gate)."""
+        return any(
+            m.extra.get("error") and m.extra.get("error") != "user_input" and m.extra.get("verdict") != "deny"
+            for m in b.timings
+        )
+
     def app_names(self):
         """App names the client reports (front, target): the names a misheard one is matched with."""
         front = self.state.get("frontmost_app")
@@ -1796,15 +1839,17 @@ class Session:
         """The instant open failed because no app or folder has that name."""
         return any(str(m.extra.get("error") or "").startswith("open_not_found") for m in b.timings)
 
-    def _to_model_after(self, job, text, user):
-        """Start `text` as a model task once `job` (the instant command) has ended."""
+    def _to_model_after(self, job, text, user, listed=True):
+        """Start `text` as a model task once `job` (the instant command) has
+        ended. listed: a control of that name in the element table may still
+        be pressed without the model ("open Pricing" was no app, but is a link)."""
 
         async def later():
             await asyncio.wait({job})
             if self.turn_busy() or self.guard_tripped():
                 return  # something else took the turn: that wins
             try:
-                await self.start(text, user=user, planned=True)
+                await self.start(text, user=user, planned=True, listed=listed)
             except MissingKey as exc:
                 self.last_error = str(exc)
                 await self.emit("error", code="missing_key", message=str(exc))

@@ -23,6 +23,18 @@
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
+    close tab | close this tab -> press cmd+w (ctrl+w), only in a known browser; the
+                                  safety gate asks first in Auto, as for any close
+    copy | paste | cut | select all | redo
+                               -> press cmd+c | cmd+v | cmd+x | cmd+a | cmd+shift+z (ctrl off macOS)
+    pause | play | resume      -> press playpause (the media key; macOS clients)
+    search for <words> | google <words> | look up <words>
+                               -> press cmd+l, type "<words>", press del, press return
+                                  only in a known browser; "search for X on YouTube" or
+                                  "in Notes" goes to the model
+    click | press | tap | open | select <name> [button|link|tab|...]
+                               -> press #N "<name>"   (element_line: only when exactly one
+                                  enabled control in the element table has that name)
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
@@ -213,6 +225,12 @@ _SHORTCUT_PHRASES = {
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
+    "close_tab": r"close\s+(?:(?:this|the|the\s+current|current)\s+)?tab|cierra\s+(?:la|esta)\s+pesta[nñ]a",
+    "redo": r"redo(?:\s+(?:that|it|this))?|rehacer",
+    "copy": r"copy(?:\s+(?:that|it|this))?",
+    "paste": r"paste(?:\s+(?:that|it|this|here))?",
+    "cut": r"cut(?:\s+(?:that|it|this))?",
+    "select_all": r"select\s+(?:all|everything)",
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
@@ -220,7 +238,24 @@ _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SH
 # in Mail, cmd+f finds in the source, not on a page. They run locally only
 # when the app input goes to is a known browser; anywhere else (or when the
 # brain does not know the app) the phrase goes to the model. Undo is global.
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
+BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "close_tab"})
+# Play or pause whatever is playing, by the keyboard's own media key: only
+# the bare words. "play the second video" or "play some jazz" is a task.
+_MEDIA = re.compile(
+    r"^(?:pause|unpause|resume|play|play\s*/?\s*pause|(?:pause|resume)\s+(?:it|that|this)"
+    r"|(?:pause|resume|unpause)\s+(?:the\s+)?(?:video|music|song|playback|audio|podcast))$",
+    re.I,
+)
+# A web search from the address bar of the browser in front. The words after
+# it are the query, unless they name a place to search in ("on YouTube", "in
+# my mail") or chain another step: those go to the model.
+_SEARCH = re.compile(r"^(?:search\s+(?:the\s+web\s+|online\s+|google\s+)?for|google|look\s+up)\s+(.+)$", re.I | re.S)
+_SEARCH_ELSEWHERE = re.compile(
+    r"\b(?:on|in|inside|within|at|from|using|via|with)\s+(?:(?:my|the|this|that)\s+)?\S+(?:\s+\S+)?$"
+    r"|\b(?:and|then)\b|[,;:\n]",
+    re.I,
+)
+MAX_SEARCH_CHARS = 120
 # Browser app names as the clients report them (macOS localizedName, the
 # Windows and Linux target's name), lowercased, without ".exe".
 _BROWSER_NAMES = frozenset(
@@ -271,8 +306,12 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
         return ("cmd", "]") if mac else ("alt", "right")
-    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
-    return ("cmd" if mac else "control", key)
+    mod = "cmd" if mac else "control"
+    if name == "redo":
+        return (mod, "shift", "z") if mac else (mod, "y")
+    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z", "close_tab": "w", "copy": "c", "paste": "v",
+           "cut": "x", "select_all": "a"}[name]  # fmt: skip
+    return (mod, key)
 
 
 _REPEAT = re.compile(
@@ -288,8 +327,8 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | scroll_on | press | click | type | repeat
-    text: str = ""  # open: the name; type: the text
+    kind: str  # open | scroll | scroll_on | press | click | type | repeat | search | element
+    text: str = ""  # open: the name; type: the text; search: the query; element: the whole command line
     keys: tuple[str, ...] = ()
     dx: int = 0
     dy: int = 0
@@ -385,6 +424,22 @@ def match(
                 # bar" must not become `open "find bar"`.
                 return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+
+    if _MEDIA.match(low) and resolve_platform(platform) == "macos":
+        # The Mac clients post the media key; the others do not have it yet.
+        return Intent("press", keys=("playpause",))
+
+    m = _SEARCH.match(s)
+    if m and is_browser(app):
+        query = (_quoted(m.group(1)) or m.group(1)).strip()
+        if (
+            query
+            and len(query) <= MAX_SEARCH_CHARS
+            and query.isprintable()
+            and (_quoted(m.group(1)) is not None or not _SEARCH_ELSEWHERE.search(query))
+        ):
+            return Intent("search", text=query, keys=("cmd" if resolve_platform(platform) == "macos" else "control",))
+        return None
 
     if verb == "type" and rest:
         q = _quoted(rest)
@@ -591,6 +646,14 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return ["press " + "+".join(intent.keys)] * max(1, intent.count)
     if k == "type":
         return ["type " + quote(intent.text)]
+    if k == "search":
+        # The address bar, the words, then Return. The forward delete in
+        # between drops what the browser completed the words to (a site
+        # visited before), so "search for amazon" searches instead of opening
+        # amazon.com; with nothing completed it deletes nothing.
+        return [f"press {intent.keys[0]}+l", "type " + quote(intent.text), "press del", "press return"]
+    if k == "element":
+        return [intent.text]
     if k == "open":
         if error := link_error(intent.text):
             raise InstantError(error)
@@ -636,3 +699,87 @@ def pointer_in_frame(gx: float, gy: float, frame, displays: dict) -> tuple[int, 
     if not (0 <= lx < w_pt and 0 <= ly < h_pt):
         return None
     return int(lx * frame.width / w_pt), int(ly * frame.height / h_pt)
+
+
+# ------------------------------------------------------------ a named element
+# "click Sign in", "press the Send button", "open Downloads": one control of
+# the element table, by its name. Roles a request can name, by the word said.
+_ELEMENT_REQUEST = re.compile(
+    r"^(?:click|press|tap|hit|push|select|choose|pick|open|go\s+to|switch\s+to)\s+(?:on\s+)?(?:the\s+)?(.+?)$", re.I
+)
+_ROLE_WORDS = {
+    "button": ("button", "menubutton", "popupbutton", "disclosuretriangle"),
+    "link": ("link",),
+    "tab": ("tab", "radiobutton", "radio"),
+    "menu": ("menubaritem", "menubutton", "menuitem", "popupbutton"),
+    "checkbox": ("checkbox", "switch", "toggle"),
+    "switch": ("checkbox", "switch", "toggle"),
+    "option": ("menuitem", "radiobutton", "radio", "row", "cell"),
+    "item": ("menuitem", "row", "cell", "dockitem"),
+    "icon": ("button", "dockitem", "link"),
+}
+# What a click presses: never a text field (that is "type"), a slider or plain text.
+_PRESSABLE = frozenset(
+    {"button", "link", "tab", "checkbox", "radiobutton", "radio", "menuitem", "menubutton", "popupbutton",
+     "menubaritem", "dockitem", "switch", "toggle", "disclosuretriangle", "row", "cell"}
+)  # fmt: skip
+MAX_ELEMENT_NAME_WORDS = 6
+
+
+def _name_key(text: str) -> str:
+    """A name as people say it: letters and digits only, lower case, one space."""
+    return " ".join(re.sub(r"[^\w]+", " ", unicodedata.normalize("NFC", text or "").lower()).split())
+
+
+def element_line(text: str, table) -> str | None:
+    """The line that presses the one control `text` names, or None.
+
+    `text` is a request like "click sign in" or "press the Send button";
+    `table` the element table of the screen now (elements.ElementTable).
+    A match needs exactly one enabled, pressable element whose name is the
+    words said, letter case and punctuation aside; an element on top (an
+    open menu, popover, sheet or dialog) wins over one behind it. Two
+    elements with that name, none, or a name that is only part of what was
+    said ("click send and close it"): None, and the model plans the request.
+    The line carries the name, so the client checks it against the id, and
+    it goes through the safety gate like a line a model wrote.
+    """
+    if table is None or not isinstance(text, str):
+        return None
+    request = _POLITE.sub("", plain(text)).replace("’", "'").rstrip(" .!").strip()
+    m = _ELEMENT_REQUEST.match(request)
+    if not m:
+        return None
+    said = m.group(1).strip()
+    quoted = _quoted(said)
+    roles: tuple[str, ...] | None = None
+    if quoted is not None:
+        said = quoted
+    else:
+        words = said.split()
+        if len(words) > 1 and words[-1].lower() in _ROLE_WORDS:
+            roles = _ROLE_WORDS[words[-1].lower()]
+            said = " ".join(words[:-1])
+    want = _name_key(said)
+    if not want or len(want.split()) > MAX_ELEMENT_NAME_WORDS:
+        return None
+    from .commands import element_name, element_role
+    from .elements import ON_TOP_LAYERS
+
+    hits = []
+    for n, el in table.elements.items():
+        role = element_role(el)
+        if el.get("enabled") is False or role not in _PRESSABLE or (roles and role not in roles):
+            continue
+        name = element_name(el)
+        if name and _name_key(name) == want:
+            hits.append((n, name, el.get("layer") in ON_TOP_LAYERS))
+    on_top = [h for h in hits if h[2]]
+    if len(on_top) == 1:
+        hits = on_top
+    if len(hits) != 1:
+        return None
+    n, name, _ = hits[0]
+    if len(name) > 80 or not name.isprintable() or '"' in name or "\\" in name:
+        return f"press #{n}"
+    return f"press #{n} {quote(name)}"

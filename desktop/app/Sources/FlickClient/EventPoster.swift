@@ -141,10 +141,10 @@ public final class CGEventPoster: EventPoster {
     }
 }
 
-/// A media key (volume, mute) as the keyboard sends it: an NSEvent of type
+/// A media key (volume, mute, play or pause) as the keyboard sends it: an NSEvent of type
 /// system-defined, subtype 8, with the key type and its down or up state in data1.
 public struct MediaKey: Equatable {
-    /// NX_KEYTYPE_SOUND_UP, NX_KEYTYPE_SOUND_DOWN, NX_KEYTYPE_MUTE.
+    /// NX_KEYTYPE_SOUND_UP, NX_KEYTYPE_SOUND_DOWN, NX_KEYTYPE_MUTE, NX_KEYTYPE_PLAY.
     public let keyType: Int
 
     public init?(_ key: String) {
@@ -152,6 +152,7 @@ public struct MediaKey: Equatable {
         case "volumeup": keyType = 0
         case "volumedown": keyType = 1
         case "mute": keyType = 7
+        case "playpause": keyType = 16
         default: return nil
         }
     }

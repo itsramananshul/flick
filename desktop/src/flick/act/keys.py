@@ -91,6 +91,7 @@ KEY_CODES: dict[str, int] = {
     "volumeup": 72,
     "volumedown": 73,
     "mute": 74,
+    "playpause": 179,  # no Mac virtual key: clients post it as a media key (NX_KEYTYPE_PLAY)
     # modifiers
     "cmd": 55,
     "shift": 56,
