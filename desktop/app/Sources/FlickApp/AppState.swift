@@ -455,6 +455,8 @@ final class AppState: ObservableObject {
         brainURL = d.string(forKey: "brainURL") ?? Flick.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
         model = d.string(forKey: "model") ?? "gpt-6-luna"
+        fastModel = FastModel(on: d.bool(forKey: "fastModelOn"), address: d.string(forKey: "fastModelAddress") ?? "",
+                              model: d.string(forKey: "fastModelName") ?? "")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
@@ -512,7 +514,30 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+            + fastModel.serveArguments
+    }
+
+    /// Settings > Agent > Fast model (off by default). Saved as typed; the
+    /// brain is restarted by `fastModelChanged()`, which the page calls when
+    /// the switch flips or a field is committed, not on every keystroke.
+    @Published var fastModel: FastModel {
+        didSet {
+            defaults.set(fastModel.on, forKey: "fastModelOn")
+            defaults.set(fastModel.address, forKey: "fastModelAddress")
+            defaults.set(fastModel.model, forKey: "fastModelName")
+        }
+    }
+
+    /// The fast model's switch, address, name or key changed: the brain we
+    /// started takes it from a restart. A new server is a new recipient, so
+    /// connecting shows "What Flick sends" first and nothing goes to that
+    /// server before the user accepts it.
+    func fastModelChanged() {
+        AppState.keyPresence.clear()
+        brainSettingsChanged()
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -537,9 +562,13 @@ final class AppState: ObservableObject {
     /// Live is on), and OpenAI when its key is saved (speech-to-text and the
     /// safety check).
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal)
+        var out = Disclosure.recipients(provider: provider, model: model,
+                                        liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+                                        openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                                        voiceLocal: voiceStaysLocal)
+        // The fast model's server gets the request and the screen's text for simple steps.
+        if let server = fastModel.recipient, !out.contains(server) { out.append(server) }
+        return out
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -625,6 +654,7 @@ final class AppState: ObservableObject {
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
     var keyAccountsForBrain: [String] {
         BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+            + fastModel.keyAccounts
     }
 
     /// What to say when the app uses a brain it did not start.

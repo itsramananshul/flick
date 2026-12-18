@@ -22,6 +22,9 @@ import SwiftUI
 //   FLICK_TEST_AUDIO=FILE Flick    tests only: FILE (WAV or AIFF, any rate) is heard in place
 //                                     of the microphone, at its pace, once the brain connects,
 //                                     in the chosen listening mode (RecordedMicrophone.swift)
+//   FlickApp --render-fast-model DIR
+//                                     Settings > Agent > Fast model in its states, to PNG
+//                                     (FastModelSettings.swift); nothing shows on screen
 //   FlickApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
@@ -458,6 +461,8 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-link"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { LinkRender.run(to: argv[i + 1]) } ? 0 : 1)
+} else if let i = argv.firstIndex(of: "--render-fast-model"), i + 1 < argv.count {
+    exit(MainActor.assumeIsolated { FastModelRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-updates"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { UpdatesRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--install-update"), i + 1 < argv.count {

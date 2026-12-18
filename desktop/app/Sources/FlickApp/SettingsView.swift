@@ -50,8 +50,15 @@ struct SettingsView: View {
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
 
-    init(state: AppState, page: Page = .general) {
+    @ObservedObject var fastPanel: FastModelPanel
+
+    /// Taller than the window only in an offscreen render, to show a whole page.
+    private let height: CGFloat
+
+    init(state: AppState, page: Page = .general, fastPanel: FastModelPanel = .shared, height: CGFloat = SettingsView.size.height) {
         self.state = state
+        self.fastPanel = fastPanel
+        self.height = height
         _page = State(initialValue: page)
     }
 
@@ -85,7 +92,7 @@ struct SettingsView: View {
         }
         .environment(\.colorScheme, .dark)
         .tint(P.ink)
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: Self.size.width, height: height)
         .ignoresSafeArea()
     }
 
@@ -300,11 +307,12 @@ struct SettingsView: View {
                 Text("Keys stay in your login Keychain. Flick hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+                    FastModelSection(state: state, panel: fastPanel)
                     brainSection
                 }
                 .formStyle(.grouped)
                 .scrollDisabled(true)
-                .frame(height: 560)
+                .frame(height: 900)
                 .padding(.horizontal, -20)
             }
             .padding(.horizontal, 28).padding(.top, 10).padding(.bottom, 24)
