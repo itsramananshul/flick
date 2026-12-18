@@ -294,3 +294,27 @@ mod tests {
         );
     }
 }
+
+impl Canvas {
+    pub fn redact(&mut self, [x, y, w, h]: [i64; 4]) {
+        let clip = |a: i64, b: u32| a.clamp(0, i64::from(b)) as usize;
+        let (l, r) = (clip(x - 2, self.width), clip(x + w + 2, self.width));
+        for row in clip(y - 2, self.height)..clip(y + h + 2, self.height) {
+            let start = row * self.width as usize;
+            self.rgb[3 * (start + l)..3 * (start + r)].fill(0);
+        }
+    }
+}
+#[test]
+fn clips_password_at_edge() {
+    let mut c = Canvas {
+        width: 8,
+        height: 3,
+        rgb: vec![255; 72],
+    };
+    c.redact([-1, 0, 3, 1]);
+    for row in c.rgb.chunks(24) {
+        assert_eq!(&row[..12], &[0; 12]);
+        assert_eq!(&row[12..], &[255; 12]);
+    }
+}

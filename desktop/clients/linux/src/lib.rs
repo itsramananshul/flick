@@ -16,7 +16,7 @@
 //!   D-Bus, only the target's own connections (pid plus start time), checked
 //!   again for every bus name met while walking. Element lines act through
 //!   Action, EditableText and Component.GrabFocus, never the pointer. Password
-//!   text is never read. Full-screen sessions do not touch AT-SPI at all.
+//!   text is never read. X11 also reads the active app in full-screen sessions.
 //!
 //! `platform: "linux"` in session.create comes from the client name (core
 //! `platform_of`). User input reaches the session through the core runner's
@@ -199,8 +199,7 @@ mod linux {
         let server = display::detect(&|k| std::env::var(k).ok());
         let probe = ProcProbe;
         let (monitor, tx) = ChannelMonitor::new();
-        // AT-SPI only in Private mode: full screen reads no app's tree, so it
-        // neither connects to the accessibility bus nor turns it on.
+
         let mut atspi = match private {
             Some(_) => Some(
                 atspi_dbus::DbusSource::connect()
@@ -233,7 +232,11 @@ mod linux {
                 Ok(Real {
                     backends: Backends {
                         capture: Box::new(capture),
-                        ax: ax_backend(atspi),
+                        ax: if target.is_some() {
+                            ax_backend(atspi)
+                        } else {
+                            Box::new(ax::FrontAx::new()?)
+                        },
                         input,
                         probe: Box::new(ProcProbe),
                         launcher: Box::new(flick_client_core::backend::NoLauncher),

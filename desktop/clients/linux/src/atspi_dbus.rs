@@ -39,7 +39,7 @@ impl DbusSource {
     /// Connect to the accessibility bus (its address comes from the session
     /// bus), turning toolkit accessibility on for apps that wait for it.
     /// Called only for Private mode (an element table of the bound target);
-    /// full-screen sessions never connect, so they never switch it on.
+    /// X11 also uses this for password geometry.
     pub fn connect() -> Result<DbusSource, String> {
         let session = Connection::session().map_err(e)?;
         // org.a11y.Status.IsEnabled = true: GTK4 and Qt only expose their
@@ -141,11 +141,22 @@ impl Source for DbusSource {
         } else {
             None
         };
+        let role = self.call(b, p, ACCESSIBLE, "GetRole", &())?;
+        let role_name: String = self.call(b, p, ACCESSIBLE, "GetRoleName", &())?;
+        let secure = role == crate::atspi::ROLE_PASSWORD_TEXT || crate::atspi::role(&role_name).1;
         Ok(NodeInfo {
-            role: self.call(b, p, ACCESSIBLE, "GetRole", &())?,
-            role_name: self.call(b, p, ACCESSIBLE, "GetRoleName", &())?,
-            name: self.prop(b, p, ACCESSIBLE, "Name").unwrap_or_default(),
-            description: self.prop(b, p, ACCESSIBLE, "Description").unwrap_or_default(),
+            role,
+            role_name,
+            name: if secure {
+                String::new()
+            } else {
+                self.prop(b, p, ACCESSIBLE, "Name").unwrap_or_default()
+            },
+            description: if secure {
+                String::new()
+            } else {
+                self.prop(b, p, ACCESSIBLE, "Description").unwrap_or_default()
+            },
             states: self.call(b, p, ACCESSIBLE, "GetState", &())?,
             interfaces,
             extents,
@@ -214,5 +225,55 @@ impl Source for DbusSource {
         } else {
             Err("bad_command: the field refused the text".into())
         }
+    }
+}
+
+// Geometry only, including exposed windows behind the active app. Don't read
+// names, values or text to find secrets. An incomplete scan withholds the frame.
+impl DbusSource {
+    pub fn passwords(&mut self, target: Option<crate::TargetBinding>) -> Result<Vec<[i32; 4]>, String> {
+        use crate::atspi::{ROLE_PASSWORD_TEXT, has_state, state};
+        let mut stack = Vec::new();
+        for app in self.apps()? {
+            if let Some(t) = target
+                && self.pid(&app.bus) != Some(t.pid)
+            {
+                continue;
+            }
+            stack.push((app, true));
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut fields = Vec::new();
+        while let Some((o, root)) = stack.pop() {
+            if !seen.insert((o.bus.clone(), o.path.clone())) {
+                continue;
+            }
+            if seen.len() > 10000 {
+                return Err("Accessibility tree too large to check for passwords".into());
+            }
+            let (b, p) = (&o.bus, &o.path);
+            if !root {
+                let states: Vec<u32> = self.call(b, p, ACCESSIBLE, "GetState", &())?;
+                if !has_state(&states, state::SHOWING) {
+                    continue;
+                }
+                let role: u32 = self.call(b, p, ACCESSIBLE, "GetRole", &())?;
+                if role == ROLE_PASSWORD_TEXT {
+                    let (x, y, w, h): (i32, i32, i32, i32) =
+                        self.call(b, p, COMPONENT, "GetExtents", &(COORD_SCREEN,))?;
+                    if w <= 0 || h <= 0 {
+                        return Err("Missing password field bounds".into());
+                    }
+                    fields.push([x, y, w, h]);
+                    continue;
+                }
+            }
+            for child in self.children(&o)? {
+                if target.is_none() || child.bus == o.bus {
+                    stack.push((child, false))
+                }
+            }
+        }
+        Ok(fields)
     }
 }

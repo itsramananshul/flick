@@ -43,6 +43,7 @@ fn e<E: std::fmt::Display>(err: E) -> String {
 struct Atoms {
     client_list_stacking: u32,
     client_list: u32,
+    active: u32,
     wm_pid: u32,
     wm_state: u32,
     wm_state_hidden: u32,
@@ -66,6 +67,7 @@ impl X11 {
         let atoms = Atoms {
             client_list_stacking: atom(b"_NET_CLIENT_LIST_STACKING")?,
             client_list: atom(b"_NET_CLIENT_LIST")?,
+            active: atom(b"_NET_ACTIVE_WINDOW")?,
             wm_pid: atom(b"_NET_WM_PID")?,
             wm_state: atom(b"_NET_WM_STATE")?,
             wm_state_hidden: atom(b"_NET_WM_STATE_HIDDEN")?,
@@ -75,6 +77,15 @@ impl X11 {
             screen,
             root,
             atoms,
+        })
+    }
+
+    pub fn front(&self) -> Option<TargetBinding> {
+        let w = *self.prop32(self.root, self.atoms.active, AtomEnum::WINDOW, 1).first()?;
+        let pid = *self.prop32(w, self.atoms.wm_pid, AtomEnum::CARDINAL, 1).first()?;
+        Some(TargetBinding {
+            pid,
+            start_time: ProcProbe.start_time(pid)?,
         })
     }
 
@@ -322,6 +333,7 @@ pub struct X11Capture {
     /// Which redirected frames hold only their app's own pixels.
     paint: RefCell<PaintTracker>,
     private_ok: bool,
+    mask: crate::atspi_dbus::DbusSource,
 }
 
 impl X11Capture {
@@ -349,6 +361,7 @@ impl X11Capture {
             redirected: RefCell::new(HashMap::new()),
             paint: RefCell::new(PaintTracker::default()),
             private_ok,
+            mask: crate::atspi_dbus::DbusSource::connect()?,
         })
     }
 
@@ -571,7 +584,15 @@ impl Capture for X11Capture {
     }
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
-        let (canvas, owner) = self.grab_canvas(display, plan)?;
+        let fields = self.mask.passwords(self.target)?;
+        let (mut canvas, owner) = self.grab_canvas(display, plan)?;
+        for field in fields {
+            canvas.redact(crate::atspi::to_frame(
+                field,
+                plan.region,
+                [canvas.width, canvas.height],
+            ));
+        }
         let canvas = canvas.fit_width(pixels::MAX_FRAME_WIDTH);
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,

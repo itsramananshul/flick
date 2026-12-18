@@ -110,3 +110,48 @@ mod tests {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+pub struct FrontAx {
+    x: crate::x11::X11,
+    ax: AtspiAx<crate::atspi_dbus::DbusSource>,
+}
+#[cfg(target_os = "linux")]
+impl FrontAx {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self {
+            x: crate::x11::X11::connect()?,
+            ax: AtspiAx::new(
+                crate::atspi_dbus::DbusSource::connect()?,
+                Box::new(crate::proc::ProcProbe),
+            ),
+        })
+    }
+}
+#[cfg(target_os = "linux")]
+impl Accessibility for FrontAx {
+    fn tree(&mut self, t: TargetBinding, r: [f64; 4], f: [u32; 2]) -> Result<Vec<AxNode>, String> {
+        self.ax.tree(t, r, f)
+    }
+    fn act(&mut self, t: TargetBinding, e: &AxElement, a: &AxAction) -> Result<&'static str, String> {
+        self.ax.act(t, e, a)
+    }
+    fn screen(
+        &mut self,
+        r: [f64; 4],
+        f: [u32; 2],
+    ) -> Result<Option<Vec<flick_client_core::privacy::ScreenPart>>, String> {
+        let Some(t) = self.x.front() else { return Ok(None) };
+        let roots = self.ax.tree(t, r, f)?;
+        if self.x.front() != Some(t) {
+            return Ok(None);
+        }
+        Ok(Some(vec![flick_client_core::privacy::ScreenPart {
+            roots,
+            ..Default::default()
+        }]))
+    }
+    fn act_screen(&mut self, e: &AxElement, a: &AxAction) -> Result<&'static str, String> {
+        self.ax.act(self.x.front().ok_or("stale_target")?, e, a)
+    }
+}
