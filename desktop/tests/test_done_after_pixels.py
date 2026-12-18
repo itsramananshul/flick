@@ -49,3 +49,18 @@ def test_it_is_asked_twice_at_most():
     result = asyncio.run(brain.run("draw it"))
     assert (result.status, result.summary) == ("done", "drawn 3")
     assert len(provider.calls) == 3
+
+
+def test_text_the_field_read_back_needs_no_look():
+    brain, provider = live(['click 100 100\ntype "Sun"\ndone "typed it"\n'])
+    run = brain.executor.execute
+
+    async def execute(cmd, frame):
+        res = await run(cmd, frame)
+        if cmd.verb == "type":
+            res.field_value = "Sun"
+        return res
+
+    brain.executor.execute = execute
+    assert asyncio.run(brain.run("write Sun")).summary == "typed it"
+    assert len(provider.calls) == 1

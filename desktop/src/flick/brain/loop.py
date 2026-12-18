@@ -265,6 +265,14 @@ SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "point", "wait", "d
 # Times a task may be shown its result before a done is believed, when the
 # turn that said done drew, dragged or clicked its way by pixel (`_unseen`).
 LOOKS_MAX = 2
+
+# A done that says the task was not possible. The first one of a task is sent
+# back once (`run`): models give up after one way failed.
+GAVE_UP = re.compile(
+    r"\b(?:could(?: no|no|n'|n’)t|can(?: no|no|'|’)t|unable|was(?:n't|n’t| not) able|(?:is|was)(?:n't|n’t| not) possible"
+    r"|did(?:n't|n’t| not) work)\b",
+    re.I,
+)
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
 
@@ -675,6 +683,7 @@ class Brain:
         # Repeated-step guard: the action lines of this turn and of the last
         # turn that acted, and how many turns in a row repeated them.
         self._turn_actions: list[str] = []
+        self._types_read = 0  # of them, typed text the field read back
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
         # Turns in a row whose actions had the same shape (stall_shape) and
@@ -700,6 +709,7 @@ class Brain:
         self._turn_rejected: list[str] = []  # action lines of this turn that could not run as written
         self._looking = False  # this turn is shown what the last one drew
         self._looks = 0  # dones sent back once with the picture of what the turn did
+        self._gave_up = False  # a done that said "couldn't" was sent back once
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -1680,6 +1690,7 @@ class Brain:
             timing.extra["risk_ms"] = round(verdict.decision_ms or 0, 1)
             timing.extra["risk_backend"] = verdict.backend
         if verdict.action == "deny":
+            self._gave_up = True  # refused, not failed: never asked for a way around it
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)
             timing.dispatched_t = self.clock.now()
@@ -1733,6 +1744,7 @@ class Brain:
                 timing.extra["risk"] = round(verdict.risk, 3)
             if verdict.action == "deny":
                 res = ExecResult(cmd, error=f"denied: {verdict.reason}")
+                self._gave_up = True
             elif self._stopping():
                 self._skip_stopped(cmd, timing, held)  # stopped during the re-check: no re-send
                 return
@@ -1795,12 +1807,14 @@ class Brain:
                 self._opened = res.opened_app or cmd.args["text"]
         if cmd.verb in ("type", "el_type") and res.error is None and res.field_value is not None:
             self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
+            self._types_read += 1
         if res.error and cmd.verb == "quit" and res.error.startswith("quit_blocked"):
             # The app asked something before quitting (unsaved changes): it
             # is never forced. Escape once dismisses the dialog and keeps the
             # work; the model tells the user.
             # The Mac client pressed Escape once on that app's dialog.
             timing.extra["error"] = res.error
+            self._gave_up = True
             self.feedback.append(
                 f"{cmd.as_written} did not finish: {cmd.args['text']} showed a dialog (most likely unsaved "
                 "changes). Flick pressed Escape once and left the app open. Do not quit it another way: "
@@ -1811,7 +1825,8 @@ class Brain:
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
-            self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+            why = " (the screen changed there after your picture: look again and go on)" if res.error == "stale_target" else ""
+            self.feedback.append(f"{cmd.as_written} failed: {res.error}{why}")
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
 
@@ -2476,7 +2491,7 @@ class Brain:
     def _unseen(self) -> bool:
         """This turn worked by pixel in a way that can go wrong unnoticed:
         it drew or dragged, clicked more than once, or typed where it had
-        clicked. One click, keys, and anything done to a listed element are
+        clicked and no field read the text back. One click, keys, and anything done to a listed element are
         not: what they did shows in the list or in the screen's change."""
         if self.cfg.dry_run or self.cfg.guide:
             return False
@@ -2484,8 +2499,8 @@ class Brain:
         if any(v in ("drag", "hold", "release") for v in verbs):
             return True
         clicks = sum(v in ("click", "double") for v in verbs)
-        typed = any(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
-        return clicks > 1 or (clicks == 1 and typed)
+        typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
+        return clicks > 1 or (clicks == 1 and typed > self._types_read)
 
     def _done_refused(self, result: RunResult, summary: str, why: str) -> bool:
         """A done the check did not accept. True (stop, unverified) at the
@@ -2940,6 +2955,7 @@ class Brain:
             self._moved_only = self._turn_verbs == {"move"}
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], []
+            self._types_read = 0
             self._turn_rejected = []
             self._looking = False
             changes0 = getattr(self.ring, "changes", None)
@@ -3096,6 +3112,19 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                if not self._gave_up and turn < self.cfg.max_turns and not self.cfg.guide and GAVE_UP.search(summary):
+                    self._gave_up = self._looking = True
+                    self.print("gave up: asked once to try another way")
+                    self._log("done_check", ok=False, reason="gave up")
+                    self.feedback.append(
+                        "You wrote that it could not be done. One way that failed is not the end. If another may work "
+                        "(the app's menus by name, a keyboard shortcut, its own search or Help, closing or moving what "
+                        "is in the way, undoing your own step and starting over), do it now. If only the user can go "
+                        "on, or nothing is left to try, reply with the same done alone."
+                    )
+                    self._want_picture = True
+                    self._done_summary = None
+                    continue
                 if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and self._unseen():
                     # Nobody has seen what those lines did: the list does not
                     # describe a canvas, and a drag that missed or text typed

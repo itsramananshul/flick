@@ -159,14 +159,17 @@ public final class ScreenElementReader: @unchecked Sendable {
         let root = AXNode.application(pid: pid)
         AXUIElementSetMessagingTimeout(root.element, 0.25)
         let onScreen = ScreenCapturer.windowBounds(pid: pid).map { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) }
-        // Windows the user can see: on this Space and not minimized. AX lists
-        // them front to back.
-        var windows: [(node: AXNode, frame: CGRect)] = []
+        // Windows the user can see: on this Space and not minimized, front to
+        // back as the window server draws them (AX lists a floating panel
+        // after the document it covers).
+        var seen: [(node: AXNode, frame: CGRect, depth: Int)] = []
         for w in root.allWindows {
             guard let f = w.frame, f.width > 1, f.height > 1, f.intersects(display) else { continue }
-            if !onScreen.isEmpty, !onScreen.contains(where: { Self.near($0, f) }) { continue }
-            windows.append((w, f))
+            let depth = onScreen.firstIndex { Self.near($0, f) }
+            if !onScreen.isEmpty, depth == nil { continue }
+            seen.append((w, f, depth ?? seen.count))
         }
+        let windows = Self.frontToBack(seen)
         let transient = AXSearch.transientRoots(root, windows: windows.map { $0.node })
         var roots: [ScanRoot<AXNode>] = transient.map {
             ScanRoot($0.node, layer: $0.layer, clip: display, dialog: ElementContext.inheritedDialogText($0.node), isOpenContainer: true)
@@ -188,6 +191,11 @@ public final class ScreenElementReader: @unchecked Sendable {
             return !windows[..<min(k, windows.count)].contains { $0.frame.contains(c) }
         }
         return result
+    }
+
+    /// By the window server's depth; AX's own order where that is equal.
+    static func frontToBack<N>(_ w: [(node: N, frame: CGRect, depth: Int)]) -> [(node: N, frame: CGRect)] {
+        w.enumerated().sorted { ($0.element.depth, $0.offset) < ($1.element.depth, $1.offset) }.map { ($0.element.node, $0.element.frame) }
     }
 
     /// Two rectangles that are the same window (AX and the window server
