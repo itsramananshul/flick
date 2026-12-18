@@ -4,7 +4,7 @@ Flick sees your screen and can use your mouse and keyboard. This page says what 
 
 ## Report a problem
 
-Don't put the details of a vulnerability in a public issue. [Open an issue](https://github.com/itsramananshul/flick/issues) that only says you have a security report, and the maintainer will arrange a private way to send it.
+Don't put the details of a vulnerability in a public issue. Open the repository's [Security tab](https://github.com/itsramananshul/flick/security) and choose **Report a vulnerability**. Only you and the maintainer can see the report.
 
 ## What Flick does to protect you
 
