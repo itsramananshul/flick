@@ -37,7 +37,17 @@ impl Drop for Brain {
         let _ = self.0.wait();
     }
 }
-fn start(provider: &str, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner), String> {
+fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner), String> {
+    let provider = options["provider"].as_str().ok_or("Choose an agent in Settings.")?;
+    let mut command = Command::new(std::env::var_os("FLICK_PYTHON").unwrap_or_else(|| "python3".into()));
+    if provider.starts_with("openai-compatible:") {
+        command
+            .env(
+                "FLICK_OPENAI_COMPATIBLE_BASE_URL",
+                options["endpoint"].as_str().unwrap_or(""),
+            )
+            .env("OPENAI_COMPATIBLE_API_KEY", options["key"].as_str().unwrap_or(""));
+    }
     let port = TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .map_err(|e| e.to_string())?;
@@ -46,7 +56,7 @@ fn start(provider: &str, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner
         nonce: random()?,
     };
     let mut brain = Brain(
-        Command::new(std::env::var_os("FLICK_PYTHON").unwrap_or_else(|| "python3".into()))
+        command
             .args([
                 "-I",
                 "-B",
@@ -62,7 +72,7 @@ fn start(provider: &str, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner
                 "--decider",
                 "local",
                 "--stt",
-                "none",
+                "off",
             ])
             .env("FLICK_EXIT_WITH_APP", "1")
             .env("FLICK_OWNER_TOKEN", &owner.token)
@@ -89,19 +99,20 @@ fn send(out: &mut ChildStdin, msg: Value) -> Result<(), String> {
     writeln!(out, "{msg}").map_err(|_| "Strip closed".into())
 }
 
+pub(crate) fn gtk() -> Command {
+    Command::new(std::env::var_os("FLICK_GTK").unwrap_or_else(|| "/usr/bin/python3".into()))
+}
 pub fn run() -> Result<(), String> {
     if display::detect(&|k| std::env::var(k).ok()) != display::DisplayServer::X11 {
         return Err("Flick drive requires an X11 desktop. Wayland drive is unavailable.".into());
     }
-    let provider = std::env::var("FLICK_PROVIDER")
-        .map_err(|_| "Set FLICK_PROVIDER to your chosen brain provider before starting Flick.")?;
-    let mut ui = Command::new("/usr/bin/python3")
+    let mut ui = gtk()
         .args([
             "-I",
             "-u",
             "-c",
-            include_str!("strip.py"),
-            provider.split(':').next().unwrap_or(""),
+            concat!(include_str!("settings.py"), "\n", include_str!("strip.py")),
+            include_str!("../../../../VERSION").trim(),
         ])
         .env_remove("FLICK_OWNER_TOKEN")
         .stdin(Stdio::piped())
@@ -131,7 +142,7 @@ pub fn run() -> Result<(), String> {
         if cmd[0] != "ask" {
             continue;
         }
-        let result = task(&provider, &cmd, &mut out, &rx, stop.clone());
+        let result = task(&cmd, &mut out, &rx, stop.clone());
         stop.store(false, Ordering::Release);
         send(
             &mut out,
@@ -148,21 +159,22 @@ pub fn run() -> Result<(), String> {
     }
 }
 
-fn task(
-    provider: &str,
-    cmd: &Value,
-    out: &mut ChildStdin,
-    rx: &Receiver<Value>,
-    stop: Arc<AtomicBool>,
-) -> Result<String, String> {
+fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<AtomicBool>) -> Result<String, String> {
     let text = cmd[1].as_str().ok_or("Missing request")?;
     let x = x11::X11::connect()?;
-    let mut real = real_backends(Mode::Drive, None)?;
-    let mut monitor = require_monitor(Mode::Drive, real.monitor)?;
+    let options = &cmd[3];
+    let mode = if options["mode"] == "guide" {
+        Mode::Guide
+    } else {
+        Mode::Drive
+    };
+    let mut real = real_backends(mode, None)?;
+    let mut monitor = require_monitor(mode, real.monitor)?;
     real.backends.launcher = Box::new(launch::Desktop);
-    let (_brain, ws, owner) = start(provider, &stop)?;
+    let (_brain, ws, owner) = start(options, &stop)?;
     let mut cfg = ClientConfig::new(CLIENT_NAME);
-    cfg.mode = Mode::Drive;
+    cfg.mode = mode;
+    cfg.screen_elements = options["controls"] != false;
     cfg.talk = true;
     cfg.owner = Some(owner);
     cfg.confirmations = cmd[2] != true;

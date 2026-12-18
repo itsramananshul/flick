@@ -30,11 +30,42 @@ entry { background:rgba(0,0,0,.28); min-height:32px; font:14px Sans; caret-color
 entry:focus { border-color:#4c82f7; }
 """
 style = Gtk.CssProvider()
-style.load_from_data(CSS)
+CSS += b"""
+#prefs, #prefs viewport, #prefs #card {background:#0b0b0c;}
+#sidebar { background:linear-gradient(#242426,#0b0b0c); padding:28px 16px; }
+#card { padding:26px; border-radius:20px; }
+#card button {min-height:34px;}
+#paper #card, #paper viewport { background:white; }
+#paper #card { border:1px solid #e7e7e9; }
+#paper * { color:#0b0b0c; }
+#paper button, #paper entry { background:#f2f2f3; border-color:#dadadd; caret-color:black; }
+#paper #primary, #paper #primary label { background:#0b0b0c; color:white; }
+#title {font:bold 22px Sans;}
+#brand {font:bold 19px Sans;}
+#paper #title {font:bold 28px Sans;}
+#hint {color:#a1a1a6;}
+#paper #hint {color:#525252;}
+#notice, #paper #notice {color:#db4545;}
+menu, menuitem {background:#242426;}
+menuitem:hover {background:#505052;}
+check {background:#aaa; border:1px solid #777;}
+check:checked {background:#4c82f7;}
+"""
 screen = Gdk.Screen.get_default()
+# GTK handles integral scaling. Respect the remaining Xft/DPI scale for
+# fractional desktops, including the line height and pointer hotspot.
+dpi = screen.get_resolution()
+zoom = min(2, max(1, dpi / 96)) if dpi > 0 else 1
+def px(value):
+    return round(zoom * value)
 
-area = screen.get_display().get_primary_monitor().get_workarea()
-scale = screen.get_display().get_primary_monitor().get_scale_factor()
+style.load_from_data(re.sub(rb"(\d+)px", lambda m: str(px(int(m[1]))).encode()+b"px", CSS))
+prefs = preferences()
+
+display = screen.get_display()
+monitor = display.get_primary_monitor() or display.get_monitor(0)
+area = monitor.get_workarea()
+scale = monitor.get_scale_factor()
 
 
 def send(*args):
@@ -78,7 +109,7 @@ class Cursor:
         self.win.connect("draw", self.draw)
         self.win.realize()
         self.win.get_window().set_pass_through(True)
-        self.home = (area.x + area.width / 2 - 188, area.y + 22)
+        self.home = (area.x + area.width / 2 - px(188), area.y + px(22))
         self.pos = self.dest = self.home
         self.timer = None
         if not screen.is_composited():
@@ -145,7 +176,7 @@ class Strip:
         self.win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.cursor = Cursor()
         self.capsule = None
-        self.full = False
+        self.full = prefs.get("full", False)
         self.generation = 0
         self.show("idle")
 
@@ -176,7 +207,10 @@ class Strip:
         if resume:
             send("resume")
         else:
-            send("ask", text, self.full)
+            try:
+                send("ask", text, self.full, options())
+            except ValueError as err:
+                self.show("error", str(err))
 
     def button(self, text, action, primary=False):
         b = Gtk.Button(label=text)
@@ -187,6 +221,15 @@ class Strip:
         b.connect("clicked", lambda _: action())
         self.row.pack_start(b, False, False, 0)
         return b
+
+    def settings(self):
+        self.restore()
+        self.win.hide()
+        def reopen():
+            self.full = prefs.get("full", False)
+            self.show("idle")
+        window = Preferences(False, reopen)
+        window.connect("destroy", lambda *_: reopen())
 
     def toggle(self):
         self.full = not self.full
@@ -214,9 +257,9 @@ class Strip:
         row.set_name("idle" if idle else "strip")
         self.win.add(row)
         logo = Gtk.DrawingArea()
-        logo.set_size_request(15, 15)
+        logo.set_size_request(px(15), px(15))
         logo.set_valign(Gtk.Align.CENTER)
-        logo.connect("draw", lambda _, cr: mark(cr, 15))
+        logo.connect("draw", lambda _, cr: mark(cr, px(15)))
         row.pack_start(logo, False, False, 0)
 
         def line(text):
@@ -224,7 +267,7 @@ class Strip:
             label.set_xalign(0)
             label.set_max_width_chars(1)
             label.set_ellipsize(Pango.EllipsizeMode.END)
-            if len(text) > (20 if state == "confirm" else 38):
+            if state == "confirm" and len(text) > 20:
                 label.set_tooltip_text(text)
             self.row.pack_start(label, True, True, 0)
             return label
@@ -253,6 +296,7 @@ class Strip:
             row.pack_start(entry, True, True, 0)
             if state == "ask":
                 self.access = self.button("Full access" if self.full else "Auto", self.toggle, self.full)
+                self.button("⚙", self.settings)
                 self.access.set_tooltip_text("Full access skips risk confirmations. Both modes keep safety rules.")
             else:
                 stop()
@@ -283,7 +327,8 @@ class Strip:
                 row.pack_start(Gtk.Label(label="Full access"), False, False, 0)
             stop()
         elif state == "confirm":
-            ident, question, seconds = data
+            ident, raw, seconds = data
+            question = confirm_question(raw)
             until = time.monotonic() + seconds
             ring = Gtk.DrawingArea()
             ring.set_size_request(22, 22)
@@ -307,11 +352,11 @@ class Strip:
                 self.row.set_name("capsule")
                 self.capsule.add(self.row)
                 x, y = self.cursor.dest
-                width = min(510, area.width)
+                width = min(px(510), area.width)
                 left = x + 32 if x + 32 + width <= area.x + area.width else x - width - 10
                 top = min(area.y + area.height - 44, max(area.y + 48, y + 8))
                 self.capsule.move(round(max(area.x, left)), round(top))
-                self.row.set_size_request(width, 44)
+                self.row.set_size_request(width, px(44))
                 line(question)
                 self.button("Cancel", lambda: send("answer", ident, 0), True)
             yes = self.button("Do it", lambda: None)
@@ -336,7 +381,7 @@ class Strip:
             status = Gtk.Label()
             status.set_markup('<span foreground="#34C46A">✓</span>' if ok else '<span foreground="#E5484D">!</span>')
             row.pack_start(status, False, False, 0)
-            line(("Done: " if ok else "") + data[0])
+            line("Done: " + data[0] if ok else plain_error(data[0]))
             def close():
                 if gen == self.generation:
                     self.show("idle")
@@ -349,8 +394,8 @@ class Strip:
                     GLib.timeout_add(1100, lambda: self.logo.set_opacity(1))
                 return False
             GLib.timeout_add(800, home)
-        width = (132 if self.full else 90) if idle else min(area.width, 420)
-        row.set_size_request(width, 34 if idle else 44)
+        width = min(area.width, px((132 if self.full else 90) if idle else 420))
+        row.set_size_request(width, px(34 if idle else 44))
         self.win.move(area.x + (area.width-width)//2, area.y)
         self.win.show_all()
         logo.set_opacity(.28 if self.cursor.win.get_visible() else 1)
@@ -369,16 +414,15 @@ def read():
     GLib.idle_add(Gtk.main_quit)
 
 
-dialog = Gtk.MessageDialog(buttons=Gtk.ButtonsType.CANCEL, text="Let Flick control this desktop?")
-dialog.format_secondary_text(
-    f"During tasks, Flick sends screen images and controls to {sys.argv[1]} and can click and type. "
-    "Auto asks before risky steps. Full access skips these questions. Press Esc twice to stop.")
-dialog.add_button("Allow", Gtk.ResponseType.OK)
-dialog.set_default_response(Gtk.ResponseType.CANCEL)
-allowed = dialog.run() == Gtk.ResponseType.OK
-dialog.destroy()
-if allowed:
-    Gtk.StyleContext.add_provider_for_screen(screen, style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+def start_strip():
+    global strip
     strip = Strip()
     threading.Thread(target=read, daemon=True).start()
-    Gtk.main()
+
+
+Gtk.StyleContext.add_provider_for_screen(screen, style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+if CONFIG.exists() and prefs.get("provider"):
+    start_strip()
+else:
+    setup = Preferences(True, start_strip)
+Gtk.main()

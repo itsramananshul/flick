@@ -2,14 +2,14 @@ use flick_client_core::{
     backend::{Launcher, Opened},
     privacy::TargetBinding,
 };
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub struct Desktop;
 fn launch(kind: &str, value: &str, target: Option<TargetBinding>) -> Result<(), String> {
     if target.is_some() {
         return Err("off_target_app".into());
     }
-    let status = Command::new("/usr/bin/python3")
+    let status = crate::app::gtk()
         .args(["-I", "-c", include_str!("launch.py"), kind, value])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
