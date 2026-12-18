@@ -63,9 +63,19 @@ def test_nothing_is_claimed_aloud_before_the_look():
 
 
 def test_what_the_model_cannot_confirm_is_said_plainly():
-    brain, _ = live(['drag 1 1 300 300\ndone "ok"\n', 'done "unconfirmed: the table may be off the page"\n'])
+    unsure = 'done "unconfirmed: the table may be off the page"\n'
+    brain, provider = live(['drag 1 1 300 300\ndone "ok"\n', unsure, unsure])
     result = asyncio.run(brain.run("draw it"))
     assert (result.status, result.summary) == ("unverified", "the table may be off the page")
+    assert len(provider.calls) == 3
+    assert "did not take that step" in provider.calls[2]["messages"][1].content, "asked once to try another way"
+
+
+def test_what_is_not_there_is_tried_another_way():
+    unsure = 'done "unconfirmed: the date is not on the page"\n'
+    brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "ok"\n', 'done "there"\n'])
+    result = asyncio.run(brain.run("insert the date"))
+    assert (result.status, result.summary) == ("done", "there")
 
 
 def test_a_replaced_title_is_put_back_and_looked_at_again():

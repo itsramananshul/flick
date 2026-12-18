@@ -3429,16 +3429,22 @@ class Brain:
                     break
                 unsure = UNCONFIRMED.match(summary)
                 if (
-                    not (self._gave_up or unsure or self.cfg.guide)
+                    not (self._gave_up or self.cfg.guide)
                     and turn < self.cfg.max_turns
-                    and GAVE_UP.search(summary)
+                    and (GAVE_UP.search(summary) or (unsure and self._looks))
                 ):
                     self._gave_up = self._looking = True
                     self._stronger()
                     self.print("gave up: asked once to try another way")
                     self._log("done_check", ok=False, reason="gave up")
                     self.feedback.append(
-                        "You wrote that it could not be done. One way that failed is not the end. If another may work "
+                        (
+                            "You could not confirm it. If it may be out of view, scroll to it and look first. If its "
+                            "place is in view and it is not there, the app did not take that step. "
+                            if unsure
+                            else "You wrote that it could not be done. "
+                        )
+                        + "One way that failed is not the end. If another may work "
                         "(the app's menus by name, a keyboard shortcut, its own search or Help, closing or moving the "
                         "app's own panel that is in the way, undoing your own step and starting over), do it now. A "
                         "security or permission prompt of the system is the user's to answer: never press its button. "
