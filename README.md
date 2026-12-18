@@ -241,7 +241,7 @@ To add a Windows PC, use the commands in the [Link guide](docs/link.md#1-pair-on
 
 - **Your voice** becomes text on your own computer once the speech model is downloaded.
 - **Your screen** is sent to the AI you chose while a task runs, along with the names of the buttons and fields on it. The [short commands](#things-to-say) don't need that.
-- **Password fields** are never read. If you've made a password visible on screen, it's in the picture, so hide it first.
+- **Password fields** are never read and are blacked out in every picture. If you've made a password visible on screen, it's in the picture, so hide it first.
 - **API keys** are kept in the Mac's Keychain, or encrypted by Windows.
 - **To share only one app,** turn on Private mode in **Settings > Privacy**. The same page shows what is sent and to which company.
 
