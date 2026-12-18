@@ -546,3 +546,37 @@ def test_an_opened_apps_name_never_changes_the_shared_app_or_the_excluded_apps(m
     opened = [r for r in results if r.command.verb == "open"]
     assert len(opened) == 1 and opened[0].error is None
     assert opened[0].opened_app == ("Other" if mode == "drive" else None)
+
+
+def test_panel_appears_while_planning_a_key(monkeypatch):
+    from dataclasses import replace
+
+    as_brain_host(monkeypatch, "macos")
+    seen, sessions = [], []
+
+    class Planner(FakeProvider):
+        async def stream(self, messages, *a, **kw):
+            seen.append(messages[-1].content)
+            if len(seen) == 1:
+                session = sessions[0]
+                old = session.ring.newest()
+                session.ring.push(replace(old, width=old.width + 100, seq=old.seq + 1, t=session.clock.now()))
+                yield 'press space\ntype "wrong field"\n'
+            else:
+                yield 'done "Checked the new panel"\n'
+
+    monkeypatch.setattr("flick.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    async def run():
+        async with client("drive", platform="macos") as (ws, session):
+            sessions.append(session)
+            session.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="check the panel")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == 'done "Checked the new panel"'
+            await ack(ws, first)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert "window layout changed" in seen[1]

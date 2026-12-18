@@ -82,6 +82,20 @@ def crop_png(frame, a):
 READS_ITS_FRAME = frozenset({"inspect"})
 
 
+def changed_surface(cmd, frame, latest):
+    """A panel opened or the shared region moved while the line was being planned.
+    Keys may go to a different field even when the pointer has not moved.
+    Listed elements are resolved again by the client. Always allow releases.
+    """
+    if cmd.verb not in {"type", "press", "click", "double", "drag", "scroll", "hold"}:
+        return False
+    if frame is None or latest is None or latest is frame:
+        return False
+    return (frame.width, frame.height, frame.meta.get("display")) != (
+        latest.width, latest.height, latest.meta.get("display")
+    )
+
+
 def stale(cmd, frame, latest, now):
     if cmd.verb in ELEMENT_REF_VERBS:
         return False  # the client re-reads the element itself before acting
@@ -595,6 +609,26 @@ class SessionBrain(Brain):
             self._not_run(cmd)
             if assessment:
                 assessment.cancel()
+            return
+        if not self._releasing and s.mode == "drive" and changed_surface(cmd, frame, s.ring.newest()):
+            # An unknown-focus confirmation is too late to repair the plan.
+            # Discard the rest of this turn before posting any of its keys.
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            timing.dispatched_t = self.clock.now()
+            timing.extra["skipped"] = "surface_changed"
+            self._finish_timing(timing)
+            self._done_summary = None
+            self._refused_turn = self._want_picture = True
+            self.interrupt("command rejected")
+            self.feedback.append(
+                "The window layout changed. The last line was not sent. Look at the new picture for a panel "
+                "or dialog and its controls. Check focus before typing. Do not repeat the step that opened it."
+            )
+            if self._recoveries >= MAX_RECOVERIES:
+                self.killswitch.trigger("window layout kept changing")
+            self._recoveries += 1
             return
         if self.refuses_draw(cmd, timing, assessment):
             return  # over a limit or not drawable on this client: no command id, the run goes on
