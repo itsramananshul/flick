@@ -266,7 +266,11 @@ PYTHONPATH=src .venv/bin/python scripts/profile_step.py --runs 5 \
 ```
 
 (`LITELLM_API_KEY` in the environment, `[base_urls] litellm` or
-`FLICK_LITELLM_BASE_URL` set.) Every model gets the same prompt. The run
+`FLICK_LITELLM_BASE_URL` set.) Every model gets the same made-up screen,
+with a new page address in each run: a proxy may keep replies, and LiteLLM
+answered a repeated prompt in about 0.1 s without asking the model. A reply
+that still came from its cache is marked and not timed. The reply limit is
+the app's, 600 tokens (`--max-tokens`). The run
 ends with a ranking, fastest first line first, and marks a model whose
 first line was not a command the parser takes. Pick the fastest one that
 is right every time.
@@ -289,13 +293,30 @@ LiteLLM proxy. Seconds from the request to the end of the task.
 - The 502s came at 01:19:16 (a probe, after 18.4 s), 01:25:00, 01:32:56,
   01:35:10 and 01:38:19, the timeout at 01:41:11 (New York time). Other
   requests to the same model in between were answered.
-- First token over the runs: ChatGPT 2.5 to 32.9 s, glm 2.1 to 39.9 s. A
-  one-word request straight to the proxy took glm 9.3, 2.0 and 0.2 s and
-  `minimax-m3.1-flash` 1.2, 0.9 and 0.8 s.
+- First token over the runs: ChatGPT 2.5 to 32.9 s, glm 2.1 to 39.9 s.
 
-So glm-5.3-flash is quicker when it answers on a short task, and not
-reliable enough to suggest as a default. Whether the 502s follow this model
-or the whole proxy is not known yet: no other model was run beside it.
+Two hours later, 10 rounds of one planner turn (`profile_step.py`'s prompt,
+no screenshot, nothing clicked, each prompt new, the models in random order,
+03:26 to 03:32). Seconds to the first complete command line:
+
+| Model | Median | Slowest | Failures |
+|---|---|---|---|
+| ChatGPT plan | 2.1 | 2.7 | 0 of 10 |
+| opencode/glm-5.3-flash | 2.3 | 2.6 | 0 of 10 |
+| opencode/minimax-m3.1-flash | 2.7 | 7.8 | 0 of 10 |
+| opencode/deepseek-v4.1-flash | 2.8 | 4.1 | 0 of 10 |
+| opencode/qwen3.8-flash | 3.7 | 7.7 | 0 of 10 |
+| opencode/gemini-4-argon | 6.5 | 8.8 | 2 of 10, empty |
+
+- gemini-4-argon's empty replies are the app's 600-token limit: it thinks
+  first, up to 872 tokens in three runs with a limit of 2000, and none of
+  those three was empty.
+- No 502 for any model in these rounds. The earlier ones came in a 20-minute
+  stretch when only glm was asked, so it is still open whether they follow
+  that model or the whole proxy.
+
+So no proxy model was quicker than the ChatGPT plan on this prompt, and
+glm-5.3-flash, the closest, failed too often live to suggest as a default.
 
 ### An answer that says it has started
 

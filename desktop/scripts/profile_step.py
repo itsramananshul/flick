@@ -27,6 +27,11 @@ contains NAME) on the same prompt, with a list at the end, fastest first:
     PYTHONPATH=src .venv/bin/python scripts/profile_step.py --models litellm
     PYTHONPATH=src .venv/bin/python scripts/profile_step.py --all litellm --match flash --match mini --runs 5
 
+Every run's prompt holds a new made-up page address, because a proxy may
+keep replies: LiteLLM answered a repeated prompt in about 0.1 s without
+asking the model. A reply that still came from such a cache (its
+`x-litellm-cache-key` header) is marked and left out of the medians.
+
 `--connect URL` times a TLS connection to a model server and a second
 request on the same connection, with no key and no prompt (a cold against a
 warm connection).
@@ -40,6 +45,7 @@ import json
 import statistics
 import sys
 import time
+import uuid
 from pathlib import Path
 
 from flick.brain.prompt import build_context, system_prompt
@@ -49,14 +55,15 @@ from flick.types import Frame, Message
 
 TASK = "open the downloads page"
 W, H = 1280, 800
+MAX_TOKENS = 600  # what the app asks for (LoopConfig.max_tokens); a model that thinks first spends some of it
 
 
-def made_up_elements() -> list[str]:
+def made_up_elements(page: str = "start") -> list[str]:
     rows = [
         '#1 button "Back" @24,52 28x28',
         '#2 button "Forward" (disabled) @56,52 28x28',
         '#3 button "Reload" @88,52 28x28',
-        '#4 textfield "Address and search bar" = "example.org/start" @520,52 760x30',
+        f'#4 textfield "Address and search bar" = "example.org/{page}" @520,52 760x30',
         '#5 button "Bookmark this tab" @918,52 28x28',
         '#6 button "Extensions" @1180,52 28x28',
         '#7 button "Downloads" @1212,52 28x28',
@@ -79,13 +86,15 @@ def made_up_elements() -> list[str]:
 
 
 def messages() -> tuple[list[Message], float]:
-    """The planner's own prompt for the made-up screen, and how long building it took (ms)."""
+    """The planner's own prompt for the made-up screen, and how long building
+    it took (ms). The screen's page address is new each time, so no cache
+    has the reply; the fixed part of the prompt stays the same, as in the app."""
     t0 = time.perf_counter()
     frame = Frame(jpeg=b"", width=W, height=H, t=1.0, seq=1)
     prompt = system_prompt("pixels", elements=True, platform="macos", app_client=True, draw=False, menu_bar=True)
     context = build_context(
         task=TASK, frame=frame, turn=1, max_turns=sys.maxsize, held="none", confirmed=[], feedback=[],
-        elements=made_up_elements(), picture=False,
+        elements=made_up_elements(uuid.uuid4().hex[:12]), picture=False,
     )
     return [Message("system", prompt), Message("user", context)], (time.perf_counter() - t0) * 1000
 
@@ -134,13 +143,40 @@ async def mock_server(ttft_s: float, tps: float, reply: str) -> tuple[asyncio.Ab
 
 
 # ----------------------------------------------------------------------- one run
-async def one_turn(provider, msgs: list[Message]) -> dict:
+def watch_cache() -> dict:
+    """Note whether the last reply came from a proxy's cache, for the
+    providers that use Flick's shared HTTP client."""
+    from flick.providers import _http
+
+    seen, make = {"cached": False}, _http.client
+
+    async def note(resp) -> None:
+        if resp.request.method == "POST":
+            seen["cached"] = from_cache(resp.headers)
+
+    def client(base_url: str = ""):
+        c = make(base_url)
+        if note not in c.event_hooks["response"]:
+            c.event_hooks = {**c.event_hooks, "response": [*c.event_hooks["response"], note]}
+        return c
+
+    _http.client = client
+    seen["restore"] = lambda: setattr(_http, "client", make)
+    return seen
+
+
+def from_cache(headers) -> bool:
+    """LiteLLM names the cache entry only on a reply it took from there."""
+    return bool(headers.get("x-litellm-cache-key"))
+
+
+async def one_turn(provider, msgs: list[Message], max_tokens: int = MAX_TOKENS) -> dict:
     """ms from the request to: ready (what the provider did before it sent
     anything), headers, the first token, the first complete line, the end."""
     marks: dict[str, float] = {}
     t0 = time.monotonic()
     text = ""
-    async for chunk in provider.stream(msgs, images=[], max_tokens=200):
+    async for chunk in provider.stream(msgs, images=[], max_tokens=max_tokens):
         now = time.monotonic()
         if chunk.strip():
             marks.setdefault("first_token", now)
@@ -161,7 +197,7 @@ async def one_turn(provider, msgs: list[Message]) -> dict:
     return out
 
 
-async def profile(spec: str, runs: int, args, msgs: list[Message]) -> list[dict]:
+async def profile(spec: str, runs: int, args) -> list[dict]:
     cfg = load_config()
     server = None
     if split_spec(spec)[0] == "mock":
@@ -170,6 +206,7 @@ async def profile(spec: str, runs: int, args, msgs: list[Message]) -> list[dict]
         spec = "openai-compatible:mock"
     provider = get_provider(spec, cfg)
     rows = []
+    seen = watch_cache()
     try:
         warm = getattr(provider, "warm", None)
         ready_ms = None
@@ -178,15 +215,19 @@ async def profile(spec: str, runs: int, args, msgs: list[Message]) -> list[dict]
             await warm()
             ready_ms = round((time.monotonic() - t0) * 1000)
         for i in range(runs):
+            seen["cached"] = False
             try:
-                row = await one_turn(provider, msgs)
+                row = await one_turn(provider, messages()[0], args.max_tokens)
             except Exception as exc:
                 row = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+            if seen["cached"]:
+                row["cached"] = True
             if i == 0 and ready_ms is not None:
                 row["warm_up"] = ready_ms
             rows.append(row)
             print(f"  {spec} run {i + 1}: {row}", file=sys.stderr)
     finally:
+        seen["restore"]()
         if server is not None:
             server.close()
         from flick.providers import _http, chatgpt
@@ -221,6 +262,11 @@ def model_names(body) -> list[str]:
     return sorted({str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")})
 
 
+def timed(row: dict) -> bool:
+    """A reply from the model itself: no error, and not out of a proxy's cache."""
+    return "error" not in row and not row.get("cached")
+
+
 def right(row: dict) -> bool:
     """Did the reply start with a command line? (The made-up screen can be
     answered several ways, so only the form is checked.)"""
@@ -239,7 +285,7 @@ def ranking(results: dict[str, list[dict]]) -> str:
     one whose replies were not all command lines is marked."""
     rows = []
     for spec, runs in results.items():
-        good = [r for r in runs if "error" not in r and r.get("first_line") is not None]
+        good = [r for r in runs if timed(r) and r.get("first_line") is not None]
         if good:
             rows.append((statistics.median(r["first_line"] for r in good), spec, all(right(r) for r in good), len(good), len(runs)))
     rows.sort()
@@ -261,13 +307,16 @@ def provider_table(results: dict[str, list[dict]], build_ms: float) -> str:
     head = "| Provider | Warm-up (once) | Request to headers | First token | First complete line | Reply done | Runs |"
     out = [head, "|---|---|---|---|---|---|---|"]
     for spec, rows in results.items():
-        good = [r for r in rows if "error" not in r]
+        good = [r for r in rows if timed(r)]
         warm = next((r["warm_up"] for r in rows if "warm_up" in r), None)
         out.append(
             f"| {spec} | {warm if warm is not None else '-'} | {med([r.get('headers') for r in good])} | "
             f"{med([r.get('first_token') for r in good])} | {med([r.get('first_line') for r in good])} | "
             f"{med([r.get('done') for r in good])} | {len(good)} of {len(rows)} |"
         )
+    cached = [f"{spec} ({n})" for spec, rows in results.items() if (n := sum(bool(r.get("cached")) for r in rows))]
+    if cached:
+        out += ["", "From a proxy's cache, not timed: " + ", ".join(cached) + "."]
     out.append("")
     out.append(f"Prompt build: {build_ms:.1f} ms. All other numbers: ms from the request, median.")
     return "\n".join(out)
@@ -335,6 +384,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("specs", nargs="*", help="provider specs (chatgpt:, claude-code:, litellm:MODEL, mock:)")
     ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--max-tokens", type=int, default=MAX_TOKENS, help="reply limit (default %(default)s, as the app)")
     ap.add_argument("--models", metavar="VENDOR", help="list the models VENDOR's server offers (/v1/models) and stop")
     ap.add_argument("--all", metavar="VENDOR", help="time every model VENDOR's server lists (see --match)")
     ap.add_argument("--match", action="append", default=[], help="with --all: only models whose name contains this (repeatable)")
@@ -357,7 +407,7 @@ def main() -> int:
     if args.specs:
         results = {}
         for spec in args.specs:
-            results[spec] = asyncio.run(profile(spec, args.runs, args, msgs))
+            results[spec] = asyncio.run(profile(spec, args.runs, args))
         chars = sum(len(m.content) for m in msgs)
         print(provider_table(results, build_ms))
         if len(results) > 1:
