@@ -290,4 +290,9 @@ import Testing
     // No speech model here and no service accepted: nothing goes anywhere.
     let none = Disclosure.speech(voiceLocal: false, service: nil)
     #expect(none.contains("nothing you say is sent anywhere") && !none.contains("sent to"))
+    // Wherever the microphone can be on: the loudness of other apps' sound is measured, and stays here.
+    for text in [here, sent] {
+        #expect(text.contains("measures how loud that sound is") && text.hasSuffix("does not leave this Mac."))
+    }
+    #expect(!none.contains("how loud"), "no microphone, nothing measured")
 }

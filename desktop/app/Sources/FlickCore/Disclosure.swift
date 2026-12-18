@@ -159,14 +159,19 @@ public enum Disclosure {
     /// nothing said is sent anywhere, and the microphone hears nothing.
     public static func speech(voiceLocal: Bool, service: String?) -> String {
         if voiceLocal {
-            return "While the microphone is on, what you say is turned into text on this Mac. The sound never leaves it."
+            return "While the microphone is on, what you say is turned into text on this Mac. The sound never leaves it. " + otherSound
         }
         guard let service else {
             return "The microphone needs the speech model on this Mac: download it in Settings > Voice. Until then nothing you say is sent anywhere."
         }
         return "While the microphone is on, the sound of what you say is sent to \(service), which turns it into text. "
-            + "To keep it on this Mac, download the speech model in Settings > Voice."
+            + "To keep it on this Mac, download the speech model in Settings > Voice. " + otherSound
     }
+
+    /// The loudness of other apps' sound, measured while the microphone is
+    /// on (SoundLevel.swift). Said wherever the microphone is described.
+    public static let otherSound = "While the microphone is on and another app plays sound, Flick measures how loud that sound is, "
+        + "so it does not take a video's voice for yours. Only the loudness is used: the sound is not recorded and does not leave this Mac."
 
     /// Who receives per-app notes: the planner only (they go into its prompt),
     /// named as in `recipients`; for the Local model, its server when that is
