@@ -3692,7 +3692,7 @@ class Brain:
                     break
                 unsure = UNCONFIRMED.match(summary)
                 if (unsure and self._looks and not self._gave_up and turn < self.cfg.max_turns) or self._gives_up(
-                    summary, turn, tried=False
+                    f"{self._claim} {summary}", turn, tried=False  # "I couldn't", done "It is still black"
                 ):
                     self._another_way(unsure=bool(unsure))
                     self._done_summary = None

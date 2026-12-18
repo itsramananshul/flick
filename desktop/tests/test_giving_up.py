@@ -18,6 +18,15 @@ def test_a_give_up_is_asked_once_for_another_way():
     assert "One way that failed is not the end" in provider.calls[1]["messages"][1].content
 
 
+def test_a_give_up_said_beside_the_done_counts_too():
+    """Live: say "I couldn't apply the red", done "The title is still black"."""
+    no = 'drag 1 1 9 9\nsay "I couldn\'t apply the red."\ndone "The title is still black."\n'
+    brain, provider = live([no, 'press b\ndone "It is red."\n', 'done "It is red."\n'], early_done_threshold=None)
+    result = asyncio.run(brain.run("make the title red"))
+    assert (result.status, result.summary, brain.said) == ("done", "It is red.", [])
+    assert "One way that failed is not the end" in provider.calls[1]["messages"][1].content
+
+
 def test_a_second_give_up_is_taken():
     brain, provider = live(['press a\ndone "Unable to do it."\n', 'done "Unable to do it."\n'])
     assert asyncio.run(brain.run("make it blue")).summary == "Unable to do it."
