@@ -287,3 +287,60 @@ def test_without_a_key_the_fast_one_is_left_out(monkeypatch):
             return s.planner()
 
     assert asyncio.run(go()) is strong
+
+
+# ------------------------------------------------- a proxy that caches answers
+def text_of(messages):
+    return "\n".join(m.content for m in messages)
+
+
+def test_the_same_request_on_another_screen_is_another_prompt(monkeypatch):
+    """A proxy that caches by the request's text must never answer one screen
+    with the plan made for another."""
+    other = [el(n, "AXButton", name, 10 * n, 10) for n, name in enumerate(("Open", "Save", "Print", "Close", "Undo", "Redo", "Find"), 1)]
+    asked = []
+    for elements in (KEYS, other):
+        fast = FakeProvider("fast", 'press #3\ndone "pressed"\n')
+        asyncio.run(run_task(monkeypatch, "print this page", fast, FakeProvider("strong", 'done "x"\n'), elements=elements))
+        asked.append(text_of(fast.calls[0]["messages"]))
+    assert asked[0] != asked[1]
+    assert '"Share"' in asked[0] and '"Share"' not in asked[1] and '"Undo"' in asked[1]
+
+
+def test_a_second_turn_after_a_step_is_another_prompt(monkeypatch):
+    fast = FakeProvider("fast", ['press #5 "Print"\n', 'done "printed"\n'])
+    asyncio.run(run_task(monkeypatch, "print this page", fast, FakeProvider("strong", 'done "x"\n')))
+    assert len(fast.calls) == 2
+    first, second = (text_of(c["messages"]) for c in fast.calls)
+    assert first != second and "press #5" in second  # what it did is in what it is asked next
+
+
+def test_no_two_requests_to_a_litellm_proxy_are_the_same_text(monkeypatch):
+    """The retry of an unchanged prompt (a step that changed nothing, the
+    same request asked again) is a new text too, so a cache cannot answer it."""
+    monkeypatch.setenv("LITELLM_API_KEY", "sk-test-not-a-key")
+    cfg = Config()
+    cfg.base_urls["litellm"] = "https://proxy.example/v1"
+    p = get_provider("litellm:acme/flash", cfg)
+    a, b = p.payload(MSGS, (), 800), p.payload(MSGS, (), 800)
+    assert a["messages"] != b["messages"] and a["messages"][0] == b["messages"][0] == {"role": "system", "content": "s"}
+    for sent in (a, b):
+        last = sent["messages"][-1]
+        assert last["role"] == "user" and last["content"].startswith("u\n\n[request ")  # at the end: the start still matches
+    assert MSGS[-1].content == "u"  # the brain's own messages are not changed
+
+    class Picture:
+        def data_url(self):
+            return "data:image/png;base64,AAAA"
+
+    c, d = p.payload(MSGS, (Picture(),), 800), p.payload(MSGS, (Picture(),), 800)
+    assert c["messages"][-1]["content"][0] == d["messages"][-1]["content"][0]  # the picture as it was
+    assert c["messages"][-1]["content"][-1]["text"] != d["messages"][-1]["content"][-1]["text"]
+
+
+def test_other_servers_get_the_prompt_as_it_is():
+    cfg = Config()
+    cfg.base_urls["openai-compatible"] = "http://127.0.0.1:8080/v1"
+    p = get_provider("openai-compatible:local", cfg)
+    assert p.payload(MSGS, (), 800) == p.payload(MSGS, (), 800)
+    assert p.payload(MSGS, (), 800)["messages"][-1] == {"role": "user", "content": "u"}

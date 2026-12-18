@@ -3,6 +3,7 @@ server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 
 from __future__ import annotations
 
+import secrets
 from typing import AsyncIterator, Sequence
 from urllib.parse import urlsplit
 
@@ -38,6 +39,37 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         "temperature": 0.2,
         "stream_options": {"include_usage": True},
     }
+
+
+def uncached(payload: dict) -> dict:
+    """The same request with a line of its own at the end of the last user
+    message, so no two requests are the same text. A LiteLLM proxy may cache
+    answers by the request's text: the plan for one screen must never be
+    answered from the cache for an earlier request, and a retry after a step
+    that changed nothing must reach the model. At the end, so the long
+    unchanged start of the prompt still matches the provider's own prompt
+    cache."""
+    line = f"\n\n[request {secrets.token_hex(6)}: an id for this request only, not part of the task]"
+    messages = [dict(m) for m in payload.get("messages", [])]
+    for m in reversed(messages):
+        if m.get("role") != "user":
+            continue
+        content = m.get("content")
+        if isinstance(content, str):
+            m["content"] = content + line
+        elif isinstance(content, list):
+            parts = [dict(part) for part in content]
+            for part in reversed(parts):
+                if part.get("type") == "text":
+                    part["text"] = str(part.get("text", "")) + line
+                    break
+            else:
+                parts.append({"type": "text", "text": line.strip()})
+            m["content"] = parts
+        break
+    else:
+        messages.append({"role": "user", "content": line.strip()})
+    return {**payload, "messages": messages}
 
 
 class OpenAICompatibleProvider:
@@ -86,7 +118,7 @@ class OpenAICompatibleProvider:
             p.update(OLLAMA_THINK_OFF)
         elif self.reasoning_effort:
             p["reasoning_effort"] = self.reasoning_effort
-        return p
+        return uncached(p) if self.vendor == "litellm" else p
 
     async def stream(
         self,
