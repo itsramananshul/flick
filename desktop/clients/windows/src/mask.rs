@@ -83,7 +83,8 @@ struct Known {
     /// The same, or something showed up where nothing was.
     stirred: Option<Instant>,
     doubt: Option<Instant>,
-    in_view: bool,
+    /// How many of them the last picture showed.
+    in_view: usize,
 }
 
 #[derive(Default)]
@@ -248,14 +249,14 @@ impl Masker {
         // still show it.
         self.known.retain(|h, k| {
             let open = windows.iter().any(|w| w.hwnd == *h);
-            hold |= !open && k.in_view;
+            hold |= !open && k.in_view > 0;
             open
         });
         for (i, w) in windows.iter().enumerate() {
             let in_front = &windows[..i];
             if w.fields.is_empty() {
                 // The field is gone: the same.
-                hold |= self.known.remove(&w.hwnd).is_some_and(|k| k.in_view);
+                hold |= self.known.remove(&w.hwnd).is_some_and(|k| k.in_view > 0);
                 continue;
             }
             let Some(area) = intersect(w.rect, picture.bounds()) else {
@@ -294,7 +295,7 @@ impl Masker {
             let doubted = k.doubt.map_or(Duration::ZERO, |t| now - t);
             let height = w.rect[3] - w.rect[1];
             let mut sure = true;
-            k.in_view = false;
+            let before = std::mem::take(&mut k.in_view);
             for (f, (_, look)) in w.fields.iter().zip(&seen) {
                 let size = [f[2] - f[0], f[3] - f[1]];
                 if size[0] <= 0 || size[1] <= 0 {
@@ -309,7 +310,7 @@ impl Masker {
                     sure &= placed && (calm || (!near && (!stirs || doubted >= TWICE)));
                     continue;
                 }
-                k.in_view = true;
+                k.in_view += 1;
                 let settled = stood >= SETTLE && (look.is_some() || quiet);
                 if let Some(look) = look
                     && settled
@@ -322,6 +323,8 @@ impl Masker {
                 sure &= settled || (known && (!large || stood >= TWICE));
             }
             k.seen = seen;
+            // One of them is gone, or has no place any more: the same.
+            hold |= k.in_view < before;
             if sure {
                 k.doubt = None;
                 for f in &w.fields {
@@ -543,6 +546,20 @@ mod tests {
         assert!(run.goes(1000, &[window(&[])], page(0, &[], 0)));
         run.goes(1250, &[window(&[200])], page(0, &[200], 0));
         assert!(!run.goes(1300, &[], page(0, &[200], 0)), "its window closed");
+        // Still in the tree, but without a place.
+        let mut run = Run::new();
+        let mut nowhere = window(&[]);
+        nowhere.fields.push([0; 4]);
+        run.goes(0, &[window(&[200])], page(0, &[200], 0));
+        assert!(!run.goes(50, &[nowhere.clone()], page(0, &[200], 0)));
+        assert!(run.goes(100, &[nowhere], page(0, &[], 0)));
+        // One of two.
+        let mut run = Run::new();
+        let two = [window(&[200, 300])];
+        run.goes(0, &two, page(0, &[200, 300], 0));
+        assert!(run.goes(700, &two, page(0, &[200, 300], 0)));
+        assert!(!run.goes(950, &[window(&[200])], page(0, &[200, 300], 0)));
+        assert!(run.goes(1000, &[window(&[200])], page(0, &[200], 0)));
     }
 
     #[test]

@@ -39,12 +39,17 @@ pub const UNKNOWN: &str = "frame held: the focused element may be a password fie
 /// A field is on the move, or a page still builds its accessibility tree.
 pub const MOVING: &str = "frame held: a password field is moving";
 
+/// Windows asks for an administrator on a screen of its own.
+pub const ADMINISTRATOR: &str = "frame held: Windows asks for an administrator, only the user can answer";
+
 /// One window's answer may take this long.
 const ANSWER: u32 = 1000;
 const SLIVER: i32 = 3;
 /// Chromium builds a page's tree after the first question; a page without
 /// one for this long has none.
 const PAGE_WAIT: Duration = Duration::from_millis(1500);
+/// A tree that was only just built runs behind the page for a moment.
+const PAGE_YOUNG: Duration = Duration::from_millis(250);
 
 /// What was asked of one window, and how it looked then.
 struct Asked {
@@ -85,8 +90,9 @@ pub struct Fields {
     password: IUIAutomationCondition,
     document: IUIAutomationCondition,
     cache: IUIAutomationCacheRequest,
-    /// Windows with a page in them: since when it is asked for, until it is there.
-    pages: HashMap<isize, Option<Instant>>,
+    /// Windows with a page in them: since when it is asked for, and since when
+    /// it is there. None: there, and not new.
+    pages: HashMap<isize, Option<(Instant, Option<Instant>)>>,
     last: HashMap<isize, Asked>,
 }
 
@@ -213,6 +219,8 @@ impl Fields {
                 .and_then(|all| {
                     (0..all.Length()?)
                         .map(|i| all.GetElement(i)?.CachedBoundingRectangle().map(rect))
+                        // On its way onto the page or off it: without a place.
+                        .filter(|r| !r.as_ref().is_ok_and(empty))
                         .collect::<windows::core::Result<Vec<Rect>>>()
                 })
         };
@@ -232,23 +240,30 @@ impl Fields {
 
     /// A page in this window whose tree is not there yet, for a while.
     fn page_wait(&mut self, hwnd: isize, root: isize) -> bool {
-        let since = match self.pages.get(&hwnd) {
+        let (since, came) = match self.pages.get(&hwnd) {
             Some(None) => return false,
             Some(Some(t)) => *t,
-            None if probe::has_child(probe::hwnd(hwnd), PAGE_CLASS) => Instant::now(),
+            None if probe::has_child(probe::hwnd(hwnd), PAGE_CLASS) => (Instant::now(), None),
             None => return false,
         };
         // SAFETY: as in `fields`.
-        let there = unsafe {
-            self.uia
-                .ElementFromHandle(probe::hwnd(root))
-                .and_then(|e| e.FindFirst(TreeScope_Subtree, &self.document))
-                .is_ok()
+        let there = came.is_some()
+            || unsafe {
+                self.uia
+                    .ElementFromHandle(probe::hwnd(root))
+                    .and_then(|e| e.FindFirst(TreeScope_Subtree, &self.document))
+                    .is_ok()
+            };
+        // Just there: the rest of it may still come. At the first question:
+        // another program had it built before, so one more look is enough.
+        let first = !self.pages.contains_key(&hwnd);
+        let came = came.or(there.then(Instant::now));
+        let wait = match came {
+            None => since.elapsed() < PAGE_WAIT,
+            Some(t) => !first && t.elapsed() < PAGE_YOUNG,
         };
-        let wait = !there && since.elapsed() < PAGE_WAIT;
-        self.pages.insert(hwnd, wait.then_some(since));
-        // Just there: the rest of it may still come.
-        wait || there
+        self.pages.insert(hwnd, wait.then_some((since, came)));
+        wait || (there && first)
     }
 
     /// The password field with the keyboard, and the window it is in.
