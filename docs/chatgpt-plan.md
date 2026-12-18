@@ -14,8 +14,26 @@ and plans the same turn again; the task does not fail. What worked is kept for
 the rest of the session.
 
 The model in use is shown in Settings. The brain reports it once the provider
-is ready, as `model` in `computer.label.updated`; a client that does not know
-the field ignores it.
+is ready, and again after a task when it has changed, as `model` in
+`computer.label.updated`; a client that does not know the field ignores it.
+
+The list is kept between starts (`chatgpt-models.json` in the data folder): the
+last good one is used at once and asked for again in the background. An empty or
+late answer is never kept; the step then runs on the plan's default and the next
+one looks again.
+
+## Before the first step
+
+The brain starts Codex when it starts itself, and again when the process has
+gone, so a request does not wait for it. Which features to turn off is asked
+once per Codex build (`chatgpt-features.json`), not once per request.
+
+Only the first step of a task, which opens a new thread, is ever silent for many
+seconds: of 162 first steps 9 took over 4 s to the first line and 3 over 8 s; of
+687 later steps in an open turn none took over 5.2 s. So when a first step has
+written nothing for 4 s, Flick asks a second time and uses whichever answers
+first. The other one is stopped before any line is passed on, so no line can run
+twice. It costs one more request in about one task in twenty.
 
 ## What the tier costs
 

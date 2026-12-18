@@ -387,6 +387,7 @@ class Session:
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
+        self.model_told = ""  # the plan's model the client was last told
         self.spec = None  # a request being planned on its early transcript (Speculation)
         self._spec_drops = set()  # dropped ones still winding down (they hold the acting lock until then)
         self.warmed_at = 0.0  # monotonic time of the last warm-up (rewarm)
@@ -596,13 +597,15 @@ class Session:
         app-server, or the fast planner's connection."""
         return split_spec(self.cfg.provider)[0] in WARM_VENDORS or bool(getattr(self.cfg, "fast_provider", ""))
 
-    def rewarm(self):
+    def rewarm(self, now_too=False):
         """Get the planner ready now, unless that was done a moment ago:
-        when the session opens, and again when the user starts to speak."""
+        when the session opens, and again when the user starts to speak.
+        `now_too` (after a task): also then, because the plan's model may
+        have become known, or changed, since the app was told."""
         now = time.monotonic()
         if not self.warms() or (self.warming is not None and not self.warming.done()):
             return
-        if self.warmed_at and now - self.warmed_at < REWARM_EVERY_S:
+        if not now_too and self.warmed_at and now - self.warmed_at < REWARM_EVERY_S:
             return
         self.warmed_at = now
         try:
@@ -622,7 +625,9 @@ class Session:
             warm = getattr(planner, "warm", None)
             if callable(warm):
                 await warm()
-                if model := getattr(planner, "model_used", ""):
+                model = str(getattr(planner, "model_used", "") or "")
+                if model and model != self.model_told:
+                    self.model_told = model
                     await self.emit("computer.label.updated", label=self.status, model=model[:128])
         except asyncio.CancelledError:
             raise
@@ -2287,6 +2292,7 @@ class Session:
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
+                    self.rewarm(now_too=True)  # tells the app the model, if it only became known now
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)
                 self.guide_history.append((t.title[:300], shown[:600] or "(nothing)"))

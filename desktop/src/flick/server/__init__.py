@@ -26,7 +26,7 @@ from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgra
 
 from ..link.runtime import running as link_running
 from .dispatch import DryRunOnly, MissingKey
-from .session import Session
+from .session import WARM_VENDORS, Session
 
 
 def socket_path(port):
@@ -276,6 +276,33 @@ def ws_logger() -> logging.Logger:
     return log
 
 
+# How often the brain looks whether the planner's local process still runs,
+# and the longest wait between tries when it does not start.
+KEEP_READY_S = 20.0
+KEEP_READY_MAX_S = 600.0
+
+
+async def keep_ready(cfg):
+    """With a planner that runs as a local process (Codex), start it with the
+    brain and start it again when it has gone, so no request waits for that:
+    it takes a second on a Mac and up to five on Windows. Nothing about the
+    screen is sent. A start that fails (not installed, not signed in) is
+    tried less and less often; the first request reports why, as before."""
+    from ..providers import chatgpt, get_provider, split_spec
+
+    wait = KEEP_READY_S
+    while True:
+        try:
+            if split_spec(cfg.provider)[0] in WARM_VENDORS and not chatgpt.running():
+                await get_provider(cfg.provider, cfg).warm()
+            wait = KEEP_READY_S
+        except Exception as exc:
+            if wait == KEEP_READY_S:
+                print(f"planner not ready yet: {type(exc).__name__}", file=sys.stderr, flush=True)
+            wait = min(wait * 2, KEEP_READY_MAX_S)
+        await asyncio.sleep(wait)
+
+
 async def serve(host, port, cfg):
     hub = Hub(cfg, owner_token=take_owner_token())
     path = socket_path(port)
@@ -288,7 +315,7 @@ async def serve(host, port, cfg):
         try:
             # Flick Link (docs/link.md): serves paired devices only while turned on in Settings.
             async with control, link_running(hub):
-                await asyncio.Future()
+                await keep_ready(cfg)
         finally:
             if sys.platform != "win32":
                 path.unlink(missing_ok=True)

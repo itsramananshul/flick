@@ -358,6 +358,52 @@ def available_features(codex: str, run: Callable[..., Any] = _run) -> set[str]:
     return {line.split()[0] for line in r.stdout.splitlines() if line.strip()}
 
 
+# What this Codex can turn off, by its binary (path, time, size): the answer
+# cannot change while the file does not, and every request makes a provider.
+_FEATURES: dict[tuple, set[str]] = {}
+
+
+def cached_features(codex: str, run: Callable[..., Any], cache: Path | None) -> set[str]:
+    """`available_features`, asked once per Codex binary. Every request used to
+    start a `codex features list` process of its own (0.1 s on a Mac, seconds
+    on a Windows PC). Kept next to the MCP server list across restarts; when
+    the app-server then refuses to start, both are asked again."""
+    if cache is None:
+        return available_features(codex, run)
+    try:
+        exe = os.stat(codex)
+    except OSError:
+        return available_features(codex, run)
+    key = (str(codex), exe.st_mtime_ns, exe.st_size)
+    where = cache.with_name("chatgpt-features.json")
+    if (str(where), *key) in _FEATURES and where.exists():
+        return _FEATURES[(str(where), *key)]
+    found: set[str] = set()
+    try:
+        kept = json.loads(where.read_text(encoding="utf-8"))
+        if isinstance(kept, dict) and kept.get("key") == list(key) and isinstance(kept.get("features"), list):
+            found = {f for f in kept["features"] if isinstance(f, str)}
+    except (OSError, ValueError):
+        pass
+    if not found:
+        found = available_features(codex, run)
+        _keep(where, {"key": list(key), "features": sorted(found)} if found else None)
+    if found:
+        _FEATURES[(str(where), *key)] = found
+    return found
+
+
+def _keep(path: Path | None, data: Any) -> None:
+    """Write a small cache file; failing only makes the next start slower."""
+    if path is None or data is None:
+        return
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
 MCP_LIST_FAILED = "could not list Codex MCP servers, so Flick cannot turn them off"
 
 
@@ -432,7 +478,7 @@ def launch_argv(codex: str, run: Callable[..., Any] = _run, cache: Path | None =
     """The locked-down `codex app-server` command line. Raises ProviderError when
     this Codex cannot be locked down (fail closed). `cache`: where the MCP
     server list may be kept (`cached_mcp_server_names`)."""
-    features = available_features(codex, run)
+    features = cached_features(codex, run, cache)
     missing = [f for f in REQUIRED_DISABLED if f not in features]
     if missing:
         raise ProviderError(
@@ -605,6 +651,19 @@ class ProcessTransport(Transport):
 
 
 # ------------------------------------------------------------------ JSON-RPC client
+# How long the very first step waits for the plan's model list, when no earlier
+# list is kept.
+MODELS_WAIT_S = 3.0
+
+
+def _kept_models(path: Path | None) -> list[dict]:
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8")) if path is not None else []
+    except (OSError, ValueError):
+        return []
+    return [m for m in kept if isinstance(m, dict) and m.get("id")] if isinstance(kept, list) else []
+
+
 class CodexClient:
     """JSON-RPC client for `codex app-server`. Routes server requests and
     notifications to the thread they belong to."""
@@ -618,6 +677,8 @@ class CodexClient:
         self.closed = False
         self.account: dict | None = None
         self._models: list[dict] | None = None
+        self._asking_models: asyncio.Task | None = None
+        self._models_waited = False
         # (the user's model, fast tier wanted) -> the (model, tier) to ask
         # for: every task has its own provider, so what Codex refused once is
         # remembered here.
@@ -651,26 +712,43 @@ class CodexClient:
         except RuntimeError:
             pass  # the event loop is already shutting down
 
-    async def models(self) -> list[dict]:
-        """The plan's models with their service tiers (`model/list`), asked
-        once per app-server. Empty when this Codex cannot say: then nothing
-        but the plan's own default is asked for."""
-        if self._models is None:
-            found: list[dict] = []
-            cursor = None
-            try:
-                for _ in range(5):  # pages
-                    page = await self.request("model/list", {"cursor": cursor} if cursor else {}, timeout=3)
-                    data = page.get("data") if isinstance(page, dict) else None
-                    found += [m for m in data or [] if isinstance(m, dict)]
-                    cursor = page.get("nextCursor") if isinstance(page, dict) else None
-                    if not cursor:
-                        break
-            except ProviderError:
-                if self.closed:
-                    raise
-            self._models = found
-        return self._models
+    async def models(self, last: Path | None = None) -> list[dict]:
+        """The plan's models with their service tiers (`model/list`). The last
+        list this computer got is kept in `last` and used at once, while
+        Codex is asked again in the background. Without one, the first caller
+        waits up to MODELS_WAIT_S; an answer that comes later counts from
+        then on. Empty means not known yet, and is never kept."""
+        if self._models is not None:
+            return self._models
+        if self._asking_models is None or self._asking_models.done():
+            self._asking_models = asyncio.create_task(self._ask_models(last))
+        if kept := _kept_models(last):
+            return kept
+        if not self._models_waited:
+            self._models_waited = True
+            await asyncio.wait({self._asking_models}, timeout=MODELS_WAIT_S)
+        return self._models or []
+
+    async def _ask_models(self, last: Path | None) -> None:
+        found: list[dict] = []
+        cursor = None
+        try:
+            for _ in range(5):  # pages
+                page = await self.request("model/list", {"cursor": cursor} if cursor else {}, timeout=60)
+                data = page.get("data") if isinstance(page, dict) else None
+                found += [m for m in data or [] if isinstance(m, dict)]
+                cursor = page.get("nextCursor") if isinstance(page, dict) else None
+                if not cursor:
+                    break
+        except ProviderError:
+            return  # asked again at the next step
+        if not found:
+            return
+        found = [{k: m[k] for k in ("id", "model", "isDefault", "inputModalities", "serviceTiers") if k in m} for m in found]
+        if self._models is None and _kept_models(last) not in ([], found):
+            self.settled.clear()  # the plan's models changed: choose again
+        self._models = found
+        _keep(last, found)
 
     async def _read_loop(self) -> None:
         try:
@@ -780,6 +858,12 @@ async def shared_client(
             raise
         _CLIENTS[key] = client
         return client
+
+
+def running() -> bool:
+    """Is an app-server of this process up, on this event loop?"""
+    loop = asyncio.get_running_loop()
+    return any(not c.closed and c.loop is loop for c in _CLIENTS.values())
 
 
 async def close_all() -> None:
@@ -932,6 +1016,22 @@ _BUSY_KINDS = {"serverOverloaded"}
 _REFUSED_KINDS = {"modelNotFound", "badRequest", "flexUnavailable", "policyCapacityUnavailable"}
 
 
+# When a new thread stays silent, the step is asked a second time after
+# SECOND_AFTER_S (new threads on a Mac: median 2.0 s, 9 of 162 over 4 s, 3 over
+# 8 s; the steps of an open turn: none of 687 over 5.2 s), and both get
+# SECOND_WAIT_S more.
+SECOND_AFTER_S = 4.0
+SECOND_WAIT_S = 6.0
+
+# What a turn can answer with, besides a tool call: its words, or its end.
+_ANSWERS = {"item/agentMessage/delta", "turn/completed", "error"}
+
+
+def _failed(msg: dict | None) -> bool:
+    """The turn ended, or Codex stopped, without an answer."""
+    return msg is None or ("id" not in msg and msg.get("method") in ("turn/completed", "error"))
+
+
 class _NotAllowed(ProviderError):
     """Codex started something other than Flick's one tool: the task stops."""
 
@@ -982,6 +1082,7 @@ class ChatGPTProvider:
         turn_timeout_s: float = 45.0,
         first_line_s: float = 8.0,
         idle_gap_s: float = 15.0,
+        second_after_s: float = 0.0,
         end_after_call: bool = False,
         fast_tier: bool = True,
         keep_turn: bool = False,
@@ -1025,12 +1126,18 @@ class ChatGPTProvider:
         # task like the first.
         self._silent_last = False
         self.idle_gap_s = idle_gap_s
+        # Ask a silent first step a second time after this long (0: never).
+        self.second_after_s = second_after_s
+        self.second_requests = 0
         self.timing = StreamTiming()
 
     def _names_cache(self) -> Path | None:
         # Beside the work folder, never in it: that folder is the model's
         # working directory and holds nothing.
         return Path(self.workdir).with_name("chatgpt-mcp-servers.json") if self.workdir else None
+
+    def _models_file(self) -> Path | None:
+        return Path(self.workdir).with_name("chatgpt-models.json") if self.workdir else None
 
     def _launch(self) -> list[str]:
         if self._argv is None:
@@ -1052,8 +1159,9 @@ class ChatGPTProvider:
         except ProviderError:
             if not kept or cache is None:
                 raise
-            # The kept MCP server list may no longer match this Codex: ask it again.
+            # What was kept may no longer match this Codex: ask it again.
             cache.unlink(missing_ok=True)
+            cache.with_name("chatgpt-features.json").unlink(missing_ok=True)
             self._argv = None
             argv = await asyncio.to_thread(self._launch)
             client = await shared_client(argv, self.workdir, self._factory)
@@ -1071,17 +1179,23 @@ class ChatGPTProvider:
         """Pick the model and tier once, from the plan's own list."""
         key = (self.model, self.fast_tier)
         if key not in client.settled:
-            models = {str(m.get("id") or m.get("model") or ""): m for m in await client.models()}
+            models = {str(m.get("id") or m.get("model") or ""): m for m in await client.models(self._models_file())}
             ask = self.model
             if not ask and "image" in (models.get(PREFERRED_MODEL, {}).get("inputModalities") or ()):
                 ask = PREFERRED_MODEL
             tiers = models.get(ask or self._plan_default(models), {}).get("serviceTiers") or ()
             fast = self.fast_tier and any(isinstance(t, dict) and t.get("id") == FAST_TIER for t in tiers)
-            client.settled[key] = (ask, FAST_TIER if fast else "")
-        self._ask_model, self._ask_tier = client.settled[key]
+            choice = (ask, FAST_TIER if fast else "")
+            if models:  # not known yet: this step runs on the plan's default, the next one looks again
+                client.settled[key] = choice
+            if not self.model_used:
+                self.model_used, self.tier_used = ask or self._plan_default(models), choice[1]
+        else:
+            choice = client.settled[key]
+        self._ask_model, self._ask_tier = choice
         if not self.model_used:
             self.model_used = self._ask_model or self._plan_default(
-                {str(m.get("id") or ""): m for m in await client.models()}
+                {str(m.get("id") or ""): m for m in await client.models(self._models_file())}
             )
             self.tier_used = self._ask_tier
 
@@ -1250,6 +1364,7 @@ class ChatGPTProvider:
             if task is not None:
                 task.client, task.thread_id, task.queue, task.instructions = client, thread_id, queue, instructions
                 task.news(items)  # from here on it has this list
+        heard: deque[dict | None] = deque()  # read while two requests raced, handled first below
         finished = False
         keep = False  # the thread stays open for the task's next step
         sent_lines = 0
@@ -1272,6 +1387,15 @@ class ChatGPTProvider:
             # wait_for: on Python 3.11, wait_for drops a cancel that lands as
             # the message arrives, and the brain then waits forever for a
             # turn it cancelled (an early done during the Codex turn).
+            if not goes_on and self.second_after_s:
+                won = await self._first_to_answer(client, (thread_id, turn_id, queue), instructions, items, task, heard)
+                if not heard and not self._silent_last:
+                    self._silent_last = True
+                    raise ProviderBusy(f"ChatGPT wrote nothing within {self.second_after_s + SECOND_WAIT_S:.0f} s, asked twice")
+                if won[0] != thread_id:
+                    thread_id, turn_id, queue = won
+                    if task is not None:
+                        task.thread_id, task.queue = thread_id, queue
             now = asyncio.get_running_loop().time()
             deadline = now + self.turn_timeout_s
             first_s = 0.0 if self._silent_last else self.first_line_s
@@ -1294,7 +1418,7 @@ class ChatGPTProvider:
                     raise TimeoutError
                 try:
                     async with asyncio.timeout_at(until):
-                        msg = await queue.get()
+                        msg = heard.popleft() if heard else await queue.get()
                 except TimeoutError:
                     if gap_by is not None and until == gap_by and until < deadline:
                         break
@@ -1412,6 +1536,74 @@ class ChatGPTProvider:
                     client.stop_turn(thread_id, turn_id)
             self.timing.mark_done()
 
+    async def _first_to_answer(
+        self,
+        client: CodexClient,
+        first: tuple[str, str, asyncio.Queue],
+        instructions: str,
+        items: list[dict],
+        task: PlanTask | None,
+        heard: deque,
+    ) -> tuple[str, str, asyncio.Queue]:
+        """The request that plans this step. A new thread now and then stays
+        silent for 8 s and more while another answers in 2: when nothing has
+        come after `second_after_s`, the same step is asked once more and the
+        first of the two to answer plans it. The other one is stopped here,
+        before any line of either went out, so no line can run twice. What
+        was read from the winner goes to `heard`."""
+
+        async def answer(queue: asyncio.Queue, read: list) -> None:
+            while True:
+                msg = await queue.get()
+                read.append(msg)
+                if msg is None or "id" in msg or msg.get("method") in _ANSWERS:
+                    return
+                try:
+                    self._check_item(msg)
+                except _NotAllowed:
+                    return  # handled at once, like an answer: the step is stopped
+
+        async def again() -> tuple[str, str, asyncio.Queue]:
+            thread_id = await self._start_thread(client, instructions, bool(task and task.strong))
+            queue = client.subscribe(thread_id)
+            other[0] = (thread_id, "", queue)
+            turn = await client.request("turn/start", self._turn_params(thread_id, items))
+            other[0] = (thread_id, str(((turn or {}).get("turn") or {}).get("id") or ""), queue)
+            await answer(queue, read2)
+            return other[0]
+
+        read1: list[dict | None] = []
+        read2: list[dict | None] = []
+        other: list[tuple[str, str, asyncio.Queue] | None] = [None]
+        one = asyncio.ensure_future(answer(first[2], read1))
+        two: asyncio.Future | None = None
+        winner, read = first, read1
+        try:
+            await asyncio.wait({one}, timeout=self.second_after_s)
+            if not one.done():
+                self.second_requests += 1
+                two = asyncio.ensure_future(again())
+                await asyncio.wait({one, two}, timeout=SECOND_WAIT_S, return_when=asyncio.FIRST_COMPLETED)
+                if not one.done() and two.done() and two.exception() is not None:
+                    await asyncio.wait({one}, timeout=SECOND_WAIT_S)  # the second never got going
+                elif not one.done() and two.done() and not _failed(read2[-1]):
+                    winner, read = two.result(), read2
+                elif one.done() and _failed(read1[-1]) and not (two.done() and two.exception()):
+                    await asyncio.wait({two}, timeout=SECOND_WAIT_S)
+                    if two.done() and two.exception() is None and not _failed(read2[-1]):
+                        winner, read = two.result(), read2
+            heard.extend(read)
+            return winner
+        finally:
+            for waiting in (one, two):
+                if waiting is not None and not waiting.done():
+                    waiting.cancel()
+            await asyncio.gather(*(w for w in (one, two) if w is not None), return_exceptions=True)
+            loser = first if winner is not first else other[0]
+            if loser is not None:
+                client.unsubscribe(loser[0])
+                client.stop_turn(loser[0], loser[1])
+
     @staticmethod
     async def _deny(client: CodexClient, msg: dict) -> None:
         method = msg.get("method")
@@ -1432,5 +1624,6 @@ def create(model: str, config: Any) -> ChatGPTProvider:
         effort=getattr(config, "codex_effort", "low"),
         fast_tier=getattr(config, "codex_fast_tier", True),
         end_after_call=True,
+        second_after_s=SECOND_AFTER_S,
         keep_turn=getattr(config, "codex_keep_turn", True),
     )

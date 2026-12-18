@@ -171,3 +171,79 @@ def test_other_planners_start_nothing(monkeypatch):
     for provider in ("fake:demo", "openai:gpt-6-luna", "openrouter:google/gemini-3.1-flash-lite"):
         assert asyncio.run(session(Hub(Config(provider=provider, decider="fake")), work)) is None
     assert built == []
+
+
+def test_codex_starts_with_the_brain_and_again_when_it_has_gone(codex, monkeypatch):
+    from flick import server
+
+    monkeypatch.setattr(server, "KEEP_READY_S", 0.05)
+    cfg = Config(provider="chatgpt:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
+
+    async def go():
+        job = asyncio.create_task(server.keep_ready(cfg))
+        try:
+            async with asyncio.timeout(10):
+                while not chatgpt.running():
+                    await asyncio.sleep(0.02)
+                await asyncio.sleep(0.2)
+                assert len(app_servers(codex)) == 1, "one, however often it looks"
+                await next(iter(chatgpt._CLIENTS.values())).close()
+                while not chatgpt.running():
+                    await asyncio.sleep(0.02)
+            assert len(app_servers(codex)) == 2
+        finally:
+            job.cancel()
+            await chatgpt.close_all()
+
+    asyncio.run(go())
+
+
+def test_no_other_planner_starts_a_process_and_a_failed_start_is_tried_less_often(monkeypatch, capsys):
+    from flick import providers, server
+
+    slept, made = [], []
+
+    async def nap(seconds):
+        slept.append(seconds)
+        if len(slept) == 4:
+            raise asyncio.CancelledError
+
+    def get(spec, cfg):
+        made.append(spec)
+        raise RuntimeError("no codex")
+
+    monkeypatch.setattr(server.asyncio, "sleep", nap)
+    monkeypatch.setattr(providers, "get_provider", get)
+    for spec, waits, tries in (("fake", [20, 20, 20, 20], 0), ("chatgpt", [40, 80, 160, 320], 4)):
+        slept.clear(), made.clear()
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(server.keep_ready(SimpleNamespace(provider=spec)))
+        assert slept == waits and len(made) == tries
+    assert capsys.readouterr().err.count("planner not ready yet") == 1
+
+
+def test_the_app_is_told_the_model_once_it_is_known(codex):
+    from flick.server.session import Session
+
+    told = []
+    planner = SimpleNamespace(model_used="")
+
+    async def warm():
+        pass
+
+    async def emit(kind, **kw):
+        told.append(kw.get("model"))
+
+    planner.warm = warm
+    s = SimpleNamespace(planner=lambda: planner, emit=emit, status="Listening", model_told="")
+
+    async def go():
+        await Session.warm_provider(s)  # the plan has not said yet
+        planner.model_used = "a"
+        await Session.warm_provider(s)
+        await Session.warm_provider(s)
+        planner.model_used = "b"  # Codex refused the first one
+        await Session.warm_provider(s)
+
+    asyncio.run(go())
+    assert told == ["a", "b"]

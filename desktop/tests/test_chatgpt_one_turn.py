@@ -27,6 +27,8 @@ class Codex:
         if not self.script:
             return
         step = self.script.pop(0)
+        if not step:
+            return  # silent
         if step and isinstance(step[0], dict):
             for m in step:
                 await self.t.from_codex.put(m)
@@ -79,7 +81,7 @@ def screen(turn, elements=("#1 button \"Go\" @5,5 4x4",), system="RULES"):
     return [Message("system", system), Message("user", text)]
 
 
-def play(script, steps, refuse=()):
+def play(script, steps, refuse=(), **provider):
     """`steps(task, read)` runs against a provider whose Codex follows `script`."""
 
     async def go():
@@ -87,7 +89,7 @@ def play(script, steps, refuse=()):
         codex = Codex(t, script, refuse)
         peer = asyncio.create_task(codex.run())
         p = chatgpt.ChatGPTProvider(
-            "", argv=["codex"], transport_factory=lambda argv, cwd: t, end_after_call=True, keep_turn=True
+            "", argv=["codex"], transport_factory=lambda argv, cwd: t, end_after_call=True, keep_turn=True, **provider
         )
 
         async def read(messages, images=()):
@@ -252,3 +254,49 @@ def test_a_stuck_fast_model_hands_the_task_to_the_plans_default(picked):
         assert len(starts) == 1, "a model the user picked stays"
     else:
         assert len(starts) == 2 and "model" not in starts[1] and "serviceTier" not in starts[1]
+
+
+# ------------------------------------------------ a silent first step is asked twice
+LATE = {"second_after_s": 0.05}
+
+
+def test_a_silent_new_thread_is_asked_again_and_the_first_answer_plans_the_step():
+    async def steps(task, read):
+        assert await read(screen(1)) == ["press #1\n"]
+        assert await read(screen(2)) == ['done "ok"\n'], "goes on in the thread that answered"
+
+    sent, codex = play([[], ["press #1"], ['done "ok"']], steps, **LATE)
+    assert methods(sent)[:4] == ["thread/start", "turn/start", "thread/start", "turn/start"]
+    stopped = [m["params"]["threadId"] for m in sent if m.get("method") == "turn/interrupt"]
+    assert stopped[0] == "T1", "the silent one is stopped"
+    assert codex.threads == 2
+
+
+def test_a_quick_answer_is_asked_once():
+    async def steps(task, read):
+        assert await read(screen(1)) == ["press #1\n"]
+
+    sent, _ = play([["press #1"]], steps, **LATE)
+    assert methods(sent)[:2] == ["thread/start", "turn/start"] and methods(sent).count("thread/start") == 1
+
+
+def test_the_late_answer_of_the_stopped_request_never_runs():
+    late = [call(901, "c1", ["press #9"], "T1"), call(902, "c2", ["press #1"], "T2")]
+
+    async def once(task, read):
+        got = await read(screen(1))
+        assert got in (["press #9\n"], ["press #1\n"]), "one of them, never both"
+
+    sent, _ = play([[], late], once, **LATE)
+    assert methods(sent).count("turn/interrupt") == 2, "the other one stopped at once, the winner at the end"
+
+
+def test_both_silent_is_busy(monkeypatch):
+    monkeypatch.setattr(chatgpt, "SECOND_WAIT_S", 0.05)
+
+    async def steps(task, read):
+        with pytest.raises(chatgpt.ProviderBusy, match="asked twice"):
+            await read(screen(1))
+
+    sent, _ = play([[], []], steps, **LATE)
+    assert methods(sent).count("turn/interrupt") == 2
