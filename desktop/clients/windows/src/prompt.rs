@@ -72,8 +72,8 @@ mod tests {
         assert_eq!(of(app), Some(Prompt::Secret));
         // Anyone can give a file that name, not put it there.
         for other in [
-            r"C:\Users\me\Downloads\smartscreen.exe",
-            r"C:\Users\me\Windows\System32\smartscreen.exe",
+            r"D:\Downloads\smartscreen.exe",
+            r"D:\Windows\System32\smartscreen.exe",
             r"C:\Windows\Temp\smartscreen.exe",
             r"C:\Windows\System32\spool\drivers\consent.exe",
             r"C:\WindowsFake\System32\consent.exe",
