@@ -126,7 +126,7 @@ the model's, as before.
 | "search for X", "google X", "look up X" | address bar, the words, forward delete (drops the autocomplete), return | a browser is in front; not "search X for Y", "search in this page" |
 | "close tab" | cmd+W / ctrl+W | a browser is in front. Auto asks first, Full access does not. |
 | "copy", "paste", "cut", "select all", "redo" | the chord | said alone ("copy that" yes, "copy the first paragraph" no) |
-| "pause", "play", "resume", "pause the video" | the play/pause media key | the Mac, for now (Windows notes below). "play some jazz" is a task. |
+| "pause", "play", "resume", "pause the video" | the play/pause media key | the Mac and Windows (Linux has no such key yet). "play some jazz" is a task. |
 | "hi", "hello", "thanks", "how are you" | the reply, spoken and shown | said alone. "hi, open Safari" is the request. |
 
 New tab, back, forward, reload, scroll, volume, open, switch and type were
@@ -255,22 +255,23 @@ the app. A field in Settings beside the provider keys is the missing piece.
 The brain is shared, so the ChatGPT turn ending with its tool call, the
 fast planner, the kept connection, the element press, search, close tab and
 the clipboard chords, and planning early all apply to Windows with no
-client change. What the Windows client needs:
+client change. The Windows client's side:
 
-1. **The play/pause key.** `press playpause` is new. The brain's tables
-   have it (`act/keys.py`, `act/windows.py` as `VK_MEDIA_PLAY_PAUSE`, 0xB3)
-   and so do the Rust line parser and its fixture
-   (`clients/brain/lines/src/keys.rs`; edited on a Mac without cargo, so
-   not compiled or formatted there). Still to add: `("playpause", 0xB3)`
-   and the extended-key entry in `clients/windows/src/keys.rs`, and
-   XF86AudioPlay (0x1008ff14) in `clients/linux/src/keysyms.rs`. Then let
-   `instant.match` return it on Windows too: it is limited to macOS by one
-   condition in `instant.py`, so that Windows is not sent a key name its
-   client refuses.
-2. **"search for X"** types into the address bar with
-   `ctrl+l`. Edge and Chrome take it; check that the forward delete after
-   the typed words drops the inline autocomplete there as it does in Chrome
-   on the Mac.
+1. **The play/pause key**: done. The client posts `VK_MEDIA_PLAY_PAUSE`
+   (0xB3, an extended key) and `instant.match` returns it on Windows. Live
+   in Chrome: "pause", "play", "pause the video" and "resume" each stopped
+   or started the page's audio, with no model. The key goes to the media
+   session Windows has as current, which may not be the app in front.
+   Linux still needs XF86AudioPlay (0x1008ff14) in
+   `clients/linux/src/keysyms.rs`.
+2. **"search for X"**: done. Live in Chrome and Edge, each with
+   wikipedia.org visited before: typing "wikip" completes to
+   wikipedia.org, and "search for wikip" still searched for "wikip" (1.6 s
+   and 2.0 s, no model): the forward delete drops the autocomplete. Like
+   "new tab" and "close tab", it needs the app in front: the client names
+   it only in a session bound to an app, which the hotkey starts. A
+   whole-screen session (`--task` without `--private`) never names it, so
+   there these requests go to the model.
 3. **Planning early needs the early transcript**, which exists only for
    speech-to-text that stays on the computer (`stt_early = auto`). With a
    cloud speech service on Windows nothing changes unless `stt_early = on`.
@@ -279,6 +280,10 @@ client change. What the Windows client needs:
    `scripts/profile_step.py chatgpt:` runs on Windows as it is and shows
    whether the time is in the app-server's start, the first byte or the
    model.
+
+5. **"open wikipedia.org"** does not work on Windows: the brain sends the
+   address, and the client opens apps by their Start-menu name only
+   (`open_not_found`). Not changed here.
 
 ## Where the code is
 
