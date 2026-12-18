@@ -55,7 +55,7 @@ SCRIPT_HELD = "move 10 72\nhold mouse\nmove 70 74\n"
 @pytest.mark.parametrize(
     "script, step_done",
     [
-        ([SCRIPT_HELD + 'done "dragged"\n'], 1.0),  # done, verified
+        ([SCRIPT_HELD + 'done "dragged"\n', 'done "dragged"\n'], 1.0),  # done, verified
         ([SCRIPT_HELD, 'done "x"\n'], 1.0),  # early done after the turn that held it
     ],
 )
@@ -80,7 +80,7 @@ def test_a_repeat_guarded_run_still_lets_go_where_the_mouse_went_down(monkeypatc
 
 
 def test_a_run_that_released_the_mouse_itself_sends_nothing_more(monkeypatch):
-    ran, asked = run(monkeypatch, [REPORT, DELETE], ['move 10 72\nhold mouse\nmove 20 72\nrelease mouse\ndone "x"\n'])
+    ran, asked = run(monkeypatch, [REPORT, DELETE], ['move 10 72\nhold mouse\nmove 20 72\nrelease mouse\ndone "x"\n', 'done "x"\n'])
     assert [x for x in ran if not x.startswith("done ")] == ["move 10 72", "hold mouse", "move 20 72", "release mouse"]
 
 

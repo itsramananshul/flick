@@ -534,13 +534,20 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return false
     }
 
-    /// On-screen normal windows of one process, Quartz global points.
+    /// Window levels an app's own windows use: normal windows and, above
+    /// them, floating panels, utility windows and modal panels (tool
+    /// palettes, inspectors, colour panels). Not the menu bar and up.
+    static let appWindowLevels = 0..<Int(CGWindowLevelForKey(.mainMenuWindow))
+
+    /// On-screen windows of one process, its floating panels included, front
+    /// to back, Quartz global points.
     static func windowBounds(pid: pid_t) -> [(x: Double, y: Double, w: Double, h: Double)] {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
         return info.compactMap { w in
-            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  let layer = w[kCGWindowLayer as String] as? Int, appWindowLevels.contains(layer),
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
             return (Double(b["X"] ?? 0), Double(b["Y"] ?? 0), Double(b["Width"] ?? 0), Double(b["Height"] ?? 0))
         }

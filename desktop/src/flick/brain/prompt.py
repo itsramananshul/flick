@@ -143,6 +143,7 @@ _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write
 - To quit an app, write quit "Name" (quit "Safari"), never cmd+q: it quits the app like its Quit menu and never force-quits.
 - To go to a web page, or to search a site, open its full address directly instead of clicking and typing in the page: open "https://www.youtube.com/results?search_query=lofi+music", open "https://en.wikipedia.org/wiki/Cincinnati". The page opens in the browser the user is in.
 - When the user asks to close or quit something, close exactly that one thing once, then done. Never close another window, tab or app, and never answer "don't save" for the user.
+- Save, export or overwrite a file only when the user asked for it. A change the user wanted is finished once it shows in the document.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'
@@ -214,7 +215,8 @@ ELEMENT_DONE_LINE = (
     "- Finish in as few turns as you can. When the step that completes the task is one you are sure of (opening a "
     'page, pressing Play, switching a setting), write done "summary" right after it in the same turn. When the '
     "result has to be read first (an answer, a value, a search result), end the turn, read it in the next list, "
-    'then write done "summary" with it. Never add steps the user did not ask for. If you need the user, use '
+    'then write done "summary" with it. After drawing, dragging or several clicks by pixel, look at the result '
+    "first too: done goes in the next turn. Never add steps the user did not ask for. If you need the user, use "
     'say "...".'
 )
 

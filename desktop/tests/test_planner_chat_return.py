@@ -415,7 +415,7 @@ def state(bundle=None, focus=FOCUS):
     return s
 
 
-NOTES_SCRIPT = ['click 20 78\ntype "milk"\npress return\ntype "eggs"\ndone "listed"\n']
+NOTES_SCRIPT = ['click 20 78\ntype "milk"\npress return\ntype "eggs"\ndone "listed"\n', 'done "listed"\n']
 
 
 def test_return_in_a_note_runs_when_the_client_names_notes(monkeypatch):

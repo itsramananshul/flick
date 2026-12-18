@@ -91,6 +91,21 @@ TOOL_PREAMBLE = (
     "then end your turn. Do not write the commands as chat text and do not use any other tool.\n\n"
 )
 
+# The same for a task that keeps one Codex turn open (`PlanTask`).
+KEEP_PREAMBLE = (
+    "You are running inside Flick through the Codex CLI. You have exactly one tool, "
+    f"{TOOL_NAME}. Deliver the next command lines by calling {TOOL_NAME} once with all of them. Its answer is the "
+    "screen after they ran (a new picture of it, when there is one, comes as a message beside it); then call it again "
+    "with the next lines, until you have written done. Only the newest screen counts: element numbers and "
+    "coordinates from an earlier one are void. Do not write the commands as chat text and do not use any other "
+    "tool.\n\n"
+)
+NEW_PICTURE = "The screen as it is now, for your next call."
+# A kept thread starts over with the whole screen past these: what the model
+# reads again every turn should not grow without end.
+KEEP_TURNS = 40
+KEEP_TOKENS = 60_000
+
 # Codex features turned off for the Flick process, when this Codex version
 # has them (an unknown `--disable` name makes Codex refuse to start).
 DISABLE_FEATURES = (
@@ -623,6 +638,19 @@ class CodexClient:
         acct = await self.request("account/read", {}, timeout=30)
         self.account = acct.get("account") if isinstance(acct, dict) else None
 
+    def stop_turn(self, thread_id: str, turn_id: str) -> None:
+        """Tell Codex to stop this turn. Fire and forget, so cancellation is
+        never held up."""
+        if not turn_id or self.closed:
+            return
+        try:
+            task = asyncio.ensure_future(
+                self.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}, timeout=5)
+            )
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        except RuntimeError:
+            pass  # the event loop is already shutting down
+
     async def models(self) -> list[dict]:
         """The plan's models with their service tiers (`model/list`), asked
         once per app-server. Empty when this Codex cannot say: then nothing
@@ -781,7 +809,9 @@ def split_lines(raw: Any) -> list[str]:
     return out[:MAX_LINES_PER_CALL]
 
 
-def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[str, list[dict]]:
+def build_input(
+    messages: Sequence[Message], images: Sequence[Frame], preamble: str = TOOL_PREAMBLE
+) -> tuple[str, list[dict]]:
     """(instructions, turn input). Images go inline as data URLs, never to disk."""
     system = "\n\n".join(m.content for m in messages if m.role == "system" and m.content)
     convo = [m for m in messages if m.role != "system" and m.content]
@@ -793,7 +823,93 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
     items.append(
         {"type": "text", "text": text or "Look at the screen and choose the next commands.", "text_elements": []}
     )
-    return TOOL_PREAMBLE + system, items
+    return preamble + system, items
+
+
+# The element list in a turn's context (brain/prompt.py build_context).
+_LIST = re.compile(r"(?ms)^Elements \(accessibility.*?(?=^Held modifiers:)")
+_SAME_LIST = "Elements: the same list as in your last screen, with the same numbers.\n"
+
+
+class PlanTask:
+    """One task on one Codex turn that stays open. The model calls the tool
+    with its next lines; the answer to that call is the screen after they
+    ran, and a new picture is steered into the running turn. The instructions
+    and earlier screens are not sent again, and the model does not start from
+    nothing each step: the next line comes about a third sooner
+    (docs/chatgpt-plan.md).
+
+    Anything out of the ordinary (a stop, a new request from the user, an
+    error, other instructions, a long thread) drops the turn, and the next
+    step starts a new thread with the whole screen, as without this."""
+
+    def __init__(self, provider: "ChatGPTProvider"):
+        self._provider = provider
+        self.client: CodexClient | None = None
+        self.forget()
+
+    def forget(self) -> None:
+        self.thread_id = self.turn_id = self.instructions = self.listed = ""
+        self.queue: asyncio.Queue | None = None
+        self.pending: dict | None = None  # the tool call that waits for the next screen
+        self.calls: set[str] = set()
+        self.turns = self.tokens = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._provider, name)
+
+    async def stream(
+        self,
+        messages: list[Message],
+        *,
+        images: Sequence[Frame] = (),
+        tools: Sequence[ToolSpec] = (),
+        max_tokens: int = 800,
+    ) -> AsyncIterator[str]:
+        stream = self._provider.stream(messages, images=images, tools=tools, max_tokens=max_tokens, task=self)
+        try:
+            async for delta in stream:
+                yield delta
+        finally:
+            await stream.aclose()
+
+    def goes_on(self, client: "CodexClient", instructions: str) -> bool:
+        """Can the next screen go to the open thread?"""
+        return (
+            bool(self.thread_id)
+            and self.client is client
+            and not client.closed
+            and self.instructions == instructions
+            and self.turns < KEEP_TURNS
+            and self.tokens < KEEP_TOKENS
+        )
+
+    def news(self, items: list[dict]) -> list[dict]:
+        """The turn input without an element list the model already has."""
+        out = []
+        for item in items:
+            text = item.get("text")
+            if isinstance(text, str) and (m := _LIST.search(text)):
+                if self.listed == m[0]:
+                    item = {**item, "text": text.replace(m[0], _SAME_LIST, 1)}
+                self.listed = m[0]
+            elif isinstance(text, str):
+                self.listed = ""
+            out.append(item)
+        return out
+
+    def note_tokens(self, params: dict) -> None:
+        self.tokens = int(((params.get("tokenUsage") or {}).get("last") or {}).get("inputTokens") or 0)
+
+    def drop(self) -> None:
+        """Stop the open Codex turn, if any. Fire and forget."""
+        client, thread_id, turn_id = self.client, self.thread_id, self.turn_id
+        self.forget()
+        if client is not None and thread_id:
+            client.unsubscribe(thread_id)
+            client.stop_turn(thread_id, turn_id)
+
+    close = drop
 
 
 # codexErrorInfo values (app-server v2 TurnError) that mean the service is
@@ -803,6 +919,15 @@ _BUSY_KINDS = {"serverOverloaded"}
 
 # and the ones that mean Codex will not run the model or tier it was asked for.
 _REFUSED_KINDS = {"modelNotFound", "badRequest", "flexUnavailable", "policyCapacityUnavailable"}
+
+
+class _NotAllowed(ProviderError):
+    """Codex started something other than Flick's one tool: the task stops."""
+
+
+class _Silent(ProviderError):
+    """The open turn ended without a word about the new screen (the model had
+    written done and took itself to be finished)."""
 
 
 class _Refused(ProviderError):
@@ -848,6 +973,7 @@ class ChatGPTProvider:
         idle_gap_s: float = 15.0,
         end_after_call: bool = False,
         fast_tier: bool = True,
+        keep_turn: bool = False,
     ):
         # The tool call is the turn: its lines are all the model was asked
         # for ("call it once with all of them, then end your turn"). On: the
@@ -857,6 +983,8 @@ class ChatGPTProvider:
         # with scripts/profile_step.py). The next turn starts that much
         # sooner. create() turns it on.
         self.end_after_call = end_after_call
+        # One Codex turn per task instead of a new thread per step (PlanTask).
+        self.keep_turn = keep_turn
         self.model = "" if model in ("", "default") else model
         self.name = f"chatgpt:{self.model or 'default'}"
         # What to ask Codex for, settled from the plan's model list (`_settle`)
@@ -1002,6 +1130,11 @@ class ChatGPTProvider:
             p["serviceTier"] = self._ask_tier
         return p
 
+    def open_task(self) -> "PlanTask | None":
+        """What plans the steps of one task (brain/loop.py closes it at the
+        end), or None: every step stands alone."""
+        return PlanTask(self) if self.keep_turn else None
+
     async def stream(
         self,
         messages: list[Message],
@@ -1009,30 +1142,103 @@ class ChatGPTProvider:
         images: Sequence[Frame] = (),
         tools: Sequence[ToolSpec] = (),
         max_tokens: int = 800,
+        task: "PlanTask | None" = None,
     ) -> AsyncIterator[str]:
         self.timing = StreamTiming()
         while True:
             client = await self._client()
-            turn = self._turn(client, messages, images)
+            turn = self._turn(client, messages, images, task)
             try:
                 async for delta in turn:
                     yield delta
                 return
+            except _Silent:
+                continue  # the thread is dropped: plan this step on a new one
             except _Refused as exc:
                 if not self._step_down(client, exc.kind):
                     raise
             finally:
                 await turn.aclose()
 
+    async def _go_on(self, client: CodexClient, task: PlanTask, items: list[dict]) -> str:
+        """Give the open thread the next screen; the id of its turn."""
+        while task.queue is not None and not task.queue.empty():
+            msg = task.queue.get_nowait()
+            if msg is None or msg.get("method") in ("error", "turn/completed"):
+                raise ProviderError("the Codex turn ended while its lines ran")
+            if "id" in msg:
+                await self._deny(client, msg)
+                raise _NotAllowed(f"Codex asked for {msg.get('method')}, which Flick does not allow; the step was stopped")
+            self._check_item(msg)
+            if msg.get("method") == "thread/tokenUsage/updated":
+                task.note_tokens(msg.get("params") or {})
+        items = task.news(items)
+        if task.pending is None:  # the model closed its turn itself
+            turn = await client.request("turn/start", self._turn_params(task.thread_id, items))
+            return str(((turn or {}).get("turn") or {}).get("id") or "")
+        pictures = [i for i in items if i["type"] == "image"]
+        if pictures:
+            # Codex takes a picture as the user's input, not in a tool answer
+            # (there the model got it as text: 22,000 tokens and no picture).
+            said = {"type": "text", "text": NEW_PICTURE, "text_elements": []}
+            await client.request(
+                "turn/steer",
+                {"threadId": task.thread_id, "expectedTurnId": task.turn_id, "input": [*pictures, said]},
+                timeout=5,
+            )
+        msg, task.pending = task.pending, None
+        told = [{"type": "inputText", "text": i["text"]} for i in items if i["type"] == "text"]
+        await client.reply(msg, {"success": True, "contentItems": told})
+        return task.turn_id
+
+    @staticmethod
+    def _check_item(msg: dict) -> None:
+        """Raise when Codex started a step Flick does not allow."""
+        if msg.get("method") != "item/started":
+            return
+        item = (msg.get("params") or {}).get("item") or {}
+        kind = item.get("type")
+        if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and item.get("tool") != TOOL_NAME):
+            raise _NotAllowed(f"Codex started a {kind} step, which Flick does not allow; the step was stopped")
+
+    def _turn_params(self, thread_id: str, items: list[dict]) -> dict:
+        p: dict[str, Any] = {"threadId": thread_id, "input": items}
+        if self.effort:
+            p["effort"] = self.effort
+        return p
+
     async def _turn(
-        self, client: CodexClient, messages: list[Message], images: Sequence[Frame]
+        self, client: CodexClient, messages: list[Message], images: Sequence[Frame], task: PlanTask | None = None
     ) -> AsyncIterator[str]:
-        """One thread with one turn, on the model and tier asked for now."""
-        instructions, items = build_input(messages, images)
-        thread_id = await self._start_thread(client, instructions)
-        queue = client.subscribe(thread_id)
+        """One step, on the model and tier asked for now: a thread with one
+        turn, or the next screen for the turn `task` keeps open."""
+        instructions, items = build_input(messages, images, KEEP_PREAMBLE if task else TOOL_PREAMBLE)
         turn_id = ""
+        goes_on = task is not None and task.goes_on(client, instructions)
+        if goes_on:
+            try:
+                turn_id = await self._go_on(client, task, items)
+            except ProviderError as exc:
+                if client.closed or isinstance(exc, _NotAllowed):
+                    task.drop()
+                    raise
+                goes_on = False  # nothing of this step ran: plan it on a new thread
+            except BaseException:
+                task.drop()
+                raise
+        if goes_on:
+            thread_id, queue = task.thread_id, task.queue
+            self.timing.mark_headers()
+        else:
+            if task is not None:
+                task.drop()
+            thread_id = await self._start_thread(client, instructions)
+            queue = client.subscribe(thread_id)
+            if task is not None:
+                task.client, task.thread_id, task.queue, task.instructions = client, thread_id, queue, instructions
+                task.news(items)  # from here on it has this list
         finished = False
+        keep = False  # the thread stays open for the task's next step
         sent_lines = 0
         text: list[str] = []
         # Each tool call runs once: Codex can deliver a call again (the same
@@ -1040,16 +1246,14 @@ class ChatGPTProvider:
         # continues the reply rather than writing it again. The lines go out
         # as Deltas at their offset in the reply, so the brain passes on only
         # what did not already run (brain/stream_guard.py).
-        calls_seen: set[str] = set()
+        calls_seen: set[str] = set() if task is None else task.calls
         attempt = 0
         attempt_len = 0
         try:
-            turn_params: dict[str, Any] = {"threadId": thread_id, "input": items}
-            if self.effort:
-                turn_params["effort"] = self.effort
-            turn = await client.request("turn/start", turn_params)
-            turn_id = str(((turn or {}).get("turn") or {}).get("id") or "")
-            self.timing.mark_headers()
+            if not goes_on:
+                turn = await client.request("turn/start", self._turn_params(thread_id, items))
+                turn_id = str(((turn or {}).get("turn") or {}).get("id") or "")
+                self.timing.mark_headers()
             # A deadline per read, never around the yields below: those would
             # make it cancel the brain's own task. asyncio.timeout, not
             # wait_for: on Python 3.11, wait_for drops a cancel that lands as
@@ -1100,24 +1304,31 @@ class ChatGPTProvider:
                         calls_seen.add(call)
                         if repeat:
                             lines = []  # already queued: answer again, run nothing
-                        await client.reply(
-                            msg,
-                            {
-                                "success": True,
-                                "contentItems": [
-                                    {
-                                        "type": "inputText",
-                                        "text": f"Flick received {len(lines)} line(s). Each one goes through its safety "
-                                        "gate; you will see the result in the next screenshot. End your turn now.",
-                                    }
-                                ],
-                            },
-                        )
+                        if task is not None and lines and turn_id:
+                            task.pending = msg  # its answer is the next screen
+                        else:
+                            await client.reply(
+                                msg,
+                                {
+                                    "success": True,
+                                    "contentItems": [
+                                        {
+                                            "type": "inputText",
+                                            "text": f"Flick received {len(lines)} line(s). Each one goes through its "
+                                            "safety gate; you will see the result in the next screenshot. End your "
+                                            "turn now.",
+                                        }
+                                    ],
+                                },
+                            )
                         for line in lines:
                             self.timing.mark_token()
                             sent_lines += 1
                             yield Delta(line + "\n", attempt_len, attempt)
                             attempt_len += len(line) + 1
+                        if task is not None and task.pending is msg:
+                            keep = True
+                            break
                         if lines and self.end_after_call:
                             break  # the finally below stops the Codex turn
                         continue
@@ -1126,18 +1337,15 @@ class ChatGPTProvider:
                         f"Codex asked for {method or 'a tool'}, which Flick does not allow; the step was stopped"
                     )
                 if method == "item/started":
-                    kind = (params.get("item") or {}).get("type")
-                    tool = (params.get("item") or {}).get("tool")
-                    if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and tool != TOOL_NAME):
-                        raise ProviderError(
-                            f"Codex started a {kind} step, which Flick does not allow; the step was stopped"
-                        )
+                    self._check_item(msg)
                 elif method == "item/agentMessage/delta":
                     text.append(str(params.get("delta") or ""))
                 elif method == "thread/tokenUsage/updated":
                     last = (params.get("tokenUsage") or {}).get("last") or {}
                     self.timing.input_tokens = last.get("inputTokens", self.timing.input_tokens)
                     self.timing.output_tokens = last.get("outputTokens", self.timing.output_tokens)
+                    if task is not None:
+                        task.note_tokens(params)
                 elif method == "error" and not params.get("willRetry"):
                     err = params.get("error") or {}
                     raise _failure("Codex error", err, bool(sent_lines))
@@ -1167,6 +1375,9 @@ class ChatGPTProvider:
                     if t.get("status") == "failed":
                         err = t.get("error") or {}
                         raise _failure("Codex turn failed", err, bool(sent_lines))
+                    if goes_on and not sent_lines and not "".join(text).strip():
+                        raise _Silent("the planner returned no text")
+                    keep = task is not None
                     break
             if not sent_lines and "".join(text).strip():
                 # The model wrote its lines as chat text: the parser and the
@@ -1176,17 +1387,16 @@ class ChatGPTProvider:
         except TimeoutError as exc:
             raise ProviderError(f"the Codex turn took longer than {self.turn_timeout_s:.0f} s") from exc
         finally:
-            client.unsubscribe(thread_id)
-            if turn_id and not finished and not client.closed:
-                # Stopped (Esc twice, a new utterance, an error): stop Codex too.
-                # Fire and forget, so cancellation is never held up.
-                try:
-                    task = asyncio.ensure_future(
-                        client.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}, timeout=5)
-                    )
-                    task.add_done_callback(lambda t: t.cancelled() or t.exception())
-                except RuntimeError:
-                    pass  # the event loop is already shutting down
+            if keep:
+                task.turn_id = "" if finished else turn_id
+                task.turns += 1
+            else:
+                if task is not None:
+                    task.forget()
+                client.unsubscribe(thread_id)
+                if not finished:
+                    # Stopped (Esc twice, a new utterance, an error): stop Codex too.
+                    client.stop_turn(thread_id, turn_id)
             self.timing.mark_done()
 
     @staticmethod
@@ -1209,4 +1419,5 @@ def create(model: str, config: Any) -> ChatGPTProvider:
         effort=getattr(config, "codex_effort", "low"),
         fast_tier=getattr(config, "codex_fast_tier", True),
         end_after_call=True,
+        keep_turn=getattr(config, "codex_keep_turn", True),
     )

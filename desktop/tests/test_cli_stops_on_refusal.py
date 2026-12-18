@@ -335,7 +335,7 @@ def test_release_all_after_a_stop_still_moves_back_first():
 
 
 def test_a_release_all_line_still_lets_go_where_the_pointer_is():
-    brain, provider, backend, _ = make(DRAG + 'release all\ndone "x"\n', dry_run=False, app_response_timeout_s=0.01)
+    brain, provider, backend, _ = make([DRAG + 'release all\ndone "x"\n', 'done "x"\n'], dry_run=False, app_response_timeout_s=0.01)
     asyncio.run(brain.run("drag and drop"))
     kinds = [e.kind for e in backend.posted]
     assert kinds == ["mouse_move", "mouse_down", "mouse_drag", "mouse_up"], kinds
