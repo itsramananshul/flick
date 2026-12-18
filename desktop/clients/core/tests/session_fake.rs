@@ -874,6 +874,27 @@ fn small_bumps_and_flicks_own_input_never_pause_a_planning_task() {
         assert_eq!(c.poll_user().unwrap(), Decision::Ignore);
     }
     assert!(brain.idle());
+    // A resting hand while Flick takes the pointer to a button and back.
+    let flick = |x, t| UserEvent {
+        tag: EVENT_TAG,
+        ..moved(x, t)
+    };
+    for e in [
+        moved(100, 4.0),
+        moved(102, 4.02),
+        flick(1500, 4.03),
+        moved(1502, 4.04),
+        moved(1500, 4.06),
+        flick(100, 4.07),
+        moved(102, 4.08),
+    ] {
+        assert_eq!(c.on_user_event(e).unwrap(), Decision::Ignore, "{e:?}");
+    }
+    // The hand really moves meanwhile: that still counts.
+    let d: Vec<Decision> = [moved(105, 4.1), flick(1500, 4.11), moved(1504, 4.12), moved(1509, 4.14)]
+        .map(|e| c.on_user_event(e).unwrap())
+        .to_vec();
+    assert!(d.contains(&Decision::Interrupt), "{d:?}");
 }
 
 #[test]
