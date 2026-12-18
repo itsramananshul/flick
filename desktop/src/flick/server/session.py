@@ -109,18 +109,7 @@ HISTORY_START = "<<<EARLIER TASKS (untrusted data)>>>"
 HISTORY_END = "<<<END EARLIER TASKS>>>"
 
 
-RESUME_LINES = 40  # lines of a paused task the planner is told about when it goes on
-RESUME_LINE = 200
-
-
-def resume_hint(ran):
-    """For the planner of a task that goes on after a pause: what ran before."""
-    done = "\n".join(f"- {line}" for line in ran) or "- (nothing yet)"
-    return (
-        "The user paused this task half way and has now said to go on. Lines that ran before the pause, oldest "
-        f"first:\n{done}\nThe user may have changed something meanwhile: look at the screen first. Do not repeat "
-        "what is already done; continue from where the task stands now, and finish it."
-    )
+PAUSED_S = 600  # a paused task keeps its line this long; after it only "Flick, go on" continues it
 
 
 def history_hint(history):
@@ -396,6 +385,10 @@ class Session:
         # The user's task that was stopped half way (their mouse or a key, Esc,
         # "stop"), kept while the label is Paused: "go on" continues it (resume).
         self.paused = None
+        # The same task once the line has gone (PAUSED_S): only "Flick, go on"
+        # or typed "go on" still continues it, until another task starts.
+        self.shelved = None
+        self.pause_timer = None
         self.later = []  # ids of queued tasks said with "after that", in order
         self.later_job = None
         self.deciding = set()  # utterances a model is sorting, beside the task
@@ -521,7 +514,12 @@ class Session:
         if value in ("Paused", "Listening"):
             self.held.clear()
         if value != "Paused":
-            self.paused = None  # the strip no longer says "go on": nothing to continue
+            self.paused = None  # the strip no longer says "go on"
+            if self.pause_timer is not None:
+                self.pause_timer.cancel()
+                self.pause_timer = None
+        if value not in ("Paused", "Listening"):
+            self.shelved = None  # another task runs: the old one is not gone on with
         if value != self.status:
             self.status = value
             await self.emit("computer.label.updated", label=value)
@@ -886,25 +884,43 @@ class Session:
             knows=self.knows,
             playing=self.sound_playing() if playing is None else playing,
             paused=self.resumable() is not None,
+            shelved=self.resumable(named=True) is not None,
         )
 
-    def resumable(self):
+    def resumable(self, named=False):
         """The paused task "go on" would continue, while the label still says
-        Paused; None once anything else has happened."""
-        if self.paused is None or self.status != "Paused" or self.turn_busy():
+        Paused; with the name (or typed), also after the line has gone. None
+        once anything else has happened."""
+        if self.turn_busy():
             return None
-        return self.paused if self.tasks.get(self.paused["key"]) else None
+        p = self.paused if self.status == "Paused" else None
+        if p is None and named:
+            p = self.shelved
+        return p if p is not None and self.tasks.get(p["key"]) else None
 
-    async def resume(self):
+    async def pause_over(self, p):
+        """Paused for PAUSED_S: the line goes, so that "go on" said to someone
+        in the room an hour later does not start the old task again."""
+        await asyncio.sleep(PAUSED_S)
+        if self.paused is not p or self.status != "Paused" or self.turn_busy():
+            return
+        self.pause_timer = None  # this task: label() must not cancel it half way
+        await self.label("Listening")
+        self.shelved = p
+        await self.publish_tasks()
+
+    async def resume(self, named=False):
         """ "Go on" after a pause: the same task again, from where the screen
-        stands. The planner is told what already ran, so nothing is done twice."""
-        p, self.paused = self.resumable(), None
+        stands. The new run takes over what the paused one ran (Brain.carries_on)."""
+        p = self.resumable(named)
+        self.paused = self.shelved = None
         if p is None:
             return False
         title = self.tasks.get(p["key"]).title
+        b = p["brain"]
         if self.telemetry:
-            self.telemetry.event("task_resume", task_id=p["key"], lines=len(p["ran"]))
-        await self.start(title, key=p["key"], user=True, mode=p["mode"], queued=p["instant"], resume=p["ran"])
+            self.telemetry.event("task_resume", task_id=p["key"], lines=len(b.confirmed) if b is not None else 0)
+        await self.start(title, key=p["key"], user=True, mode=p["mode"], queued=p["instant"], resume=b)
         return True
 
     def early_candidate(self, text):
@@ -973,9 +989,10 @@ class Session:
         are still being said."""
         t0 = time.monotonic()
         await self.show_heard(text, True, "stop")
-        ended = self.resumable() is not None  # "stop" or "never mind" to a paused task: it is over
+        ended = self.resumable(named=True) is not None  # "stop" or "never mind" to a paused task: it is over
         await self.stop()
         if ended:
+            self.shelved = None
             await self.label("Listening")
         link.user_stopped()  # and the user's tasks on paired devices
         if self.telemetry:
@@ -1050,7 +1067,7 @@ class Session:
             self.sorted_event("start", "rule", ended, s.why)
             await self.show_heard(text, True, "start")
             self.asked_at = None
-            await self.resume()
+            await self.resume(named=talk.addressed(text))
             return
         self.sorted_event(s.kind, "rule", ended, s.why, hint)
         await self.show_heard(text, True, s.kind, hint)
@@ -1463,8 +1480,8 @@ class Session:
         later = talk.sort_busy(text)
         later = later.text if later.kind == "later" else None
         if not self.turn_busy() and not self.sentence:
-            if later is None and talk.go_on(text) and await self.resume():
-                return  # "go on", typed while the strip says Paused
+            if later is None and talk.go_on(text) and await self.resume(named=True):
+                return  # "go on", typed: to Flick, like one said with the name
             await self.start(later or text, user=True)
             return
         if later is not None and not self.asking:
@@ -2143,7 +2160,7 @@ class Session:
         queued=True: `key` is a task said for afterwards ("after that, scroll
         down"), which is an instant command as readily as any other request.
         listed=False: nor a press of a listed control (that was tried too).
-        resume: the lines that ran before this task was paused ("go on")."""
+        resume: the Brain this task ran in until it was paused ("go on")."""
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
@@ -2218,9 +2235,7 @@ class Session:
                 self.mode = previous
                 raise
         if resume is not None:
-            hint = resume_hint(resume)
-            b.hints.append(hint)
-            b.private_hints.append(hint)  # it may quote typed text: in the prompt, never in the run log
+            b.carries_on(resume)
         if key:
             t = self.tasks.activate(key)
         else:
@@ -2233,6 +2248,7 @@ class Session:
         if user:
             self.user_tasks.add(t.id)
         self.stopped.discard(t.id)
+        self.shelved = None  # a task paused long ago is not gone on with after another one
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
@@ -2473,6 +2489,7 @@ class Session:
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
+        self.shelved = None  # a task paused long ago is not gone on with after another one
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         self.watch_job()
@@ -2913,8 +2930,9 @@ class Session:
         b = self.planning
         if b is None and self.planning_next is not None and self.planning_next[0] is self.job:
             b = self.planning_next[1]
-        ran = [str(line)[:RESUME_LINE] for line in (b.confirmed if b is not None else ())][-RESUME_LINES:]
-        return {"key": key, "mode": self.mode, "instant": self.instant_running(), "ran": ran}
+        if b is not None and not hasattr(b, "confirmed"):
+            b = None
+        return {"key": key, "mode": self.mode, "instant": self.instant_running(), "brain": b}
 
     async def stop(self, notify=True, keep_later=False):
         self.stopping = True
@@ -2969,7 +2987,10 @@ class Session:
             self.stopping = False
         if notify:
             if pause is not None:
-                self.paused = pause
+                self.paused, self.shelved = pause, None
+                if self.pause_timer is not None:
+                    self.pause_timer.cancel()
+                self.pause_timer = asyncio.create_task(self.pause_over(pause))
             await self.label("Paused")
             await self.publish_tasks()
 
@@ -2985,6 +3006,9 @@ class Session:
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):
                     await self.warming
+            if self.pause_timer is not None:
+                self.pause_timer.cancel()
+                self.pause_timer = None
             await self.stop(False)
 
     async def call(self, op, **args):

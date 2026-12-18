@@ -944,6 +944,26 @@ class Brain:
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
 
+    def carries_on(self, earlier: "Brain") -> None:
+        """This run goes on with the task `earlier` was stopped in ("go on"
+        after a pause): the commands that ran, what the user said on the way
+        and what was entered count as this run's own, so the planner sees
+        them as in any later turn and a result is still traced back to them."""
+        self.confirmed = list(earlier.confirmed)
+        self.transcript = list(earlier.transcript)
+        self.heard = len(self.transcript)
+        self.said_at = [(at, text) for at, text in earlier.said_at if at <= len(self.confirmed)]
+        self._entered = earlier._entered
+        self._tried = earlier._tried
+        self._arrows_landed = earlier._arrows_landed
+        self._want_picture = True  # the user had the screen meanwhile
+        self.feedback.append(
+            "The user paused this task at this point and has now said to go on. They may have changed something "
+            "meanwhile: plan from the screen as it is now. Keep the steps that ran and are still right, and carry "
+            "out every step that is still missing in the app itself; a result counts only once the app shows it. "
+            "Do not start over."
+        )
+
     def follow_up(self, text: str, kind: str = "latest") -> None:
         """Always listening: the user spoke again while this task runs. The
         next turn's prompt carries it (User said, and once as feedback), so

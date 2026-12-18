@@ -254,14 +254,19 @@ command replaces the task, anything else is ignored.
 
 A task the user started stops when they move the mouse or press a key, press
 Esc or say "stop", and the label is `Paused`: the strip says "Paused. Say or
-type go on to continue". For as long as the label stays `Paused`, however
-long, "go on", "continue", "carry on" and "keep going" (said or typed, with
-or without "Flick") continue that task: the same task starts again and the
-planner is told which lines ran before the pause, so it looks at the screen
-and goes on from where the task stands. "Stop" or "never mind" ends the
+type go on to continue". For as long as the label stays `Paused` (up to
+10 minutes), "go on", "continue", "carry on" and "keep going" (said or typed, with
+or without "Flick") continue that task: the same task starts again, and the
+new run takes over what the paused one ran, was told and entered, so the
+planner looks at the screen and goes on from where the task stands and a
+result is still traced back to all the steps. "Stop" or "never mind" ends the
 paused task (label `Listening`), a new request starts as usual, and either
 way the pause is over: "go on" is ordinary talk again. While the computer
 plays sound only "Flick, go on" continues, and the strip shows the hint.
+After 10 minutes of `Paused` the label goes back to `Listening` and the line
+goes: "go on" is then talk like any other, said to whoever is in the room.
+"Flick, go on", or "go on" typed, still continues the task until another
+task starts or "stop" is said.
 A task the user did not start here, and Guide mode, are not continued.
 
 ## For the Windows client
