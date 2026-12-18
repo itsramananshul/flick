@@ -72,6 +72,33 @@ that work, and what each client has to provide. Nothing here names an app.
 - **His work is safe.** No save, export or overwrite unless asked; typing and
   inserting replace the selection, so deselect first; undo a wrong step.
 
+## Finding a tool, also in an app nobody has seen
+
+The order the model follows (`MENU_RULES`): a control on screen; a command in
+the app's menus; the app's own search or command field, and what appears once
+the object is selected (contextual tabs, panels, the right-click menu); only
+then "this app has no such tool", with what would give the same result.
+
+- **Menus by name** (`server/menus.py`, capability `menus`). The client reads
+  the menus of the app in front without opening them. The model gets the
+  entries that share words with the request, and asks with `lookup "words"`.
+  When no word fits it gets the app's command names, menu by menu: an app has
+  its own name for a thing ("Cut Out Subject" for removing a background), and
+  only the model can tell that it means the same. `lookup` is answered in the
+  brain and never sent to the client. `menu "Image > Cut Out Subject"` chooses
+  one. A path the app does not have is answered with what it has.
+- **The user's own things in a menu** (bookmarks, history, recent files, open
+  windows, people) are marked `data` by how the menu is built, not by name,
+  and are left out unless the request names them.
+- **What "this" means** (`server/context.py`, capability `context`). For a
+  request that points at something ("add this picture", "make it bold") the
+  brain asks once what is selected: text or entries in the app in front, files
+  in the file manager even when it is behind, the open document. Of the
+  clipboard only the kind. Nothing from a password field.
+- **Earlier requests** of the last 30 minutes are context for the next one
+  ("bigger", "undo that"), also with Memory off: then in the running brain
+  only, never on disk.
+
 ## What a client has to provide
 
 | | Mac | Windows |
@@ -85,6 +112,8 @@ that work, and what each client has to provide. Nothing here names an app.
 | `front_is_browser` from the system's registered browsers | yes | yes |
 | `system: true` in the answer to `ax.query` with `at` and in the rows of `ax.elements` (a prompt can be what is in front, and is then pressed by its number), for a button of a prompt that belongs to the system and not to an app | yes (`SystemPrompt`) | yes, also in the table, since the prompt is then the window in front: SmartScreen, the Windows installer, Windows Security (`prompt.rs`). Told by the program and the folder it runs from. Not yet: a Store app's question for the camera, microphone or location |
 | `secret: true` beside it when that prompt wants a password, a fingerprint or a passkey | yes (`SystemPrompt.asksForSecret`) | yes: Windows Hello, passkey, credential and sign-in prompts, or a password field in one of the prompts above. The administrator's question on its own screen can be neither seen nor pressed: the client holds the picture back, its strip says what is waiting, and the brain waits up to 2 minutes |
+| `menus`: answers `menus.query` with every entry that does something, read **without opening a menu**; `enabled`, `checked`, shortcut, and `data: true` for the user's own things. Runs the line `menu "A > B"`; `menu_not_found` and `menu_disabled` when it cannot | yes (`MenuReader`, `MenuCommands`) | to do; the format is open until the Windows side has answered |
+| `context`: answers `context.query` with the selection, selected files (home folder written as `~` or `%USERPROFILE%`), document and kind of clipboard, within 0.6 s | yes (`ContextReader`) | to do |
 | `stale_target` when the place changed after the picture | yes | yes |
 
 The brain turns `press cmd+shift+>` into the keys that make it

@@ -201,6 +201,16 @@ public enum Disclosure {
             + ", so you can say \u{201C}undo that\u{201D} or \u{201C}make it bigger\u{201D}. This list is not saved to disk."
     }
 
+    /// What "this" means and the menus of the app in use (`context.query`, `menus.query`).
+    public static func atHand(remote: Bool) -> String {
+        (remote ? "When a request points at something (\u{201C}add this picture\u{201D}), it also carries"
+                : "When a request points at something (\u{201C}add this picture\u{201D}), Flick looks up")
+            + " the text you have selected, the names and folders of the files selected in Finder, and what kind of thing is on the "
+            + "clipboard, not what it says. "
+            + (remote ? "The names of commands in the app\u{2019}s menus go along" : "It reads the names of commands in the app\u{2019}s menus")
+            + " when a task may need one; your bookmarks, history, recent files and windows there are left out unless you name one."
+    }
+
     /// The first-run screen for the current setup. The Live model's company
     /// is named only while Live is on: with Live off nothing goes to it, so
     /// the Demo model with Live off and no OpenAI key stays on this Mac.
