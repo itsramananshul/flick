@@ -17,9 +17,7 @@
 </p>
 
 <!-- video -->
-<p align="center">
-  <a href="assets/flick-video.mp4"><img src="assets/flick-video-poster.png" width="720" alt="Watch the Flick video (42 seconds, with sound)"></a>
-</p>
+https://github.com/user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133
 
 <p align="center"><sub>An animated preview, not a screen recording.</sub></p>
 <!-- /video -->
