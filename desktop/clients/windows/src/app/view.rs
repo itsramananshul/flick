@@ -335,7 +335,12 @@ impl View {
         self.step_running = false;
         self.sheet = None;
         match result {
-            Ok(()) => self.phase = Phase::Done,
+            Ok(()) => {
+                self.phase = Phase::Done;
+                if !self.hearing {
+                    self.heard = None; // "Yes.": the strip says Done now
+                }
+            }
             Err(e) => {
                 self.phase = Phase::Stopped;
                 self.notice = Some(e);
@@ -570,6 +575,10 @@ mod tests {
         assert_eq!(v.heard.as_ref().unwrap().text, "Adding the numbers.");
         assert!(!v.answer("And this is the task's."), "one answer");
         assert_eq!(v.phase, Phase::Working);
+        // "Yes." to a question gets no answer in words: Done takes its place.
+        v.words("Yes.", Some(Decision::Answer));
+        v.finish(Ok(()));
+        assert_eq!((v.phase, v.heard), (Phase::Done, None));
     }
 
     #[test]
