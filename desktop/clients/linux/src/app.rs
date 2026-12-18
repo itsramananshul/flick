@@ -134,7 +134,13 @@ pub fn run() -> Result<(), String> {
             "-I",
             "-u",
             "-c",
-            concat!(include_str!("settings.py"), "\n", include_str!("strip.py")),
+            concat!(
+                include_str!("updates.py"),
+                "\n",
+                include_str!("settings.py"),
+                "\n",
+                include_str!("strip.py")
+            ),
             include_str!("../../../../VERSION").trim(),
         ])
         .env_remove("FLICK_OWNER_TOKEN")

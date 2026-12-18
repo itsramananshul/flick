@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Flick-x86_64.AppImage: the Linux client plus the brain on a
+# Build Flick-linux.AppImage: the Linux client plus the brain on a
 # standalone CPython, in one file. Builds only; never uploads or publishes.
 #
 #   clients/linux/packaging/build-appimage.sh [--no-pipewire]
@@ -9,7 +9,7 @@
 # pinned and checked against its SHA-256 before use; the brain's Python
 # dependencies are the exact pins in pyproject.toml, wheels only.
 #
-# Output: .scratch/appimage/Flick-x86_64.AppImage
+# Output: .scratch/appimage/Flick-linux.AppImage
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -54,7 +54,7 @@ export RUSTFLAGS="--remap-path-prefix=$HOME=/build-home --remap-path-prefix=$CAR
 # Its own target dir: other RUSTFLAGS would rebuild the normal one.
 export CARGO_TARGET_DIR="$OUT/target"
 # shellcheck disable=SC2086
-cargo build --locked --release --manifest-path "$ROOT/clients/Cargo.toml" -p flick-linux $FEATURES
+cargo build -j2 --locked --release --manifest-path "$ROOT/clients/Cargo.toml" -p flick-linux $FEATURES
 
 echo "2/6 AppDir"
 rm -rf "$APPDIR"
@@ -69,8 +69,15 @@ tar -xzf "$(fetch "$PYTHON")" -C "$APPDIR"   # extracts python/
 
 echo "4/6 brain and its pinned dependencies (wheels only)"
 "$APPDIR/python/bin/python3" -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
-  --only-binary ':all:' --no-binary flick "$ROOT"
-# No microphone package, no tests, no caches in the image.
+  --only-binary ':all:' --no-binary flick "$ROOT[local-stt]"
+"$APPDIR/python/bin/python3" -I -m pip install --disable-pip-version-check --no-cache-dir --no-compile \
+  "PyGObject==3.48.2" "pycairo==1.26.1"
+PACK="$ROOT/clients/linux/packaging"
+install -m 0755 "$PACK/flick-gtk" "$APPDIR/usr/bin/flick-gtk"
+mkdir -p "$APPDIR/usr/share"
+install -m 0644 "$PACK/fonts.conf" "$APPDIR/usr/share/fonts.conf"
+python3 "$PACK/bundle.py" "${FLICK_SYSROOT:-/}" "$APPDIR"
+# No caches in the image.
 find "$APPDIR/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 # pip records where a local project came from (direct_url.json holds the
 # checkout's file:// URL). Drop it, and its line in RECORD.
@@ -83,8 +90,8 @@ done
 
 echo "5/6 no build machine paths in what we ship"
 SITE=$(echo "$APPDIR"/python/lib/python3*/site-packages)
-OURS=("$APPDIR/usr" "$APPDIR/AppRun" "$APPDIR/flick.desktop" "$SITE/flick" "$SITE"/flick-*.dist-info)
-LEAKS=$(grep -rlF --binary-files=text -e "$HOME" -e "$ROOT" "${OURS[@]}" || true)
+OURS=("$APPDIR/usr/bin" "$APPDIR/AppRun" "$APPDIR/flick.desktop" "$SITE/flick" "$SITE"/flick-*.dist-info)
+LEAKS=$(grep -rlF --binary-files=text -e "$HOME/" -e "$ROOT" "${OURS[@]}" || true)
 if [ -n "$LEAKS" ]; then
   echo "build machine paths found in:" >&2
   echo "$LEAKS" >&2
@@ -97,7 +104,10 @@ TOOL_PATH=$(fetch "$TOOL")
 RUNTIME_PATH=$(fetch "$RUNTIME")
 chmod +x "$TOOL_PATH"
 # --appimage-extract-and-run: no FUSE needed on build machines.
-ARCH=x86_64 "$TOOL_PATH" --appimage-extract-and-run --runtime-file "$RUNTIME_PATH" --no-appstream \
-  "$APPDIR" "$OUT/Flick-x86_64.AppImage"
-sha256sum "$OUT/Flick-x86_64.AppImage"
-echo "built $OUT/Flick-x86_64.AppImage (not published)"
+
+ARCH=x86_64 "$TOOL_PATH" --appimage-extract-and-run --runtime-file "$RUNTIME_PATH" --no-appstream --mksquashfs-opt=-processors --mksquashfs-opt=2 \
+  "$APPDIR" "$OUT/Flick-linux.AppImage"
+VERSION=$(cat "$ROOT/../VERSION")
+cp "$OUT/Flick-linux.AppImage" "$OUT/Flick-linux-$VERSION.AppImage"
+(cd "$OUT" && sha256sum Flick-linux.AppImage "Flick-linux-$VERSION.AppImage" | tee SHA256SUMS.txt)
+echo "built $OUT/Flick-linux.AppImage (not published)"

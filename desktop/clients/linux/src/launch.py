@@ -1,7 +1,16 @@
 """Resolve installed desktop entries through GIO. Never interpret Exec ourselves."""
+import os
 import sys
 from gi.repository import Gio
 
+# Native apps must load their own libraries and desktop resources.
+if os.getenv("FLICK_APPDIR"):
+    for key in ("LD_LIBRARY_PATH", "GTK_PATH", "FONTCONFIG_FILE", "GI_TYPELIB_PATH",
+                "GSETTINGS_SCHEMA_DIR", "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_MODULE_DIR", "SPA_PLUGIN_DIR"):
+        os.environ.pop(key, None)
+    for key in ("PATH", "XDG_DATA_DIRS"):
+        os.environ[key] = os.pathsep.join(p for p in os.environ[key].split(os.pathsep)
+                                         if not p.startswith(os.environ["FLICK_APPDIR"] + "/"))
 kind, value = sys.argv[1:]
 if kind == "link":
     if not value.lower().startswith(("https://", "http://")):

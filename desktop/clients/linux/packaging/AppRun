@@ -13,6 +13,15 @@ HERE="$(dirname "$(readlink -f "$0")")"
 PY="$HERE/python/bin/python3"
 CLIENT="$HERE/usr/bin/flick-linux"
 export PYTHONNOUSERSITE=1
+if [ -x "$HERE/usr/bin/flick-gtk" ]; then
+  export FLICK_APPDIR="$HERE" FLICK_PYTHON="$PY" FLICK_GTK="$HERE/usr/bin/flick-gtk"
+  export PATH="$HERE/usr/bin:$PATH" LD_LIBRARY_PATH="$HERE/usr/lib"
+  export SPA_PLUGIN_DIR="$HERE/usr/lib/spa-0.2" PIPEWIRE_MODULE_DIR="$HERE/usr/lib/pipewire-0.3"
+  export PIPEWIRE_CONFIG_DIR="$HERE/usr/share/pipewire"
+  if [ "$#" = 0 ] || { [ "${1:-}" = --mode ] && [ "${2:-}" = drive ]; }; then
+    exec "$CLIENT" "$@"
+  fi
+fi
 
 brain() {
   exec "$PY" -I -c 'import sys; from flick.cli import main; sys.argv[0] = "flick-brain"; sys.exit(main())' serve --host 127.0.0.1 "$@"

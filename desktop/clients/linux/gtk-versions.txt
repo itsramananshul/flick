@@ -1,4 +1,4 @@
-# Native runtime pins for the X11 strip, tested on Debian 12
-gtk+-3.0=3.24.38
-PyGObject=3.42.2
-pycairo=1.20.1
+# Ubuntu 22.04 AppImage runtime
+gtk+-3.0=3.24.33
+PyGObject=3.48.2
+pycairo=1.26.1

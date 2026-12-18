@@ -1,10 +1,16 @@
 """Local desktop preferences. Only Secret Service owns endpoint keys."""
+import os
+if os.getenv("FLICK_APPDIR"):
+    # No system fonts on minimal installations. Register the directory
+    # explicitly since the AppImage mount changes on each invocation.
+    import ctypes
+    fc = ctypes.CDLL("libfontconfig.so.1")
+    fc.FcConfigAppFontAddDir(None, os.fsencode(os.environ["FLICK_APPDIR"] + "/usr/share/fonts"))
 import gi
 gi.require_version("Gtk","3.0")
 gi.require_version("Gdk","3.0")
 from gi.repository import Gtk, GLib
 import concurrent.futures
-import os
 from pathlib import Path
 import re
 import shutil
@@ -266,7 +272,8 @@ class Preferences(Gtk.Window):
                  label("Ctrl+D    Microphone while typing"), label("Esc twice    Stop everything"),
                  label("Only a click can confirm a risky action.", "hint"))
             self.updates = self.add_page("Updates")
-            pack(self.updates, label("Flick " + sys.argv[1]), action("Check for updates", self.update))
+            self.update_button=action("Check for updates", self.update)
+            pack(self.updates, label("Flick " + sys.argv[1]), self.update_button)
             pack(self.add_page("About"), label("Flick " + sys.argv[1]), label("Right-click the strip to quit."),
                  action("Quit Flick", Gtk.main_quit))
         self.show_all()
@@ -421,7 +428,28 @@ class Preferences(Gtk.Window):
         threading.Thread(target=worker,daemon=True).start()
 
     def update(self):
-        self.note.set_text("Update checks are unavailable in this build.")
+        self.note.set_text("Checking GitHub Releases…")
+        def worker():
+            try:
+                if getattr(self,"offer",None):
+                    _,url,digest=self.offer
+                    replace_image(os.environ.get("APPIMAGE",""),url,digest)
+                    self.offer=None
+                    result="Installed. Quit and reopen Flick to use the update."
+                else:
+                    self.offer=available(sys.argv[1])
+                    result="You’re up to date."
+                    if self.offer:
+                        result=f"Version {self.offer[0]} is available."
+                        GLib.idle_add(self.update_button.set_label,"Download and install")
+            except ValueError as e:
+                result=str(e)
+            except Exception:
+                result="Couldn’t check or download the update. Try again later."
+            GLib.idle_add(self.note.set_text,result)
+            GLib.idle_add(self.update_button.set_sensitive,True)
+        self.update_button.set_sensitive(False)
+        threading.Thread(target=worker,daemon=True).start()
 
 
 def options():

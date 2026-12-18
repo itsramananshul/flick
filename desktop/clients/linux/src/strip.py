@@ -27,6 +27,7 @@ button label { font:bold 12px Sans; }
 #primary, #primary label { background:#f5f5f7; color:#0b0b0c; }
 #primary label { background:transparent; }
 entry { background:rgba(0,0,0,.28); min-height:32px; font:14px Sans; caret-color:white; }
+entry placeholder {color:#a1a1a6;}
 entry:focus { border-color:#4c82f7; }
 """
 style = Gtk.CssProvider()
@@ -342,7 +343,25 @@ class Strip:
             row.pack_start(entry, True, True, 0)
             if state == "ask":
                 mic=self.button("", self.toggle_mic)
-                mic.set_image(Gtk.Image.new_from_icon_name("audio-input-microphone-symbolic",Gtk.IconSize.MENU))
+                glyph = Gtk.DrawingArea()
+                glyph.set_size_request(px(15),px(18))
+                def draw_mic(widget, cr):
+                    cr.translate(widget.get_allocated_width()/2, widget.get_allocated_height()/2)
+                    cr.scale(zoom,zoom)
+                    cr.set_source_rgb(.96,.96,.97)
+                    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+                    cr.set_line_width(5)
+                    cr.move_to(0,-5)
+                    cr.line_to(0,0)
+                    cr.stroke()
+                    cr.set_line_width(1.5)
+                    cr.arc(0,0,5,0,math.pi)
+                    cr.move_to(0,5)
+                    cr.line_to(0,7)
+                    cr.stroke()
+                glyph.connect("draw",draw_mic)
+                mic.remove(mic.get_child())
+                mic.add(glyph)
                 mic.set_tooltip_text("Microphone · Ctrl+D")
                 self.access = self.button("Full access" if self.full else "Auto", self.toggle, self.full)
                 self.button("⚙", self.settings)
