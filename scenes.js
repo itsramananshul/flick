@@ -3,11 +3,51 @@ const one=(s,root=document)=>root.querySelector(s),all=(s,root=document)=>[...ro
 const scenes=all('.scene'),active=new Set(),timers=new Map()
 let frozen=false
 document.body.classList.add('enhanced')
+// Scale the same quadratic arc used by the desktop cursor to each stage.
+function flick(stage,from,to){
+ if(reduced.matches||frozen||!stage.offsetWidth)return
+ one('.flight',stage)?.remove()
+ const w=stage.clientWidth,h=stage.clientHeight
+ const x=w*from[0],y=h*from[1],dx=w*to[0]-x,dy=h*to[1]-y
+ const distance=Math.hypot(dx,dy),bend=Math.min(.14,70/(distance||1))*(dx>=0?1:-1)
+ const d='M '+x+' '+y+' Q '+(x+dx/2+dy*bend)+' '+(y+dy/2-dx*bend)+' '+(x+dx)+' '+(y+dy)
+ const layer=document.createElement('div')
+ layer.className='flight'
+ layer.setAttribute('aria-hidden','true')
+ layer.style.setProperty('--duration',Math.min(1.1,Math.max(.45,distance/900))+'s')
+ layer.innerHTML='<svg><path pathLength="1" d="'+d+'"/></svg><img src="assets/sail.svg" alt="">'
+ one('img',layer).style.offsetPath='path("'+d+'")'
+ stage.append(layer)
+}
+function guests(count){
+ const icons=one('.attendees')
+ icons.replaceChildren()
+ for(let i=0;i<count;i++){
+ const icon=document.createElement('i')
+ icon.style.animationDelay=i*.035+'s'
+ icons.append(icon)
+ }
+}
+guests(12)
+for(let i=0;i<110;i++){
+ const dot=document.createElement('i')
+ dot.style.setProperty('--h',12+Math.abs(Math.sin(i*.23)*Math.cos(i*.07))*79+'%')
+ dot.style.setProperty('--lag',-i*.13+'s')
+ one('.soundfield').append(dot)
+}
+
 const observer=new IntersectionObserver(entries=>{
  for(const e of entries){
  const section=e.target
  section.classList.toggle('live',e.isIntersecting)
- if(e.isIntersecting)active.add(section)
+ if(e.isIntersecting){
+ active.add(section)
+ if(!section.dataset.entered){
+ section.dataset.entered='yes'
+ if(['providers','states','open-source','install'].includes(section.id))flick(section,[.03,.45],[.94,.21])
+ if(section.id==='home')flick(section,[.85,.6],[.4,.04])
+ }
+ }
  else active.delete(section)
  }
 })
@@ -56,6 +96,7 @@ all('.marks button').forEach((b,i)=>{b.onpointerenter=()=>mark(i);b.onfocus=()=>
 const how=$('how'),mobile=matchMedia('(max-width:760px)')
 const step=choose('#how .seg',(i,b,manual)=>{
  how.dataset.step=i
+ if(i!==2)flick(one('.surface'),[.08,.85],[.82,.28])
  one('h2',how).textContent=['Say what you need.','Flick finds the fields.','It clicks and types.','It checks the result.'][i]
  speak(how,['Fill in Sam and Rome','Looking for Name and City','Adding Sam to your contacts','Done · Sam, Rome'][i])
  timers.delete(how)
@@ -86,7 +127,7 @@ choose('.speech',(i,b)=>{
  timers.delete(interrupt)
  interrupt.classList.toggle('held',i===3)
  envelope.hidden=true
- if(i===0)one('.guests strong').textContent='20'
+ if(i===0){one('.guests strong').textContent='20';guests(20)}
  if(i===1)$('occasion').textContent='Friday dinner'
  job.textContent=['Guest count updated','Title added','Next · Open Mail','Stopped','Filling in the guest list…'][i]
  if(i===2){
@@ -107,6 +148,7 @@ let current=0,startX
 const gallery=one('.gallery')
 function slide(n){
  current=(n+3)%3
+ flick(gallery,[.06,.74],[.85,.35])
  all('button',gallery).forEach((b,i)=>{
  b.setAttribute('aria-pressed',current===i)
  if(i===current)delete b.dataset.side
@@ -128,28 +170,39 @@ choose('#safety .seg',i=>{
  if(i){if(reduced.matches)resolve('Sent');else later(safety,800,()=>resolve('Sent'))}
 })
 all('button',gate).forEach((b,i)=>b.onclick=()=>resolve(i?'Sent':'Draft'))
-let first=false,escTimer
+const blocked=[];let first=false,escTimer,priorFocus
 function escape(){
  if(frozen)return
  if(!first){first=true;one('.brake button').classList.add('down');escTimer=setTimeout(()=>{first=false;one('.brake button').classList.remove('down')},1600);return}
- clearTimeout(escTimer);first=false;frozen=true
+ clearTimeout(escTimer);first=false;frozen=true;priorFocus=document.activeElement
  document.body.classList.add('stopped')
+ for(const a of document.getAnimations())if(a.playState==='running'){a.pause();blocked.push(a)}
+ for(const section of scenes)section.inert=true
+ $('demo').inert=true
  $('restart').hidden=false
  one('#restart button').focus({preventScroll:true})
 }
 all('.brake button').forEach(b=>b.onclick=escape)
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.repeat)escape()})
 one('#restart button').onclick=()=>{
- frozen=false;document.body.classList.remove('stopped');$('restart').hidden=true;one('.brake button').classList.remove('down')
+ frozen=false;document.body.classList.remove('stopped');
+ for(const a of blocked.splice(0))a.play()
+ for(const section of scenes)section.inert=false
+ $('demo').inert=false
+ priorFocus?.focus({preventScroll:true});$('restart').hidden=true;one('.brake button').classList.remove('down')
 }
 const pair=one('.pair')
 all('.monitor')[1].classList.add('received')
 all('.switches input').forEach((input,i)=>input.onchange=()=>{
- pair.classList.toggle(i?'reveal':'private',input.checked)
+ flick($('privacy'),[.26,.51],[.77,.51]);pair.classList.toggle(i?'reveal':'private',input.checked)
  if(i)all('.secret').forEach(el=>el.textContent=input.checked?'example':'••••••••')
 })
-one('.phone').onclick=()=>{replay($('link'));speak($('link'),'Add 47 and 38','Done · 85')}
+one('.phone').onclick=()=>{flick(one('.devices2'),[.12,.5],[.76,.47]);replay($('link'));speak($('link'),'Add 47 and 38','Done · 85')}
 choose('#install .seg',i=>all('#install article').forEach((a,j)=>a.hidden=i!==j),Math.max(0,os-1))
+reduced.addEventListener('change',()=>{
+ if(reduced.matches){step(3,true);pose(5,true);for(const job of [...timers.values()])job.fn();timers.clear()}
+ else{pose(0);track()}
+})
 one('#home a').href=links[0].href
 one('#home a').textContent=links[0].textContent
 one('.build button').onclick=async e=>{

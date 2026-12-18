@@ -73,7 +73,7 @@ output{display:block;margin-top:36px;color:#515155;min-height:52px}
 .sample{width:min(85%,385px);height:315px;text-align:center;padding:0 20px 18px}
 .sea,.sky{height:193px;background:url(assets/tide.svg) center 56%/cover;border-radius:9px;margin-bottom:12px}
 .sea{background-color:#898989;background-blend-mode:soft-light;animation:contrast 2.2s both}
-@keyframes contrast{0%,48%{filter:sepia(.95)}100%{filter:none}}
+
 .preview .pointer{animation:land .8s both;top:81%}
 .query,.meeting{padding:10px;background:#eee;border-radius:8px;margin-bottom:20px}
 .boat{margin:12px auto;width:120px;height:75px;background:linear-gradient(115deg,#999 50%,#111 50%);clip-path:polygon(0 50%,25% 50%,50% 0,75% 50%,100% 50%,80% 100%,20% 100%)}
@@ -211,7 +211,7 @@ footer div>a:not(.brand){color:#ccc}
 footer small{grid-column:1/-1}
 .minilogos img{width:24px;margin-right:13px;filter:invert(1)}
 .scene:not(.live) *,.stopped *,.held .progress i{animation-play-state:paused!important}
-.stopped *{transition:none!important}
+.stopped *,.stopped *:before{transition:none!important}
 @media(max-width:760px){
 .scene h2{margin-bottom:30px}
 #providers{margin:40px auto;padding:33px 10px 0}
@@ -266,7 +266,79 @@ footer{grid-template-columns:1fr 1fr;gap:22px 16px}
 .minilogos img{width:20px;margin-right:6px}
 }
 @media(prefers-reduced-motion:reduce){
-.scene *{animation:none!important;transition:none!important}
+.scene *,.scene *:before,.scene *:after{animation:none!important;transition:none!important}
 .enhanced #how{height:auto}.pin{position:relative;top:auto}
 .files i,#home .pointer{visibility:hidden}
 }
+/* One quadratic flight, scaled to the distance between controls. */
+.flight{position:absolute;inset:0;z-index:5;pointer-events:none;overflow:hidden}
+.flight svg{width:100%;height:100%;position:absolute;inset:0}
+.flight path{fill:none;stroke:currentColor;stroke-width:1.5;stroke-dasharray:1;animation:trace var(--duration) cubic-bezier(.65,0,.35,1) both}
+.flight img{position:absolute;left:0;top:0;width:42px;offset-rotate:0deg;offset-anchor:14% 12%;animation:travelMark var(--duration) cubic-bezier(.65,0,.35,1) both}
+@keyframes trace{from{stroke-dashoffset:1;opacity:0}40%{opacity:.55}to{stroke-dashoffset:0;opacity:0}}
+@keyframes travelMark{from{offset-distance:0;opacity:0}30%,80%{opacity:1}to{offset-distance:100%;opacity:0}}
+#interrupt .stage{height:462px}
+.attendees{position:absolute;bottom:75px;left:34px;display:flex;gap:6px;flex-wrap:wrap}
+.attendees i{width:12px;height:12px;border-radius:50%;background:#111;animation:appear .28s both}
+.event{padding-bottom:60px}
+.soundfield{position:absolute;inset:0 -25%;display:flex;align-items:center;justify-content:space-around;mask-image:linear-gradient(90deg,transparent,#000 20% 80%,transparent)}
+.soundfield i{width:5px;height:var(--h);background:radial-gradient(#fff 1.8px,transparent 2px) 50% 50%/5px 8px;opacity:.52}
+.talking .soundfield i{animation:sound .7s var(--lag) ease-in-out infinite}
+.scene:not(.live) *,.stopped *,.held .progress i{animation-play-state:paused!important}
+#interrupt.held .soundfield i{animation:none}
+#interrupt.held .pointer{display:none}
+#askmore h2{max-width:880px;text-wrap:balance}
+.tools,.transport,.week{display:flex;align-items:center;justify-content:space-around;gap:8px;font-size:14px}
+.tools b{background:#111;color:white;padding:6px 10px;border-radius:15px}
+.transport .track{flex:1}
+.formula{padding:4px 10px;background:#eee;font:15px monospace;text-align:left}
+.matches{position:absolute;inset:109px 12px 6px;background:white;z-index:2;padding:15px;text-align:left;animation:results 1.45s both}
+@keyframes results{0%,80%{opacity:1}to{opacity:0;visibility:hidden}}
+.sheet td{padding:11px}.files i{font:12px/46px monospace;border-top:5px solid #111}
+.readout .week{margin-bottom:10px}.week b{border-radius:50%;background:#111;color:white;padding:3px 8px}
+.readout .meeting{margin:12px 0 22px}
+.preview .pointer{left:69%;top:79%}
+#hands .gallery button:after{opacity:.36}
+.gallery [aria-pressed=true]:hover{opacity:1}
+#hands .gallery img{filter:contrast(1.23)}
+#safety .outbox{height:230px}
+.book thead img[src*="flick"]{filter:invert(1)}
+#open-source:before{mask-image:radial-gradient(ellipse at center,transparent 29%,#0009 75%,transparent 96%)}
+#open-source h2{position:relative}
+#install .mini{background:linear-gradient(155deg,#fff,#e8e8e9);height:174px;padding:0 16px}
+.mini .bar{border-bottom:1px solid #d2d2d4;line-height:46px;margin-bottom:12px}
+.fileicon,.mini img{display:block;margin:auto;width:34px;height:40px}
+.fileicon{background:linear-gradient(225deg,#bbb 23%,transparent 23%),repeating-linear-gradient(#ddd 0 2px,white 2px 7px);border:1px solid #aaa;border-radius:4px;clip-path:polygon(0 0,70% 0,100% 25%,100% 100%,0 100%)}
+.mini:has(.fileicon) strong,.mini:has(img) strong{color:#222;background:none;padding:6px;margin:4px 0}
+.warning{font-size:15px;font-weight:550;margin:14px auto 0}
+.warning :is(span,u){display:inline-block;margin-left:20px}
+.mini .pointer{top:71%}
+#home{padding-top:300px}
+.last,.dot-sail{width:236px;position:absolute;top:54px;left:calc(50% - 118px)}
+.dot-sail{height:268px;background:radial-gradient(circle,#fff 2px,transparent 2.5px) center/7px 7px;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='13 5 81 95'%3E%3Cpath d='M24 14C50 26 70 40 82 56C70 56 62 58 56 62C52 70 48 78 44 88C36 64 30 40 24 14Z'/%3E%3C/svg%3E") center/contain no-repeat;animation:formDots 2.4s both}
+@keyframes formDots{0%,56%{opacity:0;transform:scale(1.6)}100%{opacity:.45;transform:none}}
+#home .pointer{display:none}
+#home h2{position:relative}
+#home .island{background:linear-gradient(#333,#1d1d1f)}
+#questions summary{list-style:none}
+#questions details[open] p{animation:appear .27s both}
+#questions details[open] summary:after{content:"−"}
+@media(max-width:760px){
+.object{padding-top:44px}
+#interrupt .stage{height:392px}
+.attendees{left:18px;bottom:65px;gap:4px}
+.attendees i{width:9px;height:9px}
+.soundfield{inset:0 -12%}
+#askmore h2{font-size:36px}
+.tools{font-size:12px;gap:4px}
+#safety .outbox{height:252px}
+#install .mini{height:146px}
+#home{padding-top:250px}
+.last,.dot-sail{width:180px;height:200px;left:calc(50% - 90px)}
+.mini strong{margin-top:8px}
+}
+@media(prefers-reduced-motion:reduce){
+.matches,.flight{display:none}
+.dot-sail{opacity:.4}
+}
+.devices2{position:relative}
