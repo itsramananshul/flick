@@ -19,6 +19,10 @@ import SwiftUI
 //   Flick --install-update URL     install the release the JSON at URL offers (GitHub's
 //                                     releases/latest format) at once, headless: the updater's
 //                                     end-to-end test on a throwaway copy (Updater.swift)
+//   FLICK_TEST_HOME=DIR Flick      a build from the repository only: its own settings, history
+//                                     and log, never the user's (AppLog.swift). Use it for
+//                                     every run beside an installed Flick.
+//   FLICK_UPDATE_FEED=URL Flick    the same builds: a test's release JSON for Settings > Updates
 //   FLICK_TEST_AUDIO=FILE Flick    tests only: FILE (WAV or AIFF, any rate) is heard in place
 //                                     of the microphone, at its pace, once the brain connects,
 //                                     then silence (RecordedMicrophone.swift)
@@ -477,6 +481,7 @@ final class Hotkey {
 
 let argv = CommandLine.arguments
 let app = NSApplication.shared
+TestHome.use()
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-link"), i + 1 < argv.count {

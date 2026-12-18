@@ -714,8 +714,8 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .idle)
     }
 
-    /// The session is over, however it ended: its tasks are too, and a new
-    /// one starts at rest without saying so (a brain announces only changes).
+    /// The session is over, however it ended: its tasks are too, and no brain
+    /// is left to take its label back.
     private func sessionEnded() {
         forgetBusyLabel()
         guard taskRunning else { return }
@@ -947,6 +947,7 @@ final class AppState: ObservableObject {
             // a session refused before it opened (Drive without Input
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
+            NSLog("Flick: the connection to the brain ended: %@", why)
             self.status = .unreachable(why)
             self.sessionEnded()
             // The lost connection is the news; a recording not sent yet waits for the next one.
@@ -1994,8 +1995,10 @@ enum HistoryStore {
     /// Off for `--self-test`: its dry run never reads or joins the user's history.
     /// Only the app has a history: a test never reads or writes the user's.
     static var enabled = Bundle.main.bundleIdentifier == "dev.flick.desktop"
+    /// `FLICK_TEST_HOME` (TestHome) keeps it elsewhere.
+    static var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Flick")
     static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Flick")
+        let dir = folder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("history.json")
     }

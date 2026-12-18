@@ -220,3 +220,11 @@ private func record(_ state: String, run: String) -> TaskRecord {
     #expect(nack?.data["scope"]?.string == "escape")
     #expect(s.busy == nil && s.tasks[0].state == "stopped")
 }
+
+/// Swapping the globals would reach other tests: only the refusals are checked here.
+@Test func onlyARepositoryBuildTakesATestHome() {
+    let before = HistoryStore.folder
+    TestHome.use(bundle: URL(fileURLWithPath: "/Applications/Flick.app"), environment: ["FLICK_TEST_HOME": "/tmp/none"])
+    TestHome.use(bundle: URL(fileURLWithPath: "/x/desktop/app/build.noindex/Flick.app"), environment: [:])
+    #expect(HistoryStore.folder == before && AppLog.file.path.hasSuffix(".flick/logs/flick-app.log"))
+}

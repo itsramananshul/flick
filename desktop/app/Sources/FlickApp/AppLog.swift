@@ -1,10 +1,11 @@
+import FlickCore
 import Foundation
 
 /// Lines for `~/.flick/logs/flick-app.log`. Started from a terminal or by the
 /// updater, the app's own stderr is that file; opened from the Dock it is
 /// not, and the line is added to the file here.
 enum AppLog {
-    static let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flick/logs/flick-app.log")
+    static var file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flick/logs/flick-app.log")
 
     static func write(_ line: String) {
         NSLog("Flick: %@", line)
@@ -17,5 +18,24 @@ enum AppLog {
         defer { close(fd) }
         let text = "\(Date().formatted(.iso8601)) Flick: \(line)\n"
         _ = text.withCString { Foundation.write(fd, $0, strlen($0)) }
+    }
+}
+
+/// `FLICK_TEST_HOME=DIR`, only for a copy built in the repository: settings
+/// (the `dev.flick.desktop.test` domain), history, memory and the log are the
+/// test's own. Such a copy has the installed Flick's bundle id, and a task
+/// cut off in a test once stayed "running" in the user's history.
+enum TestHome {
+    static let suite = "dev.flick.desktop.test"
+
+    static func use(bundle: URL = Bundle.main.bundleURL, environment: [String: String] = ProcessInfo.processInfo.environment) {
+        guard Install.isDevelopmentBuild(bundle), let dir = environment["FLICK_TEST_HOME"], !dir.isEmpty,
+              let store = UserDefaults(suiteName: suite) else { return }
+        let home = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        AppState.store = store
+        AppState.memoryDirectory = home
+        HistoryStore.folder = home
+        AppLog.file = home.appendingPathComponent("flick-app.log")
     }
 }
