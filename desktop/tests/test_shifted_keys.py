@@ -28,3 +28,8 @@ def test_a_shifted_symbol(line, keys, sent):
 @pytest.mark.parametrize("line", ["press cmd++", "press cmd+shift+t", "press a", "press return"])
 def test_other_keys_go_as_written(line):
     assert read(line).raw == line
+
+
+def test_a_buttons_label_is_not_read_as_keys():
+    for line in ('press #8 "+"', 'press #8 "C++"', 'press #8 "A+"'):
+        assert plain_press(line) == line

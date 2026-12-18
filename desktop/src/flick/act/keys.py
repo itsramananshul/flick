@@ -198,8 +198,8 @@ def plain_press(line: str) -> str:
     """A `press` line with its symbol spelled as keys; any other line as it is.
     The brain does this before the grammar, which the clients share."""
     verb, _, combo = line.strip().partition(" ")
-    if verb.lower() != "press":
-        return line
+    if verb.lower() != "press" or combo.lstrip().startswith("#"):
+        return line  # `press #8 "+"` names an element: its label is no key
     plain = unshifted(combo.strip())
     return line if plain == combo.strip() else f"press {plain}"
 
