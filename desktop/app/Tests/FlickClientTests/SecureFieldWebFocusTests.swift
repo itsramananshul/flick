@@ -604,20 +604,21 @@ import FlickCore
         #expect(SecureFieldMask.checkPage(2, t.ops) == .clean)
     }
 
-    // MARK: AXManualAccessibility for Chromium browsers (b)
+    // MARK: AXManualAccessibility for apps that carry Chromium (b)
 
-    @Test(arguments: ["com.google.Chrome", "com.google.Chrome.canary", "com.microsoft.edgemac", "com.brave.Browser",
-                      "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
-                      "org.chromium.Chromium"])
-    func chromiumBrowsersAreAskedForTheirTree(bundle: String) {
-        #expect(SecureFieldMask.wantsManualAccessibility(bundleID: bundle, electron: false))
-    }
-
-    @Test func otherAppsAreAskedOnlyWhenBuiltOnElectron() {
-        for bundle in ["com.apple.Safari", "org.mozilla.firefox", "com.apple.TextEdit", nil] {
-            #expect(!SecureFieldMask.wantsManualAccessibility(bundleID: bundle, electron: false))
-        }
-        #expect(SecureFieldMask.wantsManualAccessibility(bundleID: "com.tinyspeck.slackmacgap", electron: true))
+    @Test(arguments: [
+        ("Any Browser Framework.framework/Resources", true),
+        ("Electron Framework.framework/Versions/A/Resources", true),
+        ("Sparkle.framework/Resources", false),
+    ])
+    func appsThatCarryChromiumAreAskedForTheirTree(place: String, chromium: Bool) throws {
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent("flick-\(UUID().uuidString).app")
+        defer { try? FileManager.default.removeItem(at: app) }
+        let dir = app.appendingPathComponent("Contents/Frameworks/\(place)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data().write(to: dir.appendingPathComponent(chromium ? "chrome_100_percent.pak" : "Info.plist"))
+        #expect(SecureFieldMask.wantsManualAccessibility(bundle: app) == chromium)
+        #expect(!SecureFieldMask.wantsManualAccessibility(bundle: nil))
     }
 
     @Test func theFlagIsSetOnlyWhenOffAndOnlyThenIsOursToSetBack() {

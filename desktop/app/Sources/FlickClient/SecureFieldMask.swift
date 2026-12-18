@@ -879,22 +879,23 @@ public final class SecureFieldMask: @unchecked Sendable {
         }
     }
 
-    /// Chromium browsers by bundle id: like Electron apps, they build the
-    /// accessibility tree of their web content only when asked.
-    static let chromiumBrowsers: Set<String> = [
-        "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary",
-        "org.chromium.Chromium",
-        "com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev", "com.microsoft.edgemac.Canary",
-        "com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly",
-        "company.thebrowser.Browser",  // Arc
-        "com.vivaldi.Vivaldi",
-        "com.operasoftware.Opera", "com.operasoftware.OperaGX",
-    ]
-
-    /// Is this app asked for AXManualAccessibility: a Chromium browser, or an
-    /// app built on Electron.
-    static func wantsManualAccessibility(bundleID: String?, electron: Bool) -> Bool {
-        electron || bundleID.map(chromiumBrowsers.contains) ?? false
+    /// Is this app asked for AXManualAccessibility: one that carries Chromium,
+    /// whatever its name (a browser, an Electron app, an app with web pages
+    /// embedded). Chromium ships its picture resources inside the framework
+    /// that holds it. Such apps build the accessibility tree of their web
+    /// content only when asked.
+    static func wantsManualAccessibility(bundle: URL?) -> Bool {
+        guard let frameworks = bundle?.appendingPathComponent("Contents/Frameworks") else { return false }
+        let fm = FileManager.default
+        let names = (try? fm.contentsOfDirectory(atPath: frameworks.path)) ?? []
+        return names.contains { name in
+            guard name.hasSuffix(".framework") else { return false }
+            let one = frameworks.appendingPathComponent(name)
+            let versions = ((try? fm.contentsOfDirectory(atPath: one.appendingPathComponent("Versions").path)) ?? []).map { "Versions/\($0)/Resources" }
+            return (["Resources"] + versions).contains {
+                fm.fileExists(atPath: one.appendingPathComponent($0).appendingPathComponent("chrome_100_percent.pak").path)
+            }
+        }
     }
 
     /// Turn the flag on unless it already is.
@@ -918,10 +919,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         if !force {
             guard !manual.skipped.contains(id) else { return }
             let running = NSRunningApplication(processIdentifier: pid)
-            let framework = running?.bundleURL?.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
-            guard wantsManualAccessibility(bundleID: running?.bundleIdentifier,
-                                           electron: framework.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
-            else {
+            guard wantsManualAccessibility(bundle: running?.bundleURL) else {
                 manual.skipped.insert(id)
                 return
             }

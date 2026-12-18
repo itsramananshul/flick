@@ -18,3 +18,16 @@
   `desktop/app/build*/`, `build*/release-mac/` and `.build/` never move;
   set `FLICK_NO_MOVE=1` to keep any other test copy where it is, or
   `FLICK_INSTALL_DIR=<folder>` to point the move at a throwaway folder.
+
+## Flick works in any app
+
+- No app-specific code or prompt text: no bundle ids, app names, menu paths or
+  recipes for one program. The planner already knows well-known programs; what
+  it needs is a good picture, a good element list and the result of its steps.
+- Where code has to know what kind of app it faces, ask the system (browsers
+  are the apps registered to open https links, `Browsers.swift`) or look at
+  what the app carries (Chromium's files, `SecureFieldMask.swift`).
+- A safety check may keep a list of known apps. An app that is not on it gets
+  the careful behaviour, never the loose one.
+- Shortcuts that skip the model stay only as long as they are general.
+- Judge a change on apps Flick has never named: see `docs/any-app.md`.
