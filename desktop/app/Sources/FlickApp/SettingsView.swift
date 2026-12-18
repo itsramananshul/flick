@@ -341,6 +341,8 @@ struct SettingsView: View {
                      ? "Every window on the display you are using streams to the model while Flick runs, plus your voice and the text of the app you are using."
                      : "Only that app's windows are sent; everything else is blacked out, and Flick reads and acts in that app only.")
                     .font(T.callout).foregroundStyle(P.ink2)
+                Text(Disclosure.followUps(remote: !state.shownRecipients.isEmpty))
+                    .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.memoryEnabled {
                     Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
                         .font(T.callout).foregroundStyle(P.ink2)

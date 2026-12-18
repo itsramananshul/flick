@@ -84,6 +84,13 @@ import Testing
         #expect(local.contains("stay on this Mac"))
     }
 
+    /// Follow-ups work with Memory off, so Settings says so whatever Memory is.
+    @Test func followUpsSayWhatGoesAlongAndThatNothingIsSaved() {
+        #expect(Disclosure.followUps(remote: true).hasPrefix("Each request also carries your last few tasks"))
+        #expect(!Disclosure.followUps(remote: false).contains("carries"))
+        for remote in [true, false] { #expect(Disclosure.followUps(remote: remote).contains("not saved to disk")) }
+    }
+
     @Test func recipientsAreEveryCompanyThatGetsData() {
         // Planner, Live model and OpenAI (speech-to-text, safety check), once each.
         #expect(Disclosure.recipients(provider: "OpenAI", liveProvider: "openai-realtime:gpt-realtime", openAIKey: true) == ["OpenAI"])

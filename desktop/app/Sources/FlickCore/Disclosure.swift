@@ -194,6 +194,13 @@ public enum Disclosure {
     /// Memory with a model on this Mac: nothing leaves it.
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.flick."
 
+    /// Earlier tasks go along with the next one, with Memory on or off.
+    public static func followUps(remote: Bool) -> String {
+        (remote ? "Each request also carries your last few tasks and the steps Flick took, for up to 30 minutes"
+                : "Flick keeps your last few tasks and the steps it took for up to 30 minutes")
+            + ", so you can say \u{201C}undo that\u{201D} or \u{201C}make it bigger\u{201D}. This list is not saved to disk."
+    }
+
     /// The first-run screen for the current setup. The Live model's company
     /// is named only while Live is on: with Live off nothing goes to it, so
     /// the Demo model with Live off and no OpenAI key stays on this Mac.

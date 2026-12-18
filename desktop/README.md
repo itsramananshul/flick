@@ -368,6 +368,8 @@ In **Private mode** Flick sees one app. Everything else in the picture is black,
 
 The apps look for updates on GitHub. There is no analytics.
 
+Each request also carries your last few tasks and the steps Flick took, for up to 30 minutes, so "undo that" means something. That list lives in the running app and is never written to disk, with Memory on or off.
+
 These files stay on your computer: `~/.flick/logs/heard.log` (what Flick heard, up to 2 MB), `~/.flick/app-notes.json`, `~/.flick/memory.json` (recent tasks and preferences, Mac app), and `runs/` from the command line.
 
 ## Tests

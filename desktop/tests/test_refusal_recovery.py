@@ -10,6 +10,7 @@ No TCP, model or OS input: real WebSocket frames against a fake planner.
 """
 
 import asyncio
+import json
 
 import pytest
 
@@ -326,7 +327,7 @@ def test_a_follow_up_task_sees_what_was_asked_and_done_before(monkeypatch):
             s.cfg.provider = "openrouter:test/planner"
             await send(ws, "memory.set", text="Stated preferences: I use Safari")
             await run_tasks(ws, s, ["play 2048 until the score passes 100", "write me a haiku about that game"])
-            assert [q for q, _, _ in s.history] == [
+            assert [q for q, *_ in s.history] == [
                 "play 2048 until the score passes 100",
                 "write me a haiku about that game",
             ]
@@ -345,27 +346,38 @@ def test_a_follow_up_task_sees_what_was_asked_and_done_before(monkeypatch):
     assert len(earlier) == 1 and earlier[0] in hints["private"]
 
 
-def test_earlier_tasks_are_kept_only_while_memory_is_on(monkeypatch):
+def test_earlier_tasks_are_kept_without_memory_and_never_written(monkeypatch, tmp_path):
+    """The owner: "add this picture" must not fail for who turned Memory off."""
     as_brain_host(monkeypatch, "macos")
     seen = []
-    planner(monkeypatch, [['done "ok"']], seen)
+    planner(monkeypatch, [["click 40 50", 'done "made the zzbackground black"'], ['done "ok"']], seen)
 
     async def run():
         async with client("drive", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
-            # Memory off (the default for a headless client): nothing is kept at all.
-            await run_tasks(ws, s, ["first", "second"])
-            assert s.history == [] and s._history == []
-            # On: kept. Cleared (memory.set ""): forgotten at once.
-            await send(ws, "memory.set", text="x")
+            await send(ws, "input.text.append", text="make the background black")
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+
+            while not s.history:  # the click's look and the done that follows it
+                event = json.loads(await asyncio.wait_for(ws.recv(), 10))
+                if event["type"] == "computer.commands":
+                    await ack(ws, event["data"]["cmds"][0])
+            assert [q for q, *_ in s.history] == ["make the background black"] and not s.memory
+            await run_tasks(ws, s, ["add this picture"])
+            # Still off (the client says so again with every connection): nothing is lost.
+            await send(ws, "memory.set", text="")
             await run_tasks(ws, s, ["third"])
-            assert [q for q, _, _ in s.history] == ["third"]
+            assert len(s.history) == 3
+            # On, then cleared or turned off: forgotten at once, and kept again from there.
+            await send(ws, "memory.set", text="x")
             await send(ws, "memory.set", text="")
             await run_tasks(ws, s, ["fourth"])
-            assert s._history == []
+            assert [q for q, *_ in s.history] == ["fourth"]
 
     asyncio.run(run())
-    assert all(HISTORY_START not in context for _, context in seen)
+    context = next(body for _, body in seen if "add this picture" in body)
+    assert "worked " in context and "click 40 50" in context and "What such a word means" in context
+    assert not [p for p in tmp_path.rglob("*") if p.is_file() and b"zzbackground" in p.read_bytes()]
 
 
 def test_earlier_tasks_expire_and_do_not_cross_a_mode_change(monkeypatch):
@@ -381,7 +393,7 @@ def test_earlier_tasks_expire_and_do_not_cross_a_mode_change(monkeypatch):
             # Older than 30 minutes: gone; the fresh one stays.
             t, *rest = s._history[0]
             s._history[0] = (t - HISTORY_TTL_S - 1, *rest)
-            assert [q for q, _, _ in s.history] == ["new task"]
+            assert [q for q, *_ in s.history] == ["new task"]
             # A mode change drops them for good, also after switching back.
             s.mode = "dry-run"
             assert s.history == []
@@ -403,7 +415,7 @@ def test_only_tasks_the_user_started_are_called_the_users(monkeypatch):
             await run_tasks(ws, s, ["typed by the user"])
             await run_tasks(ws, s, ["sent by another app"], via="mcp")
             await run_tasks(ws, s, ["a follow-up"])
-            assert [(q, user) for q, _, user in s.history] == [
+            assert [(q, user) for q, _, user, _ in s.history] == [
                 ("typed by the user", True),
                 ("sent by another app", False),
                 ("a follow-up", True),

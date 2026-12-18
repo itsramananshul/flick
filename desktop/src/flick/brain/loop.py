@@ -2943,6 +2943,15 @@ class Brain:
         self._answered, self._accepted = [], []
         return f"{summary} (Answered for you: {'; '.join(told)})" if told else summary
 
+    def worked_on(self) -> str:
+        """Where this task ended and by which steps, for the next request of
+        the conversation ("now make it blue")."""
+        ran = [c.removesuffix(" (ok)") for c in self.confirmed if c.endswith(" (ok)")]
+        ran = [c for c in ran if c.partition(" ")[0] not in SAYS_OR_LOOKS]
+        app = (self.frontmost_app() if self.frontmost_app else None) or ""
+        steps = ", then ".join(c if len(c) <= 80 else f"{c[:79]}…" for c in ran[-5:])
+        return "; ".join(p for p in (f"in {app}" if app else "", f"last steps: {steps}" if steps else "") if p)
+
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
