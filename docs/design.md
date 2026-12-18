@@ -4,7 +4,7 @@ This is the specification for how the Mac and Windows apps look and move: black 
 
 In the Mac app the values are in `desktop/app/Sources/FlickClient/UI/Theme.swift`, and on Windows in `desktop/clients/windows/src/app/style.rs`. Change them and this page together.
 
-The front page's pictures and buttons use the same values. They are drawn by  and .
+The pictures and buttons of the front page use the same values. They are drawn by `assets/source/cards.html` and `assets/source/buttons.py`.
 
 ## Where Flick lives
 

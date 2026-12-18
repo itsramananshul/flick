@@ -67,10 +67,9 @@ def test_the_same_zip_is_also_uploaded_under_a_name_that_never_changes():
 
 def test_the_front_page_links_to_the_names_the_scripts_upload():
     page = README.read_text(encoding="utf-8")
-    linked = set(re.findall(r"/flick/releases/latest/download/([^"')\s]+)", page))
+    linked = set(re.findall(r"/flick/releases/latest/download/([\w.-]+)", page))
     assert {"Flick-mac.zip", "Flick-windows.zip"} <= linked <= {"Flick-mac.zip", "Flick-windows.zip", "Flick-android.apk"}
-    assert "user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133
-" in page  # on a line of its own, or GitHub shows no player
+    assert "user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133\n" in page  # on a line of its own, or GitHub shows no player
 
 
 def test_the_sums_list_both_names_and_keep_the_other_lines(tmp_path):
