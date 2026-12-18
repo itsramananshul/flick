@@ -73,3 +73,9 @@ if icons.exists():
             target = out/path.relative_to(icons)
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(path,target)
+
+# Pixbuf identifies PNG icons through shared-mime-info, even when the
+# loader is built into the library. Minimal systems have no MIME database.
+mime = app/"usr/share/mime"
+mime.mkdir(parents=True,exist_ok=True)
+shutil.copy2(root/"usr/share/mime/mime.cache",mime)

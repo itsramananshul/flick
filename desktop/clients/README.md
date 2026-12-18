@@ -38,7 +38,7 @@ X11 checks exposed AT-SPI password bounds before encoding each frame. It cannot 
 
 ### Building the AppImage
 
-Run `linux/packaging/build-appimage.sh` from here on x86_64 Linux. Use Ubuntu 22.04 for the runtime libraries. To build against a separate clean Ubuntu tree, set `FLICK_SYSROOT` to its absolute path. Install GTK 3, GTK layer shell and Secret Service with their GI typelibs, DejaVu fonts, Adwaita icons, PipeWire libraries and modules, and pulseaudio-utils in that tree. The build system needs the pinned Rust toolchain, Clang, PipeWire development headers, binutils, pkg-config, Cairo and GObject Introspection development headers, Python 3, a C compiler, curl and standard archive tools. The package uses standalone CPython. Build the client on a system with glibc 2.35 or older compatible symbols. The output under `../.scratch/appimage/` includes both stable and versioned filenames and a checksum list.
+Run `linux/packaging/build-appimage.sh` from here on x86_64 Linux. Use Ubuntu 22.04 for the runtime libraries. To build against a separate clean Ubuntu tree, set `FLICK_SYSROOT` to its absolute path. Install GTK 3, GTK layer shell and Secret Service with their GI typelibs, DejaVu fonts, Adwaita icons, shared-mime-info, PipeWire libraries and modules, and pulseaudio-utils in that tree. The build system needs the pinned Rust toolchain, Clang, PipeWire development headers, binutils, pkg-config, Cairo and GObject Introspection development headers, Python 3, a C compiler, curl and standard archive tools. The package uses standalone CPython. Build the client on a system with glibc 2.35 or older compatible symbols. The output under `../.scratch/appimage/` includes both stable and versioned filenames and a checksum list.
 
 ### Command line
 
