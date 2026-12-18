@@ -27,20 +27,23 @@ use windows::Win32::UI::Accessibility::{
     UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
     UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId, UIA_InvokePatternId,
     UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId,
-    UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId,
+    UIA_FrameworkIdPropertyId, UIA_IsOffscreenPropertyId, UIA_LegacyIAccessibleDescriptionPropertyId, UIA_PATTERN_ID,
+    UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId,
     UIA_SelectionItemPatternId, UIA_TextPatternId, UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId,
     UIA_ValuePatternId,
 };
 
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, WS_EX_TRANSPARENT, WindowFromPoint,
+    GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, WS_CAPTION,
+    WS_EX_TRANSPARENT, WindowFromPoint,
 };
-use windows::core::Interface;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::core::{BSTR, Interface};
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
-use crate::winlist;
+use crate::winlist::{self, RawWindow};
 
 // The pure module's ids are the SDK's: checked when this compiles for Windows.
 const _: () = {
@@ -53,6 +56,9 @@ const _: () = {
     assert!(UIA_HelpTextPropertyId.0 == property::HELP_TEXT);
     assert!(UIA_IsPasswordPropertyId.0 == property::IS_PASSWORD);
     assert!(UIA_HasKeyboardFocusPropertyId.0 == property::HAS_KEYBOARD_FOCUS);
+    assert!(UIA_IsOffscreenPropertyId.0 == property::IS_OFFSCREEN);
+    assert!(UIA_FrameworkIdPropertyId.0 == property::FRAMEWORK_ID);
+    assert!(UIA_LegacyIAccessibleDescriptionPropertyId.0 == property::DESCRIPTION);
     assert!(UIA_SelectionItemIsSelectedPropertyId.0 == property::IS_SELECTED);
     assert!(UIA_ToggleToggleStatePropertyId.0 == property::TOGGLE_STATE);
     assert!(UIA_SelectionItemPatternId.0 == property::SELECTION_ITEM_PATTERN);
@@ -64,6 +70,20 @@ const FLICK_CLASS: &str = "FlickWindow";
 
 /// The taskbar's windows: the main one, and one on every other display.
 const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+
+/// The desktop and its icons: Explorer's windows, but no window of the app
+/// "File Explorer".
+const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+
+/// The child window every Chromium draws a page in, in a browser and in any
+/// app that shows one.
+const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
+/// How long a page's elements may take after they were first asked for.
+const PAGE_WAIT: Duration = Duration::from_millis(40);
+const PAGE_TRIES: usize = 5;
+/// A window behind the one in front is read when it shows at one of this
+/// many points in each direction.
+const SAMPLES: i32 = 8;
 
 /// How long `read_back` waits for posted keys to land in the field.
 const READ_BACK_WAIT: Duration = Duration::from_millis(1500);
@@ -90,6 +110,8 @@ pub struct WinAx {
     last: Vec<UiaElement>,
     /// The processes of each part of the last whole-screen read, by layer.
     parts: Vec<(Option<&'static str>, Vec<u32>)>,
+    /// Windows whose page never came: not waited for again.
+    pageless: Vec<isize>,
 }
 
 impl WinAx {
@@ -115,6 +137,7 @@ impl WinAx {
                 store: Vec::new(),
                 last: Vec::new(),
                 parts: Vec::new(),
+                pageless: Vec::new(),
             })
         }
     }
@@ -126,12 +149,20 @@ impl WinAx {
             let control_type = e.CachedControlType().map(|c| c.0).unwrap_or(0); // unknown: "group", never listed as a control
             let is_password = e.CachedIsPassword().map(|b| b.as_bool()).unwrap_or(true); // unknown: treat as secret
             let r = e.CachedBoundingRectangle().unwrap_or_default();
+            let text = |p: i32| {
+                let v = e.GetCachedPropertyValue(UIA_PROPERTY_ID(p)).ok();
+                v.and_then(|v| BSTR::try_from(&v).ok()).map(|s| s.to_string()).unwrap_or_default()
+            };
+            let name = e.CachedName().map(|s| s.to_string()).unwrap_or_default();
+            let help_text = e.CachedHelpText().map(|s| s.to_string()).unwrap_or_default();
             let mut out = UiaElement {
                 handle: self.store.len(),
                 control_type,
-                name: e.CachedName().map(|s| s.to_string()).unwrap_or_default(),
+                offscreen: uia::trusts_offscreen(&text(property::FRAMEWORK_ID))
+                    && e.CachedIsOffscreen().is_ok_and(|b| b.as_bool()),
+                help_text: uia::help_text(&name, help_text, &text(property::DESCRIPTION)),
+                name,
                 automation_id: e.CachedAutomationId().map(|s| s.to_string()).unwrap_or_default(),
-                help_text: e.CachedHelpText().map(|s| s.to_string()).unwrap_or_default(),
                 is_enabled: e.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(false),
                 is_password,
                 has_focus: e.CachedHasKeyboardFocus().map(|b| b.as_bool()).unwrap_or(false),
@@ -180,18 +211,59 @@ impl WinAx {
         }
     }
 
-    /// One top-level window's cached subtree, rects mapped to frame pixels.
-    /// A Store app is read from its CoreWindow. None: it closed meanwhile.
-    fn read_window(&mut self, hwnd: isize, region: [f64; 4], frame: [u32; 2]) -> Result<Option<UiaElement>, String> {
+    /// One top-level window's cached subtree, in screen pixels. A Store app
+    /// is read from its CoreWindow. None: it closed meanwhile.
+    fn read_window(&mut self, hwnd: isize) -> Result<Option<UiaElement>, String> {
         let (_, root) = probe::owner_of(probe::hwnd(hwnd));
-        // SAFETY: a top-level window handle from this process's own listing.
-        let root = match unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) } {
-            Ok(r) => r,
-            Err(_) => return Ok(None),
+        let first = self.store.len();
+        for tried in 0.. {
+            // SAFETY: a top-level window handle from this process's own listing.
+            let root = match unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root), &self.cache) } {
+                Ok(r) => r,
+                Err(_) => return Ok(None),
+            };
+            let e = self.read(&root, false, 0)?;
+            // The first question makes Chromium build the page's elements;
+            // without another look an unchanged screen kept a table without them.
+            if self.pageless.contains(&hwnd) || !uia::page_missing(&e) || !probe::has_child(probe::hwnd(hwnd), PAGE_CLASS) {
+                return Ok(Some(e));
+            }
+            if tried == PAGE_TRIES {
+                self.pageless.push(hwnd);
+                return Ok(Some(e));
+            }
+            self.store.truncate(first);
+            std::thread::sleep(PAGE_WAIT);
+        }
+        Ok(None)
+    }
+
+    /// The app's windows on screen behind the one in front, front to back: a
+    /// document behind a dialog or a floating panel that has the keyboard.
+    /// Not one that is blocked by a dialog, or that nothing shows of.
+    fn behind(raws: &[RawWindow], front: isize, app: u32) -> Vec<isize> {
+        let Some(at) = raws.iter().position(|w| w.hwnd == front) else {
+            return Vec::new();
         };
-        let mut e = self.read(&root, false, 0)?;
-        map_rects(&mut e, region, frame);
-        Ok(Some(e))
+        raws[at + 1..]
+            .iter()
+            .filter(|w| w.on_screen() && belongs(w, app))
+            .filter(|w| {
+                let class = w.class.as_str();
+                class != FLICK_CLASS && !TASKBAR_CLASSES.contains(&class) && !DESKTOP_CLASSES.contains(&class)
+            })
+            .filter(|w| !see_through(w.hwnd))
+            // SAFETY: a plain query; a stale handle answers false.
+            .filter(|w| unsafe { IsWindowEnabled(probe::hwnd(w.hwnd)) }.as_bool())
+            .filter(|w| {
+                let [l, t, r, b] = w.bounds;
+                (0..SAMPLES * SAMPLES).any(|i| {
+                    let part = |from: i32, to: i32, k: i32| (from + (to - from) * (2 * k + 1) / (2 * SAMPLES)) as i64;
+                    on_top(part(l, r, i % SAMPLES), part(t, b, i / SAMPLES)) == Some(w.hwnd)
+                })
+            })
+            .map(|w| w.hwnd)
+            .collect()
     }
 
     /// The text of the target's field that takes keys (input::focus_window),
@@ -347,6 +419,29 @@ impl WinAx {
     }
 }
 
+/// The window is the app's: its own process's, or owned by a window of it (a
+/// page's menu in a process of its own).
+fn belongs(w: &RawWindow, app: u32) -> bool {
+    // SAFETY: a plain query; a stale handle answers a null window, process 0.
+    winlist::owner(w).0 == app || probe::pid_of(unsafe { GetAncestor(probe::hwnd(w.hwnd), GA_ROOTOWNER) }) == app
+}
+
+/// Clicks go through it: a shadow or an overlay, it covers nothing.
+fn see_through(hwnd: isize) -> bool {
+    // SAFETY: a plain query; a stale handle answers 0.
+    unsafe { GetWindowLongPtrW(probe::hwnd(hwnd), GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize != 0 }
+}
+
+/// The top-level window at a screen point, without those clicks go through.
+/// None: there is none, or it is Flick's own, which covers nothing
+/// (`act_screen` reaches what is under it).
+fn on_top(x: i64, y: i64) -> Option<isize> {
+    let pt = POINT { x: x as i32, y: y as i32 };
+    // SAFETY: plain window queries.
+    let root = unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) };
+    (!root.0.is_null() && probe::class_name(root) != FLICK_CLASS).then_some(root.0 as isize)
+}
+
 fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     let r = e.rect;
     e.rect = uia::frame_rect([r[0] as f64, r[1] as f64, r[2] as f64, r[3] as f64], region, frame);
@@ -384,12 +479,12 @@ impl Accessibility for WinAx {
         Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
     }
 
-    /// The whole screen, for a session that shares all of it: the taskbar,
-    /// the window in front, and the windows its app shows above it (a menu,
-    /// a drop-down, a dialog it owns). Windows of the same app below the one
-    /// in front are covered or inactive and are not read; no other app is
-    /// read. Password fields and what is under them are never read, as in
-    /// `tree`.
+    /// The whole screen, for a session that shares all of it: the taskbar and
+    /// every window of the app in front that shows, front to back (a menu, a
+    /// drop-down, a floating panel, the document behind a dialog), each
+    /// without what is scrolled away or under another window
+    /// (`uia::keep_seen`). No other app is read. Password fields and what is
+    /// under them are never read, as in `tree`.
     fn screen(&mut self, region: [f64; 4], frame: [u32; 2]) -> Result<Option<Vec<ScreenPart>>, String> {
         self.store.clear();
         self.last.clear();
@@ -397,10 +492,11 @@ impl Accessibility for WinAx {
         let mut read: Vec<(Option<&'static str>, UiaElement)> = Vec::new();
         // The taskbar first: it is small, and MAX_NODES then cuts a huge app, not it.
         let mut bars: Vec<isize> = Vec::new();
-        for w in probe::raw_windows() {
+        let raws = probe::raw_windows();
+        for w in &raws {
             if w.visible && !w.cloaked && TASKBAR_CLASSES.contains(&w.class.as_str()) {
                 bars.push(w.hwnd);
-                if let Some(e) = self.read_window(w.hwnd, region, frame)? {
+                if let Some(e) = self.read_window(w.hwnd)? {
                     read.push((Some(TASKBAR_LAYER), e));
                 }
             }
@@ -410,24 +506,30 @@ impl Accessibility for WinAx {
         let front_raw = front.0 as isize;
         if !front.0.is_null() && !bars.contains(&front_raw) {
             let (pid, _) = probe::owner_of(front);
-            // The app's windows on screen, topmost first.
-            let order: Vec<isize> = match probe::start_time(pid) {
-                Some(start_time) => winlist::paint_order(&probe::windows(), TargetBinding { pid, start_time })
-                    .into_iter()
-                    .rev()
-                    .map(|(h, _)| h)
-                    .collect(),
-                None => Vec::new(),
-            };
-            let above = order.iter().position(|h| *h == front_raw).unwrap_or(0);
-            for h in &order[..above] {
-                if let Some(e) = self.read_window(*h, region, frame)? {
-                    read.push((Some("menu"), e));
+            let at = raws.iter().position(|w| w.hwnd == front_raw).unwrap_or(0);
+            let above = raws[..at].iter().filter(|w| w.on_screen() && belongs(w, pid) && !see_through(w.hwnd));
+            // A window with a title bar is a panel that stays; without one it
+            // is a menu, a drop-down or a tip.
+            // SAFETY: a plain query; a stale handle answers 0.
+            let titled = |h| unsafe { GetWindowLongPtrW(probe::hwnd(h), GWL_STYLE) } & WS_CAPTION.0 as isize == WS_CAPTION.0 as isize;
+            let mut order: Vec<(isize, Option<&'static str>)> =
+                above.map(|w| (w.hwnd, (!titled(w.hwnd)).then_some("menu"))).collect();
+            order.push((front_raw, None));
+            order.extend(Self::behind(&raws, front_raw, pid).into_iter().map(|h| (h, None)));
+            let mut hollow: Vec<(isize, [i32; 4])> = Vec::new();
+            for (h, layer) in order {
+                let Some(mut e) = self.read_window(h)? else { continue };
+                let mut lifted = Vec::new();
+                uia::keep_seen(&mut e, h, &on_top, &hollow, &mut lifted);
+                if e.children.is_empty() {
+                    hollow.extend(raws.iter().find(|w| w.hwnd == h).map(|w| (h, w.bounds)));
                 }
+                read.extend(lifted.into_iter().map(|(_, e)| (Some("menu"), e)));
+                read.push((layer, e));
             }
-            if let Some(e) = self.read_window(front_raw, region, frame)? {
-                read.push((None, e));
-            }
+        }
+        for (_, e) in &mut read {
+            map_rects(e, region, frame);
         }
         let parts = read
             .iter()

@@ -72,12 +72,17 @@ pub mod property {
     pub const HELP_TEXT: i32 = 30013;
     pub const IS_PASSWORD: i32 = 30019;
     pub const HAS_KEYBOARD_FOCUS: i32 = 30008;
+    pub const IS_OFFSCREEN: i32 = 30022;
+    pub const FRAMEWORK_ID: i32 = 30024;
+    /// LegacyIAccessible.Description: what a button with a picture and no
+    /// name does, in apps without UI Automation of their own (Qt).
+    pub const DESCRIPTION: i32 = 30094;
 
     /// SelectionItemPattern.IsSelected and TogglePattern.ToggleState.
     pub const IS_SELECTED: i32 = 30079;
     pub const TOGGLE_STATE: i32 = 30086;
 
-    pub const CACHED: [i32; 11] = [
+    pub const CACHED: [i32; 14] = [
         BOUNDING_RECTANGLE,
         PROCESS_ID,
         CONTROL_TYPE,
@@ -87,6 +92,9 @@ pub mod property {
         HELP_TEXT,
         IS_PASSWORD,
         HAS_KEYBOARD_FOCUS,
+        IS_OFFSCREEN,
+        FRAMEWORK_ID,
+        DESCRIPTION,
         IS_SELECTED,
         TOGGLE_STATE,
     ];
@@ -170,10 +178,80 @@ pub struct UiaElement {
     pub selected: bool,
     /// TogglePattern.ToggleState: a checkbox or toggle button on or off.
     pub on: Option<bool>,
+    /// UIA_IsOffscreenPropertyId, where it can be trusted (`trusts_offscreen`).
+    pub offscreen: bool,
     pub process_id: u32,
     /// BoundingRectangle mapped to frame pixels by the backend.
     pub rect: [i64; 4],
     pub children: Vec<UiaElement>,
+}
+
+/// Chromium calls the entries of an open menu off screen when they lie
+/// outside the menu button that holds them, so its word is not taken.
+pub fn trusts_offscreen(framework: &str) -> bool {
+    framework != CHROMIUM
+}
+
+/// The FrameworkId of web content, in a browser and in any app that shows
+/// a page (Electron, WebView2, CEF).
+pub const CHROMIUM: &str = "Chrome";
+
+/// What an unnamed element says it is: its help text, else the first line of
+/// its legacy description.
+pub fn help_text(name: &str, help: String, description: &str) -> String {
+    if !name.trim().is_empty() || !help.trim().is_empty() {
+        return help;
+    }
+    description.lines().next().unwrap_or_default().trim().to_string()
+}
+
+/// How far an element's frame may be from a window's to be that window's
+/// content: borders and shadows are counted differently.
+const SAME_FRAME: i64 = 12;
+
+/// What of one window's tree is on screen, before its rects are mapped to
+/// the frame. An element that is scrolled out of view, or whose centre shows
+/// another window, gets an empty rect: no table lists it, and what it holds
+/// is judged by itself. `on_top`: the top-level window at a point, None where
+/// there is none. `hollow`: windows above this one that say nothing about
+/// themselves, with their bounds; an app may list such a popup's entries in
+/// its main window (Office), and those go to `lifted` with the popup's handle.
+pub fn keep_seen(
+    e: &mut UiaElement,
+    window: isize,
+    on_top: &dyn Fn(i64, i64) -> Option<isize>,
+    hollow: &[(isize, [i32; 4])],
+    lifted: &mut Vec<(isize, UiaElement)>,
+) {
+    let [x, y, w, h] = e.rect;
+    if e.offscreen || (w > 0 && h > 0 && on_top(x + w / 2, y + h / 2).is_some_and(|top| top != window)) {
+        e.rect = [0; 4];
+    }
+    let mut i = 0;
+    while i < e.children.len() {
+        let [x, y, w, h] = e.children[i].rect;
+        let popup = hollow.iter().find(|(_, b)| {
+            let near = |a: i64, b: i32| (a - b as i64).abs() <= SAME_FRAME;
+            near(x, b[0]) && near(y, b[1]) && near(x + w, b[2]) && near(y + h, b[3])
+        });
+        match popup {
+            Some((popup, _)) => {
+                let mut part = e.children.remove(i);
+                keep_seen(&mut part, *popup, on_top, &[], lifted);
+                lifted.push((*popup, part));
+            }
+            None => {
+                keep_seen(&mut e.children[i], window, on_top, hollow, lifted);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// The tree shows web content but not yet the page itself: Chromium builds
+/// it only after somebody asked the first time.
+pub fn page_missing(e: &UiaElement) -> bool {
+    e.control_type != control::DOCUMENT && e.children.iter().all(page_missing)
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -469,6 +547,74 @@ mod tests {
         // Flick's pill over the element: its own, never a cover, never clicked.
         assert_eq!(classify_hit(true, Some(99), &front), Hit::Own);
         assert_eq!(classify_hit(true, Some(21), &front), Hit::Own);
+    }
+
+    fn shown(control_type: i32, name: &str, rect: [i64; 4], children: Vec<UiaElement>) -> UiaElement {
+        UiaElement { control_type, name: name.into(), is_enabled: true, rect, children, ..Default::default() }
+    }
+
+    /// The names of what has a rect left, in tree order.
+    fn seen(e: &UiaElement) -> Vec<&str> {
+        let own = (e.rect[2] > 0).then_some(e.name.as_str());
+        own.into_iter().chain(e.children.iter().flat_map(seen)).collect()
+    }
+
+    #[test]
+    fn what_is_scrolled_away_or_under_another_window_is_not_seen() {
+        let mut gone = shown(control::BUTTON, "Scrolled away", [300, 300, 20, 20], vec![]);
+        gone.offscreen = true;
+        gone.children = vec![shown(control::TEXT, "Inside it", [10, 60, 20, 20], vec![])];
+        let mut e = shown(control::WINDOW, "Main", [0, 0, 400, 400], vec![
+            shown(control::BUTTON, "Open", [10, 10, 20, 20], vec![]),
+            shown(control::BUTTON, "Covered", [110, 110, 20, 20], vec![]),
+            // Its middle is covered, what sticks out is not.
+            shown(control::LIST_ITEM, "Row", [0, 100, 400, 40], vec![shown(control::BUTTON, "Edge", [350, 110, 20, 20], vec![])]),
+            gone,
+        ]);
+        // Window 2 covers 100..300; nothing at all is at x >= 1000.
+        let at = |x: i64, y: i64| (x < 1000).then_some(if (100..300).contains(&x) && (100..300).contains(&y) { 2 } else { 1 });
+        let mut lifted = Vec::new();
+        keep_seen(&mut e, 1, &at, &[], &mut lifted);
+        assert_eq!(seen(&e), ["Open", "Edge", "Inside it"]);
+        assert!(lifted.is_empty());
+        // No window at the point (Flick's own is over it): it stays.
+        let mut alone = shown(control::BUTTON, "Under the strip", [2000, 0, 20, 20], vec![]);
+        keep_seen(&mut alone, 1, &at, &[], &mut lifted);
+        assert_eq!(seen(&alone), ["Under the strip"]);
+    }
+
+    #[test]
+    fn a_popup_that_is_listed_in_the_main_window_is_found_there() {
+        let popup = shown(50033, "Popup", [101, 99, 198, 202], vec![
+            shown(control::MENU_ITEM, "Format Background", [110, 110, 100, 20], vec![]),
+        ]);
+        let under = shown(control::BUTTON, "Under the popup", [150, 150, 20, 20], vec![]);
+        let mut e = shown(control::WINDOW, "Main", [0, 0, 250, 250], vec![popup, under]);
+        let at = |x: i64, y: i64| Some(if (100..300).contains(&x) && (100..300).contains(&y) { 2 } else { 1 });
+        let mut lifted = Vec::new();
+        keep_seen(&mut e, 1, &at, &[(2, [100, 100, 300, 300])], &mut lifted);
+        // The window's own middle is covered too: it is no control, and what it holds is judged by itself.
+        assert_eq!(seen(&e), Vec::<&str>::new());
+        assert_eq!(lifted.len(), 1);
+        assert_eq!((lifted[0].0, seen(&lifted[0].1)), (2, vec!["Popup", "Format Background"]));
+    }
+
+    #[test]
+    fn an_unnamed_button_is_named_by_its_description() {
+        let d = "Play\nIf the playlist is empty, open a medium";
+        assert_eq!(help_text("", String::new(), d), "Play");
+        assert_eq!(help_text("", "Start".into(), d), "Start");
+        assert_eq!(help_text("Close", String::new(), "Closes the window"), "");
+        assert_eq!(help_text("", String::new(), ""), "");
+    }
+
+    #[test]
+    fn a_page_that_is_not_there_yet_is_missed() {
+        let page = shown(control::DOCUMENT, "Page", [0, 0, 10, 10], vec![]);
+        let frame = |children| shown(control::WINDOW, "Browser", [0, 0, 10, 10], vec![shown(50033, "", [0, 0, 10, 10], children)]);
+        assert!(page_missing(&frame(vec![])));
+        assert!(!page_missing(&frame(vec![page])));
+        assert!(trusts_offscreen("XAML") && trusts_offscreen("") && !trusts_offscreen(CHROMIUM));
     }
 
     #[test]

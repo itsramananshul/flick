@@ -333,10 +333,12 @@ fn screen_group(n: &AxNode, layer: Option<&str>) -> Option<u8> {
 /// taskbar, disabled controls, then text and images; each group in reading
 /// order, at most 150 (`truncated` when more). The cap is by relevance: with
 /// too many elements the controls keep their place, the taskbar keeps up to
-/// TASKBAR_RESERVE, and text takes what is left. Secure fields and their
+/// TASKBAR_RESERVE, and text takes what is left. `parts` come front to back,
+/// and what is in a window behind comes after it in its group. Secure fields and their
 /// subtrees, and nodes whose centre is outside the frame, are dropped.
 pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, bool) {
     let mut found: Vec<(u8, Option<&'static str>, &AxNode)> = Vec::new();
+    let mut ranks: Vec<usize> = Vec::new();
     fn walk<'a>(
         n: &'a AxNode,
         layer: Option<&'static str>,
@@ -356,12 +358,15 @@ pub fn screen_table(parts: &[ScreenPart], frame: [u32; 2]) -> (Vec<AxElement>, b
             walk(c, layer, frame, out);
         }
     }
-    for p in parts {
+    for (rank, p) in parts.iter().enumerate() {
         for r in &p.roots {
             walk(r, p.layer, frame, &mut found);
         }
+        ranks.resize(found.len(), rank);
     }
-    found.sort_by_key(|(g, _, n)| (*g, n.rect[1], n.rect[0]));
+    let mut found: Vec<_> = found.into_iter().zip(ranks).collect();
+    found.sort_by_key(|((g, _, n), rank)| (*g, *rank, n.rect[1], n.rect[0]));
+    let mut found: Vec<_> = found.into_iter().map(|(f, _)| f).collect();
     let truncated = found.len() > MAX_ELEMENTS;
     if truncated {
         let count = |g: u8| found.iter().filter(|(x, _, _)| *x == g).count();
@@ -676,6 +681,17 @@ mod tests {
         assert_eq!(table[4].value.as_deref(), Some("on"));
         assert_eq!(table[6].enabled, Some(false));
         assert!(table.iter().all(|e| e.title.as_deref() != Some("Password") && e.title.as_deref() != Some("inner")));
+    }
+
+    #[test]
+    fn a_window_behind_comes_after_the_one_in_front() {
+        let parts = [
+            ScreenPart { layer: None, roots: vec![node("button", "Replace", APP, [10, 200, 50, 20])] },
+            ScreenPart { layer: None, roots: vec![node("button", "Bold", APP, [10, 10, 50, 20])] },
+        ];
+        let (table, _) = screen_table(&parts, [400, 300]);
+        let names: Vec<_> = table.iter().map(|e| e.title.as_deref().unwrap()).collect();
+        assert_eq!(names, ["Replace", "Bold"]);
     }
 
     #[test]
