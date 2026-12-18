@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="13 5 81 95">
+<defs>
+<path id="shape" d="M24 14C50 26 70 40 82 56C70 56 62 58 56 62C52 70 48 78 44 88C36 64 30 40 24 14Z"/>
+<linearGradient id="edge" x1=".1" y1=".85" x2=".85" y2=".1"><stop stop-color="#111"/><stop offset=".12" stop-color="#fafafa"/><stop offset=".17" stop-color="#585858"/><stop offset=".4" stop-color="#0b0b0c"/><stop offset=".7" stop-color="#aeaeae"/><stop offset=".86"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<linearGradient id="fold" x1="0" y1="0" x2=".94" y2=".37"><stop stop-color="#050505"/><stop offset=".15" stop-color="#383838"/><stop offset=".34"/><stop offset=".7" stop-color="#191919"/><stop offset=".82" stop-color="#0a0a0a"/><stop offset="1" stop-color="#555"/></linearGradient>
+<radialGradient id="light" cx=".31" cy="0" r=".8"><stop stop-color="#fefefe"/><stop offset=".21" stop-color="#747474"/><stop offset=".46" stop-color="#292929"/><stop offset=".74" stop-color="#080808"/><stop offset="1" stop-color="#000"/></radialGradient>
+<linearGradient id="rim"><stop stop-color="white"/><stop offset=".45" stop-color="#666"/><stop offset="1" stop-color="white"/></linearGradient>
+<filter id="soft"><feGaussianBlur stdDeviation="1.6"/></filter>
+<clipPath id="clip"><use href="#shape"/></clipPath>
+</defs>
+<g stroke-linejoin="round">
+<use href="#shape" stroke="#fff" stroke-width="9"/>
+<use href="#shape" stroke="url(#edge)" stroke-width="7"/>
+<use href="#shape" fill="url(#fold)" stroke="#090909" stroke-width="3.8"/>
+<g clip-path="url(#clip)">
+<path d="M22 10Q53 48 56 62Q68 54 86 59L82 29Z" fill="url(#light)"/>
+<path d="M23 12Q54 48 56 62Q54 52 23 12" fill="#ddd" opacity=".73"/>
+<path d="M24 16Q32 56 44 86Q31 39 32 29Z" fill="#aaa" opacity=".52" filter="url(#soft)"/>
+<path d="M29 17Q66 34 80 55Q55 35 35 31Z" fill="white" opacity=".22" filter="url(#soft)"/>
+</g>
+<path d="M23 13Q64 32 82 55M44 89Q51 69 56 62Q64 55 82 56" stroke="url(#rim)" fill="none" stroke-width=".65"/>
+</g></svg>
