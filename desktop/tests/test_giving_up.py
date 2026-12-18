@@ -45,3 +45,11 @@ def test_the_words_of_giving_up(text):
 @pytest.mark.parametrize("text", ["Opened Cannon", "Drew the can", "Turned it blue", "Wrote a note"])
 def test_other_words_are_not(text):
     assert not GAVE_UP.search(text)
+
+
+def test_giving_up_asks_for_the_stronger_model():
+    brain, provider = live(['press a\ndone "I couldn\'t do it."\n', 'press b\ndone "Done."\n'])
+    asked = []
+    provider.stronger = lambda: asked.append(1) or True
+    asyncio.run(brain.run("make it blue"))
+    assert asked == [1]

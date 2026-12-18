@@ -20,6 +20,7 @@ from typing import Callable, TextIO, Protocol
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.focus import FrontApp, bring_to_front
+from ..act.keys import plain_press
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
@@ -265,6 +266,10 @@ SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "point", "wait", "d
 # Times a task may be shown its result before a done is believed, when the
 # turn that said done drew, dragged or clicked its way by pixel (`_unseen`).
 LOOKS_MAX = 2
+
+# Roles that hold content rather than being a control: a click inside one may
+# have hit anything.
+SURFACE_ROLES = frozenset({"AXImage", "AXStaticText", "AXGroup", "AXWebArea", "AXScrollArea", "AXWindow", "AXCanvas"})
 
 # A done that says the task was not possible. The first one of a task is sent
 # back once (`run`): models give up after one way failed.
@@ -2181,7 +2186,13 @@ class Brain:
             **({"lane": lane} if lane else {}),
         )
 
-        parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
+        parser = LineParser(
+            width=frame.width,
+            height=frame.height,
+            space=self.space,
+            elements=table if table else None,
+            rewrite=plain_press,
+        )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
         watchers: list[asyncio.Task] = []
@@ -2490,9 +2501,11 @@ class Brain:
 
     def _unseen(self) -> bool:
         """This turn worked by pixel in a way that can go wrong unnoticed:
-        it drew or dragged, clicked more than once, or typed where it had
-        clicked and no field read the text back. One click, keys, and anything done to a listed element are
-        not: what they did shows in the list or in the screen's change."""
+        it drew or dragged, clicked more than once, clicked a place where the
+        list has no control (a swatch, a canvas), or typed where it had
+        clicked and no field read the text back. Keys, and anything done to a
+        listed element, are not: what they did shows in the list or in the
+        screen's change."""
         if self.cfg.dry_run or self.cfg.guide:
             return False
         verbs = [line.split()[0] for line in self._turn_actions if line.split()]
@@ -2500,7 +2513,19 @@ class Brain:
             return True
         clicks = sum(v in ("click", "double") for v in verbs)
         typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
-        return clicks > 1 or (clicks == 1 and typed > self._types_read)
+        return clicks > 1 or (clicks == 1 and (typed > self._types_read or self._off_list()))
+
+    def _off_list(self) -> bool:
+        """This turn's one click landed where this turn's list has no control."""
+        points = self._action_points(self._turn_actions)
+        if self.table is None or not points:
+            return False
+        x, y = points[-1]
+        return not any(
+            el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
+            for el in self.table.elements.values()
+            if el.get("role") not in SURFACE_ROLES
+        )
 
     def _done_refused(self, result: RunResult, summary: str, why: str) -> bool:
         """A done the check did not accept. True (stop, unverified) at the
@@ -2512,6 +2537,13 @@ class Brain:
         result.error = f"model said done {self._unverified_dones} turns in a row but {why}"
         self._log("done_check", ok=False, reason="unverified done limit", turns=self._unverified_dones)
         return True
+
+    def _stronger(self) -> None:
+        """The planner is stuck: the rest of the task goes to the stronger
+        model, where the provider has one to offer."""
+        step_up = getattr(getattr(self, "provider", None), "stronger", None)
+        if callable(step_up) and step_up() is True:
+            self._log("stronger_model")
 
     def _stalled(self, acts: list[str], moved: bool, result: RunResult) -> bool:
         """Count turns of the same kind of action that changed nothing. At
@@ -2537,6 +2569,7 @@ class Brain:
             return True
         if self._stall_streak == STALL_WARN:
             self._log("stall_warning", turns=self._stall_streak, shape=list(shape))
+            self._stronger()
             self.feedback.append(
                 f"Your last {STALL_WARN} turns did the same kind of action ({what}) and the screen did not change "
                 "at all. It is not working: change approach now (another control, the keyboard instead of the "
@@ -3114,6 +3147,7 @@ class Brain:
                     break
                 if not self._gave_up and turn < self.cfg.max_turns and not self.cfg.guide and GAVE_UP.search(summary):
                     self._gave_up = self._looking = True
+                    self._stronger()
                     self.print("gave up: asked once to try another way")
                     self._log("done_check", ok=False, reason="gave up")
                     self.feedback.append(
@@ -3136,7 +3170,7 @@ class Brain:
                     self.feedback.append(
                         "You wrote done before seeing what your last lines did. The picture shows the screen now. "
                         "Compare it with the task, every part of it: if it is all there, reply with done alone; if "
-                        "something is missing, wrong or left over, put that right first."
+                        "something is missing, wrong or left over, or something else the user had is gone, put that right first."
                     )
                     self._want_picture = True
                     self._done_summary = None

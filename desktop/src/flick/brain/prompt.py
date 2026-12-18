@@ -144,6 +144,7 @@ _MAC_OPEN_LINES = """- To open an app or a folder, or to switch to an app, write
 - To go to a web page, or to search a site, open its full address directly instead of clicking and typing in the page: open "https://www.youtube.com/results?search_query=lofi+music", open "https://en.wikipedia.org/wiki/Cincinnati". The page opens in the browser the user is in.
 - When the user asks to close or quit something, close exactly that one thing once, then done. Never close another window, tab or app, and never answer "don't save" for the user.
 - Save, export or overwrite a file only when the user asked for it. A change the user wanted is finished once it shows in the document.
+- Typing, pasting and inserting replace what is selected. If that should stay, click where the new thing belongs first. If your step removed or changed something the user did not mean, undo it at once (cmd+z) and do it another way.
 - Prefer keyboard shortcuts inside an app: cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+n a new window or document."""
 OPEN_COMMAND_LINE = (
     'open "https://example.com" or open "mailto:user@example.com" (draft only, never sends; encode spaces as %20)\n'

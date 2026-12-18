@@ -2,6 +2,7 @@
 only after the model has seen the picture of what those lines did."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,3 +65,20 @@ def test_text_the_field_read_back_needs_no_look():
     brain.executor.execute = execute
     assert asyncio.run(brain.run("write Sun")).summary == "typed it"
     assert len(provider.calls) == 1
+
+
+def test_a_click_where_the_list_has_no_control_is_looked_at():
+    brain, _ = live(['done "x"\n'])
+    brain.table = SimpleNamespace(
+        elements={
+            1: {"role": "AXImage", "x": 0, "y": 0, "w": 900, "h": 700},
+            2: {"role": "AXButton", "x": 100, "y": 100, "w": 50, "h": 20},
+        }
+    )
+    brain._turn_actions = ["click 300 300"]
+    assert brain._unseen(), "only a picture there: a swatch, a canvas"
+    brain._turn_actions = ["click 120 110"]
+    assert not brain._unseen(), "a listed button"
+    brain.table = None
+    brain._turn_actions = ["click 300 300"]
+    assert not brain._unseen(), "a client without a list"

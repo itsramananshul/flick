@@ -233,3 +233,22 @@ def test_without_it_every_step_is_its_own_thread():
     on = chatgpt.create("", type("C", (), {"data_dir": "/tmp/x", "codex_bin": ""})())
     off = chatgpt.create("", type("C", (), {"data_dir": "/tmp/x", "codex_bin": "", "codex_keep_turn": False})())
     assert on.open_task() is not None and off.open_task() is None
+
+
+@pytest.mark.parametrize("picked", ["", "gpt-x"])
+def test_a_stuck_fast_model_hands_the_task_to_the_plans_default(picked):
+    async def steps(task, read):
+        await read(screen(1))
+        task._provider._ask_model = picked or "gpt-fast"  # what the plan's list settled on
+        task._provider._ask_tier = "priority"
+        task._provider.model = picked
+        assert task.stronger() is not bool(picked)
+        assert not task.stronger(), "once"
+        await read(screen(2))
+
+    sent, codex = play([["press #1"], ['done "ok"']], steps)
+    starts = [m["params"] for m in sent if m.get("method") == "thread/start"]
+    if picked:
+        assert len(starts) == 1, "a model the user picked stays"
+    else:
+        assert len(starts) == 2 and "model" not in starts[1] and "serviceTier" not in starts[1]

@@ -180,6 +180,30 @@ def normalize_key(name: str) -> str | None:
     return k if k in KEY_CODES else None
 
 
+# Symbols typed with Shift on the US layout, the one shortcuts are written
+# for: "cmd+shift+>" is the period key.
+SHIFTED = dict(zip('!@#$%^&*()_{}|:"<>?~', "1234567890-[]\\;',./`", strict=True))
+
+
+def unshifted(combo: str) -> str:
+    """`cmd+shift+>` as the keys that make it: `cmd+shift+.`."""
+    text = combo.replace(" ", "")
+    if len(text) > 1 and text[-2] != "+" or text[-1:] not in SHIFTED:
+        return combo
+    held = text[:-1]
+    return f"{held if 'shift' in held.lower().split('+') else held + 'shift+'}{SHIFTED[text[-1]]}"
+
+
+def plain_press(line: str) -> str:
+    """A `press` line with its symbol spelled as keys; any other line as it is.
+    The brain does this before the grammar, which the clients share."""
+    verb, _, combo = line.strip().partition(" ")
+    if verb.lower() != "press":
+        return line
+    plain = unshifted(combo.strip())
+    return line if plain == combo.strip() else f"press {plain}"
+
+
 def parse_combo(combo: str) -> list[str] | None:
     """ "cmd+shift+t" -> ["cmd", "shift", "t"]; None if any key is unknown."""
     text = combo.strip()

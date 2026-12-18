@@ -799,6 +799,7 @@ class LineParser:
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
+    rewrite: Any = None  # the brain's own spelling fix for a line, before it is read (keys.plain_press)
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -829,6 +830,8 @@ class LineParser:
             if not rest or re.fullmatch(r"[A-Za-z0-9_-]+", rest) and rest.lower() not in VERBS:
                 return []
             line = rest
+        if self.rewrite is not None:
+            line = self.rewrite(line)
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)

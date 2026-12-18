@@ -846,6 +846,7 @@ class PlanTask:
     def __init__(self, provider: "ChatGPTProvider"):
         self._provider = provider
         self.client: CodexClient | None = None
+        self.strong = False  # the rest of this task is planned by the plan's own default model
         self.forget()
 
     def forget(self) -> None:
@@ -872,6 +873,16 @@ class PlanTask:
                 yield delta
         finally:
             await stream.aclose()
+
+    def stronger(self) -> bool:
+        """The fast model is stuck: plan the rest of this task with the
+        plan's own default. False when that is what runs already, or when
+        the user picked the model: their pick stays."""
+        if self.strong or self._provider.model or not self._provider._ask_model:
+            return False
+        self.drop()
+        self.strong = True
+        return True
 
     def goes_on(self, client: "CodexClient", instructions: str) -> bool:
         """Can the next screen go to the open thread?"""
@@ -1094,25 +1105,25 @@ class ChatGPTProvider:
         client.settled[(self.model, self.fast_tier)] = (model, tier)
         return True
 
-    async def _start_thread(self, client: CodexClient, instructions: str) -> str:
+    async def _start_thread(self, client: CodexClient, instructions: str, strong: bool = False) -> str:
         """A thread for one turn; its id. A refused tier or model is dropped
         and asked again without it."""
         while True:
             await self._settle(client)
             try:
-                started = await client.request("thread/start", self._thread_params(instructions)) or {}
+                started = await client.request("thread/start", self._thread_params(instructions, strong)) or {}
                 break
             except ProviderError:
-                if client.closed or not self._step_down(client):
+                if client.closed or strong or not self._step_down(client):
                     raise
         thread_id = str((started.get("thread") or {}).get("id") or "")
         if not thread_id:
             raise ProviderError("Codex thread/start returned no thread id")
-        self.model_used = str(started.get("model") or self._ask_model or self.model_used)
+        self.model_used = str(started.get("model") or ("" if strong else self._ask_model) or self.model_used)
         self.tier_used = str(started.get("serviceTier") or "") if "serviceTier" in started else self._ask_tier
         return thread_id
 
-    def _thread_params(self, instructions: str) -> dict:
+    def _thread_params(self, instructions: str, strong: bool = False) -> dict:
         p: dict[str, Any] = {
             "baseInstructions": instructions,
             "sandbox": "read-only",
@@ -1124,6 +1135,8 @@ class ChatGPTProvider:
         }
         if self.workdir:
             p["cwd"] = self.workdir
+        if strong:
+            return p  # the plan's own default, at its normal speed and use
         if self._ask_model:
             p["model"] = self._ask_model
         if self._ask_tier:
@@ -1232,7 +1245,7 @@ class ChatGPTProvider:
         else:
             if task is not None:
                 task.drop()
-            thread_id = await self._start_thread(client, instructions)
+            thread_id = await self._start_thread(client, instructions, bool(task and task.strong))
             queue = client.subscribe(thread_id)
             if task is not None:
                 task.client, task.thread_id, task.queue, task.instructions = client, thread_id, queue, instructions
