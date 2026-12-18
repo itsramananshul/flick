@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <a href="https://itsramananshul.github.io/flick/">Website</a> ·
   <a href="#start-in-three-steps">Start&nbsp;in&nbsp;three&nbsp;steps</a> ·
   <a href="#how-to-use-it">How&nbsp;to&nbsp;use&nbsp;it</a> ·
   <a href="#things-to-say">Things&nbsp;to&nbsp;say</a> ·
