@@ -30,17 +30,18 @@ public enum AgentCLI: String, CaseIterable, Sendable {
     }
 
     /// The CLI's own sign-in check. Never a login, never an interactive
-    /// prompt, never a model turn. Empty: the CLI has no status command, so
-    /// Flick only looks for it and never runs it (`.installed`).
+    /// prompt, never a model turn. Empty: Flick only looks for the file and
+    /// never runs it (`.installed`): the CLI has no status command, or Flick
+    /// cannot use it here, and then nothing of it is started. `agy login
+    /// --status` opened a terminal window in front of the user on Windows.
     public var statusArguments: [String] {
         switch self {
         case .codex: return ["login", "status"]
         case .claude: return ["auth", "status"]
         case .opencode: return ["auth", "list", "--standalone", "--format", "json"]
         case .pi: return ["auth", "check", "--no-refresh"]
-        case .gemini, .qwen: return []
+        case .gemini, .qwen, .antigravity: return []
         case .cursor: return ["status"]
-        case .antigravity: return ["login", "--status"]
         }
     }
 
@@ -150,10 +151,8 @@ public enum AgentCLI: String, CaseIterable, Sendable {
             let t = output.lowercased()
             if t.contains("not logged in") { return .signedOut }
             return exitCode == 0 && t.contains("logged in") ? .signedIn : .unknown
-        case .gemini, .qwen:
+        case .gemini, .qwen, .antigravity:
             return .installed
-        case .antigravity:
-            return exitCode == 0 ? .signedIn : .signedOut
         }
     }
 }
@@ -322,8 +321,9 @@ public enum AgentAccounts {
         let explicit = cli.explicitVariable.flatMap { env[$0] }
         guard let exe = find(cli, path: env["PATH"], home: home, explicit: explicit, nvmBins: nvmBins, isTrusted: isTrusted)
         else { return .missing }
-        // No status command: never run it (a bare run could start a model turn).
-        if cli.statusArguments.isEmpty { return cli.classify(exitCode: 0, output: "") }
+        // No status command (a bare run could start a model turn), or a CLI
+        // Flick cannot use here: found, and never run.
+        if cli.statusArguments.isEmpty || cli.providerName == nil { return .installed }
         var child = ChatGPTPlan.childEnvironment(env, codex: exe, home: home, nvmBins: nvmBins)
         if cli != .codex { child.removeValue(forKey: "CODEX_HOME") }
         if cli == .claude {

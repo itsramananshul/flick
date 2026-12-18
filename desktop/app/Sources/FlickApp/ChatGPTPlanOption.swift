@@ -81,9 +81,10 @@ extension AppState {
         }
     }
 
-    /// Onboarding's agent page: run every agent CLI's own status command at
-    /// once (`codex login status`, `claude auth status`, `agy login --status`),
-    /// each with its own deadline. Only categories are kept; no credential
+    /// Onboarding's agent page: run the status command of every agent CLI
+    /// Flick can use at once (`codex login status`, `claude auth status`),
+    /// each with its own deadline, after which all it started is stopped.
+    /// A CLI Flick cannot use (Antigravity) is only looked for, never run. Only categories are kept; no credential
     /// file of any of them is opened. Codex's answer also updates the ChatGPT plan state.
     func checkAgentAccounts() {
         let env = ProcessInfo.processInfo.environment

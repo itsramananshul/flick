@@ -51,12 +51,25 @@ import Testing
     @Test func everyStatusCommandAndItsAnswer() throws {
         try fake("codex", #"echo "Logged in using an API key - sk-***"; exit 0"#)
         try fake("claude", #"[ "$1 $2" = "auth status" ] || exit 9; echo '{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "max"}'"#)
-        try fake("agy", #"[ "$1 $2" = "login --status" ] && exit 0; exit 1"#)
         let found = detect()
         #expect(found[.codex] == .apiKeyOnly)
         #expect(found[.claude] == .signedIn)
-        #expect(found[.antigravity] == .signedIn)
-        #expect(AgentAccounts.signedIn(found) == [.claude, .antigravity])
+        #expect(AgentAccounts.signedIn(found) == [.claude])
+    }
+
+    /// `agy login --status` opened a terminal window in front of the user on
+    /// Windows. Flick cannot use Antigravity, so its file is looked for and
+    /// nothing of it is started.
+    @Test func aCLIFlickCannotUseIsFoundAndNeverRun() throws {
+        let ran = root + "/agy-ran"
+        try fake("agy", "touch '\(ran)'; exit 0")
+        #expect(detect()[.antigravity] == .installed)
+        #expect(!FileManager.default.fileExists(atPath: ran), "the scan ran agy")
+        #expect(AgentCLI.antigravity.statusArguments.isEmpty)
+        // The rule for every CLI: a status command only where Flick has a provider for it.
+        for cli in AgentCLI.allCases where cli.providerName == nil {
+            #expect(cli.statusArguments.isEmpty, "\(cli) cannot be used and would still be run")
+        }
     }
 
     @Test func aHangingCLITimesOutAndDoesNotHoldUpTheOthers() throws {
@@ -69,7 +82,7 @@ import Testing
         let took = Date().timeIntervalSince(start)
         #expect(found[.codex] == .timedOut)
         #expect(found[.claude] == .timedOut)
-        #expect(found[.antigravity] == .signedIn)
+        #expect(found[.antigravity] == .installed)
         #expect(took < 5, "probes ran one after another or waited past the deadline: \(took) s")
     }
 
@@ -145,7 +158,7 @@ import Testing
         #expect(AgentCLI.claude.classify(exitCode: 0, output: "warning\n{\"loggedIn\": true}\n") == .unknown)
         #expect(AgentCLI.claude.classify(exitCode: 0, output: "not json") == .unknown)
         #expect(AgentCLI.claude.classify(exitCode: 1, output: "{\"loggedIn\": true}") == .signedOut)
-        #expect(AgentCLI.antigravity.classify(exitCode: 2, output: "") == .signedOut)
+        #expect(AgentCLI.antigravity.classify(exitCode: 2, output: "") == .installed)
     }
 
     @Test func claudePlanUsesItsOwnCLI() {
