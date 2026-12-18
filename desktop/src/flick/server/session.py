@@ -1905,6 +1905,10 @@ class Session:
                     # wrong_element, covered_target, a hold): nothing was
                     # pressed, and the model plans the request on a new list.
                     to_model = True
+                if intent.kind == "search" and self._missed(b):
+                    # The address bar did not take the keyboard (a busy page
+                    # kept it): nothing was typed, and the model takes it.
+                    to_model = True
                 if intent.kind == "open" and not instant.instant_link(intent.text) and self._not_found(b):
                     # "open YouTube": no app by that name. A well-known site
                     # opens at its address; any other name goes to the model.
@@ -1917,9 +1921,10 @@ class Session:
                         to_model = True
             if to_model:
                 self.tasks.note(
-                    "instant: the control could not be pressed; the model takes it"
-                    if intent.kind == "element"
-                    else "instant: no app by that name; the model takes it",
+                    {
+                        "element": "instant: the control could not be pressed; the model takes it",
+                        "search": "instant: the address bar did not take the keyboard; the model takes it",
+                    }.get(intent.kind, "instant: no app by that name; the model takes it"),
                     t.id,
                 )
                 self._to_model_after(
@@ -1983,7 +1988,7 @@ class Session:
 
     @staticmethod
     def _missed(b):
-        """An instant element press did not run for a reason of the screen
+        """An instant press or search did not run for a reason of the screen
         (not the user's own input, and not a No from the safety gate)."""
         return any(
             m.extra.get("error") and m.extra.get("error") != "user_input" and m.extra.get("verdict") != "deny"

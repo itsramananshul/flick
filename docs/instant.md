@@ -123,7 +123,7 @@ the model's, as before.
 | Said | Does | Only when |
 |---|---|---|
 | "click Sign in", "press the Send button", "open Downloads" (no such app) | `press #N "name"` | exactly one enabled control in the element list has exactly that name (the one on top, if a sheet is open). Auto still asks where it would have asked. If the press is refused (moved, covered, gone) the model takes the request. |
-| "search for X", "google X", "look up X" | address bar, the words, forward delete (drops the autocomplete), return | a browser is in front; not "search X for Y", "search in this page" |
+| "search for X", "google X", "look up X" | address bar, the words, forward delete (drops the autocomplete), return | a browser is in front; not "search X for Y", "search in this page". On the Mac the words are typed only once the address bar has the keyboard: a busy page can keep it after cmd+L. After 1.5 s without it nothing is typed (`address_bar_missed`) and the model takes the request. |
 | "close tab" | cmd+W / ctrl+W | a browser is in front. Auto asks first, Full access does not. |
 | "copy", "paste", "cut", "select all", "redo" | the chord | said alone ("copy that" yes, "copy the first paragraph" no) |
 | "pause", "play", "resume", "pause the video" | the play/pause media key | the Mac and Windows (Linux has no such key yet). "play some jazz" is a task. |
@@ -272,6 +272,9 @@ client change. The Windows client's side:
    it only in a session bound to an app, which the hotkey starts. A
    whole-screen session (`--task` without `--private`) never names it, so
    there these requests go to the model.
+   Still to do: the Mac client waits after cmd+L until the address bar has
+   the keyboard and answers `address_bar_missed` if it never does
+   (`Executor.addressFieldReady`); the Windows client does not check yet.
 3. **Planning early needs the early transcript**, which exists only for
    speech-to-text that stays on the computer (`stt_early = auto`). With a
    cloud speech service on Windows nothing changes unless `stt_early = on`.

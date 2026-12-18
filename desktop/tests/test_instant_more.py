@@ -234,6 +234,13 @@ def test_a_search_runs_with_no_model(monkeypatch):
     assert planner.calls == []
 
 
+def test_a_search_types_nothing_when_the_page_keeps_the_keyboard(monkeypatch):
+    missed = "address_bar_missed: the browser's address field did not take the keyboard"
+    ran, planner = asyncio.run(run(monkeypatch, "search for mechanical keyboards", fail=missed))
+    assert ran[0] == "press cmd+l" and not any(line.startswith(("type", "press return")) for line in ran)
+    assert len(planner.calls) >= 1  # the model takes it
+
+
 def test_a_named_button_is_pressed_with_no_model(monkeypatch):
     ran, planner = asyncio.run(run(monkeypatch, "click sign in", BUTTONS))
     assert ran == ["press #3"] and planner.calls == []

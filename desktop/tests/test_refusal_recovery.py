@@ -231,6 +231,7 @@ def test_recoverable_table_and_prompts():
     assert recoverable("off_target_app", "drive") and recoverable("open_not_found", "dry-run")
     assert recoverable("element_disabled: Save", "drive") == RECOVERY_HINTS["element_disabled"]
     assert recoverable("covered_target", "drive") == RECOVERY_HINTS["covered_target"]
+    assert "open" in recoverable("address_bar_missed: the page kept it", "drive")
     assert recoverable("no_target_app", "guide") is None
     for error in ("stale_target", "open_failed", "", None, "deny"):
         assert recoverable(error, "drive") is None

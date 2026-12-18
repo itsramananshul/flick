@@ -402,6 +402,9 @@ RECOVERY_HINTS = {
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "covered_target": "another window covers that element, so nothing was clicked. Bring its app or window to the "
     "front first (press its Dock or taskbar item, or open it by name), then use the next list.",
+    # The one refusal after a key went out: cmd+l, which only moves focus.
+    "address_bar_missed": "the page still has the keyboard, not the address bar, so nothing after it was typed. "
+    'Click the address bar, or go straight to an address with open "https://...".',
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 # A second press of the same element straight after the first ("Next" twice,

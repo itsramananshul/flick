@@ -249,6 +249,20 @@ public final class Executor {
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
+    static let addressBarMissed = "address_bar_missed: the browser's address field did not take the keyboard"
+    /// How long cmd+l in a browser waits for the address field (`addressFieldReady`).
+    public var addressFieldWait: Double = 1.5
+    /// The app's focus is a one-line field of the browser itself, not of the
+    /// page. By place, not by name: the name is in the browser's language.
+    public var addressFieldFocused: (pid_t) -> Bool = { pid in
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.1)
+        guard let field = app.focused else { return false }
+        return Executor.isAddressField(role: field.role, above: sequence(first: field, next: \.parent).dropFirst().lazy.map(\.role))
+    }
+    static func isAddressField(role: String, above: some Sequence<String>) -> Bool {
+        ["AXTextField", "AXComboBox", "AXSearchField"].contains(role) && !above.prefix(40).contains("AXWebArea")
+    }
     /// How long `axType` polls `AXValue` after an AX write returns success, so
     /// asynchronous AX trees (Chromium/Electron `contenteditable`) settle before
     /// falling back to key events (which would otherwise insert a duplicate copy).
@@ -402,7 +416,25 @@ public final class Executor {
             // Keys posted to the shared app's process are not HID events.
             let via = planned.isEmpty ? "noop"
                 : keysTo != nil && planned.allSatisfy({ Self.isKey($0) || $0.kind == .sleep }) ? "pid-events" : "hid-events"
+            if case .press(let keys) = cmd, Self.chordKeys(keys) == ["cmd", "l"], !addressFieldReady() {
+                // Refused, so a `type` and Return after it never reach the page.
+                return ExecOutcome(ok: false, error: Self.addressBarMissed, via: via, postedAt: t, planned: planned, cursor: cursor)
+            }
             return ExecOutcome(ok: true, via: via, postedAt: t, planned: planned, cursor: cursor)
+        }
+    }
+
+    /// After cmd+l: false when a browser is in front and its address field did
+    /// not get the keyboard within `addressFieldWait`. A browser offers cmd+l
+    /// to the page first, so on a busy page what is typed next would land in
+    /// the page (a form, a message). True at once in any app but a browser.
+    func addressFieldReady() -> Bool {
+        guard activeBrowser() != nil, let pid = frontmostPID() else { return true }
+        let deadline = Date().addingTimeInterval(addressFieldWait)
+        while true {
+            if addressFieldFocused(pid) { return true }
+            if !(Date() < deadline) { return false }  // `<` only: see #1167
+            usleep(20_000)
         }
     }
 

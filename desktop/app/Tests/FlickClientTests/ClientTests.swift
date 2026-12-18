@@ -153,6 +153,35 @@ import Testing
         #expect(r.execute(.type(text: "x"), mapping: nil).error == Executor.keysOffTarget && rec.log.isEmpty)
     }
 
+    /// cmd+l on a busy page: the page keeps the keyboard for a while, or for good.
+    @Test func addressBarShortcutWaitsForTheAddressField() {
+        var reads = 0
+        func browser(_ focused: @escaping () -> Bool) -> Executor {
+            let e = Executor(mode: .drive, poster: RecordingPoster())
+            e.activeBrowser = { URL(fileURLWithPath: "/Applications/FixtureBrowser.app") }
+            e.frontmostPID = { 42 }
+            e.addressFieldFocused = { _ in reads += 1; return focused() }
+            e.addressFieldWait = 0.1
+            return e
+        }
+        #expect(browser { reads >= 3 }.execute(.press(keys: ["cmd", "l"]), mapping: nil).ok && reads == 3)
+        let out = browser { false }.execute(.press(keys: ["cmd", "l"]), mapping: nil)
+        #expect(!out.ok && out.error == Executor.addressBarMissed)
+        // Any other key, and cmd+l in an app that is no browser, waits for nothing.
+        reads = 0
+        #expect(browser { false }.execute(.press(keys: ["cmd", "t"]), mapping: nil).ok)
+        let notes = browser { false }
+        notes.activeBrowser = { nil }
+        #expect(notes.execute(.press(keys: ["cmd", "l"]), mapping: nil).ok && reads == 0)
+    }
+
+    @Test func anAddressFieldIsTheBrowsersOwnNotThePages() {
+        #expect(Executor.isAddressField(role: "AXTextField", above: ["AXGroup", "AXToolbar", "AXWindow"]))
+        #expect(!Executor.isAddressField(role: "AXTextField", above: ["AXGroup", "AXWebArea", "AXGroup", "AXWindow"]))
+        #expect(!Executor.isAddressField(role: "AXWebArea", above: ["AXGroup", "AXWindow"]))
+        #expect(!Executor.isAddressField(role: "AXTextArea", above: ["AXWindow"]))
+    }
+
     @Test func privateDriveStopsTypingWhenFocusMovesBetweenChunks() {
         // In front for the first two checks, then another app comes forward.
         var checks = 0
