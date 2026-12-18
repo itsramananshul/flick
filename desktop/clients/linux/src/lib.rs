@@ -45,12 +45,12 @@ mod app;
 pub mod atspi_dbus;
 #[cfg(target_os = "linux")]
 mod launch;
-#[cfg(target_os="linux")]
-mod voice;
 #[cfg(target_os = "linux")]
 pub mod portal_dbus;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 pub mod pw;
+#[cfg(target_os = "linux")]
+mod voice;
 #[cfg(target_os = "linux")]
 pub mod x11;
 
@@ -266,14 +266,18 @@ mod linux {
                 let mut session = portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive)?;
                 let frames = frame_source(session.fd.take().ok_or("no PipeWire remote")?, session.stream.node)?;
                 let session = std::rc::Rc::new(session);
-                let capture = portal_dbus::PortalCapture::new(session.clone(), frames, target);
+                let capture = portal_dbus::PortalCapture::new(session.clone(), frames, target)?;
                 let input: Box<dyn Input> = if mode == Mode::Drive {
                     Box::new(portal_dbus::RemoteInput::new(session))
                 } else {
                     Box::new(input::ElementsOnly)
                 };
                 // No bound stop shortcut means no monitor: acting modes are refused.
-                let (monitor, monitor_error) = match portal_dbus::start_shortcut_monitor(tx) {
+                let (monitor, monitor_error) = match if mode.posts_nothing() {
+                    Ok(())
+                } else {
+                    portal_dbus::start_shortcut_monitor(tx)
+                } {
                     Ok(()) => (Some(monitor), None),
                     Err(err) => (None, Some(err)),
                 };

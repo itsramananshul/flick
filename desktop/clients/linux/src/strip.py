@@ -50,7 +50,7 @@ CSS += b"""
 menu, menuitem {background:#242426;}
 menuitem:hover {background:#505052;}
 check {background:#aaa; border:1px solid #777;}
-check:checked {background:#4c82f7;}
+check:checked {background:#4c82f7; -gtk-icon-source:none;}
 """
 screen = Gdk.Screen.get_default()
 # GTK handles integral scaling. Respect the remaining Xft/DPI scale for
@@ -64,6 +64,16 @@ style.load_from_data(re.sub(rb"(\d+)px", lambda m: str(px(int(m[1]))).encode()+b
 prefs = preferences()
 
 display = screen.get_display()
+wayland = "Wayland" in display.__class__.__name__
+layer = None
+if wayland:
+    try:
+        gi.require_version("GtkLayerShell","0.1")
+        from gi.repository import GtkLayerShell
+        if GtkLayerShell.is_supported():
+            layer = GtkLayerShell
+    except (ImportError,ValueError):
+        pass
 monitor = display.get_primary_monitor() or display.get_monitor(0)
 area = monitor.get_workarea()
 scale = monitor.get_scale_factor()
@@ -73,8 +83,17 @@ def send(*args):
     print(json.dumps(args), flush=True)
 
 
-def popup():
-    w = Gtk.Window(type=Gtk.WindowType.POPUP)
+def popup(sprite=False):
+    w = Gtk.Window(type=Gtk.WindowType.TOPLEVEL if wayland else Gtk.WindowType.POPUP)
+    if layer:
+        layer.init_for_window(w)
+        layer.set_layer(w,layer.Layer.OVERLAY)
+        layer.set_monitor(w,monitor)
+        layer.set_anchor(w, layer.Edge.TOP,True)
+        if sprite:
+            layer.set_anchor(w,layer.Edge.LEFT,True)
+    if wayland:
+        w.set_decorated(False)
     w.set_visual(screen.get_rgba_visual() or screen.get_system_visual())
     w.set_keep_above(True)
     w.set_title("Flick")
@@ -104,7 +123,7 @@ def mark(cr, size, cursor=False):
 
 class Cursor:
     def __init__(self):
-        self.win = popup()
+        self.win = popup(True)
         self.win.set_accept_focus(False)
         self.win.set_size_request(52, 52)
         self.win.connect("draw", self.draw)
@@ -155,7 +174,11 @@ class Cursor:
             self.pos = (x + dx*u + dy*v, y + dy*u - dx*v)
             if self.ring == 1 and dest != self.home:
                 self.pos = (dest[0] + 16, dest[1] + 18)
-            self.win.move(*(round(n - 24) for n in self.pos))
+            if layer:
+                layer.set_margin(self.win,layer.Edge.LEFT,round(self.pos[0]-24))
+                layer.set_margin(self.win,layer.Edge.TOP,round(self.pos[1]-24))
+            else:
+                self.win.move(*(round(n - 24) for n in self.pos))
             self.win.show()
             self.win.queue_draw()
             if u == 1 and dest == self.home:
@@ -181,6 +204,9 @@ class Strip:
         self.generation = 0
         self.mic = False
         self.show("idle")
+        if wayland:
+            self.show("error", "Use Stop to interrupt. Wayland can’t auto-pause." if layer
+                      else "Regular window. Use Stop to interrupt.")
         if prefs.get("always"):
             GLib.idle_add(self.toggle_mic)
 
@@ -219,7 +245,8 @@ class Strip:
                 self.show("idle")
 
     def restore(self):
-        screen.get_display().get_default_seat().ungrab()
+        if not wayland:
+            screen.get_display().get_default_seat().ungrab()
 
     def submit(self, entry):
         text = entry.get_text().strip()
@@ -281,6 +308,10 @@ class Strip:
             self.show("error","Ctrl+Alt+Space is in use. Click the microphone.")
             return
         if state == "point":
+            if wayland and (not layer or display.get_n_monitors()!=1):
+                if hasattr(self,"progress"):
+                    self.progress.set_text("Target at %d, %d · no overlay" % tuple(data))
+                return
             self.logo.set_opacity(.28)
             self.cursor.fly(tuple(n / scale for n in data))
             return
@@ -328,7 +359,7 @@ class Strip:
         elif state in ("ask", "paused"):
             entry = Gtk.Entry()
             entry.set_width_chars(6)
-            if state == "paused":
+            if state == "paused" and not wayland:
                 def focus(*_):
                     entry.grab_focus()
                     screen.get_display().get_default_seat().grab(
@@ -390,7 +421,7 @@ class Strip:
                 dot.set_opacity(.725 + .275 * math.sin(4*time.monotonic()))
                 return gen == self.generation
             GLib.timeout_add(50, breathe)
-            line(data[0])
+            self.progress = line(data[0])
             if self.full:
                 row.pack_start(Gtk.Label(label="Full access"), False, False, 0)
             stop()
@@ -414,7 +445,7 @@ class Strip:
             row.pack_start(ring, False, False, 0)
             line(question)
             self.button("Cancel", lambda: send("answer", ident, 0), True)
-            if self.cursor.dest != self.cursor.home:
+            if not wayland and self.cursor.dest != self.cursor.home:
                 self.capsule = popup()
                 self.row = Gtk.Box(spacing=8)
                 self.row.set_name("capsule")
@@ -462,14 +493,19 @@ class Strip:
                     GLib.timeout_add(1100, lambda: self.logo.set_opacity(1))
                 return False
             GLib.timeout_add(800, home)
-        width = min(area.width, px(((132 if self.full else 90) + 20*self.mic) if idle else 420))
+        width = min(area.width, px(((132 if self.full else 90) + 20*self.mic) if idle else (520 if state == "confirm" else 420)))
         row.set_size_request(width, px(34 if idle else 44))
-        self.win.move(area.x + (area.width-width)//2, area.y)
+        if layer:
+            layer.set_keyboard_mode(self.win,layer.KeyboardMode.EXCLUSIVE if state in ("ask","paused") else layer.KeyboardMode.NONE)
+        elif not wayland:
+            self.win.move(area.x + (area.width-width)//2, area.y)
         self.win.show_all()
         logo.set_opacity(.28 if self.cursor.win.get_visible() else 1)
         self.logo = logo
         if state == "ask":
             entry.grab_focus()
+            if wayland:
+                return
             seat = screen.get_display().get_default_seat()
             if seat.grab(self.win.get_window(), Gdk.SeatCapabilities.KEYBOARD, False,
                          None, None, None, None) != Gdk.GrabStatus.SUCCESS:

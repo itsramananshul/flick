@@ -248,14 +248,20 @@ class Preferences(Gtk.Window):
         self.mode = Gtk.ComboBoxText()
         self.mode.append("drive", "Drive · click and type")
         self.mode.append("guide", "Guide · point only")
-        self.mode.set_active_id(prefs.get("mode", "drive"))
+        self.mode.set_active_id(prefs.get("mode", "guide" if wayland else "drive"))
         self.full = Gtk.CheckButton(label="Full access · skip confirmation questions")
         self.full.set_active(prefs.get("full", False))
         pack(safety, label("Flick can see your screen and use your keyboard and mouse.", width=62),
              self.mode, self.full, label("Auto asks before risky steps. Both modes keep the safety rules. "
-             "Move the mouse or type to pause. Press Esc twice to stop.", "hint", 62))
+             + ("Wayland cannot pause on mouse or keyboard input. Use Stop or your portal stop shortcut. "
+                "Choose the primary screen. " + ("" if layer else "This desktop uses a regular window without a cursor overlay.")
+                if wayland else "Move the mouse or type to pause. Press Esc twice to stop."), "hint", 62))
         self.controls = Gtk.CheckButton(label="Include accessible controls from the active app")
         self.controls.set_active(prefs.get("controls", True))
+        if wayland:
+            self.controls.set_active(False)
+            self.controls.set_sensitive(False)
+            self.controls.set_label("Active window controls are unavailable on Wayland")
         privacy = safety if initial else self.add_page("Privacy")
         pack(privacy, self.controls, label("Screen images go to your chosen provider during tasks. "
              "Flick masks password fields that the desktop identifies. Keep other secrets off screen.", "hint", 62))
@@ -268,8 +274,8 @@ class Preferences(Gtk.Window):
         self.voice_note = label("Parakeet v3 runs on this computer. Download once (670 MB).", "hint")
         pack(self.voice, self.mic, self.always, self.voice_note, action("Download speech model", self.install))
         if not initial:
-            pack(self.add_page("Shortcuts"), label("Ctrl+Alt+Space    Turn the microphone on or off"),
-                 label("Ctrl+D    Microphone while typing"), label("Esc twice    Stop everything"),
+            pack(self.add_page("Shortcuts"), label("Use the microphone button on Wayland" if wayland else "Ctrl+Alt+Space    Turn the microphone on or off"),
+                 label("Ctrl+D    Microphone while typing"), label("Portal stop shortcut · requested Super+Esc" if wayland else "Esc twice    Stop everything"),
                  label("Only a click can confirm a risky action.", "hint"))
             self.updates = self.add_page("Updates")
             self.update_button=action("Check for updates", self.update)
@@ -407,6 +413,7 @@ class Preferences(Gtk.Window):
                 self.mic.set_active_id(prefs["mic"])
         except (OSError,subprocess.SubprocessError):
             self.voice_note.set_text("No PulseAudio or PipeWire Pulse server. Check your sound settings.")
+            return
         if speech_ready():
             self.voice_note.set_text("Parakeet v3 is installed. Say “Flick” before commands while other audio plays.")
 
@@ -468,7 +475,7 @@ def confirm_question(raw):
     if named:
         return f'Choose “{named[1]}”?'
     if lower.startswith(("press return", "press enter")):
-        return "Press Enter? This may send or submit."
+        return "Press Enter? It may submit."
     if lower.startswith("press space"):
         return "Press Space? This could activate a control."
     if lower.startswith("type "):
@@ -481,8 +488,10 @@ def confirm_question(raw):
 
 
 def plain_error(message):
+    if message == "Cancelled":
+        return "Cancelled. Ask again to try another way."
     if "command failed or denied" in message.lower():
-        return "I couldn’t finish. Check the last step and try again."
+        return "Check the last step, then try again."
     if message in ("stopped", "failed", "unverified"):
         return "Check the result before trying again."
     return message

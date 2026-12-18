@@ -62,3 +62,14 @@ for notice in (root/"usr/share/doc").glob("*/copyright"):
         folder=app/"usr/share/doc"/notice.parent.name
         folder.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(notice,folder/"copyright")
+# GTK comboboxes and entry actions on systems without an icon theme.
+icons = root/"usr/share/icons/Adwaita"
+if icons.exists():
+    out = app/"usr/share/icons/Adwaita"
+    out.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(icons/"index.theme",out)
+    for name in ("pan-down-symbolic", "go-next-symbolic", "edit-clear-symbolic"):
+        for path in icons.glob(f"*/*/{name}.symbolic.png"):
+            target = out/path.relative_to(icons)
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(path,target)

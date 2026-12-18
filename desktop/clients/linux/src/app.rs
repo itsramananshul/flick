@@ -126,8 +126,9 @@ pub(crate) fn gtk() -> Command {
     Command::new(std::env::var_os("FLICK_GTK").unwrap_or_else(|| "/usr/bin/python3".into()))
 }
 pub fn run() -> Result<(), String> {
-    if display::detect(&|k| std::env::var(k).ok()) != display::DisplayServer::X11 {
-        return Err("Flick drive requires an X11 desktop. Wayland drive is unavailable.".into());
+    let server = display::detect(&|k| std::env::var(k).ok());
+    if server == display::DisplayServer::None {
+        return Err("Start Flick inside a graphical desktop.".into());
     }
     let mut ui = gtk()
         .args([
@@ -153,10 +154,11 @@ pub fn run() -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let hot = tx.clone();
-    if x11::mic_shortcut(move || {
-        let _ = hot.send(json!(["toggle"]));
-    })
-    .is_err()
+    if server == display::DisplayServer::X11
+        && x11::mic_shortcut(move || {
+            let _ = hot.send(json!(["toggle"]));
+        })
+        .is_err()
     {
         send(&mut out, json!(["shortcut-unavailable"]))?;
     }
@@ -206,14 +208,28 @@ pub fn run() -> Result<(), String> {
 
 fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<AtomicBool>) -> Result<String, String> {
     let text = cmd[1].as_str().ok_or("Missing request")?;
-    let x = x11::X11::connect()?;
+    let wayland = display::detect(&|k| std::env::var(k).ok()) == display::DisplayServer::Wayland;
+    let x = (!wayland).then(x11::X11::connect).transpose()?;
     let options = &cmd[3];
     let mode = if options["mode"] == "guide" {
         Mode::Guide
     } else {
         Mode::Drive
     };
-    let mut real = real_backends(mode, None)?;
+    let mut real = real_backends(mode, None).map_err(|err| {
+        if !wayland {
+            return err;
+        }
+        eprintln!("Wayland: {err}");
+        if mode == Mode::Drive {
+            "Allow screen, mouse and keyboard access or try Guide.".to_owned()
+        } else {
+            "Screen sharing failed. Check your desktop portal.".to_owned()
+        }
+    })?;
+    if wayland && mode == Mode::Drive && real.monitor.is_none() {
+        return Err("No stop shortcut available. Switch to Guide.".into());
+    }
     let mut monitor = require_monitor(mode, real.monitor)?;
     real.backends.launcher = Box::new(launch::Desktop);
     let (_brain, ws, owner) = start(options, &stop)?;
@@ -266,14 +282,14 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
         if let Some(m) = &mic {
             c.sound_playing = Some(m.playing());
         }
-        let front = x.front().and_then(|binding| {
+        let front = x.as_ref().and_then(|x| x.front()).and_then(|binding| {
             Some(FrontApp {
                 binding,
                 name: crate::proc::names(binding.pid).into_iter().next()?,
                 browser: None,
             })
         });
-        let (px, py) = x.pointer()?;
+        let (px, py) = x.as_ref().map(|x| x.pointer()).transpose()?.unwrap_or_default();
         c.report_front(
             front.clone(),
             Point {
@@ -302,7 +318,9 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                     let yes = stamp != 0
                         && shown.elapsed() >= Duration::from_millis(500)
                         && Instant::now() < until
-                        && x11::LEFT_PRESS.swap(0, Ordering::AcqRel) == stamp;
+                        // On Wayland the compositor delivers the GTK button event.
+                        // No portal input is posted while a question is pending.
+                        && (wayland || x11::LEFT_PRESS.swap(0, Ordering::AcqRel) == stamp);
                     c.answer_confirmation(&id, yes)?;
                     if !yes {
                         return Err("Cancelled".into());
@@ -401,6 +419,11 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                 x11::LEFT_PRESS.store(0, Ordering::Release);
                 send(out, json!(["confirm", r.confirm_id, r.summary, secs]))?;
                 pending = Some((r.confirm_id, now, now + Duration::from_secs_f64(secs)));
+            }
+            Some(BrainEvent::Commands(_)) if pending.take().is_some() => {
+                // The brain can accept a spoken response before the strip is clicked.
+                c.planning = true;
+                send(out, json!(["working", text]))?;
             }
             Some(BrainEvent::Label(l)) if l.label == "Paused" => {
                 paused = true;

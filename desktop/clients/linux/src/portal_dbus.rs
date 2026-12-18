@@ -2,7 +2,7 @@
 //! (frames from PipeWire), RemoteDesktop input for drive mode, and the
 //! GlobalShortcuts stop shortcut.
 //!
-//! Never run on real Linux by its author: cross-checked from macOS. Needs a
+//! Needs a
 //! portal backend (GNOME, KDE, wlroots, Hyprland) and, for frames, the
 //! `pipewire` feature.
 
@@ -166,6 +166,13 @@ impl Portal {
         let mut o = Options::new();
         o.insert("handle_token", Value::from(token.as_str()));
         let results = self.request(if remote { RD } else { SC }, "Start", &token, &(&handle, "", o))?;
+        if remote {
+            let required = portal::DEVICE_KEYBOARD | portal::DEVICE_POINTER;
+            let devices = results.get("devices").and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+            if devices & required != required {
+                return Err("Allow both keyboard and pointer access.".into());
+            }
+        }
         let streams = results.get("streams").map(|v| parse_streams(v)).unwrap_or_default();
         let stream = streams.into_iter().next().ok_or("the portal started no stream")?;
         if private && stream.source_type.is_some_and(|t| t != portal::SOURCE_WINDOW) {
@@ -313,17 +320,24 @@ pub trait FrameSource {
 pub struct PortalCapture {
     session: Rc<PortalSession>,
     frames: Box<dyn FrameSource>,
+    privacy: crate::atspi_dbus::DbusSource,
     /// Private mode: the app instance the user picked the window for.
     target: Option<TargetBinding>,
 }
 
 impl PortalCapture {
-    pub fn new(session: Rc<PortalSession>, frames: Box<dyn FrameSource>, target: Option<TargetBinding>) -> Self {
-        PortalCapture {
+    pub fn new(
+        session: Rc<PortalSession>,
+        frames: Box<dyn FrameSource>,
+        target: Option<TargetBinding>,
+    ) -> Result<Self, String> {
+        let privacy = crate::atspi_dbus::DbusSource::connect()?;
+        Ok(PortalCapture {
+            privacy,
             session,
             frames,
             target,
-        }
+        })
     }
 
     fn frame_size(&self) -> Option<[u32; 2]> {
@@ -367,6 +381,11 @@ impl Capture for PortalCapture {
 
     fn grab(&mut self, _display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let f = self.frames.latest().ok_or("no frame from the compositor yet")?;
+        // Wayland may only expose surface-local coordinates. Withhold
+        // the entire image instead of painting an unreliable rectangle.
+        if !self.privacy.passwords(self.target)?.is_empty() {
+            return Err("Close password fields before sharing on Wayland.".into());
+        }
         let bounds = self.bounds().ok_or("unknown stream size")?;
         let rgb = pixels::to_rgb(&f.data, f.width, f.height, f.stride, f.format)?;
         let full = Canvas {
