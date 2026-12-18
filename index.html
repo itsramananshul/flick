@@ -754,2199 +754,9 @@ details[open] {
         }
       </style>
     </noscript>
-    <style data-file="scenes.css">
-html {
-  scroll-padding-top: 84px;
-}
-header {
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  background: #fff;
-  /* The bar is as wide as the window, whatever lies behind it. */
-  box-shadow: 0 0 0 100vmax #fff;
-  clip-path: inset(0 -100vmax);
-}
-.scene {
-  position: relative;
-  text-align: center;
-  border: 0;
-  padding: clamp(65px, 8vw, 124px) 0;
-}
-.scene h2 {
-  margin: 0 auto 48px;
-  max-width: 950px;
-}
-.scene small {
-  display: block;
-  font-size: 16px;
-  margin-top: 18px;
-}
-.scene button {
-  font-weight: 560;
-}
-.scene button:hover {
-  opacity: 0.77;
-}
-.scene .button {
-  padding: 16px 32px;
-  font-size: 19px;
-}
-.seg,
-.speech,
-.switches,
-.brake,
-.paths,
-.marks {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-.seg {
-  background: #eeeef0;
-  width: fit-content;
-  margin: auto;
-  padding: 5px;
-  border-radius: 32px;
-}
-.seg button,
-.gate button,
-.speech button,
-#restart button {
-  border-radius: 32px;
-  padding: 9px 21px;
-}
-.seg [aria-pressed="true"],
-.action {
-  background: #111;
-  color: white;
-}
-.pointer {
-  position: absolute;
-  z-index: 6;
-  width: 36px;
-  height: 36px;
-  left: 60%;
-  top: 74%;
-  pointer-events: none;
-  stroke-linejoin: round;
-  filter: drop-shadow(0 2px 3px #0005);
-}
-.island,
-.gate,
-#restart {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  background: linear-gradient(#303032ed, #0b0b0cf5);
-  color: white;
-  box-shadow:
-    0 12px 26px #0003,
-    inset 0 1px #ffffff25;
-  backdrop-filter: blur(22px);
-  font-weight: 550;
-  font-size: 16px;
-}
-.island {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  transform: translateX(-50%);
-  width: min(93%, 435px);
-  padding: 15px 19px;
-  border-radius: 0 0 21px 21px;
-  z-index: 4;
-  text-align: left;
-}
-.island img {
-  width: 23px;
-}
-.voice {
-  width: 52px;
-  height: 25px;
-  display: flex;
-  gap: 2px;
-  align-items: center;
-  justify-content: center;
-  margin-left: auto;
-}
-.voice i {
-  flex: 1;
-  background: currentColor;
-  border-radius: 6px;
-  height: var(--h);
-}
-@keyframes sound {
-  0%,
-  100% {
-    transform: scaleY(0.22);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-.talking .voice i,
-.phone .voice i {
-  animation: sound 0.56s var(--lag) infinite;
-}
-#providers h2 {
-  font-size: clamp(28px, 3vw, 44px);
-}
-.marks {
-  gap: 24px 32px;
-  max-width: 980px;
-  margin: auto;
-}
-.marks button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 23px;
-  letter-spacing: -0.04em;
-  font-weight: 650;
-  padding: 8px;
-}
-.marks img {
-  width: 34px;
-  height: 34px;
-}
-.marks button:is(:focus-visible, :hover),
-.marks [aria-pressed="true"] {
-  text-decoration: underline;
-  text-underline-offset: 8px;
-}
-output {
-  display: block;
-  margin-top: 36px;
-  color: #515155;
-  min-height: 52px;
-}
-#how {
-  padding: 0 0 80px;
-}
-.enhanced #how {
-  height: 270vh;
-}
-.pin {
-  position: sticky;
-  top: calc(50vh - min(33vh, 325px));
-  padding-bottom: 25px;
-}
-.surface,
-.preview,
-.monitor,
-.laptop {
-  position: relative;
-  isolation: isolate;
-  background:
-    radial-gradient(
-      ellipse 78% 140% at 10% 99%,
-      #28282c,
-      #87878a 50%,
-      #fafafa 69%,
-      transparent 69.3%
-    ),
-    radial-gradient(
-      ellipse 75% 110% at 88% 6%,
-      #eee,
-      #99999e 74%,
-      #49494d 74.3%,
-      #111
-    );
-  border-radius: 22px;
-}
-.surface {
-  height: clamp(385px, 52vh, 515px);
-  display: grid;
-  place-items: center;
-  padding-top: 49px;
-  margin-bottom: 26px;
-}
-.pane,
-.ticket,
-.letter,
-.sample,
-.repo,
-.envelope,
-.mini {
-  position: relative;
-  background: white;
-  box-shadow:
-    0 25px 60px #0003,
-    0 1px 3px #0002;
-  border-radius: 18px;
-  text-align: left;
-  color: #111;
-}
-.pane {
-  width: min(530px, 90%);
-  padding: 0 26px 20px;
-}
-.pane label {
-  display: block;
-  background: #f2f2f3;
-  margin: 12px 0;
-  padding: 12px 18px;
-  border-radius: 9px;
-  position: relative;
-  color: #525256;
-}
-.pane strong {
-  float: right;
-  color: #111;
-}
-.action {
-  display: block;
-  width: fit-content;
-  padding: 7px 25px;
-  border-radius: 25px;
-  margin-left: auto;
-  position: relative;
-}
-.receipt {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  font-size: 32px;
-  padding: 32px 18px;
-  border: 2px solid;
-  border-radius: 12px;
-  margin: 20px 0;
-}
-.receipt em {
-  font: 28px/62px system-ui;
-  background: #eee;
-  border-radius: 50%;
-  width: 62px;
-  text-align: center;
-}
-.receipt small {
-  margin: 0;
-}
-#how:not([data-step="3"]) .receipt,
-#how[data-step="3"] .pane :is(label, .action, h3),
-#how:not([data-step="2"]) .pointer {
-  display: none;
-}
-#how:is([data-step="0"], [data-step="1"]) strong {
-  visibility: hidden;
-}
-[data-step="1"] [data-field] {
-  outline: 2px solid #111;
-  animation: scan 0.5s both;
-}
-[data-step="1"] [data-field]:after {
-  content: attr(data-field);
-  position: absolute;
-  right: -10px;
-  top: -12px;
-  color: white;
-  background: #111;
-  border-radius: 6px;
-  padding: 2px 10px;
-  font-size: 12px;
-}
-@keyframes scan {
-  from {
-    outline-offset: 12px;
-    outline-color: transparent;
-  }
-}
-@keyframes land {
-  from {
-    transform: translate(-140px, -230px) scale(0.7);
-  }
-  50% {
-    transform: translate(-27px, -145px) scale(1.1);
-  }
-  to {
-    transform: none;
-  }
-}
-[data-step="2"] .pointer {
-  top: calc(50% + 125px);
-}
-[data-step="2"] strong {
-  animation: appear 0.38s 0.45s both;
-}
-[data-step="2"] label + label strong {
-  animation-delay: 0.9s;
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-#interrupt,
-#open-source,
-#privacy {
-  width: 100%;
-  background: #0b0b0c;
-  color: #fafafa;
-  padding-inline: 5%;
-  overflow: hidden;
-}
-#interrupt {
-  background: radial-gradient(ellipse at 50% 44%, #353538, #0b0b0c 65%);
-}
-#interrupt h2 {
-  font-size: clamp(44px, 6vw, 85px);
-}
-.stage {
-  height: 420px;
-  position: relative;
-  max-width: 880px;
-  margin: auto;
-  border-top: 1px solid #ffffff36;
-}
-.ticket {
-  position: absolute;
-  top: 96px;
-  width: min(660px, 100%);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0 34px 24px;
-}
-.event {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 0 32px;
-}
-.event b {
-  display: block;
-  font-size: clamp(27px, 3.8vw, 50px);
-  letter-spacing: -0.05em;
-  line-height: 1.1;
-  margin-bottom: 10px;
-}
-.guests {
-  text-align: center;
-  border-left: 2px dashed #ccc;
-  padding-left: 34px;
-}
-.guests strong {
-  display: block;
-  font-size: 90px;
-  line-height: 1;
-  letter-spacing: -0.08em;
-}
-.progress {
-  height: 5px;
-  background: #eee;
-  border-radius: 8px;
-  overflow: hidden;
-  margin-bottom: 10px;
-}
-.progress i {
-  display: block;
-  width: 42%;
-  background: #111;
-  height: 100%;
-  animation: task 5s infinite ease-in-out;
-}
-@keyframes task {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(240%);
-  }
-}
-.stage .pointer {
-  left: 75%;
-  top: 57%;
-  animation: land 0.7s both;
-}
-.envelope {
-  position: absolute;
-  right: 3%;
-  top: 33%;
-  padding: 0 24px 50px;
-  width: min(340px, 90%);
-  animation: appear 0.4s both;
-}
-.speech {
-  gap: 12px;
-}
-.speech button {
-  background: #ffffff12;
-  color: white;
-  border: 1px solid #ffffff30;
-  font-size: 19px;
-  padding: 13px 23px;
-}
-.speech button[aria-pressed="true"],
-.gate button:first-child,
-#restart button {
-  background: white;
-  color: #111;
-}
-#askmore h2 {
-  margin-left: 0;
-  text-align: left;
-  max-width: 780px;
-  text-wrap: wrap;
-}
-.studio {
-  display: grid;
-  grid-template-columns: 46% 54%;
-  align-items: center;
-}
-.requests button {
-  display: block;
-  text-align: left;
-  font-size: clamp(19px, 2.25vw, 32px);
-  letter-spacing: -0.045em;
-  color: #69696d;
-  padding: 10px 0;
-}
-.requests [aria-pressed="true"] {
-  color: #111;
-}
-.requests [aria-pressed="true"]:before {
-  content: "↗ ";
-  font-weight: 400;
-}
-.preview {
-  height: 465px;
-  display: grid;
-  place-items: center;
-  padding-top: 58px;
-  overflow: hidden;
-}
-.sample {
-  width: min(85%, 385px);
-  height: 315px;
-  text-align: center;
-  padding: 0 20px 18px;
-}
-.sea,
-.sky {
-  height: 193px;
-  background: url(assets/tide.svg) center 56% / cover;
-  border-radius: 9px;
-  margin-bottom: 12px;
-}
-.sea {
-  background-color: #898989;
-  background-blend-mode: soft-light;
-  animation: contrast 2.2s both;
-}
-
-.preview .pointer {
-  animation: land 0.8s both;
-  top: 81%;
-}
-.query,
-.meeting {
-  padding: 10px;
-  background: #eee;
-  border-radius: 8px;
-  margin-bottom: 20px;
-}
-.boat {
-  margin: 12px auto;
-  width: 120px;
-  height: 75px;
-  background: linear-gradient(115deg, #999 50%, #111 50%);
-  clip-path: polygon(
-    0 50%,
-    25% 50%,
-    50% 0,
-    75% 50%,
-    100% 50%,
-    80% 100%,
-    20% 100%
-  );
-}
-.boat,
-.web span,
-.sheet b,
-.readout b,
-.files b,
-.sum strong {
-  animation: appear 0.5s 1.1s both;
-}
-.sheet table {
-  border-collapse: collapse;
-  width: 100%;
-}
-.sheet td {
-  border: 1px solid #ccc;
-  padding: 14px;
-  font:
-    21px ui-monospace,
-    monospace;
-}
-.sheet td:last-child {
-  background: #eee;
-}
-.sky {
-  background: linear-gradient(#111, #999);
-  overflow: hidden;
-}
-.sky i {
-  display: block;
-  width: 78px;
-  height: 78px;
-  background: white;
-  border-radius: 50%;
-  margin: auto;
-  animation: moon 5s both;
-}
-@keyframes moon {
-  from {
-    transform: translate(-85px, 190px);
-  }
-  to {
-    transform: translate(24px, 32px);
-  }
-}
-.film .track {
-  animation: play 5s both;
-  transform-origin: left;
-  background: #111;
-}
-@keyframes play {
-  from {
-    transform: scaleX(0.03);
-  }
-}
-.folder,
-.tree i {
-  display: block;
-  background: #aaa;
-  border-radius: 4px 6px 6px 6px;
-  position: relative;
-}
-.folder:before,
-.tree i:before {
-  content: "";
-  position: absolute;
-  top: -16%;
-  left: 0;
-  width: 44%;
-  height: 22%;
-  background: inherit;
-  border-radius: 4px 5px 0 0;
-}
-.folder {
-  margin: 55px auto 10px;
-  width: 106px;
-  height: 70px;
-}
-.files i {
-  display: inline-block;
-  width: 38px;
-  height: 48px;
-  background: #eee;
-  border: 1px solid #aaa;
-  margin: 0 8px;
-  animation: file 1s 0.45s both;
-}
-@keyframes file {
-  to {
-    transform: translateY(115px);
-    opacity: 0;
-  }
-}
-.meeting {
-  border-left: 5px solid #111;
-  margin: 20px 0 40px;
-}
-.readout b {
-  display: block;
-  background: #111;
-  color: white;
-  padding: 10px;
-  border-radius: 22px;
-}
-#safety {
-  border-top: 1px solid #ddd;
-}
-.outbox {
-  position: relative;
-  width: min(620px, 100%);
-  height: 265px;
-  margin: 42px auto;
-}
-.letter {
-  padding: 0 26px 22px;
-  font-size: 25px;
-}
-.letter .action {
-  margin-top: 36px;
-  font-size: 17px;
-}
-.gate,
-#restart {
-  position: absolute;
-  padding: 9px 10px 9px 19px;
-  border-radius: 40px;
-  right: 134px;
-  top: 125px;
-}
-.gate button {
-  background: #ffffff18;
-  padding: 6px 14px;
-}
-.outbox .pointer {
-  left: auto;
-  right: 48px;
-  top: 145px;
-  animation: land 0.65s both;
-}
-.brake {
-  gap: 20px;
-  font-size: 23px;
-}
-.brake button {
-  font:
-    26px ui-monospace,
-    monospace;
-  padding: 20px 28px;
-  margin: 4px;
-  background: linear-gradient(#fff, #eee);
-  border: 1px solid #bbb;
-  border-bottom-width: 5px;
-  border-radius: 13px;
-  box-shadow: 0 5px 12px #0001;
-}
-.brake button:active,
-.brake .down {
-  transform: translateY(4px);
-  border-bottom-width: 1px;
-}
-#restart {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  z-index: 80;
-}
-#providers {
-  border: 1px solid #dedee0;
-  margin-block: 76px;
-  padding: 56px 20px 12px;
-}
-#states {
-  padding-top: 60px;
-}
-.orbit {
-  display: grid;
-  grid-template-columns: 65% 35%;
-  align-items: center;
-}
-.object {
-  height: 530px;
-  position: relative;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(#eeeef0, #fff);
-  overflow: hidden;
-  border-radius: 20px;
-  isolation: isolate;
-}
-.halo,
-.scene:before {
-  pointer-events: none;
-  background: radial-gradient(circle, currentColor 1.6px, transparent 1.9px)
-    center/8px 8px;
-}
-.halo {
-  position: absolute;
-  inset: 0;
-  mask-image: radial-gradient(
-    ellipse,
-    transparent 25%,
-    black 50%,
-    transparent 72%
-  );
-  opacity: 0.46;
-  transform: rotate(var(--turn)) scale(var(--size));
-  transition: transform 0.7s;
-}
-.sculpture,
-.last {
-  width: min(63%, 370px);
-  filter: drop-shadow(0 12px 9px #0003) drop-shadow(8px 38px 23px #0003);
-  transform: perspective(750px) rotateY(var(--yaw)) rotate(var(--turn))
-    scale(var(--size));
-  transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.modes {
-  display: grid;
-  justify-items: start;
-  margin-left: 15%;
-}
-.modes button {
-  font-size: clamp(23px, 2.5vw, 36px);
-  letter-spacing: -0.045em;
-  color: #666;
-  padding: 8px;
-}
-.modes button[aria-pressed="true"] {
-  color: #111;
-  transform: translateX(12px);
-}
-.modes button[aria-pressed="true"]:before {
-  content: "";
-  display: inline-block;
-  background: url(assets/flick-mark.svg) center/contain;
-  width: 0.95em;
-  height: 0.95em;
-  margin-right: 8px;
-}
-#interrupt:before,
-#open-source:before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  color: white;
-  mask-image:
-    radial-gradient(ellipse 65% 33% at 0 54%, #000a, transparent),
-    radial-gradient(ellipse 60% 30% at 100% 38%, #000b, transparent);
-}
-#interrupt > * {
-  position: relative;
-}
-#hands {
-  width: 100%;
-  overflow: hidden;
-  background: #f2f2f3;
-}
-#hands h2 {
-  font-size: clamp(34px, 4.5vw, 67px);
-  padding: 0 4%;
-}
-.gallery {
-  height: clamp(340px, 40vw, 540px);
-  position: relative;
-  touch-action: pan-y;
-}
-.gallery button {
-  position: absolute;
-  width: min(65vw, 820px);
-  height: 100%;
-  top: 0;
-  left: 50%;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 12px;
-  transform: translateX(-50%);
-  transition:
-    transform 0.55s cubic-bezier(0.2, 0.8, 0.25, 1),
-    opacity 0.4s;
-  isolation: isolate;
-  background: #111;
-}
-.gallery [data-side="left"] {
-  transform: translateX(-146%) scale(0.84);
-  opacity: 0.65;
-}
-.gallery [data-side="right"] {
-  transform: translateX(46%) scale(0.84);
-  opacity: 0.65;
-}
-.gallery img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.gallery button:after,
-.sea:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle, #000 16%, #fff 74%) center/5px 5px;
-  mix-blend-mode: hard-light;
-  opacity: 0.56;
-}
-.gallery span {
-  position: absolute;
-  bottom: 8%;
-  left: 50%;
-  transform: translateX(-50%);
-  border-radius: 32px;
-  background: #111e;
-  color: white;
-  padding: 12px 22px;
-  width: max-content;
-  max-width: 92%;
-  font-size: clamp(18px, 2vw, 28px);
-  z-index: 1;
-}
-.gallery [data-side] span {
-  display: none;
-}
-.arrows button {
-  font-size: 30px;
-  padding: 8px 20px;
-}
-.sea {
-  position: relative;
-  overflow: hidden;
-}
-@keyframes contrast {
-  0%,
-  45% {
-    filter: contrast(0.4);
-  }
-  to {
-    filter: contrast(1.4);
-  }
-}
-.pair,
-.devices2 {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 26px;
-  max-width: 1120px;
-  margin: auto;
-}
-.pair > div {
-  flex: 1;
-}
-.monitor {
-  height: clamp(220px, 28vw, 350px);
-  margin-top: 24px;
-  border: 6px solid #444;
-  overflow: hidden;
-  color: #111;
-  text-align: left;
-}
-.login,
-.backapp {
-  position: absolute;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 14px 36px #0005;
-  width: 57%;
-  padding: 5%;
-  top: 20%;
-  left: 34%;
-}
-.backapp {
-  top: 10%;
-  left: 6%;
-  background: #eee;
-}
-.login span {
-  display: block;
-  background: #eee;
-  padding: 5px 10px;
-  border-radius: 6px;
-  margin-top: 10px;
-}
-.pair > div + div .secret {
-  background: black;
-  color: transparent;
-}
-.pair.reveal .secret {
-  background: #eee;
-  color: #111;
-}
-.private .monitor.received {
-  background: black;
-}
-.private .received .backapp {
-  visibility: hidden;
-}
-.switches {
-  gap: 24px;
-  margin: 36px 0;
-  font-size: 20px;
-}
-.switches label {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  cursor: pointer;
-}
-.switches input {
-  appearance: none;
-  background: #626265;
-  border-radius: 20px;
-  width: 52px;
-  height: 30px;
-  margin: 0;
-  cursor: pointer;
-}
-.switches input:before {
-  content: "";
-  display: block;
-  margin: 4px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: white;
-  transition: transform 0.2s;
-}
-.switches input:checked {
-  background: white;
-}
-.switches input:checked:before {
-  background: #111;
-  transform: translateX(22px);
-}
-#privacy small,
-footer small {
-  color: #c3c3c7;
-}
-#link h2 {
-  font-size: clamp(42px, 7vw, 100px);
-  line-height: 0.96;
-}
-.devices2 {
-  margin: 70px auto 56px;
-  gap: 0;
-  max-width: 930px;
-}
-.phone {
-  position: relative;
-  border: 7px solid #222;
-  border-radius: 31px;
-  background: #111;
-  color: white;
-  padding: 15px;
-  width: 190px;
-  height: 340px;
-  box-shadow:
-    inset 0 0 0 1px #888,
-    0 15px 26px #0002;
-  font-size: 19px;
-}
-.phone:before {
-  content: "";
-  position: absolute;
-  top: 12px;
-  left: 42%;
-  width: 16%;
-  height: 6px;
-  background: #444;
-  border-radius: 9px;
-}
-.phone .voice {
-  margin: 26px auto 0;
-  width: 70%;
-}
-.signal {
-  flex: 1;
-  height: 120px;
-  background: radial-gradient(#111 2px, transparent 2.5px) 0 50%/10px 10px;
-  mask-image: radial-gradient(ellipse, black, transparent 68%);
-  animation: travel 2s linear infinite;
-}
-@keyframes travel {
-  to {
-    background-position: 60px 50%;
-  }
-}
-.laptop {
-  width: 60%;
-  aspect-ratio: 1.55;
-  border: 10px solid #171719;
-  box-shadow: 0 20px 30px #0002;
-  display: grid;
-  place-items: center;
-}
-.laptop:after {
-  content: "";
-  position: absolute;
-  bottom: -18px;
-  background: linear-gradient(#ddd, #888);
-  width: 110%;
-  height: 15px;
-  border-radius: 2px 2px 24px 24px;
-}
-.sum {
-  background: #151515;
-  color: white;
-  padding: 18px 34px;
-  border-radius: 16px;
-  font: 20px monospace;
-  text-align: right;
-  margin-top: 30px;
-}
-.sum strong {
-  display: block;
-  font-size: 44px;
-}
-.laptop .pointer {
-  animation: land 0.7s both;
-  top: 65%;
-}
-.book {
-  margin: 0 auto;
-  width: min(100%, 974px);
-}
-.book table {
-  width: 100%;
-  border-spacing: 0;
-  text-align: left;
-  table-layout: fixed;
-}
-.book :is(td, th) {
-  padding: 18px 26px;
-  border-bottom: 1px solid #ddd;
-}
-.book th:first-child {
-  width: 19%;
-}
-.book thead th {
-  font-size: 28px;
-  border: 0;
-}
-.book img {
-  width: 30px;
-  vertical-align: middle;
-}
-.book tr > :nth-child(2) {
-  background: linear-gradient(100deg, #262628, #111);
-  color: white;
-  border-color: #444;
-  box-shadow: 9px 0 24px #0002;
-}
-.book thead th:nth-child(2) {
-  border-radius: 20px 20px 0 0;
-}
-.book tr:last-child td:nth-child(2) {
-  border-radius: 0 0 20px 20px;
-}
-.book td a {
-  text-decoration: none;
-  font-weight: 700;
-}
-#open-source:before {
-  mask-image: linear-gradient(12deg, #000b, transparent 50%, #0006);
-}
-.repo {
-  max-width: 740px;
-  margin: auto;
-  padding: 8px 30px 25px;
-}
-.tag {
-  display: block;
-  text-align: right;
-  color: #444;
-}
-.tree a {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px;
-  text-decoration: none;
-  font:
-    19px ui-monospace,
-    monospace;
-}
-.tree a:hover {
-  background: #eee;
-}
-.tree i {
-  width: 24px;
-  height: 17px;
-  background: #333;
-}
-.tree small {
-  margin: 0 0 0 auto;
-  font: 15px system-ui;
-}
-.languages {
-  height: 9px;
-  margin: 20px auto 32px;
-  background: linear-gradient(
-    to right,
-    #111 44%,
-    #555 44% 71%,
-    #888 71% 93%,
-    #bbb 93% 99%,
-    #ddd 99%
-  );
-  border-radius: 6px;
-  animation: play 0.9s both;
-  transform-origin: left;
-}
-.paths {
-  gap: 15px 24px;
-  font-weight: 600;
-}
-.paths a:first-child {
-  background: #111;
-  padding: 9px 20px;
-  border-radius: 30px;
-  color: white;
-  text-decoration: none;
-}
-
-#install ol {
-  display: flex;
-  padding: 0;
-  gap: 40px;
-  list-style: none;
-  justify-content: center;
-  margin: 42px 0;
-}
-#install li {
-  flex: 1;
-  max-width: 340px;
-  padding: 0;
-}
-.mini {
-  height: 148px;
-  margin-bottom: 24px;
-  background: linear-gradient(#fff, #eee);
-  box-shadow:
-    0 9px 28px #0001,
-    0 0 0 1px #ddd;
-  text-align: center;
-  padding: 0 12px;
-}
-.mini strong {
-  display: inline-block;
-  background: #111;
-  color: white;
-  border-radius: 9px;
-  padding: 8px 16px;
-  margin-top: 10px;
-  font-size: 15px;
-}
-.mini .bar {
-  font-size: 13px;
-  text-align: right;
-}
-.mini .pointer {
-  top: 58%;
-  animation: land 0.54s both;
-}
-#install li:nth-child(2) .pointer {
-  animation-delay: 0.7s;
-}
-#install li:nth-child(3) .pointer {
-  animation-delay: 1.4s;
-}
-.build {
-  max-width: 700px;
-  margin: 40px auto 0;
-  background: #161617;
-  color: #fff;
-  text-align: left;
-  border-radius: 18px;
-  padding: 20px 24px;
-}
-.build div {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.build button {
-  background: #eee;
-  color: #111;
-  border-radius: 20px;
-  padding: 5px 14px;
-}
-.build pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  color: #ddd;
-}
-.build a {
-  font-size: 14px;
-}
-#questions {
-  max-width: 850px;
-  text-align: left;
-  padding-top: 0;
-}
-#questions summary {
-  font-size: clamp(19px, 2vw, 26px);
-  padding: 25px 0;
-}
-#questions p {
-  max-width: 62ch;
-  color: #535356;
-}
-#home,
-footer {
-  width: 100%;
-  background: #0b0b0c;
-  color: white;
-}
-#home {
-  overflow: hidden;
-  isolation: isolate;
-  padding: 210px 0 100px;
-}
-#home canvas {
-  filter: invert(1);
-  height: 100%;
-}
-.last {
-  position: absolute;
-  top: 44px;
-  width: 166px;
-  left: calc(50% - 83px);
-  animation: arrive 1.5s both;
-}
-@keyframes arrive {
-  from {
-    transform: translate(32vw, 170px) rotate(33deg) scale(2);
-  }
-  55% {
-    transform: translate(10vw, -15px) rotate(16deg);
-  }
-  to {
-    transform: none;
-  }
-}
-#home .pointer {
-  animation: return 1s 1.4s both;
-  top: 30%;
-  left: 50%;
-}
-@keyframes return {
-  to {
-    transform: translate(-150px, -150px);
-    opacity: 0;
-  }
-}
-#home h2 {
-  font-size: clamp(39px, 7.5vw, 110px);
-}
-#home .button {
-  background: white;
-  color: #111;
-}
-footer {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr;
-  align-items: start;
-  padding: 58px max(5%, (100vw - 1100px)/2);
-  border-color: #333;
-}
-footer div > a,
-footer b {
-  display: block;
-  margin-bottom: 10px;
-}
-footer div > a:not(.brand) {
-  color: #ccc;
-}
-footer small {
-  grid-column: 1/-1;
-}
-.minilogos img {
-  width: 24px;
-  margin-right: 13px;
-  filter: invert(1);
-}
-.scene:not(.live) *,
-.stopped *,
-.held .progress i {
-  animation-play-state: paused !important;
-}
-.stopped *,
-.stopped *:before {
-  transition: none !important;
-}
-@media (max-width: 760px) {
-  .scene h2 {
-    margin-bottom: 30px;
-  }
-  #providers {
-    margin: 40px auto;
-    padding: 33px 10px 0;
-  }
-  .marks {
-    gap: 8px 10px;
-  }
-  .marks button {
-    font-size: 16px;
-    gap: 5px;
-    padding: 6px 3px;
-  }
-  .marks img {
-    width: 23px;
-    height: 23px;
-  }
-  #providers output {
-    margin-top: 20px;
-    font-size: 15px;
-  }
-  .enhanced #how {
-    height: auto;
-    padding-bottom: 0;
-  }
-  .pin {
-    position: relative;
-    top: auto;
-  }
-  .seg button {
-    font-size: 14px;
-    padding: 8px 12px;
-  }
-  .pane {
-    padding: 0 18px 18px;
-  }
-  .pane .bar,
-  .sample .bar {
-    font-size: 13px;
-  }
-  .orbit {
-    display: block;
-  }
-  .object {
-    height: 350px;
-  }
-  .modes {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    margin: 20px 0 0;
-  }
-  .modes button {
-    font-size: 18px;
-  }
-  .modes button[aria-pressed="true"] {
-    transform: none;
-  }
-  .island {
-    font-size: 14px;
-    gap: 7px;
-    padding: 13px 10px;
-  }
-  .voice {
-    width: 40px;
-    flex-shrink: 0;
-  }
-  .stage {
-    height: 365px;
-  }
-  .ticket {
-    top: 85px;
-    padding: 0 18px 18px;
-  }
-  .guests {
-    padding-left: 14px;
-  }
-  .guests strong {
-    font-size: 56px;
-  }
-  .speech {
-    gap: 7px;
-  }
-  .speech button {
-    font-size: 15px;
-    padding: 10px 13px;
-  }
-  .studio {
-    display: flex;
-    flex-direction: column-reverse;
-    gap: 22px;
-  }
-  .preview {
-    height: 392px;
-    width: 100%;
-  }
-  .sample {
-    width: 92%;
-    height: 285px;
-    padding: 0 14px;
-  }
-  .sea,
-  .sky {
-    height: 166px;
-  }
-  .requests {
-    width: 100%;
-  }
-  .requests button {
-    padding: 5px;
-    font-size: 20px;
-  }
-  .gallery button {
-    width: 77vw;
-  }
-  .gallery img {
-    object-position: 45% 50%;
-  }
-  .letter {
-    padding: 0 14px 18px;
-    font-size: 21px;
-  }
-  .gate {
-    right: 4%;
-    top: 210px;
-    font-size: 15px;
-    gap: 7px;
-  }
-  .outbox .pointer {
-    top: 138px;
-  }
-  .brake {
-    font-size: 19px;
-  }
-  .pair {
-    gap: 8px;
-  }
-  .pair h3 {
-    font-size: 16px;
-  }
-  .monitor {
-    height: 210px;
-    border-width: 3px;
-    border-radius: 10px;
-    font-size: 12px;
-  }
-  .login {
-    width: 85%;
-    left: 10%;
-    top: 30%;
-  }
-  .switches {
-    gap: 12px;
-    font-size: 15px;
-  }
-  .switches label {
-    gap: 6px;
-  }
-  .devices2 {
-    margin: 32px auto;
-  }
-  .phone {
-    width: 31%;
-    height: 207px;
-    border: 3px solid #222;
-    padding: 6px;
-    font-size: 13px;
-    border-radius: 17px;
-  }
-  .laptop {
-    border-width: 5px;
-    height: 166px;
-    border-radius: 10px;
-  }
-  .laptop .island {
-    font-size: 11px;
-    padding: 6px;
-    gap: 3px;
-    width: 97%;
-  }
-  .laptop .voice {
-    display: none;
-  }
-  .sum {
-    font-size: 14px;
-    padding: 9px 14px;
-  }
-  .sum strong {
-    font-size: 24px;
-  }
-  .book :is(td, th) {
-    font-size: 14px;
-    padding: 12px 7px;
-    line-height: 1.35;
-    overflow-wrap: anywhere;
-  }
-  .book thead th {
-    font-size: 16px;
-  }
-  .book img {
-    width: 17px;
-  }
-  .book th:first-child {
-    width: 22%;
-    font-size: 12px;
-  }
-  .repo {
-    padding: 4px 12px 18px;
-  }
-  .repo .bar {
-    text-align: right;
-  }
-  .tree a {
-    font-size: 15px;
-    padding: 10px 0;
-    gap: 8px;
-  }
-  .tree small {
-    font-size: 12px;
-  }
-  .paths {
-    font-size: 15px;
-    gap: 12px;
-  }
-  #install ol {
-    display: block;
-    margin: 28px 0;
-  }
-  #install li {
-    margin: auto auto 24px;
-  }
-  .mini {
-    height: 115px;
-    margin-bottom: 12px;
-  }
-  .mini strong {
-    margin: 0;
-  }
-  footer {
-    grid-template-columns: 1fr 1fr;
-    gap: 22px 16px;
-  }
-  .minilogos img {
-    width: 20px;
-    margin-right: 6px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .scene *,
-  .scene *:before,
-  .scene *:after {
-    animation: none !important;
-    transition: none !important;
-  }
-  .enhanced #how {
-    height: auto;
-  }
-  .pin {
-    position: relative;
-    top: auto;
-  }
-  .files i,
-  #home .pointer {
-    visibility: hidden;
-  }
-}
-/* One quadratic flight, scaled to the distance between controls. */
-.flight {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  pointer-events: none;
-  overflow: hidden;
-}
-.flight svg {
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-}
-.flight path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-dasharray: 1;
-  animation: trace var(--duration) cubic-bezier(0.65, 0, 0.35, 1) both;
-}
-.flight img {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 42px;
-  offset-rotate: 0deg;
-  offset-anchor: 14% 12%;
-  animation: travelMark var(--duration) cubic-bezier(0.65, 0, 0.35, 1) both;
-}
-@keyframes trace {
-  from {
-    stroke-dashoffset: 1;
-    opacity: 0;
-  }
-  40% {
-    opacity: 0.55;
-  }
-  to {
-    stroke-dashoffset: 0;
-    opacity: 0;
-  }
-}
-@keyframes travelMark {
-  from {
-    offset-distance: 0;
-    opacity: 0;
-  }
-  30%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    offset-distance: 100%;
-    opacity: 0;
-  }
-}
-#interrupt .stage {
-  height: 462px;
-}
-.attendees {
-  position: absolute;
-  bottom: 75px;
-  left: 34px;
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.attendees i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #111;
-  animation: appear 0.28s both;
-}
-.event {
-  padding-bottom: 60px;
-}
-.soundfield {
-  position: absolute;
-  inset: 0 -25%;
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  mask-image: linear-gradient(90deg, transparent, #000 20% 80%, transparent);
-}
-.soundfield i {
-  width: 5px;
-  height: var(--h);
-  background: radial-gradient(#fff 1.8px, transparent 2px) 50% 50%/5px 8px;
-  opacity: 0.52;
-}
-.talking .soundfield i {
-  animation: sound 0.7s var(--lag) ease-in-out infinite;
-}
-.scene:not(.live) *,
-.stopped *,
-.held .progress i {
-  animation-play-state: paused !important;
-}
-#interrupt.held .soundfield i {
-  animation: none;
-}
-#interrupt.held .pointer {
-  display: none;
-}
-#askmore h2 {
-  max-width: 880px;
-  text-wrap: balance;
-}
-.tools,
-.transport,
-.week {
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  gap: 8px;
-  font-size: 14px;
-}
-.tools b {
-  background: #111;
-  color: white;
-  padding: 6px 10px;
-  border-radius: 15px;
-}
-.transport .track {
-  flex: 1;
-}
-.formula {
-  padding: 4px 10px;
-  background: #eee;
-  font: 15px monospace;
-  text-align: left;
-}
-.matches {
-  position: absolute;
-  inset: 109px 12px 6px;
-  background: white;
-  z-index: 2;
-  padding: 15px;
-  text-align: left;
-  animation: results 1.45s both;
-}
-@keyframes results {
-  0%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-    visibility: hidden;
-  }
-}
-.sheet td {
-  padding: 11px;
-}
-.files i {
-  font: 12px/46px monospace;
-  border-top: 5px solid #111;
-}
-.readout .week {
-  margin-bottom: 10px;
-}
-.week b {
-  border-radius: 50%;
-  background: #111;
-  color: white;
-  padding: 3px 8px;
-}
-.readout .meeting {
-  margin: 12px 0 22px;
-}
-.preview .pointer {
-  left: 69%;
-  top: 79%;
-}
-#hands .gallery button:after {
-  opacity: 0.36;
-}
-.gallery [aria-pressed="true"]:hover {
-  opacity: 1;
-}
-#hands .gallery img {
-  filter: contrast(1.23);
-}
-#safety .outbox {
-  height: 230px;
-}
-.book thead img[src*="flick"] {
-  filter: invert(1);
-}
-#open-source:before {
-  mask-image: radial-gradient(
-    ellipse at center,
-    transparent 29%,
-    #0009 75%,
-    transparent 96%
-  );
-}
-#open-source h2 {
-  position: relative;
-}
-#install .mini {
-  background: linear-gradient(155deg, #fff, #e8e8e9);
-  height: 174px;
-  padding: 0 16px;
-}
-.mini .bar {
-  border-bottom: 1px solid #d2d2d4;
-  line-height: 46px;
-  margin-bottom: 12px;
-}
-.fileicon,
-.mini img {
-  display: block;
-  margin: auto;
-  width: 34px;
-  height: 40px;
-}
-.fileicon {
-  background:
-    linear-gradient(225deg, #bbb 23%, transparent 23%),
-    repeating-linear-gradient(#ddd 0 2px, white 2px 7px);
-  border: 1px solid #aaa;
-  border-radius: 4px;
-  clip-path: polygon(0 0, 70% 0, 100% 25%, 100% 100%, 0 100%);
-}
-.mini:has(.fileicon) strong,
-.mini:has(img) strong {
-  color: #222;
-  background: none;
-  padding: 6px;
-  margin: 4px 0;
-}
-.warning {
-  font-size: 15px;
-  font-weight: 550;
-  margin: 14px auto 0;
-}
-.warning :is(span, u) {
-  display: inline-block;
-  margin-left: 20px;
-}
-.mini .pointer {
-  top: 71%;
-}
-#home {
-  padding-top: 300px;
-}
-.last,
-.dot-sail {
-  width: 236px;
-  position: absolute;
-  top: 54px;
-  left: calc(50% - 118px);
-}
-.dot-sail {
-  height: 268px;
-  background: radial-gradient(circle, #fff 2px, transparent 2.5px) center/7px
-    7px;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='13 5 81 95'%3E%3Cpath d='M24 14C50 26 70 40 82 56C70 56 62 58 56 62C52 70 48 78 44 88C36 64 30 40 24 14Z'/%3E%3C/svg%3E")
-    center/contain no-repeat;
-  animation: formDots 2.4s both;
-}
-@keyframes formDots {
-  0%,
-  56% {
-    opacity: 0;
-    transform: scale(1.6);
-  }
-  100% {
-    opacity: 0.45;
-    transform: none;
-  }
-}
-#home .pointer {
-  display: none;
-}
-#home h2 {
-  position: relative;
-}
-#home .island {
-  background: linear-gradient(#333, #1d1d1f);
-}
-#questions summary {
-  list-style: none;
-}
-#questions details[open] p {
-  animation: appear 0.27s both;
-}
-#questions details[open] summary:after {
-  content: "−";
-}
-@media (max-width: 760px) {
-  .object {
-    padding-top: 44px;
-  }
-  #interrupt .stage {
-    height: 392px;
-  }
-  .attendees {
-    left: 18px;
-    bottom: 65px;
-    gap: 4px;
-  }
-  .attendees i {
-    width: 9px;
-    height: 9px;
-  }
-  .soundfield {
-    inset: 0 -12%;
-  }
-  #askmore h2 {
-    font-size: 36px;
-  }
-  .tools {
-    font-size: 12px;
-    gap: 4px;
-  }
-  #safety .outbox {
-    height: 252px;
-  }
-  #install .mini {
-    height: 146px;
-  }
-  #home {
-    padding-top: 250px;
-  }
-  .last,
-  .dot-sail {
-    width: 180px;
-    height: 200px;
-    left: calc(50% - 90px);
-  }
-  .mini strong {
-    margin-top: 8px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .matches,
-  .flight {
-    display: none;
-  }
-  .dot-sail {
-    opacity: 0.4;
-  }
-}
-.devices2 {
-  position: relative;
-}
-.pricing {
-  max-width: 930px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin: 0 auto 64px;
-  padding: 34px 0;
-  border-block: 1px solid #ccc;
-}
-.pricing > div {
-  padding-inline: 18px;
-  font-weight: 600;
-}
-.pricing > div + div {
-  border-left: 1px solid #ccc;
-}
-.pricing img {
-  width: 24px;
-  vertical-align: middle;
-  margin-right: 8px;
-}
-.pricing strong {
-  display: block;
-  margin: 12px 0;
-  font-size: clamp(30px, 4vw, 60px);
-  line-height: 1.15;
-  letter-spacing: -0.055em;
-}
-.pricing small {
-  display: inline;
-  letter-spacing: 0;
-}
-.pricing span {
-  display: block;
-  font-size: 15px;
-  line-height: 1.4;
-  color: #525256;
-  max-width: 320px;
-  margin: auto;
-  font-weight: 430;
-}
-.contacts {
-  position: absolute;
-  top: 17%;
-  left: 8%;
-  width: 32%;
-  background: #fafafaed;
-  text-align: left;
-  border-radius: 16px;
-  padding: 0 24px 24px;
-  box-shadow: 0 20px 34px #0002;
-}
-.contacts .query {
-  padding: 6px 9px;
-  color: #595959;
-}
-.contacts > div:not(.bar, .query) {
-  padding: 10px 0;
-}
-.contacts > div:not(.bar, .query):before {
-  display: inline-block;
-  content: "";
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #888;
-  margin-right: 10px;
-}
-#how .pane {
-  transform: translateX(9%);
-}
-#how .seg {
-  background: none;
-  width: min(600px, 100%);
-  flex-wrap: nowrap;
-  padding: 0;
-}
-#how .seg button {
-  width: 25%;
-  padding-inline: 0;
-}
-.route {
-  position: relative;
-  width: min(600px, 100%);
-  height: 55px;
-  margin: -12px auto 3px;
-}
-.route svg {
-  width: 100%;
-  height: 100%;
-}
-.route img {
-  position: absolute;
-  left: 12.5%;
-  top: 65%;
-  width: 37px;
-  transform: translate(-50%, -50%);
-  transition:
-    top 0.3s,
-    left 0.5s cubic-bezier(0.65, 0, 0.35, 1);
-}
-[data-step="1"] .route img {
-  left: 37.5%;
-  top: 35%;
-}
-[data-step="2"] .route img {
-  left: 62.5%;
-  top: 35%;
-}
-[data-step="3"] .route img {
-  left: 87.5%;
-}
-#how[data-step="2"] .pointer {
-  left: calc(50% + min(22vw, 218px));
-  animation: fillForm 2.1s both cubic-bezier(0.65, 0, 0.35, 1);
-}
-@keyframes fillForm {
-  0% {
-    transform: translate(-320px, -325px);
-  }
-  25%,
-  37% {
-    transform: translate(-108px, -136px);
-  }
-  62%,
-  70% {
-    transform: translate(-108px, -72px);
-  }
-  100% {
-    transform: none;
-  }
-}
-#how[data-step="2"] strong {
-  animation: revealText 0.42s 0.58s steps(3) both;
-}
-#how[data-step="2"] label + label strong {
-  animation-delay: 1.28s;
-}
-@keyframes revealText {
-  from {
-    clip-path: inset(0 100% 0 0);
-  }
-  to {
-    clip-path: inset(0);
-  }
-}
-.paperwave {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: -1;
-  background: radial-gradient(circle, #111 1.3px, transparent 1.7px) center/8px
-    8px;
-  mask-image:
-    radial-gradient(ellipse 36% 33% at 0 57%, #0006, transparent),
-    radial-gradient(ellipse 37% 27% at 100% 33%, #0006, transparent);
-}
-#install {
-  isolation: isolate;
-}
-#install article > small {
-  background: white;
-  width: fit-content;
-  margin-inline: auto;
-}
-#install .mini {
-  box-shadow:
-    0 14px 33px #0002,
-    0 0 0 1px #0001;
-}
-#install article .button {
-  margin-top: 4px;
-}
-@media (max-width: 960px) {
-  .contacts {
-    left: 3%;
-    width: 44%;
-  }
-  #how .pane {
-    width: 64%;
-    transform: translateX(17%);
-  }
-}
-@media (max-width: 760px) {
-  .contacts {
-    display: none;
-  }
-  #how .pane {
-    width: 90%;
-    transform: none;
-  }
-  .pricing > div {
-    padding-inline: 9px;
-    font-size: 14px;
-  }
-  .pricing strong {
-    font-size: 26px;
-  }
-  .pricing img {
-    width: 18px;
-    margin-right: 4px;
-  }
-  .pricing span,
-  .pricing small {
-    font-size: 13px;
-  }
-  .pricing small {
-    display: block;
-    margin-top: 3px;
-  }
-  .pricing {
-    margin-bottom: 28px;
-  }
-  .route img {
-    width: 30px;
-  }
-}
-@media (min-width: 761px) and (max-height: 810px) {
-  .pin {
-    top: 90px;
-  }
-  .pin h2 {
-    font-size: 42px;
-    margin-bottom: 18px;
-  }
-  .surface {
-    height: 380px;
-  }
-  .route {
-    height: 38px;
-  }
-}
-.book tbody tr:hover > :not(:nth-child(2)) {
-  background: #f2f2f3;
-}
-.book tbody tr:hover td:nth-child(2) {
-  background: #343436;
-}
-#compare .pricing a,
-#sources a {
-  display: inline-block;
-  min-height: 24px;
-}
-@media (max-height: 680px) and (min-width: 761px) {
-  .enhanced #how {
-    height: auto;
-  }
-  .pin {
-    top: auto;
-    position: relative;
-  }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .island,
-  .gate,
-  #restart {
-    background: #161617;
-    backdrop-filter: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sea {
-    filter: contrast(1.4);
-  }
-  #how .route img {
-    transition: none;
-  }
-}
-</style>
+    <link rel="stylesheet" href="scenes.css" />
+    <link rel="stylesheet" href="windows.css" />
+    <script defer src="scenes.js"></script>
   </head>
   <body>
     <header>
@@ -3166,29 +976,75 @@ footer small {
               <span>Fill in Sam and Rome</span>
               <i class="voice" aria-hidden="true"></i>
             </div>
-            <div class="contacts" aria-hidden="true">
-              <div class="bar">Contacts</div>
-              <div class="query">Search</div>
-              <div>All contacts</div>
-              <div>Friends</div>
-              <div>Work</div>
-            </div>
-            <div class="pane">
-              <div class="bar">Address book</div>
-              <h3>New contact</h3>
-              <label data-field="Name">
-                Name
-                <strong>Sam</strong>
-              </label>
-              <label data-field="City">
-                City
-                <strong>Rome</strong>
-              </label>
-              <b class="action" data-field="Save">Save</b>
-              <div class="receipt">
-                <em>S</em>
-                Sam
-                <small>Rome</small>
+            <div class="address appframe">
+              <div class="chrome">
+                <i></i>
+                <b>Address book</b>
+                <span>···</span>
+              </div>
+              <div class="directory">
+                <aside>
+                  <b>Lists</b>
+                  <div>All contacts</div>
+                  <div>Friends</div>
+                  <div>Work</div>
+                  <div>Family</div>
+                  <div>Favorites</div>
+                </aside>
+                <div class="people">
+                  <div class="searchbox">Search contacts</div>
+                  <div>
+                    <i>A</i>
+                    Ari Chen
+                  </div>
+                  <div>
+                    <i>D</i>
+                    Dev Kim
+                  </div>
+                  <div>
+                    <i>J</i>
+                    Jules Ortiz
+                  </div>
+                  <div>
+                    <i>L</i>
+                    Lee Park
+                  </div>
+                  <div>
+                    <i>M</i>
+                    Mina Patel
+                  </div>
+                  <div>
+                    <i>N</i>
+                    Noor Ross
+                  </div>
+                  <div class="newcontact">
+                    <i>S</i>
+                    Sam
+                  </div>
+                </div>
+                <div class="pane">
+                  <h3>New contact</h3>
+                  <label data-field="Name">
+                    Name
+                    <strong>Sam</strong>
+                  </label>
+                  <label data-field="City">
+                    City
+                    <strong>Rome</strong>
+                  </label>
+                  <div class="savebar">
+                    <span>+ Add field</span>
+                    <b class="action" data-field="Save">Save</b>
+                  </div>
+                  <div class="receipt">
+                    <em>S</em>
+                    <div>
+                      Sam
+                      <small>Rome</small>
+                    </div>
+                  </div>
+                  <div class="saved">Saved to All contacts</div>
+                </div>
               </div>
             </div>
             <svg class="pointer" viewBox="0 0 100 100" aria-hidden="true">
@@ -3219,6 +1075,26 @@ footer small {
             <button>Check</button>
           </div>
         </div>
+      </section>
+      <section id="cinema" class="scene">
+        <h2>Flick in motion.</h2>
+        <div class="theater">
+          <video
+            controls
+            playsinline
+            preload="none"
+            src="assets/flick-video.mp4"
+            poster="assets/flick-video-poster.png"
+            aria-label="Flick animated preview"
+          ></video>
+          <button hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 3L21 12 6 21Z" fill="currentColor" />
+            </svg>
+            Play preview
+          </button>
+        </div>
+        <small>Animated preview</small>
       </section>
       <section class="scene" id="states">
         <h2>Always know what it’s doing.</h2>
@@ -3303,74 +1179,454 @@ footer small {
               <span>Make this black and white</span>
               <i class="voice" aria-hidden="true"></i>
             </div>
-            <div class="sample photo">
-              <div class="bar">Photo · High tide</div>
-              <div class="sea"></div>
-              <div class="tools">
-                <span>Original</span>
-                <b>Black &amp; white</b>
-                <span>Crop</span>
+
+            <div
+              class="sample editor"
+              role="img"
+              aria-label="A photo editor applies a black and white print effect to a mountain lake."
+            >
+              <div class="chrome">
+                <i></i>
+                <b>Northlight / Lake study</b>
+                <span>···</span>
+              </div>
+              <div class="edspace">
+                <aside>
+                  <svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                  >
+                    <path d="M2 6h6m4 0h10M2 18h12m4 0h4M9 3v6m7 6v6" /></svg
+                  ><svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                  >
+                    <path d="M5 2v17h17 M2 5h17v17" /></svg
+                  ><svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                  >
+                    <path
+                      d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2M17 12a5 5 0 1 0-10 0 5 5 0 0 0 10 0"
+                    /></svg
+                  ><svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                  >
+                    <path
+                      d="M7 15L19 3q3-2 2 2L11 17Q10 22 2 21q3-2 5-6Z"
+                    /></svg
+                  ><svg
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linejoin="round"
+                    stroke-linecap="round"
+                  >
+                    <path
+                      d="M2 8l10-5 10 5-10 5ZM2 13l10 5 10-5M2 18l10 5 10-5"
+                    />
+                  </svg>
+                </aside>
+                <div class="print">
+                  <img loading="lazy" src="assets/summit.webp" alt="" />
+                </div>
+                <div class="adjust">
+                  <b>Adjust</b>
+                  <div class="histogram">
+                    <i style="--height: 36%"></i>
+                    <i style="--height: 64%"></i>
+                    <i style="--height: 52%"></i>
+                    <i style="--height: 76%"></i>
+                    <i style="--height: 84%"></i>
+                    <i style="--height: 32%"></i>
+                    <i style="--height: 54%"></i>
+                    <i style="--height: 48%"></i>
+                    <i style="--height: 30%"></i>
+                    <i style="--height: 72%"></i>
+                    <i style="--height: 44%"></i>
+                    <i style="--height: 68%"></i>
+                  </div>
+                  <span>Exposure</span>
+                  <hr />
+                  <span>Contrast</span>
+                  <hr />
+                  <span>Shadows</span>
+                  <hr />
+                  <b class="filtername">Black &amp; white</b>
+                </div>
+              </div>
+              <div class="proofs">
+                <img loading="lazy" src="assets/summit.webp" alt="" />
+                <img loading="lazy" src="assets/gallery.webp" alt="" />
+                <img loading="lazy" src="assets/court.webp" alt="" />
+                <img loading="lazy" src="assets/mural.webp" alt="" />
+                <img loading="lazy" src="assets/kitchen.webp" alt="" />
+                <img loading="lazy" src="assets/headphones.webp" alt="" />
               </div>
             </div>
-            <div class="sample web" hidden>
-              <div class="bar">Search</div>
-              <div class="query">⌕ &nbsp; paper boats</div>
-              <div class="matches">
-                Fold a paper boat
+            <div class="sample browser" hidden>
+              <div class="chrome">
+                <i></i>
+                <b>Search</b>
+                <span>···</span>
+              </div>
+              <div class="url">
+                ←　→　
+                <div>paper boats</div>
+              </div>
+              <div class="commands">
+                <span>All</span>
+                <span>Images</span>
+                <span>Videos</span>
+                <span>Guides</span>
+              </div>
+              <div class="results">
+                <div>
+                  <div class="paperboat"></div>
+                  <div>
+                    <small>Fold studio</small>
+                    <b>Fold a paper boat</b>
+                    <p>
+                      Start with a sheet of paper. Fold it in half and bring
+                      both corners to the center.
+                    </p>
+                  </div>
+                </div>
+                <div>
+                  <div class="paperboat"></div>
+                  <div>
+                    <small>Little harbor</small>
+                    <b>Boats that float</b>
+                    <p>Make a fleet of folded boats from scrap paper.</p>
+                  </div>
+                </div>
+                <div>
+                  <div class="paperboat"></div>
+                  <div>
+                    <small>The paper club</small>
+                    <b>A simple sailboat</b>
+                    <p>Step-by-step folding diagrams for beginners.</p>
+                  </div>
+                </div>
+              </div>
+              <div class="tutorial">
+                <small>Fold studio　 /　 Paper guides</small>
+                <h3>Fold a paper boat</h3>
+                <div class="paperboat"></div>
+                <b>Fold the sheet in half.</b>
+                <p>Bring the top corners together at the crease.</p>
+              </div>
+            </div>
+            <div class="sample ledger" hidden>
+              <div class="chrome">
+                <i></i>
+                <b>Studio supplies</b>
+                <span>···</span>
+              </div>
+              <div class="commands">
+                <span>File</span>
+                <span>Edit</span>
+                <span>View</span>
+                <span>Insert</span>
+                <span>Format</span>
+                <span>Data</span>
+              </div>
+              <div class="formula">ƒx　 =SUM(B1:B12)</div>
+              <div class="cells">
+                <table>
+                  <thead>
+                    <tr>
+                      <th></th>
+                      <th>A</th>
+                      <th>B</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>1</td>
+                      <td>Paper</td>
+                      <td>18</td>
+                    </tr>
+                    <tr>
+                      <td>2</td>
+                      <td>Ink</td>
+                      <td>32</td>
+                    </tr>
+                    <tr>
+                      <td>3</td>
+                      <td>Brushes</td>
+                      <td>26</td>
+                    </tr>
+                    <tr>
+                      <td>4</td>
+                      <td>Cardstock</td>
+                      <td>38</td>
+                    </tr>
+                    <tr>
+                      <td>5</td>
+                      <td>Fabric</td>
+                      <td>42</td>
+                    </tr>
+                    <tr>
+                      <td>6</td>
+                      <td>Tape</td>
+                      <td>16</td>
+                    </tr>
+                    <tr>
+                      <td>7</td>
+                      <td>Markers</td>
+                      <td>27</td>
+                    </tr>
+                    <tr>
+                      <td>8</td>
+                      <td>Pencils</td>
+                      <td>24</td>
+                    </tr>
+                    <tr>
+                      <td>9</td>
+                      <td>Clips</td>
+                      <td>15</td>
+                    </tr>
+                    <tr>
+                      <td>10</td>
+                      <td>Frames</td>
+                      <td>36</td>
+                    </tr>
+                    <tr>
+                      <td>11</td>
+                      <td>Paint</td>
+                      <td>22</td>
+                    </tr>
+                    <tr>
+                      <td>12</td>
+                      <td>Prints</td>
+                      <td>34</td>
+                    </tr>
+                    <tr>
+                      <td>13</td>
+                      <td>Total</td>
+                      <td>330</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="plot">
+                  <b>Supply costs</b>
+                  <div>
+                    <i style="--height: 36%"></i>
+                    <i style="--height: 64%"></i>
+                    <i style="--height: 52%"></i>
+                    <i style="--height: 76%"></i>
+                    <i style="--height: 84%"></i>
+                    <i style="--height: 32%"></i>
+                    <i style="--height: 54%"></i>
+                    <i style="--height: 48%"></i>
+                    <i style="--height: 30%"></i>
+                    <i style="--height: 72%"></i>
+                    <i style="--height: 44%"></i>
+                    <i style="--height: 68%"></i>
+                  </div>
+                  <span>Paper → Prints</span>
+                </div>
+              </div>
+            </div>
+            <div class="sample player" hidden>
+              <div class="chrome">
+                <i></i>
+                <b>Film library</b>
+                <span>···</span>
+              </div>
+              <div class="cinetrack">
+                <div>
+                  <div class="footage">
+                    <img loading="lazy" src="assets/summit.webp" alt="" />
+                    <i></i>
+                  </div>
+                  <div class="timeline">
+                    Ⅱ
+                    <i></i>
+                    ◫
+                  </div>
+                  <h3>First light</h3>
+                  <small>Mountain studies · Chapter one</small>
+                </div>
+                <aside>
+                  <b>Up next</b>
+                  <div>
+                    <img loading="lazy" src="assets/summit.webp" alt="" />
+                    <b>First light</b>
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/court.webp" alt="" />
+                    <b>Home court</b>
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/gallery.webp" alt="" />
+                    <b>City walls</b>
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/mural.webp" alt="" />
+                    <b>Outside the lines</b>
+                  </div>
+                </aside>
+              </div>
+            </div>
+            <div class="sample folders" hidden>
+              <div class="chrome">
+                <i></i>
+                <b>Studio</b>
+                <span>···</span>
+              </div>
+              <div class="commands">
+                <span>←　→</span>
+                <span>Documents　/　Studio</span>
+                <span>Grid　 List</span>
+              </div>
+              <div class="cabinet">
+                <aside>
+                  Favorites
+                  <hr />
+                  Recent
+                  <hr />
+                  Desktop
+                  <hr />
+                  Documents
+                  <hr />
+                  Pictures
+                  <hr />
+                  Archive
+                </aside>
+                <div class="filegrid">
+                  <div>
+                    <i class="folder"></i>
+                    Archive
+                  </div>
+                  <div>
+                    <i class="folder"></i>
+                    Design
+                  </div>
+                  <div>
+                    <i class="folder"></i>
+                    Receipts
+                  </div>
+                  <div>
+                    <i class="folder"></i>
+                    Projects
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/summit.webp" alt="" />
+                    Summit
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/court.webp" alt="" />
+                    Court
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/gallery.webp" alt="" />
+                    Gallery
+                  </div>
+                  <div>
+                    <img loading="lazy" src="assets/mural.webp" alt="" />
+                    Mural
+                  </div>
+                  <div class="movefile">
+                    <i></i>
+                    April.pdf
+                  </div>
+                  <div class="movefile">
+                    <i></i>
+                    May.pdf
+                  </div>
+                  <div class="movefile">
+                    <i></i>
+                    June.pdf
+                  </div>
+                </div>
+              </div>
+              <div class="moved">Moved April, May and June to Receipts</div>
+            </div>
+            <div class="sample overview" hidden>
+              <div>
+                <div class="chrome">
+                  <i></i>
+                  <b>Music</b>
+                  <span>···</span>
+                </div>
+                <img loading="lazy" src="assets/headphones.webp" alt="" />
+                <b>After hours</b>
                 <hr />
-                Paper boats for beginners
+                ◀　Ⅱ　▶
+              </div>
+              <div>
+                <div class="chrome">
+                  <i></i>
+                  <b>Notes</b>
+                  <span>···</span>
+                </div>
+                <h3>Weekend</h3>
+                ☐ Pick up prints
                 <hr />
-                Origami patterns
+                ☐ Call Ari
+                <hr />
+                ☐ Pack camera
               </div>
-              <h3>Fold a paper boat</h3>
-              <div class="boat"></div>
-              <span>Fold the paper in half.</span>
-            </div>
-            <div class="sample sheet" hidden>
-              <div class="bar">Expenses</div>
-              <div class="formula">ƒx &nbsp; =SUM(B1:B2)</div>
-              <table>
-                <tr>
-                  <td>Paper</td>
-                  <td>47</td>
-                </tr>
-                <tr>
-                  <td>Ink</td>
-                  <td>38</td>
-                </tr>
-                <tr>
-                  <td>Total</td>
-                  <td><b>85</b></td>
-                </tr>
-              </table>
-            </div>
-            <div class="sample film" hidden>
-              <div class="bar">Moonrise</div>
-              <div class="sky"><i></i></div>
-              <div class="transport">
-                Ⅱ
-                <div class="track"></div>
-                ◫
+              <div>
+                <div class="chrome">
+                  <i></i>
+                  <b>Friday</b>
+                  <span>···</span>
+                </div>
+                <time>5 pm</time>
+                Studio visit
+                <hr />
+                <time>7 pm</time>
+                Dinner with Sam
+                <hr />
+                <time>9 pm</time>
+                Train home
               </div>
-            </div>
-            <div class="sample files" hidden>
-              <div class="bar">Documents</div>
-              <i>Feb</i>
-              <i>Mar</i>
-              <i>Apr</i>
-              <div class="folder"></div>
-              <b>Receipts</b>
-            </div>
-            <div class="sample readout" hidden>
-              <div class="bar">Calendar</div>
-              <div class="week">
-                M &nbsp; T &nbsp; W &nbsp; T &nbsp;
-                <b>F</b>
-                &nbsp; S &nbsp; S
+              <div class="spoken">
+                <i class="voice"></i>
+                <span>
+                  Music, Notes and your calendar. Dinner with Sam is at seven.
+                </span>
+                <button hidden aria-label="Hear the answer">
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="22"
+                    height="22"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path
+                      d="M3 9H7L12 5V19L7 15H3Z M15 9Q18 12 15 15M18 6Q24 12 18 18"
+                    />
+                  </svg>
+                </button>
               </div>
-              <h3>Friday</h3>
-              <div class="meeting">Dinner · 7 pm</div>
-              <b>You have dinner at seven.</b>
             </div>
             <svg class="pointer" viewBox="0 0 100 100" aria-hidden="true">
               <use href="#sail" />
@@ -3385,26 +1641,42 @@ footer small {
           <button>
             <img
               loading="lazy"
-              src="assets/Making_Bread.webp"
-              alt="A hand mixing dough"
+              src="assets/kitchen.webp"
+              alt="A chef preparing a meal"
             />
             <span>Scroll down a little</span>
           </button>
           <button>
             <img
               loading="lazy"
-              src="assets/Coffee_break.webp"
-              alt="Hands holding a cup"
+              src="assets/mural.webp"
+              alt="An artist painting a mural"
             />
-            <span>Play the video</span>
+            <span>Zoom in</span>
           </button>
           <button>
             <img
               loading="lazy"
-              src="assets/Typing_on_a_laptop.webp"
-              alt="Hands at a keyboard"
+              src="assets/headphones.webp"
+              alt="A man wearing headphones"
             />
-            <span>Open Notes and write a shopping list</span>
+            <span>Play the next video</span>
+          </button>
+          <button>
+            <img
+              loading="lazy"
+              src="assets/court.webp"
+              alt="A wheelchair basketball game"
+            />
+            <span>Pause the video</span>
+          </button>
+          <button>
+            <img
+              loading="lazy"
+              src="assets/gallery.webp"
+              alt="A visitor looking at a wall of photographs"
+            />
+            <span>Make this black and white</span>
           </button>
         </div>
         <div class="arrows">
@@ -3419,10 +1691,64 @@ footer small {
           <button>Full access</button>
         </div>
         <div class="outbox">
-          <div class="letter">
-            <div class="bar">Message to Sam</div>
-            Dinner is at seven.
-            <b class="action">Send</b>
+          <div class="mailapp appframe">
+            <div class="chrome">
+              <i></i>
+              <b>Mail</b>
+              <span>···</span>
+            </div>
+            <div class="mailbody">
+              <aside>
+                <b>Inbox</b>
+                <span>Drafts</span>
+                <span>Sent</span>
+                <span>Archive</span>
+                <span>Trash</span>
+              </aside>
+              <div class="threads">
+                <div>
+                  <b>Sam Lee</b>
+                  <span>Friday dinner</span>
+                </div>
+                <div>
+                  <b>The print shop</b>
+                  <span>Order is ready</span>
+                </div>
+                <div>
+                  <b>Mina Patel</b>
+                  <span>Weekend photos</span>
+                </div>
+                <div>
+                  <b>Studio team</b>
+                  <span>Updated schedule</span>
+                </div>
+                <div>
+                  <b>Ari Chen</b>
+                  <span>Train tickets</span>
+                </div>
+              </div>
+              <div class="letter">
+                <h3>Friday dinner</h3>
+                <div class="from">
+                  <i>S</i>
+                  <div>
+                    Sam Lee
+                    <small>What time should I come?</small>
+                  </div>
+                </div>
+                <div class="reply">
+                  <div>Reply to Sam Lee</div>
+                  <p>Dinner is at seven.</p>
+                  <div class="mailtools">
+                    A　 B　
+                    <em>I</em>
+                    　
+                    <u>U</u>
+                    <b class="action">Send</b>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="gate" aria-live="polite">
             Send to Sam?
@@ -3460,7 +1786,9 @@ footer small {
               <div class="login">
                 <b>Sign in</b>
                 <span>Sam</span>
-                <span class="secret" role="img" aria-label="Masked password">••••••••</span>
+                <span class="secret" role="img" aria-label="Masked password">
+                  ••••••••
+                </span>
               </div>
             </div>
           </div>
@@ -3477,7 +1805,11 @@ footer small {
               <div class="login">
                 <b>Sign in</b>
                 <span>Sam</span>
-                <span class="secret" role="img" aria-label="Password blacked out">
+                <span
+                  class="secret"
+                  role="img"
+                  aria-label="Password blacked out"
+                >
                   ••••••••
                 </span>
               </div>
@@ -3592,7 +1924,9 @@ footer small {
                 <th>Plan</th>
                 <td>Free app. Bring a plan, key or model.</td>
                 <td>
-                  Pro or Business Premium usage. Credits can apply.
+                  Pro or Business Premium usage. Credits can apply. Pro excludes
+                  the EEA, UK and Switzerland. Business Premium includes those
+                  regions where ChatGPT is available.
                   <a
                     href="https://help.openai.com/en/articles/20001753-skydive-holiday-promo"
                   >
@@ -3612,18 +1946,24 @@ footer small {
               </tr>
               <tr>
                 <th>Systems</th>
-                <td>Mac, Windows, Android and iPhone setup guide.</td>
                 <td>
-                  ChatGPT desktop on Mac and Windows.
+                  Apple silicon, macOS 14 or later. Windows, Android and an
+                  iPhone setup guide.
+                </td>
+                <td>
+                  ChatGPT desktop on macOS 26 or later and Windows.
                   <a href="#sources" aria-label="Source: OpenAI Help">¹</a>
                 </td>
               </tr>
               <tr>
                 <th>Stop</th>
-                <td>Press Esc twice.</td>
+                <td>
+                  Press Esc twice. Moving the mouse or typing pauses Flick.
+                </td>
                 <td>
                   Use Stop. On Mac, double Esc also works outside the text
-                  field.
+                  field. Moving the mouse or typing can pause Skydive, though
+                  some actions may continue.
                   <a href="#sources" aria-label="Source: OpenAI Help">¹</a>
                 </td>
               </tr>
@@ -3681,15 +2021,27 @@ footer small {
         </small>
       </section>
       <section id="open-source" class="scene">
-        <h2>Open source, down to the cursor.</h2>
         <div class="repo">
           <div class="bar">itsramananshul / flick</div>
-          <a
-            class="tag"
-            href="https://github.com/itsramananshul/flick/releases/tag/v0.2.11"
-          >
-            v0.2.11
-          </a>
+          <h2>Open source, down to the cursor.</h2>
+          <div class="versions">
+            <b>Tags</b>
+            <a
+              href="https://github.com/itsramananshul/flick/releases/tag/v0.2.11"
+            >
+              v0.2.11
+            </a>
+            <a
+              href="https://github.com/itsramananshul/flick/releases/tag/v0.2.10"
+            >
+              v0.2.10
+            </a>
+            <a
+              href="https://github.com/itsramananshul/flick/releases/tag/v0.2.9"
+            >
+              v0.2.9
+            </a>
+          </div>
           <div class="tree">
             <a href="https://github.com/itsramananshul/flick/tree/main/android">
               <i></i>
@@ -3711,11 +2063,44 @@ footer small {
               ios
               <small>Swift</small>
             </a>
+            <a href="https://github.com/itsramananshul/flick/tree/main/assets">
+              <i></i>
+              assets
+              <small>Media</small>
+            </a>
+            <a href="https://github.com/itsramananshul/flick/tree/main/scripts">
+              <i></i>
+              scripts
+              <small>Tools</small>
+            </a>
+            <a
+              href="https://github.com/itsramananshul/flick/blob/main/CONTRIBUTING.md"
+            >
+              CONTRIBUTING.md
+            </a>
+            <a
+              href="https://github.com/itsramananshul/flick/blob/main/README.md"
+            >
+              README.md
+            </a>
+            <a
+              href="https://github.com/itsramananshul/flick/blob/main/SECURITY.md"
+            >
+              SECURITY.md
+            </a>
           </div>
           <div
-            class="languages" role="img"
+            class="languages"
+            role="img"
             aria-label="Python, Swift, Rust, Kotlin and others"
           ></div>
+          <div class="legend">
+            <span>Python</span>
+            <span>Swift</span>
+            <span>Rust</span>
+            <span>Kotlin</span>
+            <span>Other</span>
+          </div>
           <div class="paths">
             <a href="https://github.com/itsramananshul/flick">GitHub ↗</a>
             <a
@@ -3754,7 +2139,7 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Unzip the download and open Flick.
+              <div class="howto">Unzip the download and open Flick.</div>
             </li>
             <li>
               <div class="mini">
@@ -3766,7 +2151,7 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Click Done in the warning.
+              <div class="howto">Click Done in the warning.</div>
             </li>
             <li>
               <div class="mini">
@@ -3781,8 +2166,10 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              In System Settings → Privacy & Security, scroll down, click Open
-              Anyway and confirm.
+              <div class="howto">
+                In System Settings → Privacy & Security, scroll down, click Open
+                Anyway and confirm.
+              </div>
             </li>
           </ol>
           <a
@@ -3805,7 +2192,7 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Unzip into its own folder.
+              <div class="howto">Unzip into its own folder.</div>
             </li>
             <li>
               <div class="mini">
@@ -3817,7 +2204,7 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Open the app inside the bin folder.
+              <div class="howto">Open the app inside the bin folder.</div>
             </li>
             <li>
               <div class="mini">
@@ -3832,7 +2219,9 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              If Windows warns you, click More info, then Run anyway.
+              <div class="howto">
+                If Windows warns you, click More info, then Run anyway.
+              </div>
             </li>
           </ol>
           <a
@@ -3858,7 +2247,7 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Open the file on your phone.
+              <div class="howto">Open the file on your phone.</div>
             </li>
             <li>
               <div class="mini">
@@ -3873,7 +2262,9 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Allow installation if asked, then tap Install.
+              <div class="howto">
+                Allow installation if asked, then tap Install.
+              </div>
             </li>
             <li>
               <div class="mini">
@@ -3885,12 +2276,14 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Open Flick and follow setup.
-              <a
-                href="https://github.com/itsramananshul/flick/blob/main/android/README.md"
-              >
-                Permission guide ↗
-              </a>
+              <div class="howto">
+                Open Flick and follow setup.
+                <a
+                  href="https://github.com/itsramananshul/flick/blob/main/android/README.md"
+                >
+                  Permission guide ↗
+                </a>
+              </div>
             </li>
           </ol>
           <a
@@ -3916,7 +2309,7 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Have Xcode ready on your Mac.
+              <div class="howto">Have Xcode ready on your Mac.</div>
             </li>
             <li>
               <div class="mini">
@@ -3928,7 +2321,9 @@ footer small {
                   <use href="#sail" style="stroke: #0b0b0c; stroke-width: 6" />
                 </svg>
               </div>
-              Follow the iPhone guide to put Flick on your phone.
+              <div class="howto">
+                Follow the iPhone guide to put Flick on your phone.
+              </div>
             </li>
           </ol>
           <a

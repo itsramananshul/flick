@@ -9,7 +9,7 @@
   // Scale the same quadratic arc used by the desktop cursor to each stage.
   function flick(stage, from, to) {
     if (reduced.matches || frozen || !stage.offsetWidth) return;
-    one(".flight", stage)?.remove();
+    stage.querySelector(":scope > .flight")?.remove();
     const w = stage.clientWidth,
       h = stage.clientHeight;
     const x = w * from[0],
@@ -34,16 +34,35 @@
     const layer = document.createElement("div");
     layer.className = "flight";
     layer.setAttribute("aria-hidden", "true");
-    layer.style.setProperty(
-      "--duration",
-      Math.min(1.1, Math.max(0.45, distance / 900)) + "s",
-    );
+    layer.style.setProperty("--duration", "0.56s");
     layer.innerHTML =
       '<svg><path pathLength="1" d="' +
       d +
       '"/></svg><img src="assets/sail.svg" alt="">';
     one("img", layer).style.offsetPath = 'path("' + d + '")';
     stage.append(layer);
+    const gust = document.createElement("div");
+    gust.className = "gust";
+    gust.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 38; i++) {
+      const u = i / 38;
+      const dot = document.createElement("i");
+      dot.style.cssText =
+        "--x:" +
+        (x + dx * u + 2 * u * (1 - u) * dy * bend) +
+        "px;--y:" +
+        (y + dy * u - 2 * u * (1 - u) * dx * bend) +
+        "px;--lag:" +
+        0.5 * u +
+        "s;--rise:" +
+        (i % 2 ? 1 : -1) * (12 + (i % 7) * 7) +
+        "px";
+      gust.append(dot);
+    }
+    layer.append(gust);
+    layer.addEventListener("animationend", (e) => {
+      if (e.animationName === "travelMark") layer.remove();
+    });
   }
   function guests(count) {
     const icons = one(".attendees");
@@ -71,24 +90,67 @@
       section.classList.toggle("live", e.isIntersecting);
       if (e.isIntersecting) {
         active.add(section);
-        if (!section.dataset.entered) {
-          if (section.id === "link")
-            speak(section, "Add 47 and 38", "Done · 85");
-          if (section.id === "interrupt")
-            speak(section, "Plan dinner for twelve", "Working · Dinner plans");
-          section.dataset.entered = "yes";
-          if (
-            ["providers", "states", "open-source", "install"].includes(
-              section.id,
-            )
-          )
-            flick(section, [0.03, 0.45], [0.94, 0.21]);
-          if (section.id === "home") flick(section, [0.85, 0.6], [0.4, 0.04]);
-        }
-      } else active.delete(section);
+      } else {
+        active.delete(section);
+        if (section.id === "cinema") movie.pause();
+        if (section.id === "askmore") quiet();
+      }
     }
   });
   for (const scene of scenes) observer.observe(scene);
+  // Trigger the flight only once the landing point can actually be seen.
+  const arrivals = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries) {
+        // IntersectionObserver can also notify when just the first pixel enters.
+        if (!e.isIntersecting || e.intersectionRatio < 0.53) continue;
+        const section = e.target.closest(".scene");
+        if (frozen) continue;
+        arrivals.unobserve(e.target);
+        section.classList.add("arrived");
+        if (section.id === "interrupt")
+          speak(section, "Plan dinner for twelve", "Working · Dinner plans");
+        if (section.id === "link") speak(section, "Add 47 and 38", "Done · 85");
+        const target = e.target;
+        if (section.id === "home") flick(target, [0.88, 0.5], [0.44, 0.04]);
+        else if (section.id === "compare")
+          flick(target, [0.02, 0.95], [0.96, 0.91]);
+        else flick(target, [0.025, 0.54], [0.91, 0.31]);
+      }
+    },
+    { rootMargin: "-5% 0px -5% 0px", threshold: 0.53 },
+  );
+  for (const scene of scenes) {
+    const target =
+      scene.id === "home"
+        ? scene
+        : one(
+            ".marks,.surface,.theater,.object,.stage,.preview,.gallery,.outbox,.pair,.devices2,.repo,.build",
+            scene,
+          ) || one("h2", scene);
+    target.classList.add("flightstage");
+    arrivals.observe(target);
+  }
+  const movie = one(".theater video"),
+    play = one(".theater button");
+  play.hidden = false;
+  movie.controls = false;
+  play.onclick = async () => {
+    movie.controls = true;
+    try {
+      await movie.play();
+    } catch {
+      play.hidden = true;
+    }
+  };
+  movie.addEventListener("click", () => {
+    if (!movie.controls) play.click();
+  });
+  movie.onplay = () => (play.hidden = true);
+  movie.onended = () => {
+    movie.controls = false;
+    play.hidden = false;
+  };
   function later(scene, ms, fn, key = scene) {
     timers.set(key, { scene, ms, fn });
   }
@@ -157,7 +219,7 @@
     "#how .seg",
     (i, b, manual) => {
       how.dataset.step = i;
-      if (i !== 2) flick(one(".surface"), [0.08, 0.85], [0.82, 0.28]);
+      if (manual && i !== 2) flick(one(".surface"), [0.08, 0.85], [0.82, 0.28]);
       one("h2", how).textContent = [
         "Say what you need.",
         "Flick finds the fields.",
@@ -271,13 +333,40 @@
         else later(interrupt, 1200, open);
       }
       const cursor = one(".pointer", interrupt);
-      cursor.style.left = ["76%", "28%", "62%", "51%", "72%"][i];
-      cursor.style.top = i === 3 ? "8%" : "54%";
+      cursor.style.left = ["79%", "28%", "92%", "51%", "72%"][i];
+      cursor.style.top = i === 3 ? "8%" : "69%";
       replay(cursor);
     },
     -1,
   );
+  // Only offer voices the browser reports as installed on this device.
+  const speech = window.speechSynthesis,
+    hear = one(".spoken button");
+  let voice, utterance;
+  function findVoice() {
+    voice = speech
+      ?.getVoices()
+      .find((v) => v.localService && v.lang.startsWith("en"));
+    hear.hidden = !voice;
+  }
+  function quiet() {
+    if (utterance) {
+      speech.cancel();
+      utterance = null;
+    }
+  }
+  findVoice();
+  speech?.addEventListener("voiceschanged", findVoice);
+  hear.onclick = () => {
+    if (!voice) return;
+    quiet();
+    utterance = new SpeechSynthesisUtterance(one(".spoken span").textContent);
+    utterance.voice = voice;
+    utterance.onend = () => (utterance = null);
+    speech.speak(utterance);
+  };
   choose(".requests", (i, b) => {
+    quiet();
     all(".sample").forEach((sample, j) => (sample.hidden = j !== i));
     speak(
       $("askmore"),
@@ -285,10 +374,10 @@
       [
         "Done · Black and white",
         "Done · Fold a paper boat",
-        "Done · 85",
+        "Done · 330",
         "Playing",
         "Done · Receipts",
-        "Dinner at seven",
+        "Dinner with Sam at seven.",
       ][i],
     );
     replay(one(".preview"));
@@ -297,12 +386,19 @@
     startX;
   const gallery = one(".gallery");
   function slide(n) {
-    current = (n + 3) % 3;
-    flick(gallery, [0.06, 0.74], [0.85, 0.35]);
+    const count = all("button", gallery).length;
+    current = (n + count) % count;
+    if (gallery.closest(".live")) flick(gallery, [0.06, 0.74], [0.85, 0.35]);
     all("button", gallery).forEach((b, i) => {
       b.setAttribute("aria-pressed", current === i);
       if (i === current) delete b.dataset.side;
-      else b.dataset.side = (i + 1) % 3 === current ? "left" : "right";
+      else
+        b.dataset.side =
+          (i + 1) % count === current
+            ? "left"
+            : (current + 1) % count === i
+              ? "right"
+              : "far";
     });
   }
   all("button", gallery).forEach((b, i) => (b.onclick = () => slide(i)));
@@ -345,7 +441,9 @@
   );
   // Esc stops both the CSS timelines and the shared clocks, without losing the active request.
   const blocked = [];
-  const sceneControls = all(".scene button:not(.build button),.scene input");
+  const sceneControls = all(
+    ".scene button:not(.build button),.scene input,.scene video",
+  );
   let first = false,
     escTimer,
     priorFocus;
@@ -363,6 +461,8 @@
     clearTimeout(escTimer);
     first = false;
     frozen = true;
+    movie.pause();
+    quiet();
     priorFocus = document.activeElement;
     document.body.classList.add("stopped");
     for (const a of document.getAnimations())
@@ -399,7 +499,14 @@
         if (i)
           all(".secret").forEach((el) => {
             el.textContent = input.checked ? "example" : "••••••••";
-            el.setAttribute("aria-label",input.checked ? "Visible example password" : el.closest(".received") ? "Password blacked out" : "Masked password");
+            el.setAttribute(
+              "aria-label",
+              input.checked
+                ? "Visible example password"
+                : el.closest(".received")
+                  ? "Password blacked out"
+                  : "Masked password",
+            );
           });
       }),
   );

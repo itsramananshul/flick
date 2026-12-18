@@ -470,92 +470,9 @@ output {
   text-align: center;
   padding: 0 20px 18px;
 }
-.sea,
-.sky {
-  height: 193px;
-  background: url(assets/tide.svg) center 56% / cover;
-  border-radius: 9px;
-  margin-bottom: 12px;
-}
-.sea {
-  background-color: #898989;
-  background-blend-mode: soft-light;
-  animation: contrast 2.2s both;
-}
-
 .preview .pointer {
   animation: land 0.8s both;
   top: 81%;
-}
-.query,
-.meeting {
-  padding: 10px;
-  background: #eee;
-  border-radius: 8px;
-  margin-bottom: 20px;
-}
-.boat {
-  margin: 12px auto;
-  width: 120px;
-  height: 75px;
-  background: linear-gradient(115deg, #999 50%, #111 50%);
-  clip-path: polygon(
-    0 50%,
-    25% 50%,
-    50% 0,
-    75% 50%,
-    100% 50%,
-    80% 100%,
-    20% 100%
-  );
-}
-.boat,
-.web span,
-.sheet b,
-.readout b,
-.files b,
-.sum strong {
-  animation: appear 0.5s 1.1s both;
-}
-.sheet table {
-  border-collapse: collapse;
-  width: 100%;
-}
-.sheet td {
-  border: 1px solid #ccc;
-  padding: 14px;
-  font:
-    21px ui-monospace,
-    monospace;
-}
-.sheet td:last-child {
-  background: #eee;
-}
-.sky {
-  background: linear-gradient(#111, #999);
-  overflow: hidden;
-}
-.sky i {
-  display: block;
-  width: 78px;
-  height: 78px;
-  background: white;
-  border-radius: 50%;
-  margin: auto;
-  animation: moon 5s both;
-}
-@keyframes moon {
-  from {
-    transform: translate(-85px, 190px);
-  }
-  to {
-    transform: translate(24px, 32px);
-  }
-}
-.film .track {
-  animation: play 5s both;
-  transform-origin: left;
-  background: #111;
 }
 @keyframes play {
   from {
@@ -579,37 +496,6 @@ output {
   height: 22%;
   background: inherit;
   border-radius: 4px 5px 0 0;
-}
-.folder {
-  margin: 55px auto 10px;
-  width: 106px;
-  height: 70px;
-}
-.files i {
-  display: inline-block;
-  width: 38px;
-  height: 48px;
-  background: #eee;
-  border: 1px solid #aaa;
-  margin: 0 8px;
-  animation: file 1s 0.45s both;
-}
-@keyframes file {
-  to {
-    transform: translateY(115px);
-    opacity: 0;
-  }
-}
-.meeting {
-  border-left: 5px solid #111;
-  margin: 20px 0 40px;
-}
-.readout b {
-  display: block;
-  background: #111;
-  color: white;
-  padding: 10px;
-  border-radius: 22px;
 }
 #safety {
   border-top: 1px solid #ddd;
@@ -805,8 +691,7 @@ output {
   object-fit: cover;
   display: block;
 }
-.gallery button:after,
-.sea:after {
+.gallery button:after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1682,67 +1567,11 @@ footer small {
   max-width: 880px;
   text-wrap: balance;
 }
-.tools,
-.transport,
-.week {
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  gap: 8px;
-  font-size: 14px;
-}
-.tools b {
-  background: #111;
-  color: white;
-  padding: 6px 10px;
-  border-radius: 15px;
-}
-.transport .track {
-  flex: 1;
-}
 .formula {
   padding: 4px 10px;
   background: #eee;
   font: 15px monospace;
   text-align: left;
-}
-.matches {
-  position: absolute;
-  inset: 109px 12px 6px;
-  background: white;
-  z-index: 2;
-  padding: 15px;
-  text-align: left;
-  animation: results 1.45s both;
-}
-@keyframes results {
-  0%,
-  80% {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-    visibility: hidden;
-  }
-}
-.sheet td {
-  padding: 11px;
-}
-.files i {
-  font: 12px/46px monospace;
-  border-top: 5px solid #111;
-}
-.readout .week {
-  margin-bottom: 10px;
-}
-.week b {
-  border-radius: 50%;
-  background: #111;
-  color: white;
-  padding: 3px 8px;
-}
-.readout .meeting {
-  margin: 12px 0 22px;
 }
 .preview .pointer {
   left: 69%;
@@ -1962,33 +1791,6 @@ footer small {
   margin: auto;
   font-weight: 430;
 }
-.contacts {
-  position: absolute;
-  top: 17%;
-  left: 8%;
-  width: 32%;
-  background: #fafafaed;
-  text-align: left;
-  border-radius: 16px;
-  padding: 0 24px 24px;
-  box-shadow: 0 20px 34px #0002;
-}
-.contacts .query {
-  padding: 6px 9px;
-  color: #595959;
-}
-.contacts > div:not(.bar, .query) {
-  padding: 10px 0;
-}
-.contacts > div:not(.bar, .query):before {
-  display: inline-block;
-  content: "";
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #888;
-  margin-right: 10px;
-}
 #how .pane {
   transform: translateX(9%);
 }
@@ -2188,4 +1990,8 @@ footer small {
   #how .route img {
     transition: none;
   }
+}
+
+.sum strong {
+  animation: appear 0.5s 1.1s both;
 }
