@@ -15,7 +15,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import draw, instant, talk
 from ..app_notes import AppNotes
 from ..audio import heard as heard_log
 from ..audio import local_speech
@@ -51,7 +51,7 @@ from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
-from ..types import Frame
+from ..types import Frame, Message
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
 from ..link import runtime as link
@@ -251,6 +251,9 @@ MAX_TALK_S = 120
 # Always listening: how long an utterance waits for a turn that is busy but
 # cannot take it (an instant command, a stop in progress, a Live act).
 HANDS_FREE_WAIT_S = 20.0
+# One microphone mode: how long the model may take to sort an utterance said
+# over a task. Past it a command replaces the task and anything else is ignored.
+DECIDE_S = 4.0
 # "keep scrolling": a page at a time, this long apart, until the page stops
 # moving (two steps with no change on screen), the user says anything else,
 # or the task's own time limit (max_seconds) is up.
@@ -362,6 +365,18 @@ class Session:
         self.sentence = HeldSpeech()
         self.sentence_job = None
         self.speech_began = 0.0  # when the audio now in `audio` began (monotonic)
+        # One microphone mode (talk.py, docs/talk.md), for a client with the
+        # capability talk.continuous.
+        self.early_seen = None  # the first clause as the last partial transcript read it
+        self.early_run = None  # (what it does, its words): the clause that ran before the utterance ended
+        self.stop_heard = False  # "stop" acted from a partial: the rest of that utterance is dropped
+        self.talk_ended = None  # when talk that was ignored last ended (monotonic)
+        self.asked_at = None  # when a task last ended on a question to the user (monotonic)
+        self.later = []  # ids of queued tasks said with "after that", in order
+        self.later_job = None
+        self.deciding = set()  # utterances a model is sorting, beside the task
+        self.decider_model = None  # the provider that sorts them (tests set one)
+        self._words = set()  # partial transcripts being acted on
         # Transcribes push to talk in the pause before the keys are released
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
@@ -735,12 +750,15 @@ class Session:
             self.drop_spec()  # they went on talking: what was planned is not the request
 
     # ------------------------------------------------------ the words, as they are said
-    async def show_heard(self, text, final):
+    async def show_heard(self, text, final, decision=None):
         """The user's words for the strip: partial while they speak, then the
         request as it was understood. Only for a client that shows them.
-        Partial and empty: sound, but no words in it so far."""
+        Partial and empty: sound, but no words in it so far. `decision`: what
+        was done with a finished utterance (docs/talk.md), for a client of
+        the one microphone mode."""
         if (text or not final) and "talk.transcript" in self.capabilities:
-            await self.emit("live.transcript", role="user", text=text[-400:], final=final)
+            more = {"decision": decision} if decision and final and self.talk_on else {}
+            await self.emit("live.transcript", role="user", text=text[-400:], final=final, **more)
 
     def feed_partial(self):
         """Transcribe what was said so far every PARTIAL_EVERY_S of new audio,
@@ -758,12 +776,15 @@ class Session:
         self.partial_at = len(self.audio)
         try:
             self.partial_job = asyncio.get_running_loop().create_task(
-                self.partial(bytes(self.audio[-48000 * PARTIAL_TAIL_S :]), early)
+                self.partial(
+                    bytes(self.audio[-48000 * PARTIAL_TAIL_S :]), early, len(self.audio) <= 48000 * PARTIAL_TAIL_S
+                )
             )
         except RuntimeError:
             return  # no event loop (unit tests)
 
-    async def partial(self, pcm, early):
+    async def partial(self, pcm, early, whole=True):
+        """`whole`: `pcm` is the utterance from its first word."""
         try:
             text = ""
             if heard_speech(pcm, 24000):
@@ -771,9 +792,332 @@ class Session:
                 text = await early.stt.transcribe(pcm, 24000)
                 self.partial_cost = time.monotonic() - t0
             if self.early is early:  # still the same recording
-                await self.show_heard(self.as_request(text), False)
+                text = self.as_request(text)
+                await self.show_heard(text, False)
+                await self.on_words(text, early, whole=whole)
         except Exception as exc:
             log(f"partial transcript skipped: {type(exc).__name__}")
+
+    # ------------------------------------------------------ one microphone mode
+    @property
+    def talk_on(self):
+        return "talk.continuous" in self.capabilities
+
+    def clause_key(self, clause):
+        """What `clause` does when Flick runs it without a model, as a value
+        to compare ("Open Safari." and "open safari" are the same), or None."""
+        text = talk.bare(self.as_request(clause or ""))
+        if not text:
+            return None
+        front = self.state.get("frontmost_app")
+        app = self.target_app or (front if isinstance(front, str) else None)
+        intent = instant.match(text, last_scroll=None, now=self.clock.now(), platform=self.platform, app=app)
+        if intent is None:
+            return None
+        return (intent.kind, " ".join(intent.text.lower().split()), intent.keys, intent.dx, intent.dy, intent.pages)
+
+    def knows(self, text):
+        """Flick has an action or an answer for exactly these words: an
+        instant command, a greeting, a question about the screen."""
+        return self.clause_key(text) is not None or instant.acknowledgement(text) == "Looking at your screen"
+
+    def sorted_idle(self, text):
+        now = time.monotonic()
+        return talk.sort_idle(
+            text,
+            awaiting=self.asked_at is not None and now - self.asked_at < talk.ANSWER_S,
+            since_talk=None if self.talk_ended is None else now - self.talk_ended,
+            knows=self.knows,
+        )
+
+    def early_candidate(self, text):
+        """(what it does, its words) for the first clause of a partial
+        transcript, when it may run before the sentence ends: nothing else
+        runs or is held, another clause has begun after it, and it is an
+        instant command that is easy to undo (open, scroll). Never close,
+        quit, delete, send: those are no instant commands of these kinds."""
+        if not self.talk_on or self.early_run is not None or self.mode == "guide":
+            return None
+        if self.turn_busy() or self.sentence or self.asking or self.guard_tripped() or self.live is not None:
+            return None
+        if self.later or (self.handoff is not None and not self.handoff.done()):
+            return None
+        cut = talk.early_clause(text)
+        if cut is None:
+            return None
+        clause = talk.bare(cut[0])
+        key = self.clause_key(clause)
+        if key is None or key[0] not in ("open", "scroll"):
+            return None
+        if key[0] == "open" and not self.opens_here(key[1]):
+            return None
+        if link.route(clause) is not None or self.sorted_idle(clause).kind != "start":
+            return None
+        return key, clause
+
+    async def on_words(self, text, early, whole=True, paused=False):
+        """Words of an utterance that is still being said. "Stop" acts now.
+        A first clause that is complete and safe starts now, once two
+        transcripts in a row read it the same (`paused`: the speaker paused
+        after these words, which counts as the second reading)."""
+        if not self.talk_on or self.early is not early or not text:
+            return
+        if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))):
+            if self.turn_busy() or self.sentence or self.later or self.deciding:
+                self.stop_heard = True  # what is left of this utterance is not a request
+                await self.stop_said(text)
+            return
+        cand = self.early_candidate(text) if whole else None
+        if cand is None:
+            # "open Safari" with nothing after it yet is a first reading of
+            # that clause: it runs when the next transcript shows the same
+            # clause with another one begun after it.
+            alone = self.clause_key(text) if whole and talk.first_clause(text) is None else None
+            self.early_seen = alone if alone is not None and alone[0] in ("open", "scroll") else None
+            return
+        key, clause = cand
+        if not paused and self.early_seen != key:
+            self.early_seen = key
+            return
+        self.early_run = cand  # before the first await: never twice
+        self.drop_spec()
+        try:
+            await self.start(clause, user=True)
+            if self.telemetry:
+                self.telemetry.event("early_clause", task_id=self.current, kind=key[0])
+        except Exception as exc:
+            self.early_run = None  # it did not run: the whole sentence is still to do
+            log(f"early clause skipped: {type(exc).__name__}")
+
+    async def stop_said(self, text):
+        """ "stop", "wait": at once and without a model, also from words that
+        are still being said."""
+        t0 = time.monotonic()
+        await self.show_heard(text, True, "stop")
+        await self.stop()
+        link.user_stopped()  # and the user's tasks on paired devices
+        if self.telemetry:
+            self.telemetry.event("talk_sorted", kind="stop", by="rule", ms=round((time.monotonic() - t0) * 1000, 1))
+
+    def sorted_event(self, kind, by, ended):
+        if self.telemetry:
+            ms = None if ended is None else round((time.monotonic() - ended) * 1000)
+            self.telemetry.event("talk_sorted", kind=kind, by=by, ms=ms, task_id=self.current)
+
+    def hold(self, text, ended):
+        """Into the held sentence: it starts the next task once the user is
+        done and the turn is free (act_on_sentence)."""
+        self.sentence.add(text, time.monotonic() if ended is None else ended)
+        if self.sentence_job is None or self.sentence_job.done():
+            self.sentence_job = asyncio.create_task(self.act_on_sentence())
+
+    async def heard(self, text, ended=None, echo=False, ran=None):
+        """One microphone mode: a finished utterance, sorted (talk.py), and
+        what is done with it. `echo`: the client heard Flick's own voice in
+        it, so only a stop word counts. `ran`: its first clause already ran
+        while it was being said (early_candidate)."""
+        if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))):
+            await self.stop_said(text)
+            return
+        if echo:
+            self.sorted_event("ignore", "echo", ended)
+            await self.show_heard(text, True, "ignore")
+            return
+        if ran is not None:
+            key, clause = ran
+            rest = talk.rest_after(text, lambda c: self.clause_key(c) == key)
+            if rest is not None:
+                # Not twice: only what came after the clause is still to do.
+                fix = talk.correction(rest) if rest else None
+                if fix is not None:
+                    rest = talk.corrected(clause, fix)
+                self.sorted_event("start", "rule", ended)
+                await self.show_heard(text, True, "start")
+                if talk.said(rest):
+                    self.hold(rest, ended)
+                return
+        if is_fragment(text):
+            return
+        if self.answer_confirm(text):
+            await self.show_heard(text, True, "answer")
+            return
+        if self.sentence:
+            # More of a sentence that is held: it was sorted when it began.
+            await self.show_heard(text, True, "start")
+            self.hold(text, ended)
+            return
+        if self.turn_busy():
+            await self.heard_busy(text, ended)
+            return
+        s = self.sorted_idle(text)
+        self.sorted_event(s.kind, "rule", ended)
+        await self.show_heard(text, True, s.kind)
+        if s.kind == "start":
+            self.asked_at = None
+            self.hold(s.text, ended)
+        elif s.kind == "ignore" and talk.counts_as_talk(text):
+            self.talk_ended = time.monotonic() if ended is None else ended
+
+    async def heard_busy(self, text, ended):
+        """Said while a task runs. The task is not held up: a rule answers at
+        once, and what no rule settles goes to a model call beside it."""
+        s = talk.sort_busy(text)
+        if s.kind in ("command", "unsure"):
+            job = asyncio.create_task(self.decide(s, text, ended, self.current))
+            self.deciding.add(job)
+            job.add_done_callback(self.deciding.discard)
+            return
+        self.sorted_event(s.kind, "rule", ended)
+        await self.apply_sorted(s.kind, s.text, text, ended)
+
+    async def apply_sorted(self, kind, request, text, ended, answer=""):
+        await self.show_heard(text, True, "answer" if kind == "ask" else kind)
+        match kind:
+            case "add" | "change":
+                if not self.join(request, kind):
+                    self.hold(request, ended)  # no planner task to take it: next, when the turn is free
+            case "later":
+                await self.queue_later(request)
+            case "replace":
+                if self.replaceable() or self.scrolling_on():
+                    await self.replace_task(request)
+                else:
+                    self.hold(request, ended)  # an instant command ends in a moment
+            case "ask" | "answer":
+                await self.emit("say", text=answer or self.status_line())
+            case _:
+                if talk.counts_as_talk(text):
+                    self.talk_ended = time.monotonic() if ended is None else ended
+
+    def join(self, text, kind):
+        """Into the running planner task, as a further step ("add": taken up
+        between its actions, the turn in flight goes on) or as a correction
+        ("change": the turn in flight is cancelled). False when no planner
+        task runs, or a confirmation is up (the turn that asks is not cancelled)."""
+        b = self.planning
+        if b is None and self.planning_next is not None and self.planning_next[0] is self.job:
+            b = self.planning_next[1]
+        if b is None or self.job is None or self.job.done() or self.stopping or self.asking:
+            return False
+        b.follow_up(text, kind)
+        if self.current is not None:
+            self.tasks.note_for(self.current, f"User {'added' if kind == 'add' else 'corrected'}: {text}")
+        if self.telemetry:
+            self.telemetry.event("follow_up", task_id=self.current, kind=kind)
+        return True
+
+    def status_line(self):
+        t = self.tasks.get(self.current) if self.current is not None else None
+        if t is None:
+            return "Nothing is running."
+        b = self.planning
+        last = b.said[-1] if b is not None and b.said else ""
+        line = f"Still working on: {t.title[:120]}."
+        return f"{line} {last[:160]}".strip()
+
+    async def queue_later(self, text):
+        """ "after that, ...": a task of its own, shown as queued, that starts
+        by itself when the running one has ended (run_later)."""
+        t = self.tasks.add(text, activate=False)
+        self.user_tasks.add(t.id)
+        self.later.append(t.id)
+        if self.telemetry:
+            self.telemetry.event("task_queued", task_id=t.id)
+        await self.publish_tasks()
+
+    def watch_job(self):
+        """When the task that starts now ends, the next queued one starts."""
+        self.job.add_done_callback(self._job_ended)
+
+    def _job_ended(self, job):
+        if not self.later or job.cancelled() or self.stopping:
+            return
+        if self.later_job is None or self.later_job.done():
+            self.later_job = asyncio.get_running_loop().create_task(self.run_later())
+
+    async def run_later(self):
+        while self.later:
+            handing = self.handoff is not None and not self.handoff.done()
+            if self.turn_busy() or self.sentence or self.asking or handing:
+                if self.turn_busy() and not self.stopping:
+                    return  # another task took the turn: this runs again when it ends
+                await asyncio.sleep(0.05)
+                continue
+            key = self.later.pop(0)
+            t = self.tasks.get(key)
+            if t is None or t.status != "queued" or key in self.stopped or self.guard_tripped():
+                continue
+            try:
+                await self.start(t.title, key=key, user=True)
+            except MissingKey as exc:
+                self.last_error = str(exc)
+                await self.emit("error", code="missing_key", message=str(exc))
+            except Exception as exc:
+                await self.emit("error", code="task", message=f"“{t.title[:80]}” did not start: {exc}"[:300])
+            return
+
+    def decider(self):
+        """The model that sorts what no rule settles: the fast one when the
+        user set one, else the planner's, as an instance of its own. None for
+        a scripted planner or without a key: the default decides."""
+        if self.decider_model is not None:
+            return self.decider_model
+        cfg = self.cfg
+        if scripted(cfg.provider):
+            return None
+        for spec in (getattr(cfg, "fast_provider", "") or "", cfg.provider):
+            if not spec:
+                continue
+            try:
+                self.require_key(spec)
+                return get_provider(spec, cfg)
+            except Exception:
+                continue
+        return None
+
+    async def decide(self, s, text, ended, task_id):
+        """Loop 2 of docs/talk.md for one utterance: ask a model what it
+        is, beside the running task (no lock or queue shared with its
+        planner), and act on the answer if that task still runs."""
+        kind, answer, by, t0 = None, "", "default", time.monotonic()
+        t = self.tasks.get(task_id) if task_id is not None else None
+        try:
+            model = self.decider()
+            if model is not None and t is not None:
+                b = self.planning
+                step = b.said[-1] if b is not None and b.said else ""
+                queue = [q.title for q in (self.tasks.get(k) for k in self.later) if q is not None]
+                prompt = talk.decide_prompt(s.text, t.title, step, queue)
+                reply = ""
+                async with asyncio.timeout(DECIDE_S):
+                    async for delta in model.stream([Message("user", prompt)], max_tokens=80):
+                        reply += delta
+                if (v := talk.verdict(reply)) is not None:
+                    (kind, answer), by = v, "model"
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # also the timeout
+            log(f"utterance not sorted by the model: {type(exc).__name__}")
+        if kind is None:
+            kind = "replace" if s.kind == "command" else "ignore"
+        if self.telemetry:
+            self.telemetry.event(
+                "talk_sorted",
+                kind=kind,
+                by=by,
+                ms=None if ended is None else round((time.monotonic() - ended) * 1000),
+                model_ms=round((time.monotonic() - t0) * 1000),
+                task_id=task_id,
+            )
+        if self.current != task_id or not self.turn_busy():
+            # The task it was said over has ended meanwhile.
+            if s.kind == "command" and kind != "ignore":
+                await self.show_heard(text, True, "start")
+                self.hold(s.text, ended)
+            else:
+                await self.show_heard(text, True, "ignore")
+            return
+        await self.apply_sorted(kind, s.text, text, ended, answer)
 
     # ------------------------------------------------------ planning early
     def as_request(self, heard):
@@ -798,6 +1142,8 @@ class Session:
             return False
         if self.ring.newest() is None or is_stop(text) or is_fragment(text) or continues(text):
             return False
+        if self.talk_on and (self.early_run is not None or self.sorted_idle(text).kind != "start"):
+            return False  # nothing heard by an open microphone reaches a model before it is a request
         if link.route(text) is not None or routines.match(self.routines, text):
             return False
         front = self.state.get("frontmost_app")
@@ -823,9 +1169,18 @@ class Session:
             self._spec_drops.add(job)  # kept until it is done
             job.add_done_callback(self._spec_drops.discard)
         try:
+            text = self.as_request(heard)
+            if self.talk_on and text:
+                # One microphone mode: "stop", or a first clause that may run
+                # now. Then nothing is planned early on the whole sentence.
+                acts = is_stop(text) or self.early_candidate(text) is not None
+                job = asyncio.get_running_loop().create_task(self.on_words(text, self.early, paused=True))
+                self._words.add(job)
+                job.add_done_callback(self._words.discard)
+                if acts:
+                    return
             if self.spec is not None:
                 return
-            text = self.as_request(heard)
             if not text or not self.may_plan_early(text):
                 return
             from ..providers.held import HeldProvider
@@ -1021,7 +1376,7 @@ class Session:
             self.tasks.note_for(self.current, f"Replaced by: {text}")
         if self.telemetry:
             self.telemetry.event("task_replaced", task_id=self.current)
-        await self.stop(notify=False)
+        await self.stop(notify=False, keep_later=True)
         await self.halt_client()
         if self.guard_tripped():
             return
@@ -1058,7 +1413,7 @@ class Session:
 
         self.queue_speech(after)
 
-    async def listen(self, pcm, early=None, hands_free=False, ended=None):
+    async def listen(self, pcm, early=None, hands_free=False, ended=None, echo=False, ran=None):
         try:
             failure = None
             text = None
@@ -1094,6 +1449,10 @@ class Session:
                     spoke = heard_speech(pcm, 24000)
                     message = "I didn't catch that. Say it again" if spoke else "I didn't hear anything"
                     await self.emit("error", code="audio", message=message)
+                return
+            if hands_free and self.talk_on:
+                failure = "Speech recognized. Task did not start."
+                await self.heard(text, ended, echo=echo, ran=ran)
                 return
             if not (hands_free and is_fragment(text)):
                 await self.show_heard(text, True)
@@ -1198,8 +1557,21 @@ class Session:
                 hands_free = d.get("hands_free", False)
                 if not isinstance(hands_free, bool):
                     raise ValueError("invalid hands_free flag")
+                ran, self.early_run, self.early_seen = self.early_run, None, None
                 if d.get("cancel") is True:  # Esc on the strip: nothing is transcribed
-                    self.audio_overflow = False
+                    self.audio_overflow = self.stop_heard = False
+                    self.drop_audio()
+                    return
+                echo = d.get("echo", False)
+                if not isinstance(echo, bool):
+                    raise ValueError("invalid echo flag")
+                if hands_free and (self.audio_overflow or self.stop_heard):
+                    # Always listening: sound that never paused (a video) is
+                    # dropped without a word; so is the tail of a "stop"
+                    # that already acted.
+                    if self.audio_overflow and self.telemetry:
+                        self.telemetry.event("talk_sorted", kind="ignore", by="too long")
+                    self.audio_overflow = self.stop_heard = False
                     self.drop_audio()
                     return
                 if self.audio_overflow:
@@ -1223,7 +1595,7 @@ class Session:
                     pcm = bytes(self.audio)
                     self.audio.clear()
                     ended = time.monotonic()
-                    self.queue_speech(lambda: self.listen(pcm, early, hands_free=True, ended=ended))
+                    self.queue_speech(lambda: self.listen(pcm, early, hands_free=True, ended=ended, echo=echo, ran=ran))
                     return
                 if self.transcription and not self.transcription.done():
                     self.drop_audio()  # never prepend it to the next utterance
@@ -1669,6 +2041,7 @@ class Session:
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
         self.job = asyncio.create_task(self.plan(b, t, routine, spec))
+        self.watch_job()
         self.planning_next = (self.job, b)
         if user and not key and not routine:
             self.acknowledge(text)
@@ -1842,6 +2215,7 @@ class Session:
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):
+                self.asked_at = time.monotonic() if result.status == "asked" else None
                 self.tasks.note(result.summary or result.status, t.id)
                 if getattr(b, "recording", None) is not None:
                     candidate = b.recording.candidate(result.status)
@@ -1903,6 +2277,7 @@ class Session:
         self.stopped.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
+        self.watch_job()
         self.instant_job = self.job
         self.instant_retry = intent.kind != "scroll_on"
         self.scroll_job = self.job if intent.kind == "scroll_on" else None
@@ -2331,14 +2706,24 @@ class Session:
         self.job = asyncio.create_task(run())
         return self.job
 
-    async def stop(self, notify=True):
+    async def stop(self, notify=True, keep_later=False):
         self.stopping = True
         try:
             cancelled = []
             tools = []
+            ran = self.early_run  # an utterance being said goes on: its end still knows what ran
             self.drop_audio()
             self.audio_overflow = False
             self.sentence.clear()  # "stop" mid-sentence: the words before it go too
+            self.early_run, self.early_seen = (ran if keep_later else None), None
+            if not keep_later:
+                # What was said for afterwards does not start by itself any
+                # more; it stays in the list as a queued task.
+                self.later.clear()
+            for job in (*self.deciding, self.later_job):
+                if job and not job.done() and job != asyncio.current_task():
+                    job.cancel()
+                    cancelled.append(job)
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).

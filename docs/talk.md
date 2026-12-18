@@ -97,8 +97,12 @@ The partial transcript is cut into clauses. The first one starts when all of
 this holds:
 
 - nothing else is running or held;
-- it is followed by the start of another clause, and read the same in two
-  partial transcripts in a row;
+- another clause has begun after it, with a command of its own ("open
+  Safari, search …"; not "open Safari and Chrome"), and that does not take
+  it back ("open Safari, no …" waits);
+- two transcripts in a row read it the same. "open Safari" with nothing
+  after it yet counts as a first reading, and so does a transcript made in
+  a pause of the speaker;
 - it is a command Flick runs without a model and that is easy to undo: open
   an app or a site, scroll, a new tab. Never close, quit, delete, send, buy,
   sign out; never a clause whose words can still change what it means
@@ -110,6 +114,9 @@ little ("Open Safari." for "open safari"): it is compared by what it does,
 not by its letters. The rest follows as one request, in order. A correction
 of the clause that ran ("no, Chrome") becomes the request it means ("open
 Chrome").
+
+Before the utterance has ended, nothing heard reaches a model unless the
+rules below already call it a request.
 
 Full access still never asks; Auto asks where it asked before.
 
@@ -133,6 +140,36 @@ about the screen ("what is this", "what's on my screen"), anything after
 something. Everything else is `ignore`: with Full access a wrong action costs
 more than a missed one. More than 30 words in one utterance, with no "Flick"
 in front, is talk and is ignored too.
+
+Talk is kept out further by three rules, since a video or a person in the
+room also says sentences that begin with a verb:
+
+- after an ignored utterance of eight words or more, a command needs
+  "Flick" in front for the next 6 s (a conversation or a video goes on);
+- common phrases that begin with a command verb but are talk ("make sure
+  …", "check out …", "take a look …") are not commands;
+- a question is answered only when it is about the screen, or said to
+  "Flick".
+
+What this cannot do: tell his voice from another voice. A short command
+said by a video after a few seconds of quiet ("open the door") still
+starts a task.
+
+### The model that sorts
+
+The one model call of loop 2 goes to the fast model when one is set, else
+to the planner's provider as a request of its own. Measured on the Mac
+with the ChatGPT plan (one shared app-server process): a sorting turn
+started one second into a planner turn of 4.2 s ended after 1.5 s, inside
+the planner's turn; alone it took 1.9 to 2.9 s. So that provider runs the
+two side by side and neither waits for the other. No answer within 4 s: a
+command replaces the task, anything else is ignored.
+
+## Checked
+
+- `desktop/tests/test_one_mic_mode.py`: the clauses, the sorting, never
+  twice, and a planner that takes 5 s per call: the words keep coming and
+  "stop" cancels that call within 0.3 s of being recognised.
 
 ## For the Windows client
 

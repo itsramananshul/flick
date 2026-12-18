@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "background_shortcut", "off_target_app", "open_not_found", "open_failed", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "address_bar_missed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -531,6 +531,7 @@
     },
     "LiveTranscript": {
       "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
+      "description": "To a client whose session.create capabilities include talk.continuous (one microphone mode, docs/talk.md), a final user transcript also carries decision: start, add, change, later, replace, answer, stop, ignore or wait. It is not listed under properties until every client's decoder takes it.",
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
       "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
       "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]

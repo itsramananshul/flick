@@ -743,16 +743,34 @@ class Brain:
                 self.feedback.append(f"The user finished speaking; full request: {text!r}")
                 self.task = text
 
-    def follow_up(self, text: str) -> None:
+    def follow_up(self, text: str, kind: str = "latest") -> None:
         """Always listening: the user spoke again while this task runs. The
         next turn's prompt carries it (User said, and once as feedback), so
-        the model folds it into the task instead of a second task starting."""
+        the model folds it into the task instead of a second task starting.
+
+        kind (one microphone mode, talk.py): "add" is a further step, taken
+        up at the next turn without cancelling the one being planned;
+        "change" is a correction, and "latest" what is not sorted: both
+        cancel the turn in flight, and the next one plans from the screen
+        as it is now."""
         self.transcript.append(text)
-        self.feedback.append(
-            f"The user just said: {text!r}. It is their latest instruction and wins over the task line: "
-            "if it asks for something else, drop the old goal and do only this; if it adds or changes a "
-            "step, fold it in. Ignore it only when it is clearly not meant for you."
-        )
+        if kind == "add":
+            self.feedback.append(
+                f"The user added while you work: {text!r}. It is one more step of the same task: keep what is "
+                "done, finish what you were doing, then do this too. Do not start over."
+            )
+            return
+        if kind == "change":
+            self.feedback.append(
+                f"The user corrected the task: {text!r}. Plan again from the screen as it is now: keep the steps "
+                "that are already done and still right, do not repeat them, and change only what the correction asks."
+            )
+        else:
+            self.feedback.append(
+                f"The user just said: {text!r}. It is their latest instruction and wins over the task line: "
+                "if it asks for something else, drop the old goal and do only this; if it adds or changes a "
+                "step, fold it in. Ignore it only when it is clearly not meant for you."
+            )
         # Steer: a turn planned before this was said is cancelled (its model
         # call and the lines it has not run yet), and the next turn plans
         # from the newest instruction (run, _await_turn).
