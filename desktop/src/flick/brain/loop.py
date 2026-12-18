@@ -644,6 +644,9 @@ class Brain:
         # How much of `transcript` a prompt has carried: the rest arrived
         # after the last turn was planned (see follow_up and unheard).
         self.heard = 0
+        # (commands run so far, the words) for what the user said while the task ran,
+        # taken when a prompt first carries the words (prompt.commands_shown).
+        self.said_at: list[tuple[int, str]] = []
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
@@ -802,8 +805,9 @@ class Brain:
             return
         if kind == "change":
             self.feedback.append(
-                f"The user corrected the task: {text!r}. Plan again from the screen as it is now: keep the steps "
-                "that are already done and still right, do not repeat them, and change only what the correction asks."
+                f"The user corrected the task: {text!r}. Plan again from the screen as it is now. First work out "
+                "which of the steps that ran the correction makes wrong, and redo those and what was built on "
+                "them. Keep the steps that are still right and do not repeat them."
             )
         else:
             self.feedback.append(
@@ -2132,6 +2136,9 @@ class Brain:
                 f"Use image {len(frames)} for screen coordinates. "
                 f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
             )
+        if self.confirmed:
+            # Every command so far was planned before these words reached a prompt.
+            self.said_at.extend((len(self.confirmed), text) for text in self.unheard())
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         parts = dict(
@@ -2145,6 +2152,7 @@ class Brain:
             tasks_summary=self.tasks.summary(without=self.waiting_tasks()),
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
             transcript=self.transcript,
+            said=self.said_at,
             cursor_px=cursor_px,
             hints=self.hints,
             dry_run=self.cfg.dry_run,

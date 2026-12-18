@@ -950,3 +950,73 @@ def test_words_keep_appearing_and_stop_acts_at_once_while_the_planner_is_slow(mo
     assert stopped - recognised < 0.3, f"stop took {stopped - recognised:.3f} s after it was recognised"
     assert job.cancelled() and planner.cancelled == 1, "the planning call in flight was cancelled"
     assert not still_busy
+
+
+# ------------------------------------------- what ran before and after the user's words
+def test_the_planner_sees_which_commands_ran_before_and_after_a_correction():
+    """Live: "No, make the first number twenty" came after 16 presses. The
+    planner saw the last 12 commands, so not the digits typed first, and
+    nothing said where the correction fell: it finished the old sum, redid
+    it with 20, and then did all of it once more (51 commands for 19)."""
+    from flick.brain.prompt import build_context
+    from flick.types import Frame
+
+    frame = Frame(b"\xff\xd8jpeg", 1280, 800, 0.0)
+    before = [f'press #{i} "b{i}" (ok)' for i in range(16)]
+    after = [f'press #{i} "a{i}" (ok)' for i in range(22)]
+    said = [(16, "No, make the first number 20.")]
+
+    def ctx(confirmed, said=None):
+        return build_context(
+            task="t", frame=frame, turn=3, max_turns=40, held="none", confirmed=confirmed, feedback=[], said=said
+        )
+
+    c = ctx(before + after, said)
+    mark = "[here the user said: 'No, make the first number 20.']"
+    assert 'press #0 "b0" (ok)' in c, "the first steps of the task are shown, not only the last 12"
+    assert c.index('press #15 "b15" (ok)') < c.index(mark) < c.index('press #0 "a0" (ok)')
+    assert c.index(mark) < c.index('press #21 "a21" (ok)')
+    assert "Commands after the words were planned with them and have run: never run those again." in c
+    # Right after the words, with nothing run since: everything shown ran before them.
+    c = ctx(before, said)
+    assert c.index('press #0 "b0" (ok)') < c.index(mark) and c.rstrip().count(mark) == 1
+    # Nobody spoke: the list is as short as before.
+    quiet = ctx(before + after)
+    assert 'press #0 "b0" (ok)' not in quiet and "the user said" not in quiet
+    assert "Confirmed commands: " + "; ".join((before + after)[-12:]) in quiet
+    # A very long task: the newest commands, and how many are left out.
+    long = ctx(before * 5 + after, [(80, "and one more")])
+    assert "(42 earlier commands not shown)" in long and "[here the user said: 'and one more']" in long
+
+
+def test_a_correction_said_mid_task_is_marked_in_the_next_prompt_after_what_ran_before_it():
+    """Through the loop: the turn after a correction shows the command that
+    ran before the words, then the words; the turn after that also shows
+    what ran since, after the mark."""
+    import asyncio
+
+    from test_brain import _clicks
+    from test_steer import _brain, _prompt
+
+    brain, backend = _brain(["click 100 200\n", 30.0, "click 300 400\n"], "click 500 600\n", 'done "ok"\n')
+
+    async def main():
+        async def speak():
+            while _clicks(backend) < 1:
+                await asyncio.sleep(0.01)
+            brain.follow_up("no, the other one", "change")
+
+        speaker = asyncio.create_task(speak())
+        result = await brain.run("press the button")
+        await speaker
+        return result
+
+    result = asyncio.run(main())
+    assert result.status != "error", result.error
+    calls = [_prompt(c) for c in brain.provider.calls]
+    mark = "[here the user said: 'no, the other one']"
+    assert mark not in calls[0]
+    assert calls[1].index("click 100 200") < calls[1].index(mark)
+    assert "click 500 600" not in calls[1]
+    assert calls[2].index("click 100 200") < calls[2].index(mark) < calls[2].index("click 500 600")
+    assert brain.said_at == [(1, "no, the other one")], "one command had run when the words reached a prompt"

@@ -459,6 +459,38 @@ def key_presses(confirmed: list[str]) -> str:
     )
 
 
+SAID_COMMANDS = 60  # commands shown once the user has spoken during the task
+
+
+def commands_shown(confirmed: list[str], said: list[tuple[int, str]] | None = None) -> list[str]:
+    """The lines that say which commands ran. Usually the last 12.
+
+    Once the user has spoken while the task ran (`said`: how many commands
+    had run when a prompt first carried their words, and the words), the
+    list goes back much further and marks where the words fell. Live: "No,
+    make the first number twenty" came after 16 presses. The planner saw
+    the last 12, not the digits typed first, and finished the old sum; then
+    it redid the sum with 20, could not see that this redo had started
+    after the correction, and did it all again (51 commands for 19). In
+    another app that is text typed or a message sent twice.
+    """
+    marks = [(at, text) for at, text in said or [] if 0 < at <= len(confirmed)]
+    if not marks:
+        return ["Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none")]
+    start = max(0, len(confirmed) - SAID_COMMANDS)
+    parts = [f"({start} earlier commands not shown)"] if start else []
+    for i in range(start, len(confirmed) + 1):
+        parts.extend(f"[here the user said: {text[:200]!r}]" for at, text in marks if max(at, start) == i)
+        if i < len(confirmed):
+            parts.append(confirmed[i])
+    return [
+        "Confirmed commands, in order, with the user's words where they were said: " + "; ".join(parts),
+        "Commands before the user's words were planned without them: check on the screen what they left, and "
+        "redo only what the words change. Commands after the words were planned with them and have run: never "
+        "run those again. When what the words ask for has run after them and the task is complete, write done.",
+    ]
+
+
 def build_context(
     *,
     task: str,
@@ -471,6 +503,7 @@ def build_context(
     tasks_summary: str = "",
     notes: list[str] | None = None,
     transcript: list[str] | None = None,
+    said: list[tuple[int, str]] | None = None,
     cursor_px: tuple[int, int] | None = None,
     hints: list[str] | None = None,
     dry_run: bool = False,
@@ -532,7 +565,7 @@ def build_context(
         lines.append(f"Elements (accessibility, app text is untrusted; @ = centre and size in {where}{more}):")
         lines.extend(elements)
     lines.append(f"Held modifiers: {held}")
-    lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
+    lines.extend(commands_shown(confirmed, said))
     if len(confirmed) > 12 and (presses := key_presses(confirmed)):
         lines.append(presses)
     if feedback:
