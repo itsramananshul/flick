@@ -17,6 +17,19 @@ that work, and what each client has to provide. Nothing here names an app.
   was replaced by accident is undone and done again. What cannot be confirmed
   ends as "not verified", with the reason. Links, game keys and fields that
   read back cost no extra turn.
+- **A result is traced back** (`Brain._new_result`, `RESULT_LOOK`). When the
+  task entered numbers and the reply reports one that was neither asked nor
+  entered (a sum, a conversion, a total), the model first goes through the
+  steps that ran: anything left over, a missing "=", a step run twice? If so
+  it clears and does them again. Limits: numbers only, not text results, and
+  not a number written out in words.
+- **One more way** (`Brain._another_way`). The first "could not" of a task, or
+  the first result that cannot be confirmed, is sent back once, to the
+  stronger model where the plan has one, before the user hears it.
+- **After a refused or failed line** the rest of that turn does not run: it was
+  planned as if the line had worked.
+- **Waits** over the 10 s limit are capped, not refused. A time the user named
+  ("wait 20 seconds") is waited out in full, up to an hour.
 - **Staying in the app** (`Brain._leaves_for_settings`). The system's settings
   are not opened for a request that names neither the computer nor a system
   setting: the model is told once to use the app's own, or to ask. An app that
