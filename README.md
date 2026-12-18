@@ -126,7 +126,7 @@ You don't have to wait for Flick to finish:
 
 Press **Esc twice** to stop everything, in every mode.
 
-Move the mouse or press a key while Flick works, and it pauses so you can take over. To continue, say "Flick, go on" or type "go on".
+Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue.
 
 ### When to say its name
 

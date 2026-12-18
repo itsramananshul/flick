@@ -8,6 +8,7 @@ sorting here, the way a computer with a browser in front hears it.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from pathlib import Path
 
@@ -28,7 +29,6 @@ NOT_SAID = {
     "Not signed in",  # a message of the app
     "Sign emails with Best, Sam",  # typed in Settings
     "after that",  # the words that queue, explained
-    "go on",  # typed; said, it needs the name
 }
 
 
@@ -43,7 +43,8 @@ def section(page: str, title: str) -> str:
 
 
 WHILE_IT_WORKS = section(README, "Talk while it works")
-WHEN_IDLE = quoted(README.replace(WHILE_IT_WORKS, "")) + quoted(LINK)
+TAKE_OVER = section(README, "Stop it or take over")
+WHEN_IDLE = quoted(README.replace(WHILE_IT_WORKS, "").replace(TAKE_OVER, "")) + quoted(LINK)
 
 
 def test_the_examples_are_found():
@@ -65,6 +66,34 @@ def test_an_example_starts_when_said(monkeypatch, words, platform):
 )
 def test_an_example_for_a_running_task_does_what_the_page_says(words, kind):
     assert talk.sort_busy(words).kind == kind
+
+
+def test_go_on_continues_after_the_user_took_over(monkeypatch):
+    """For as long as the strip says Paused; with sound playing only by name."""
+    words = quoted(TAKE_OVER)
+    assert words == ["go on"]
+
+    async def run():
+        session, _ = make_session(monkeypatch, [])
+        started = []
+
+        async def start(text, **kw):
+            started.append((text, kw.get("key")))
+
+        session.start = start
+        task = session.tasks.add("fill in the form", activate=True)
+        try:
+            session.paused = {"key": task.id, "mode": session.mode, "instant": False, "ran": []}
+            session.status = "Paused"
+            assert session.sorted_idle("go on", playing=False).kind == "resume"
+            assert session.sorted_idle("go on", playing=True).kind == "ignore"
+            assert session.sorted_idle("Flick, go on", playing=True).kind == "resume"
+            await session.heard("go on")
+            assert started == [("fill in the form", task.id)]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
 
 
 def test_the_words_on_the_pictures_would_be_heard_too():
