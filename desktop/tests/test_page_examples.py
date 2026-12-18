@@ -83,7 +83,7 @@ def test_go_on_continues_after_the_user_took_over(monkeypatch):
         session.start = start
         task = session.tasks.add("fill in the form", activate=True)
         try:
-            session.paused = {"key": task.id, "mode": session.mode, "instant": False, "ran": []}
+            session.paused = {"key": task.id, "mode": session.mode, "instant": False, "brain": None}
             session.status = "Paused"
             assert session.sorted_idle("go on", playing=False).kind == "resume"
             assert session.sorted_idle("go on", playing=True).kind == "ignore"
