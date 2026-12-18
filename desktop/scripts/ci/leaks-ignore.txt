@@ -1,0 +1,13 @@
+# Values `gate.py leaks` finds that are made up, not leaks. One exact value per
+# line, then two spaces, # and the reason. Never add a real path or address:
+# remove it from the file it is in.
+/Users/someone  # made-up user in the Mac install tests
+/home/brain  # inside /tmp/home/brain, a made-up folder in the updater tests
+C:\Users\x  # made-up user in the Windows launch tests
+C:\Users\a  # made-up user in the Windows shortcut tests
+C:\Users\sam  # made-up user in the Windows update tests
+C:\Users\samuel  # a user whose name starts with the one above, for the same tests
+secret@models.example.com  # an address with a made-up login in it, which the app must refuse
+2f@evil.example  # the same, for links
+a@wikipedia.org  # text with an @ that must not open as a web address
+a@b.co  # made-up address: an email is not a web address

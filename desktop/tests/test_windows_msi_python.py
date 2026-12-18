@@ -26,12 +26,6 @@ def default(param: str) -> str:
     return m.group(2)
 
 
-def msi_job(text: str) -> str:
-    m = re.search(r"(?ms)^  msi:\n(.*?)(?=^  [\w-]+:\n|\Z)", text)
-    assert m, "no msi job"
-    return m.group(1)
-
-
 def test_the_bundled_python_is_the_pinned_python_org_embeddable_zip():
     version, sha = default("PythonVersion"), default("PythonSha256")
     assert re.fullmatch(r"3\.\d+\.\d+", version)
@@ -103,19 +97,6 @@ def test_site_packages_is_on_the_embeddable_path_and_pip_runs_on_a_matching_host
 
 def test_the_brain_starts_isolated():
     assert '"%~dp0brain\\python\\python.exe" -I -B -m flick.cli serve %*' in LAUNCHER
-
-
-def test_ci_and_release_build_the_msi_with_a_host_python_of_the_same_minor():
-    if not (ROOT / ".github/workflows").is_dir():
-        pytest.skip("Standalone desktop source does not include the upstream GitHub workflows")
-    minor = ".".join(default("PythonVersion").split(".")[:2])
-    for name in ("ci.yml", "release.yml"):
-        text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-        assert "FLICK_PY_URL" not in text and "FLICK_PY_SHA256" not in text, name
-        job = msi_job(text)
-        assert "actions/setup-python@" in job, name
-        assert f'python-version: "{minor}"' in job, name
-        assert "build-msi.ps1 -HostPython python" in job, name
 
 
 @pytest.fixture

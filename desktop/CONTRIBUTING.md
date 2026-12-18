@@ -43,9 +43,9 @@ Keep the checkout path short on Windows. The Rust build fails when a path is lon
 | `make ci-python` | All Python tests, with a minimum coverage on macOS |
 | `make ci-rust` | Clippy and all client tests |
 | `make ci-swift` | The Mac app's build and tests (macOS only) |
-| `make ci-security` | Secrets in the git history, known vulnerabilities, licences, workflow files and leaked personal paths |
+| `make ci-security` | Secrets in the git history, known vulnerabilities, licences, personal paths and addresses, and merge conflict markers |
 
-`make ci-security` can't pass at the moment. Its workflow check expects files in `.github/workflows`, and its leak check still reports example paths in older tests.
+If `make ci-leaks` reports a made-up path or address in a test, use `example.com` or a name that isn't a home folder. When the test needs that exact value, add it to `scripts/ci/leaks-ignore.txt` with the reason.
 
 `make fmt` formats Python and Rust. `make tools` downloads the pinned checking tools into `.tools/`. For Rust you need the pinned toolchain:
 

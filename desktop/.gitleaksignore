@@ -1,0 +1,9 @@
+# Findings in the git history that are made up, not secrets (make ci-secrets).
+# One fingerprint per line, under the reason.
+
+# "sk-test…" key in a unit test of vendored code
+56bcbf9fbddf04c3264609fc88879e8bc53b2e55:ios/vendor/Stardive/Core/ActionModels/Tests/ActionModelsTests/ChatCompletionsActionModelTests.swift:generic-api-key:6
+# a help text that mentions a "token prefix"; there is no key in it
+56bcbf9fbddf04c3264609fc88879e8bc53b2e55:ios/vendor/iCTRL/iCTRLKit/RPCMethod.swift:generic-api-key:24
+# example keys (abc…, 123…) that the test checks are removed from the log
+cd49c76058d7dfc553825fafbaecf6a3ef58d1e3:android/app/src/test/java/dev/flick/android/SecretRedactorTest.kt:generic-api-key:20

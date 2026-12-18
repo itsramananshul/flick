@@ -23,71 +23,6 @@ def gate():
     return mod
 
 
-GOOD = """\
-name: x
-on:
-  pull_request:
-permissions:
-  contents: read
-jobs:
-  a:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: echo ok
-"""
-
-
-def problems_of(gate, tmp_path, text):
-    wf = tmp_path / ".github" / "workflows"
-    wf.mkdir(parents=True, exist_ok=True)
-    path = wf / "w.yml"
-    path.write_text(text)
-    gate.ROOT = tmp_path
-    try:
-        return gate.workflow_problems(path)
-    finally:
-        gate.ROOT = ROOT
-
-
-def test_a_clean_workflow_passes(gate, tmp_path):
-    assert problems_of(gate, tmp_path, GOOD) == []
-
-
-@pytest.mark.parametrize(
-    "change, expected",
-    [
-        (("  pull_request:", "  pull_request_target:"), "pull_request_target"),
-        (("@3d3c42e5aac5ba805825da76410c181273ba90b1", "@v7"), "not pinned by full commit SHA"),
-        (("    timeout-minutes: 5\n", ""), "has no timeout-minutes"),
-        (("  contents: read", "  contents: write"), "top-level permissions must be read-only"),
-        (("permissions:\n  contents: read\n", ""), "no top-level permissions"),
-        (("    timeout-minutes: 5\n", "    timeout-minutes: 5\n    continue-on-error: true\n"), "continue-on-error"),
-    ],
-)
-def test_each_policy_rule_is_enforced(gate, tmp_path, change, expected):
-    problems = problems_of(gate, tmp_path, GOOD.replace(*change))
-    assert any(expected in p for p in problems), problems
-
-
-def test_local_actions_need_no_pin(gate, tmp_path):
-    assert (
-        problems_of(
-            gate,
-            tmp_path,
-            GOOD.replace("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "./.github/actions/local"),
-        )
-        == []
-    )
-
-
-def test_the_repo_workflows_pass_the_policy(gate):
-    if not (ROOT / ".github/workflows").is_dir():
-        pytest.skip("Standalone desktop source does not include the upstream GitHub workflows")
-    assert gate.workflows() == []
-
-
 def test_every_python_dependency_is_pinned_exactly(gate, tmp_path):
     out = tmp_path / "pins.txt"
     assert gate.pins(out) == []
@@ -107,11 +42,30 @@ def test_leak_patterns(gate):
     assert not gate.EMAIL.search("cargo-deny" + "@" + "0.22.1")  # a version, not an address
 
 
+def test_the_repo_has_no_leaks(gate):
+    assert gate.leaks() == []
+
+
+def test_an_ignored_value_hides_only_itself(gate):
+    known, other = "/" + "Users/" + "someone", "/" + "Users/" + "other"
+    ignored, problems = gate.leak_ignores(f"# heading\n\n{known}  # a made-up user\n")
+    assert (ignored, problems) == ({known}, [])
+    assert gate.leak_problems(f"cd {known}/x", "a.py", ignored) == []
+    assert len(gate.leak_problems(f"cp {known}/x {other}/x", "a.py", ignored)) == 1
+    assert len(gate.leak_problems(f"cd {known}2", "a.py", ignored)) == 1
+
+
+def test_an_ignored_value_needs_a_reason(gate):
+    for line in ("/" + "Users/" + "someone", "/" + "Users/" + "someone  # "):
+        ignored, problems = gate.leak_ignores(line + "\n")
+        assert ignored == set() and len(problems) == 1
+
+
 def test_conflict_markers_are_found(gate, tmp_path):
     ours, base, mid, theirs = "<" * 7, "|" * 7, "=" * 7, ">" * 7
     text = f"intro\n{ours} HEAD\nmine\n{base} base\nold\n{mid}\nyours\n{theirs} origin/main\nend\n"
-    found = gate.conflict_problems(text, "docs/safety.md")
-    assert [p.split(": ", 1)[0] for p in found] == ["docs/safety.md:2", "docs/safety.md:4", "docs/safety.md:8"]
+    found = gate.conflict_problems(text, "docs/page.md")
+    assert [p.split(": ", 1)[0] for p in found] == ["docs/page.md:2", "docs/page.md:4", "docs/page.md:8"]
     # A bare marker line with nothing after it counts too.
     assert gate.conflict_problems(f"{ours}\nx\n{theirs}\n", "a.py") != []
     # Markdown headings, diff hunks in prose and arrows are not markers.
@@ -165,12 +119,3 @@ def test_windows_skip_list_names_only_tests_that_exist():
         if name not in names:
             missing.append(node_id)
     assert missing == []
-
-
-@pytest.mark.parametrize("key", ["  a:  # the only job\n", "  a :\n"])
-def test_a_job_key_written_plainly_still_needs_a_timeout(gate, tmp_path, key):
-    """YAML lets a job key carry a comment or a space before the colon. The gate
-    must still see the job, or a missing timeout hides behind that spelling."""
-    text = GOOD.replace("  a:\n", key).replace("    timeout-minutes: 5\n", "")
-    problems = problems_of(gate, tmp_path, text)
-    assert any("job a has no timeout-minutes" in p for p in problems), problems

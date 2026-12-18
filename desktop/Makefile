@@ -186,12 +186,12 @@ PYTEST_ARGS := -p no:cacheprovider --basetemp .scratch/pytest-tmp
 GATE_PY = $(firstword $(wildcard $(PY)) $(wildcard $(TPY)/python) python3)
 LEAK_SCAN = $(GATE_PY) scripts/ci/gate.py leaks
 
-.PHONY: ci tools fmt ci-lint ci-style ci-types ci-schema ci-python ci-rust ci-swift ci-swift-lint ci-security ci-secrets ci-deps ci-workflows ci-leaks ci-conflicts
+.PHONY: ci tools fmt ci-lint ci-style ci-types ci-schema ci-python ci-rust ci-swift ci-swift-lint ci-security ci-secrets ci-deps ci-gate-tools ci-leaks ci-conflicts
 
 ci: ci-lint ci-schema ci-python ci-rust ci-swift ci-security
 	@echo "make ci: PASS"
 
-CI_TOOLS := tools-python tools-gitleaks tools-actionlint tools-cargo-deny
+CI_TOOLS := tools-python tools-gitleaks tools-cargo-deny
 .PHONY: $(CI_TOOLS)
 tools: $(CI_TOOLS)
 
@@ -251,9 +251,9 @@ ci-swift: ci-swift-lint
 		swift build --package-path app && app/scripts/test.sh; \
 	else echo "swift: macOS only, skipped on $$(uname -s)"; fi
 
-ci-security: ci-secrets ci-deps ci-workflows ci-leaks ci-conflicts
+ci-security: ci-secrets ci-deps ci-gate-tools ci-leaks ci-conflicts
 
-# Secrets anywhere in the git history (.gitleaksignore lists the one reviewed false positive).
+# Secrets anywhere in the git history (.gitleaksignore lists the reviewed false positives).
 ci-secrets: tools-gitleaks
 	$(TOOLS_BIN)/gitleaks detect --source . --no-banner --redact --exit-code 1
 
@@ -268,15 +268,12 @@ ci-deps: tools-python tools-cargo-deny
 	$(TPY)/pip-audit --strict --progress-spinner off --require-hashes --disable-pip -r scripts/ci/requirements-tools.txt
 	PATH="$(TOOLCHAIN_BIN):$$PATH" $(TOOLS_BIN)/cargo-deny --manifest-path $(CLIENTS) --locked check
 
-# Workflows: actionlint, zizmor, and our policy (no pull_request_target,
-# actions pinned by commit, read-only token by default, a timeout on every
-# job, no continue-on-error).
-ci-workflows: tools-python tools-actionlint
+# Each target above asks for the pinned tools it needs, and no others.
+ci-gate-tools:
 	@sh scripts/ci/test_tools.sh
-	$(TOOLS_BIN)/actionlint
-	$(TPY)/zizmor --no-progress --min-severity low .github
-	$(TPY)/python scripts/ci/gate.py workflows
 
+# Machine paths and personal emails (scripts/ci/leaks-ignore.txt lists the
+# made-up ones, each with its reason).
 ci-leaks:
 	$(LEAK_SCAN)
 

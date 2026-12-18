@@ -21,7 +21,6 @@ check ci-types python
 check fmt python
 check ci-secrets gitleaks
 check ci-deps 'cargo-deny python'
-check ci-workflows 'actionlint python'
 stdlib_scans='leaks conflicts'
 for scan in $stdlib_scans; do
   check "ci-$scan" ''
@@ -31,6 +30,6 @@ for scan in $stdlib_scans; do
     exit 1
   fi
 done
-check tools 'actionlint cargo-deny gitleaks python'
-check ci 'actionlint cargo-deny gitleaks python'
+check tools 'cargo-deny gitleaks python'
+check ci 'cargo-deny gitleaks python'
 echo "CI tool selection passed"

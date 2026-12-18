@@ -1,10 +1,10 @@
 #!/bin/sh
 # Install the pinned tools the CI gate (make ci) runs, into .tools/ in this
 # checkout. Nothing global, nothing unpinned:
-#   .tools/venv  ruff, mypy, pip-audit, zizmor from scripts/ci/requirements-tools.txt
+#   .tools/venv  ruff, mypy, pip-audit from scripts/ci/requirements-tools.txt
 #                (exact versions, every file checked against its SHA-256)
-#   .tools/bin   gitleaks, actionlint, cargo-deny release binaries, each
-#                checked against the SHA-256 below before it is unpacked
+#   .tools/bin   gitleaks, cargo-deny release binaries, each checked against
+#                the SHA-256 below before it is unpacked
 # Re-running is cheap: a stamp per tool skips what is already in place.
 # macOS on Apple silicon and Linux x86_64 (the CI runners and dev Macs).
 set -eu
@@ -12,11 +12,11 @@ set -eu
 # No argument retains the full setup for direct callers.
 tool=${1-all}
 case "$tool" in
-  all|python|gitleaks|actionlint|cargo-deny) ;;
+  all|python|gitleaks|cargo-deny) ;;
   *) echo "tools.sh: unknown tool: $tool" >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then
-  echo "usage: tools.sh [all|python|gitleaks|actionlint|cargo-deny]" >&2
+  echo "usage: tools.sh [all|python|gitleaks|cargo-deny]" >&2
   exit 2
 fi
 
@@ -27,23 +27,18 @@ CACHE="$TOOLS/cache"
 mkdir -p "$BIN" "$CACHE"
 
 GITLEAKS_VERSION=8.30.1
-ACTIONLINT_VERSION=1.7.12
 CARGO_DENY_VERSION=0.22.1
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)
     GITLEAKS_ASSET="gitleaks_${GITLEAKS_VERSION}_darwin_arm64.tar.gz"
     GITLEAKS_SHA=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
-    ACTIONLINT_ASSET="actionlint_${ACTIONLINT_VERSION}_darwin_arm64.tar.gz"
-    ACTIONLINT_SHA=aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f
     DENY_TRIPLE=aarch64-apple-darwin
     DENY_SHA=2afa2d672d2b2ee012835528d0c2acb73693ee973a8dc377db0e09d7d8dee9a2
     ;;
   Linux-x86_64)
     GITLEAKS_ASSET="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
     GITLEAKS_SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-    ACTIONLINT_ASSET="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-    ACTIONLINT_SHA=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
     DENY_TRIPLE=x86_64-unknown-linux-musl
     DENY_SHA=13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
     ;;
@@ -94,9 +89,6 @@ binary() {
 binary gitleaks "$GITLEAKS_VERSION" \
   "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${GITLEAKS_ASSET}" \
   "$GITLEAKS_SHA" gitleaks
-binary actionlint "$ACTIONLINT_VERSION" \
-  "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ASSET}" \
-  "$ACTIONLINT_SHA" actionlint
 binary cargo-deny "$CARGO_DENY_VERSION" \
   "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-${DENY_TRIPLE}.tar.gz" \
   "$DENY_SHA" "cargo-deny-${CARGO_DENY_VERSION}-${DENY_TRIPLE}/cargo-deny"

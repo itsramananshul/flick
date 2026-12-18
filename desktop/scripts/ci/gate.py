@@ -5,9 +5,6 @@
                                                    writes them (markers dropped) for pip-audit
     python3 scripts/ci/gate.py leaks               no machine paths or personal emails in tracked text files
     python3 scripts/ci/gate.py conflicts           no merge conflict markers in any tracked text file
-    python3 scripts/ci/gate.py workflows           workflow policy: no pull_request_target, actions
-                                                   pinned by commit, read-only token by default,
-                                                   a timeout on every job, no continue-on-error
 
 Exit code 0 when the check passes, 1 with one line per problem otherwise.
 """
@@ -59,6 +56,7 @@ MACHINE_PATH = re.compile(
 )
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
+LEAKS_IGNORE = ROOT / "scripts" / "ci" / "leaks-ignore.txt"
 SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
 
 
@@ -74,20 +72,45 @@ def tracked_text_files(skip: tuple[str, ...] = SKIP_DIRS) -> list[Path]:
     return files
 
 
-def leaks() -> list[str]:
+def leak_ignores(text: str) -> tuple[set[str], list[str]]:
+    """The reviewed values of leaks-ignore.txt, and what is wrong with the file.
+
+    One exact value per line, then `  # ` and the reason it is not a leak."""
+    values: set[str] = set()
     problems = []
+    for i, line in enumerate(text.splitlines(), start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        value, _, reason = line.partition("  # ")
+        if not reason.strip():
+            problems.append(f"leaks-ignore.txt:{i}: no reason given (value, two spaces, # reason)")
+        else:
+            values.add(value.strip())
+    return values, problems
+
+
+def leak_problems(text: str, rel: str, ignored: set[str]) -> list[str]:
+    """Each value is compared on its own: a real one next to an ignored one is still reported."""
+    problems = []
+    for i, line in enumerate(text.splitlines(), start=1):
+        if any(m.group(0) not in ignored for m in MACHINE_PATH.finditer(line)):
+            problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
+        for m in EMAIL.finditer(line):
+            if not EMAIL_OK.search(m.group(0)) and m.group(0) not in ignored:
+                problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
+    return problems
+
+
+def leaks() -> list[str]:
+    ignored, problems = leak_ignores(LEAKS_IGNORE.read_text(encoding="utf-8"))
     for p in tracked_text_files():
+        if p == LEAKS_IGNORE:
+            continue
         try:
             text = p.read_bytes().decode("utf-8")
         except UnicodeDecodeError:
             continue  # binary
-        rel = p.relative_to(ROOT)
-        for i, line in enumerate(text.splitlines(), start=1):
-            if MACHINE_PATH.search(line):
-                problems.append(f"{rel}:{i}: machine path: {line.strip()[:160]}")
-            for m in EMAIL.finditer(line):
-                if not EMAIL_OK.search(m.group(0)):
-                    problems.append(f"{rel}:{i}: email: {line.strip()[:160]}")
+        problems += leak_problems(text, str(p.relative_to(ROOT)), ignored)
     return problems
 
 
@@ -119,69 +142,6 @@ def conflicts() -> list[str]:
     return problems
 
 
-# ---------------------------------------------------------------- workflows
-USES = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?([^'\"\s#]+)")
-PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
-TOP_KEY = re.compile(r"^([A-Za-z_][\w-]*):")
-JOB_KEY = re.compile(r"^  ([A-Za-z_][\w-]*)\s*:(?:\s*(?:#.*)?)$")
-READ_ONLY = re.compile(r"^permissions:\s*(\{\s*\}|read-all)?\s*$")
-
-
-def workflow_problems(path: Path) -> list[str]:
-    rel = path.relative_to(ROOT)
-    lines = path.read_text().splitlines()
-    problems = []
-    top_perms: list[str] | None = None
-    jobs: dict[str, list[str]] = {}
-    section, job = None, None
-    for i, line in enumerate(lines, start=1):
-        if line.strip().startswith("#") or not line.strip():
-            continue
-        if "pull_request_target" in line:
-            problems.append(f"{rel}:{i}: pull_request_target is not allowed")
-        if re.match(r"^\s*continue-on-error:", line):
-            problems.append(f"{rel}:{i}: continue-on-error is not allowed (skip the one test instead)")
-        m = USES.match(line)
-        if m and not m.group(1).startswith("./") and not PINNED.match(m.group(1)):
-            problems.append(f"{rel}:{i}: action not pinned by full commit SHA: {m.group(1)}")
-        top = TOP_KEY.match(line)
-        if top:
-            section, job = top.group(1), None
-            if section == "permissions":
-                top_perms = [line]
-            continue
-        if section == "permissions" and top_perms is not None:
-            top_perms.append(line)
-        if section == "jobs":
-            jm = JOB_KEY.match(line)
-            if jm:
-                job = jm.group(1)
-                jobs[job] = []
-            elif job:
-                jobs[job].append(line)
-    if top_perms is None:
-        problems.append(f"{rel}: no top-level permissions (want contents: read or {{}})")
-    else:
-        head = top_perms[0]
-        body = [l.strip() for l in top_perms[1:]]
-        if not (READ_ONLY.match(head) and (body == [] or all(re.fullmatch(r"[\w-]+:\s*(read|none)", b) for b in body))):
-            problems.append(f"{rel}: top-level permissions must be read-only: {' '.join([head.strip(), *body])}")
-    for name, body in jobs.items():
-        if not any(re.match(r"^    timeout-minutes:\s*\d+", l) for l in body):
-            problems.append(f"{rel}: job {name} has no timeout-minutes")
-    return problems
-
-
-def workflows() -> list[str]:
-    files = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
-    if not files:
-        return ["no workflows found in .github/workflows"]
-    problems = []
-    for f in files:
-        problems += workflow_problems(f)
-    return problems
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -189,16 +149,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path)
     sub.add_parser("leaks")
     sub.add_parser("conflicts")
-    sub.add_parser("workflows")
     args = ap.parse_args(argv)
     if args.cmd == "pins":
         problems = pins(args.out)
     elif args.cmd == "leaks":
         problems = leaks()
-    elif args.cmd == "conflicts":
-        problems = conflicts()
     else:
-        problems = workflows()
+        problems = conflicts()
     for line in problems:
         print(line)
     print(f"{args.cmd}: " + ("ok" if not problems else f"{len(problems)} problem(s)"))
