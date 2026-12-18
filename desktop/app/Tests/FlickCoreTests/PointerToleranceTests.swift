@@ -19,6 +19,23 @@ import Testing
 
     func arbiter(_ t: PointerTolerance) -> InputArbiter { InputArbiter(tolerance: t) }
 
+    @Test func restingHandDoesNotTravelWithPostedPointer() {
+        for tolerance in [PointerTolerance.standard, .assistive] {
+            var a = arbiter(tolerance)
+            #expect(a.observe(.init(kind: .mouseMove, time: 0, x: 10, y: 10), agentBusy: true) == .ignore)
+            #expect(a.observe(.init(kind: .mouseMove, time: 0.01, x: 11, y: 10), agentBusy: true) == .ignore)
+            for (i, kind) in [ObservedInput.Kind.mouseMove, .mouseDrag, .mouseUp].enumerated() {
+                let event = ObservedInput(kind: kind, userData: Flick.eventTag, time: 0.02 + Double(i) * 0.01,
+                                          x: 300 + Double(i) * 100, y: 400)
+                #expect(a.observe(event, agentBusy: true) == .ignore)
+            }
+            #expect(a.lastUserInput == 0.01)
+            #expect(a.observe(.init(kind: .mouseMove, time: 0.05, x: 501, y: 401), agentBusy: true) == .ignore)
+            // Count travel on both sides of the glide. Resetting the history would lose this takeover.
+            #expect(a.observe(.init(kind: .mouseMove, time: 0.06, x: 499 + a.minTravel, y: 400), agentBusy: true) == .interrupt)
+        }
+    }
+
     @Test func standardIsTheDefault() {
         let fresh = InputArbiter()
         let standard = arbiter(.standard)
