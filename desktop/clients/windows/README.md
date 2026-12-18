@@ -50,6 +50,7 @@ It exits with 0 when the task is done or you stopped it, 1 when it failed or ran
 | Pictures | Windows.Graphics.Capture, scaled to at most 1,920 pixels wide. With one app shared, only its windows, on black | `frame.rs` |
 | Controls | UI Automation. Values of password fields are never requested | `uia.rs` |
 | Password fields in pictures | Painted over before a picture is encoded, where UI Automation finds them and the picture confirms it | `mask.rs`, `win/secure.rs` |
+| Windows' own prompts | Told by the program that shows them and the folder it runs from, never by their text | `prompt.rs` |
 | Sound from other apps | Each app's peak level, read only while the microphone is on, never recorded | `win/sound.rs` |
 | Pressing and typing | UI Automation patterns where the control has them, `SendInput` otherwise | `keys.rs`, `typing.rs` |
 | Esc twice, and noticing your input | Low-level keyboard and mouse hooks on their own thread. They never swallow a key | `hooks.rs` |

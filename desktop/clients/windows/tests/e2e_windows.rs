@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
@@ -119,7 +119,12 @@ fn fixture() -> Fixture {
 
 /// `cover` or `cover-flick`: the fixture's cover window instead; `titled`: with a title bar.
 fn fixture_with(args: &[&str]) -> Fixture {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_flick-fixture"))
+    fixture_at(env!("CARGO_BIN_EXE_flick-fixture").as_ref(), args)
+}
+
+/// The fixture, or a copy of it at another path.
+fn fixture_at(exe: &Path, args: &[&str]) -> Fixture {
+    let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -621,6 +626,63 @@ fn a_query_at_a_point_names_the_title_bar_close_button_and_presses_nothing() {
         win::find_target("flick-fixture").is_ok_and(|t| t.pid == fx.pid),
         "the fixture closed"
     );
+}
+
+#[test]
+fn prompts_of_windows_are_marked_by_their_program_and_folder() {
+    // Never a real prompt: copies of the fixture in a folder that stands for
+    // Windows' own.
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("windows");
+    // SAFETY: the e2e tests run one at a time (--test-threads=1).
+    unsafe { std::env::set_var("FLICK_TEST_SYSTEM", &root) };
+    let cases = [
+        // (folder, program, how the fixture looks, system, secret)
+        ("System32", "smartscreen", "prompt", true, false),
+        ("System32", "msiexec", "titled", true, true), // with a password field
+        ("System32", "CredentialUIBroker", "prompt", true, true),
+        ("Temp", "smartscreen", "prompt", false, false),
+    ];
+    for (folder, program, look, system, secret) in cases {
+        let case = format!("{folder}/{program} {look}");
+        let exe = root.join(folder).join(format!("{program}.exe"));
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_flick-fixture"), &exe).unwrap();
+        let fx = fixture_at(&exe, &[look]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let target = loop {
+            match win::find_target(program) {
+                Ok(t) if t.pid == fx.pid => break t,
+                _ if Instant::now() > deadline => panic!("{case}: the fixture never showed"),
+                _ => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        win::front::bring(target).unwrap();
+        let mut b = win::backends(None).unwrap();
+        let region = b.capture.display_bounds(1).unwrap();
+        let frame = [region[2] as u32, region[3] as u32];
+        let parts = b.ax.screen(region, frame).unwrap().expect("the whole screen");
+        let (table, _) = flick_client_core::privacy::screen_table(&parts, frame);
+        let button = table.iter().find(|e| e.title.as_deref() == Some("Press me")).expect("the button");
+        let marks = |e: &AxElement| (e.system == Some(true), e.secret == Some(true));
+        assert_eq!(marks(button), (system, secret), "{case}: in the table");
+        let bar = table.iter().find(|e| e.layer.as_deref() == Some("taskbar")).expect("the taskbar");
+        assert_eq!(marks(bar), (false, false), "{case}: the taskbar is no prompt");
+        let at = (
+            region[0] + (button.x + button.w / 2) as f64,
+            region[1] + (button.y + button.h / 2) as f64,
+        );
+        let hit = b.ax.element_at(at, region, frame, None).expect("the button under the point");
+        assert_eq!(hit.title.as_deref(), Some("Press me"), "{case}");
+        assert_eq!(marks(&hit), (system, secret), "{case}: under the point");
+        assert_eq!(hit.dialog.as_deref(), system.then_some("Flick Fixture"), "{case}");
+        assert!(fx.out.recv_timeout(Duration::from_millis(200)).is_err(), "{case}: something was pressed");
+    }
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("FLICK_TEST_SYSTEM") };
 }
 
 #[test]

@@ -280,6 +280,8 @@ const HELD_EVERY: Duration = Duration::from_millis(60);
 fn paused_text(why: &str) -> &'static str {
     if why == win::secure::NO_BOUNDS {
         "Screen paused: a password field is focused."
+    } else if why == win::secure::ADMINISTRATOR {
+        "Windows asks for your permission. Answer it, then Flick goes on."
     } else {
         "Flick can't check the focused field for a password. Click into the app to continue."
     }

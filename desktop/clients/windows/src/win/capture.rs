@@ -417,7 +417,10 @@ impl Capture for WinCapture {
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let mut look = 1;
         loop {
-            self.held = None;
+            self.held = probe::administrator_asked().then_some(secure::ADMINISTRATOR);
+            if let Some(why) = self.held {
+                return Err(why.into());
+            }
             let before = probe::raw_windows();
             let (mut img, shown) = self.picture(display, plan)?;
             let at = Instant::now();

@@ -328,6 +328,13 @@ pub struct AxElement {
     /// The title of the dialog the element sits in (an `ax.query` at a point).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dialog: Option<String>,
+    /// `Some(true)` for a button of the system's own prompt; omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<bool>,
+    /// `Some(true)` beside `system` when that prompt wants what only the user
+    /// has (a password, a PIN, a fingerprint); omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret: Option<bool>,
     pub x: i64,
     pub y: i64,
     pub w: i64,

@@ -80,6 +80,27 @@ def test_the_run_stops_and_names_the_cause_when_frames_stay_held():
     asyncio.run(run())
 
 
+def test_a_prompt_only_the_user_can_answer_is_waited_for_longer():
+    """Windows asks for an administrator on its own screen: the user needs
+    longer than the usual hold, and the client told them."""
+    reason = "frame held: Windows asks for an administrator, only the user can answer"
+
+    async def run():
+        async with client("drive") as (ws, s):
+            await state(ws, frames_held=reason, frames_held_since=1.0)
+            b = s.brain(planning=True)
+            b.cfg.frames_held_max_s = 0.2
+            waiting = asyncio.create_task(b._wait_frames())
+            await asyncio.sleep(0.6)
+            assert not waiting.done()
+            await state(ws)
+            await ws.send(frame(seq=18))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            assert await asyncio.wait_for(waiting, 3) is None
+
+    asyncio.run(run())
+
+
 def test_live_acts_on_nothing_while_frames_are_held():
     async def run():
         async with client("drive", target_app="FixtureApp") as (ws, s):

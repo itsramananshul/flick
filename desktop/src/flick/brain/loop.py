@@ -194,6 +194,9 @@ NAMED_WAIT_MAX_S = 3600.0
 # The longest wait after a `say` in the same turn: the user was told what is
 # waiting for them (a password, a fingerprint). It ends when the screen changes.
 USER_WAIT_MAX_S = 120.0
+# In the reason of a client that holds the screen back for a prompt it can
+# neither show nor press, and says so to the user itself.
+ONLY_USER_HOLD = "only the user can answer"
 WAIT_LINE = re.compile(r"^\s*wait\s+(\d+(?:\.\d+)?)\s*(ms|s|secs?|seconds?)?\s*$", re.I)
 
 
@@ -2345,7 +2348,9 @@ class Brain:
         self.print(f"waiting: the app is holding screen frames ({reason})")
         self._log("frames_held", reason=reason)
         # Told what is waiting for them, the user may be typing that password now.
-        most = USER_WAIT_MAX_S if {"say", "wait"} <= self._turn_verbs else 0
+        # (Windows' administrator prompt: the client tells them.)
+        told = {"say", "wait"} <= self._turn_verbs or ONLY_USER_HOLD in reason
+        most = USER_WAIT_MAX_S if told else 0
         deadline = self.clock.now() + max(most, self.cfg.frames_held_max_s)
         while self.frames_held and (held := self.frames_held()) is not None:
             reason, since = held

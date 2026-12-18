@@ -1318,10 +1318,12 @@ fn screen_client(screen_elements: bool) -> (Client<MemTransport>, Brain, FakeHan
         ScreenPart {
             layer: None,
             roots: vec![front],
+            ..Default::default()
         },
         ScreenPart {
             layer: Some("taskbar"),
             roots: vec![bar],
+            ..Default::default()
         },
     ]);
     let mut cfg = ClientConfig::new("flick-test/0.1");

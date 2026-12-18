@@ -79,8 +79,8 @@ that work, and what each client has to provide. Nothing here names an app.
 | `drag`, `hold mouse` / `move` / `release mouse`, modifier held during a click | yes | yes |
 | `field_value` after typing, when a field can be read back | yes | yes |
 | `front_is_browser` from the system's registered browsers | yes | yes |
-| `system: true` in the answer to `ax.query` with `at`, for a button of a prompt that belongs to the system and not to an app | yes (`SystemPrompt`) | to do: SmartScreen, consent and installer prompts |
-| `secret: true` beside it when that prompt wants a password, a fingerprint or a passkey | yes (`SystemPrompt.asksForSecret`) | to do: Windows Hello and credential prompts. A consent prompt on the secure desktop can be neither seen nor pressed: nothing to mark, the model only sees that nothing happened |
+| `system: true` in the answer to `ax.query` with `at`, for a button of a prompt that belongs to the system and not to an app | yes (`SystemPrompt`) | yes, also in the table, since the prompt is then the window in front: SmartScreen, the Windows installer, Windows Security (`prompt.rs`). Told by the program and the folder it runs from. Not yet: a Store app's question for the camera, microphone or location |
+| `secret: true` beside it when that prompt wants a password, a fingerprint or a passkey | yes (`SystemPrompt.asksForSecret`) | yes: Windows Hello, passkey, credential and sign-in prompts, or a password field in one of the prompts above. The administrator's question on its own screen can be neither seen nor pressed: the client holds the picture back, its strip says what is waiting, and the brain waits up to 2 minutes |
 | `stale_target` when the place changed after the picture | yes | yes |
 
 The brain turns `press cmd+shift+>` into the keys that make it
