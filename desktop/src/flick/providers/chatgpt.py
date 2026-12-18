@@ -104,6 +104,8 @@ KEEP_PREAMBLE = (
 NEW_PICTURE = "The screen as it is now, for your next call."
 # With several, the last one must not pass for the screen as it is now.
 NEW_PICTURES = "The pictures for your next call, each named above it. Act on the screen as it is now, not on the others."
+# The tool's answer when the screen comes with its picture.
+NEXT_SCREEN = "The lines were taken. The next screen follows, with its picture."
 # A kept thread starts over with the whole screen past these: what the model
 # reads again every turn should not grow without end.
 KEEP_TURNS = 40
@@ -924,8 +926,8 @@ _SAME_LIST = "Elements: the same list as in your last screen, with the same numb
 
 class PlanTask:
     """One task on one Codex turn that stays open. The model calls the tool
-    with its next lines; the answer to that call is the screen after they
-    ran, and a new picture is steered into the running turn. The instructions
+    with its next lines; the screen after they ran is the answer to that
+    call, or is steered into the running turn together with its picture. The instructions
     and earlier screens are not sent again, and the model does not start from
     nothing each step: the next line comes about a third sooner
     (docs/chatgpt-plan.md).
@@ -1317,7 +1319,12 @@ class ChatGPTProvider:
             # Live: the screen from before the first change came last, under
             # "the screen as it is now", and the model did its work again.
             several = sum(i["type"] == "image" for i in pictures) > 1
-            said = {"type": "text", "text": NEW_PICTURES if several else NEW_PICTURE, "text_elements": []}
+            # The words come after the picture, with it. As the tool's answer they
+            # came before it, and the model planned on the picture alone: what a
+            # lookup had found was used 0 times of 6, like this 6 of 6.
+            text = f"{NEW_PICTURES if several else NEW_PICTURE}\n\n{screen['text']}"
+            said = {"type": "text", "text": text, "text_elements": []}
+            screen = {**screen, "text": NEXT_SCREEN}
             await client.request(
                 "turn/steer",
                 {"threadId": task.thread_id, "expectedTurnId": task.turn_id, "input": [*pictures, said]},
