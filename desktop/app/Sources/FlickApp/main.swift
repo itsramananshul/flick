@@ -25,6 +25,10 @@ import SwiftUI
 //   FLICK_TEST_TALK=button|click|key
 //                                     button: the app taps its mic button (default); click: it
 //                                     waits for a real click; key: the talk key, held to the end
+//   FLICK_SETTINGS_SUITE=NAME Flick tests only: settings are read from and written to the defaults
+//                                     suite NAME, not the user's own, with no history and its own
+//                                     task memory (as FLICK_KEYCHAIN_SERVICE does for keys); with
+//                                     it, FLICK_SHOW_WINDOW=settings opens that window at launch
 //   FlickApp --render-fast-model DIR
 //                                     Settings > Agent > Fast model in its states, to PNG
 //                                     (FastModelSettings.swift); nothing shows on screen
@@ -108,6 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !state.onboarded { show("onboarding") } else { state.connect() }
         Updater.shared.flickIdle = { [weak self] in self?.state.quiet ?? true }
         Updater.shared.start()
+        // Tests only, with settings of their own: a window to start with ("settings").
+        if AppState.store !== UserDefaults.standard, let name = ProcessInfo.processInfo.environment["FLICK_SHOW_WINDOW"] {
+            show(name)
+        }
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
@@ -483,6 +491,13 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     // Moved into Applications: the copy there starts once this one quits.
     exit(0)
 } else {
+    // Tests only: a live test keeps its settings in a suite of its own.
+    if let suite = ProcessInfo.processInfo.environment["FLICK_SETTINGS_SUITE"], !suite.isEmpty,
+       let store = UserDefaults(suiteName: suite) {
+        AppState.store = store
+        AppState.memoryDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(suite + "-memory", isDirectory: true)
+        HistoryStore.enabled = false
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

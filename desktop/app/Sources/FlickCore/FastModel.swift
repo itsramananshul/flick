@@ -23,6 +23,8 @@ public struct FastModel: Equatable, Sendable {
         self.model = model
     }
 
+    static let cleartextAllowed = ProcessInfo.processInfo.environment["FLICK_ALLOW_CLEARTEXT_BASE_URL"] == "1"
+
     public enum Problem: Equatable, Sendable {
         case noAddress, badAddress, cleartext, noModel, badModel
 
@@ -57,8 +59,9 @@ public struct FastModel: Equatable, Sendable {
     public var problem: Problem? {
         if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .noAddress }
         guard let url = baseURL, let host = url.host else { return .badAddress }
-        // The brain's own rule: cleartext only to this Mac.
-        if url.scheme == "http" && !Disclosure.isLoopback(host: host) { return .cleartext }
+        // The brain's own rule: cleartext only to this Mac, unless its
+        // FLICK_ALLOW_CLEARTEXT_BASE_URL=1 says otherwise (the brain we start inherits it).
+        if url.scheme == "http" && !Disclosure.isLoopback(host: host) && !Self.cleartextAllowed { return .cleartext }
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { return .noModel }
         return Self.validModel(name) ? nil : .badModel
