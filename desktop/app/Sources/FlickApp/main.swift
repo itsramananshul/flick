@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lockWatch: LockWatch?
 
     func watchLockAndSleep() {
+        SoundLevel.shared.onLog = { AppLog.write($0) }
         if AppState.store !== UserDefaults.standard, ProcessInfo.processInfo.environment["FLICK_TEST_SOUND"] == "heard" {
             SoundWatch.everyOutputHeard = true  // tests only, with settings of their own
         }

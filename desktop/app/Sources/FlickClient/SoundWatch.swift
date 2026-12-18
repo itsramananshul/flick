@@ -8,8 +8,10 @@ import Foundation
 /// the brain starts something only for words said to Flick by name
 /// (client.state `sound_playing`, docs/talk.md).
 ///
-/// The system says which processes have sound going out and to which output;
-/// no sound is read. Flick's own process does not count, nor anything while
+/// The system says which processes have sound going out and to which output.
+/// While the microphone is on and the screen is shared, the loudness of that
+/// sound is measured too (SoundLevel.swift), so an app that holds its output
+/// open in silence does not count. Flick's own process does not count, nor anything while
 /// Flick's voice speaks (the system speaks for it from another process) and a
 /// moment after. An output that cannot be heard in the room does not count
 /// either: muted, turned down to nothing, or the headphone jack.
@@ -29,7 +31,26 @@ public final class SoundWatch: @unchecked Sendable {
     static let readEvery: TimeInterval = 0.4
 
     private let others: () -> Bool?
+    private let level: (Bool, TimeInterval) -> SoundLevel.Reading
     private let now: () -> TimeInterval
+    /// The microphone is on (always listening). Set by the app.
+    public var micOn: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _micOn }
+        set {
+            lock.lock()
+            _micOn = newValue
+            lock.unlock()
+            if !newValue { rest() }
+        }
+    }
+
+    /// Nothing is measured from now until the next reading asks again: the
+    /// microphone went off, or the session that read this ended.
+    public func rest() { _ = level(false, now()) }
+    private var _micOn = false
+    /// An output is open and its loudness is not known yet: it counts as
+    /// playing at this reading, and is held for nothing afterwards.
+    private var starting = false
     private let lock = NSLock()
     private var readAt = -Double.infinity
     private var heardAt: TimeInterval?
@@ -39,21 +60,34 @@ public final class SoundWatch: @unchecked Sendable {
     private var known = false
 
     init(others: @escaping () -> Bool? = SoundWatch.othersPlaying,
+         level: @escaping (Bool, TimeInterval) -> SoundLevel.Reading = { SoundLevel.shared.reading(measure: $0, since: $1) },
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.others = others
+        self.level = level
         self.now = now
     }
 
     /// nil: the system does not say. `ownVoice`: Flick is speaking now.
-    public func playing(ownVoice: Bool = false) -> Bool? {
+    /// `sharing`: the screen is being shared with the brain, so the loudness
+    /// may be measured under the same permission.
+    public func playing(ownVoice: Bool = false, sharing: Bool = false) -> Bool? {
         lock.lock()
         defer { lock.unlock() }
         let t = now()
         if ownVoice { ownVoiceAt = t }
         if t - readAt >= Self.readEvery {
+            let before = readAt
             readAt = t
-            let reading = others()
+            var reading = others()
             known = reading != nil
+            // Only while the microphone is on and an output is open; told at
+            // every reading, so it stops with the first that says otherwise.
+            starting = false
+            switch level(reading == true && _micOn && sharing, before) {
+            case .loud, .unavailable: break
+            case .silent: if reading == true { reading = false }
+            case .starting: if reading == true { reading = false; starting = true }
+            }
             if reading == true, t - ownVoiceAt >= Self.ownVoiceTail {
                 // Sound again inside the hold is the same sound going on: a
                 // video that opens its output anew for every clip.
@@ -62,7 +96,7 @@ public final class SoundWatch: @unchecked Sendable {
             }
         }
         guard known else { return nil }
-        return held(at: t)
+        return held(at: t) || starting
     }
 
     private func held(at t: TimeInterval) -> Bool {

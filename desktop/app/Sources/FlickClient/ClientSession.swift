@@ -363,6 +363,7 @@ public final class ClientSession {
         if capturer != nil { SecureFieldMask.restoreManualAccessibility() }
         tap?.stop()
         stateTimer?.invalidate()
+        SoundWatch.shared.rest()  // nobody reads it now: nothing is measured
         blankTimer?.invalidate()
         connection.close()
     }
@@ -951,7 +952,7 @@ public final class ClientSession {
         // while another app is in front. Only yes or no leaves the Mac.
         s.front_is_browser = executor.targetPID(at: nil).flatMap { NSRunningApplication(processIdentifier: $0) }
             .flatMap { Browsers.shared.isBrowser($0.bundleIdentifier) }
-        s.sound_playing = SoundWatch.shared.playing(ownVoice: speaker?.isSpeaking ?? false)
+        s.sound_playing = SoundWatch.shared.playing(ownVoice: speaker?.isSpeaking ?? false, sharing: capturing)
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         if let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {

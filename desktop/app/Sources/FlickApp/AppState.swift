@@ -369,7 +369,9 @@ final class AppState: ObservableObject {
     @Published var draft = ""
     /// Always listening is on: the microphone stays open and each utterance
     /// (voice activity detection) is the next instruction.
-    @Published var handsFree = false
+    @Published var handsFree = false {
+        didSet { SoundWatch.shared.micOn = handsFree }  // loudness is measured only with the microphone on
+    }
     /// Always listening heard speech start and the utterance is not over yet.
     @Published var hearing = false
     @Published var live = false
