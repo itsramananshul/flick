@@ -36,8 +36,9 @@ use windows_sys::Win32::{
 pub enum Update {
     /// The brain's state label (Thinking, Working, Waiting for you).
     Label(String),
-    /// Flick's words.
-    Say(String),
+    /// Flick's words, and whether they only acknowledge a task as it
+    /// starts (dropped once the task is over).
+    Say(String, bool),
     /// What the brain took the request to be (the task title).
     Heard(String),
     Step(String),
@@ -150,8 +151,7 @@ impl Brain {
         if super::speech::installed() {
             cmd.args(["--stt", super::speech::MODEL]);
         }
-        cmd
-            .current_dir(python.parent().unwrap_or(&python))
+        cmd.current_dir(python.parent().unwrap_or(&python))
             .env_remove("OPENAI_COMPATIBLE_API_KEY")
             .env_remove("FLICK_OPENAI_COMPATIBLE_BASE_URL")
             .creation_flags(CREATE_NO_WINDOW)
@@ -414,7 +414,7 @@ impl Plan {
                 }
             }
             match event {
-                Some(BrainEvent::Say(s)) => send(Update::Say(s.text)),
+                Some(BrainEvent::Say(s)) => send(Update::Say(s.text, s.ack)),
                 Some(BrainEvent::Label(l)) => send(Update::Label(l.label)),
                 Some(BrainEvent::Error(e)) if audio_error(&e.code) => {
                     send(Update::Notice(e.message));

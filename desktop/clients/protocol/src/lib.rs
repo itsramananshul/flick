@@ -410,6 +410,10 @@ pub struct ConfirmRequest {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Say {
     pub text: String,
+    /// The line that acknowledges a task as it starts ("Opening
+    /// Calculator"): dropped from view once that task is over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ack: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

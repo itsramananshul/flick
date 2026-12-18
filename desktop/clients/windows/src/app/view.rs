@@ -41,6 +41,10 @@ pub enum Who {
 pub struct Line {
     pub who: Who,
     pub text: String,
+    /// Flick's acknowledgement of a task as it starts ("Opening
+    /// Calculator"): it says what is starting, not how it ended, so it is
+    /// dropped once the task is over.
+    pub ack: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,11 +106,24 @@ impl View {
     }
 
     pub fn say(&mut self, who: Who, text: &str) {
+        self.add(who, text, false);
+    }
+
+    /// Flick's acknowledgement of the task that is starting.
+    pub fn ack(&mut self, text: &str) {
+        self.add(Who::Flick, text, true);
+    }
+
+    fn add(&mut self, who: Who, text: &str, ack: bool) {
         let text = text.trim();
         if text.is_empty() || self.transcript.last().is_some_and(|l| l.who == who && l.text == text) {
             return;
         }
-        self.transcript.push(Line { who, text: text.to_string() });
+        self.transcript.push(Line {
+            who,
+            text: text.to_string(),
+            ack,
+        });
         let extra = self.transcript.len().saturating_sub(MAX_LINES);
         self.transcript.drain(..extra);
     }
@@ -149,8 +166,14 @@ impl View {
             Phase::Working => self.last(Who::You).map_or("Working".to_string(), title),
             Phase::Waiting => match self.last(Who::Flick) {
                 Some(what) => {
-                    let what = what.trim_start_matches("Your turn").trim_start_matches([':', ',', '.', ' ']);
-                    if what.is_empty() { "Your turn".into() } else { format!("Your turn: {what}") }
+                    let what = what
+                        .trim_start_matches("Your turn")
+                        .trim_start_matches([':', ',', '.', ' ']);
+                    if what.is_empty() {
+                        "Your turn".into()
+                    } else {
+                        format!("Your turn: {what}")
+                    }
                 }
                 None => "Your turn".into(),
             },
@@ -165,10 +188,15 @@ impl View {
     }
 
     fn last(&self, who: Who) -> Option<&str> {
-        self.transcript.iter().rev().find(|l| l.who == who).map(|l| l.text.as_str())
+        self.transcript
+            .iter()
+            .rev()
+            .find(|l| l.who == who)
+            .map(|l| l.text.as_str())
     }
 
     pub fn finish(&mut self, result: Result<(), String>) {
+        self.transcript.retain(|l| !l.ack);
         self.step_running = false;
         self.sheet = None;
         self.level = 0.;
@@ -260,7 +288,10 @@ mod tests {
     fn steps_read_like_plain_english() {
         assert_eq!(describe("point 120 40 \"File menu\"").unwrap(), "Pointing to File menu");
         assert_eq!(describe("point #3").unwrap(), "Pointing it out");
-        assert_eq!(describe("type \"hello from flick\"").unwrap(), "Typing \u{201C}hello from flick\u{201D}");
+        assert_eq!(
+            describe("type \"hello from flick\"").unwrap(),
+            "Typing \u{201C}hello from flick\u{201D}"
+        );
         assert_eq!(describe("type #2 \"hi\"").unwrap(), "Typing \u{201C}hi\u{201D}");
         assert_eq!(describe("press ctrl+s").unwrap(), "Pressing Ctrl+S");
         assert_eq!(describe("press #4").unwrap(), "Pressing the button");
@@ -282,15 +313,25 @@ mod tests {
         v.step("Pointing to File menu".into());
         v.step("Pointing to File menu".into());
         assert_eq!(v.steps.len(), 1, "a repeat is not a new step");
-        assert_eq!(v.line(), "Show me where the File menu is", "the island shows the task, not the step");
+        assert_eq!(
+            v.line(),
+            "Show me where the File menu is",
+            "the island shows the task, not the step"
+        );
         v.label("Waiting for you");
         assert_eq!(v.phase, Phase::Waiting);
         assert_eq!(v.line(), "Your turn");
         v.label("Paused");
-        assert_eq!((v.phase, v.line().as_str()), (Phase::Paused, "Paused. Say or type go on to continue"));
+        assert_eq!(
+            (v.phase, v.line().as_str()),
+            (Phase::Paused, "Paused. Say or type go on to continue")
+        );
         v.label("Working");
         assert_eq!(v.phase, Phase::Working);
-        v.sheet = Some(Sheet::Confirm { summary: "Send the email?".into(), seconds: 9. });
+        v.sheet = Some(Sheet::Confirm {
+            summary: "Send the email?".into(),
+            seconds: 9.,
+        });
         v.label("Working");
         assert_eq!((v.phase, v.line().as_str()), (Phase::Waiting, "Send the email?"));
         v.sheet = None;
@@ -308,6 +349,31 @@ mod tests {
         v.finish(Err("Stopped".into()));
         assert_eq!(v.phase, Phase::Stopped);
         assert_eq!(v.notice.as_deref(), Some("Stopped"));
+    }
+
+    #[test]
+    fn the_start_line_is_dropped_once_the_task_is_over() {
+        let mut v = View::default();
+        v.begin_task(Some("open calculator"));
+        v.ack("Opening Calculator");
+        assert!(
+            v.transcript.iter().any(|l| l.text == "Opening Calculator"),
+            "held while the task works"
+        );
+        v.finish(Ok(()));
+        assert_eq!(v.line(), "Done", "not \"Done: Opening Calculator\"");
+        assert!(v.transcript.iter().all(|l| !l.ack));
+
+        v.begin_task(Some("what is 2 plus 2"));
+        v.ack("Working it out");
+        v.say(Who::Flick, "4");
+        v.finish(Ok(()));
+        assert_eq!(v.line(), "Done: 4", "an answer stays");
+
+        v.begin_task(Some("open notes"));
+        v.ack("Opening Notes");
+        v.finish(Err("Stopped".into()));
+        assert!(v.transcript.iter().all(|l| l.text != "Opening Notes"));
     }
 
     #[test]

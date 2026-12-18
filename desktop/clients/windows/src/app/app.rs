@@ -26,15 +26,14 @@ use super::{
     onboard::Onboard,
     pointer::Pointer,
     prefs::{Outcome, Prefs},
-    speech::{self, Speech},
-    updates::{self, State, Updates},
     settings::Settings,
-    still,
-    style,
+    speech::{self, Speech},
+    still, style,
     tray::{self, Tray},
+    updates::{self, State, Updates},
     view::{Phase, Sheet, View, Who},
-    worker::{Brain, Cmd, Plan, Running, Update, data_dir},
     wnd::{self, Edit, WM_APP_CLOSE, WM_APP_LAYOUT, WM_APP_TRAY_POSTED},
+    worker::{Brain, Cmd, Plan, Running, Update, data_dir},
 };
 use flick_client_core::protocol::Mode;
 use std::{
@@ -110,7 +109,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--render" => a.render = Some(value()?),
             "--quit-after" => a.quit_after = Some(value()?.parse().map_err(|_| "--quit-after takes seconds")?),
             "--backdrop" => {
-                a.backdrop = Some(u32::from_str_radix(value()?.trim_start_matches('#'), 16).map_err(|_| "--backdrop takes a colour like 1E1E22")?)
+                a.backdrop = Some(
+                    u32::from_str_radix(value()?.trim_start_matches('#'), 16)
+                        .map_err(|_| "--backdrop takes a colour like 1E1E22")?,
+                )
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -122,8 +124,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
 pub(crate) fn log(line: &str) {
     if let Some(dir) = data_dir() {
         let _ = std::fs::create_dir_all(&dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
-            let _ = writeln!(f, "{:?} {line}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default());
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("app.log"))
+        {
+            let _ = writeln!(
+                f,
+                "{:?} {line}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+            );
         }
     }
 }
@@ -200,7 +212,12 @@ fn run(args: Args) -> Result<(), String> {
     // One Flick at a time: the first holds this file open, unshared.
     let _lock = match data_dir().map(|d| {
         let _ = std::fs::create_dir_all(&d);
-        std::fs::OpenOptions::new().create(true).truncate(false).write(true).share_mode(0).open(d.join("app.lock"))
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(d.join("app.lock"))
     }) {
         Some(Err(_)) if args.demo.is_none() => {
             log("already running");
@@ -239,10 +256,17 @@ fn run(args: Args) -> Result<(), String> {
         prefs: None,
         speech: Speech::new(),
         brain_stt: false,
-        updates: if args.demo.is_none() && args.task.is_none() { Updates::start() } else { Updates::fixed(State::NotChecked, None) },
+        updates: if args.demo.is_none() && args.task.is_none() {
+            Updates::start()
+        } else {
+            Updates::fixed(State::NotChecked, None)
+        },
         onboard: None,
         hotkey_on: None,
-        view: View { full_access: settings.full_access, ..View::default() },
+        view: View {
+            full_access: settings.full_access,
+            ..View::default()
+        },
         settings,
         brain: None,
         session: None,
@@ -293,11 +317,25 @@ fn run(args: Args) -> Result<(), String> {
 fn tag_for(label: &str, last_step: &str) -> (String, bool) {
     let verb = matches!(
         label,
-        "click" | "double" | "drag" | "scroll" | "press" | "key" | "type" | "write" | "focus" | "open" | "hold" | "release"
+        "click"
+            | "double"
+            | "drag"
+            | "scroll"
+            | "press"
+            | "key"
+            | "type"
+            | "write"
+            | "focus"
+            | "open"
+            | "hold"
+            | "release"
     );
     let typing = last_step.starts_with("Typing");
     if typing && matches!(label, "type" | "write" | "Here") {
-        let quoted = last_step.split('\u{201C}').nth(1).and_then(|s| s.split('\u{201D}').next());
+        let quoted = last_step
+            .split('\u{201C}')
+            .nth(1)
+            .and_then(|s| s.split('\u{201D}').next());
         return (quoted.unwrap_or(last_step).to_string(), true);
     }
     if verb || label == "Here" {
@@ -329,7 +367,10 @@ impl App {
             if RegisterHotKey(None, HOTKEY, mods, VK_SPACE.0 as u32).is_ok() {
                 self.hotkey_on = Some(want);
             } else {
-                self.notice(&format!("{} is taken by another app. Pick another in Settings, or click the island.", want.label()));
+                self.notice(&format!(
+                    "{} is taken by another app. Pick another in Settings, or click the island.",
+                    want.label()
+                ));
             }
         }
     }
@@ -357,7 +398,13 @@ impl App {
     fn apply(&mut self, s: Settings) {
         // What the brain runs with: only a change there restarts it.
         let brain = |x: &Settings| {
-            (x.provider, x.plan_model.clone(), x.endpoint.clone(), x.model.clone(), x.encrypted_key.clone())
+            (
+                x.provider,
+                x.plan_model.clone(),
+                x.endpoint.clone(),
+                x.model.clone(),
+                x.encrypted_key.clone(),
+            )
         };
         let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
         let access = self.settings.full_access != s.full_access;
@@ -458,7 +505,13 @@ impl App {
             wnd::activate(p.hwnd);
             return;
         }
-        match Prefs::open(&self.g, &self.settings, &self.updates, &self.speech, self.args.capturable) {
+        match Prefs::open(
+            &self.g,
+            &self.settings,
+            &self.updates,
+            &self.speech,
+            self.args.capturable,
+        ) {
             Ok(p) => {
                 // Stills: above the plain backdrop, so nothing else shows.
                 if self.args.demo.is_some() {
@@ -510,7 +563,11 @@ impl App {
     fn hotkey_down(&mut self) {
         self.front = wnd::front_app().or_else(|| self.front.clone());
         let had_session = self.session.is_some();
-        self.hotkey = Some(Hotkey { down_at: Instant::now(), had_session, talking: false });
+        self.hotkey = Some(Hotkey {
+            down_at: Instant::now(),
+            had_session,
+            talking: false,
+        });
         if !had_session && !self.voice() {
             // Voice is off: the hotkey opens the field to type instead.
             self.hotkey = None;
@@ -557,9 +614,13 @@ impl App {
     fn on_update(&mut self, u: Update) {
         match u {
             Update::Label(l) => self.view.label(&l),
-            Update::Say(s) => {
-                log(&format!("say: {s}"));
-                self.view.say(Who::Flick, &s);
+            Update::Say(s, ack) => {
+                log(&format!("say: {s}{}", if ack { " (ack)" } else { "" }));
+                if ack {
+                    self.view.ack(&s);
+                } else {
+                    self.view.say(Who::Flick, &s);
+                }
                 self.pointer.note(&s);
             }
             Update::Heard(t) => {
@@ -637,7 +698,8 @@ impl App {
                         if matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Listening) {
                             self.view.finish(Err("Stopped".into()));
                         }
-                        self.linger.get_or_insert(Instant::now() + Duration::from_secs_f32(style::LINGER));
+                        self.linger
+                            .get_or_insert(Instant::now() + Duration::from_secs_f32(style::LINGER));
                     }
                 }
                 self.view.sheet = None;
@@ -693,7 +755,8 @@ impl App {
     }
 
     fn on_tray(&mut self, event: u32) {
-        if event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == 0x400 /* NIN_SELECT */ || event == WM_LBUTTONUP {
+        if event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == 0x400 /* NIN_SELECT */ || event == WM_LBUTTONUP
+        {
             let choice = self.tray.menu(self.mode, self.settings.full_access);
             match choice {
                 tray::ASK => self.on_island(Hit::Island, 0.),
@@ -733,7 +796,10 @@ impl App {
         }
         if let Some(p) = &mut self.prefs
             && msg.hwnd == p.hwnd
-            && matches!(msg.message, WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT)
+            && matches!(
+                msg.message,
+                WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT
+            )
         {
             match p.handle(&self.g, msg) {
                 Outcome::Saved(s) => self.apply(s),
@@ -744,7 +810,10 @@ impl App {
         }
         if let Some(o) = &mut self.onboard
             && msg.hwnd == o.hwnd
-            && matches!(msg.message, WM_LBUTTONDOWN | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT)
+            && matches!(
+                msg.message,
+                WM_LBUTTONDOWN | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT
+            )
         {
             match o.handle(&self.g, msg) {
                 Outcome::Saved(s) => {
@@ -809,7 +878,11 @@ impl App {
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
         self.last_tick = now;
-        let updates: Vec<Update> = self.session.as_ref().map(|s| s.rx.try_iter().collect()).unwrap_or_default();
+        let updates: Vec<Update> = self
+            .session
+            .as_ref()
+            .map(|s| s.rx.try_iter().collect())
+            .unwrap_or_default();
         for u in updates {
             self.on_update(u);
         }
@@ -829,7 +902,11 @@ impl App {
         {
             self.linger = None;
             let full = self.view.full_access;
-            self.view = View { full_access: full, asking: self.view.asking, ..View::default() };
+            self.view = View {
+                full_access: full,
+                asking: self.view.asking,
+                ..View::default()
+            };
         }
         // The speech model just finished downloading: the brain starts again
         // with it, between sessions.
@@ -930,7 +1007,10 @@ impl App {
             }
             "confirm" => {
                 v.begin_task(Some("send the draft to Sam"));
-                v.sheet = Some(Sheet::Confirm { summary: "Send the email to Sam Lee?".into(), seconds: 6. });
+                v.sheet = Some(Sheet::Confirm {
+                    summary: "Send the email to Sam Lee?".into(),
+                    seconds: 6.,
+                });
                 v.phase = Phase::Waiting;
                 let m = wnd::primary();
                 let at = ((m.work.left + m.work.right) / 2, (m.work.top + m.work.bottom) / 2);
@@ -964,7 +1044,16 @@ mod tests {
     #[test]
     fn flags_parse_and_unknown_ones_are_refused() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let a = parse(&s(&["--task", "type hi", "--mode", "drive", "--private", "notepad", "--no-voice"])).unwrap();
+        let a = parse(&s(&[
+            "--task",
+            "type hi",
+            "--mode",
+            "drive",
+            "--private",
+            "notepad",
+            "--no-voice",
+        ]))
+        .unwrap();
         assert_eq!(a.task.as_deref(), Some("type hi"));
         assert_eq!(a.mode, Some(Mode::Drive));
         assert_eq!(parse(&s(&["--mode", "guide"])).unwrap().mode, Some(Mode::Guide));
@@ -983,8 +1072,14 @@ mod tests {
 
     #[test]
     fn the_cursor_tag_names_the_target_or_the_typing() {
-        assert_eq!(tag_for("File menu", "Pointing to File menu"), ("File menu".into(), false));
-        assert_eq!(tag_for("type", "Typing \u{201C}hello from flick\u{201D}"), ("hello from flick".into(), true));
+        assert_eq!(
+            tag_for("File menu", "Pointing to File menu"),
+            ("File menu".into(), false)
+        );
+        assert_eq!(
+            tag_for("type", "Typing \u{201C}hello from flick\u{201D}"),
+            ("hello from flick".into(), true)
+        );
         assert_eq!(tag_for("click", "Clicking"), ("Clicking".into(), false));
         assert_eq!(tag_for("Here", ""), ("Here".into(), false));
     }
