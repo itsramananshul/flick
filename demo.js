@@ -17,11 +17,6 @@ if (os) {
     (os === 4 ? "" : "Download for ") + links[os].textContent;
   links[0].href = links[os].href;
   links[os].hidden = true;
-  if (os <= 3) {
-    $("install")
-      .querySelectorAll("details")
-      .forEach((d, i) => (d.open = i === os - 1));
-  }
 }
 $("keys").innerHTML = "C ± % ÷ 7 8 9 × 4 5 6 − 1 2 3 + 0 . ← ="
   .split(" ")
@@ -247,7 +242,7 @@ function start(i, clicked = false) {
 function frame(now) {
   const delta = Math.min(80, now - previous || 0);
   previous = now;
-  if (visible && !paused && !reduced.matches && !document.hidden) {
+  if (!document.body.classList.contains("stopped") && visible && !paused && !reduced.matches && !document.hidden) {
     if (finished) {
       if (!manual && scene === 0) start(0);
     } else if (!(

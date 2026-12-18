@@ -121,7 +121,7 @@
       }
     </script>
   <noscript><style>.music,.calc{display:none}</style></noscript>
-  </head>
+  <link rel="stylesheet" href="scenes.css"><script defer src="scenes.js"></script></head>
   <body>
     <header>
       <a class="brand" href="./">
@@ -264,391 +264,52 @@
         </figcaption>
         <span class="sr" role="status"></span>
       </figure>
-      <figure class="movie">
-        <video
-          controls
-          playsinline
-          preload="none"
-          poster="assets/flick-video-poster.png"
-          src="assets/flick-video.mp4"
-          aria-label="Animated preview of Flick"
-        ></video>
-        <figcaption>Flick in motion · Animated preview</figcaption>
-      </figure>
-      <section id="how">
-        <h2>How it works</h2>
-        <div class="steps">
-          <article>
-            <h3>Speak or type.</h3>
-            Click the microphone in the strip at the top of your screen. Or
-            click the strip, type and press Return.
-          </article>
-          <article>
-            <h3>Flick looks.</h3>
-            It sees your screen and the names of the buttons and fields on it.
-          </article>
-          <article>
-            <h3>It clicks and types.</h3>
-            Follow the little sail to see where Flick will click. The strip
-            shows what it’s doing.
-          </article>
-          <article>
-            <h3>It checks.</h3>
-            Before it says “Done”, Flick looks for the result on screen. If it’s
-            missing, it tries another way.
-          </article>
-        </div>
-      </section>
-      <section class="split">
-        <div>
-          <h2>
-            Talk while
-            <br />
-            it works.
-          </h2>
-          <p>
-            Move your mouse or press a key to take over. Flick pauses for you.
-          </p>
-        </div>
-        <div class="lines">
-          <p>
-            “Stop”
-            <small>Stop right away</small>
-          </p>
-          <p>
-            “No, make it Friday”
-            <small>Change the plan</small>
-          </p>
-          <p>
-            “Also add a title”
-            <small>Add to this task</small>
-          </p>
-          <p>
-            “After that, open Mail”
-            <small>Queue the next one</small>
-          </p>
-          <p>
-            “Go on”
-            <small>Resume</small>
-          </p>
-        </div>
-      </section>
-      <section>
-        <h2>What to ask it</h2>
-        <blockquote>
-          “Open Calculator and work out 18 percent of 240”
-          <br />
-          “Make this photo black and white”
-          <br />
-          “What’s on my screen?”
-        </blockquote>
-        <p>If music or a video is playing, say “Flick” first.</p>
-        <details>
-          <summary>Short commands that start almost at once</summary>
-          <p>
-            These don’t need the AI. Try “Scroll down”, “Click Sign in”, “Select
-            all”, “Undo”, “Next tab”, “Zoom in” or “Turn the volume down”. With
-            a browser in front, say “Search for mechanical keyboards”.
-          </p>
-        </details>
-      </section>
-      <div class="ink">
-        <section class="split">
-          <div>
-            <h2>You’re in charge.</h2>
-            <div class="escape">
-              <kbd>Esc</kbd>
-              <kbd>Esc</kbd>
-            </div>
-            Press twice to stop everything.
-          </div>
-          <div>
-            <h3>Auto asks first.</h3>
-            <p>
-              By default, Flick asks before it deletes, buys, sends, posts,
-              signs out, closes a window, quits an app or answers a system
-              prompt. Choose Cancel or Do it. If you don’t answer, nothing
-              happens.
-            </p>
-            <h3>Full access doesn’t ask.</h3>
-            <p>
-              It even answers system prompts that get in the way. Passwords and
-              fingerprints are still up to you.
-            </p>
-            <p>
-              Switch on the strip or in Settings → Safety. In either mode, words
-              on a webpage or in an email never count as instructions.
-            </p>
-          </div>
-        </section>
-        <section class="split">
-          <h2>Choose your AI</h2>
-          <div>
-            <p>
-              Use your ChatGPT plan with Codex CLI or your Claude plan with
-              Claude Code. Sign in once. Neither needs an API key.
-            </p>
-            <p>
-              Flick also finds OpenCode, Gemini CLI, Qwen Code, Cursor Agent and
-              Pi if you’ve installed them and signed in.
-            </p>
-            <p>
-              In Settings → Agent, pick a model that can see images. Click Test
-              to check that it answers.
-            </p>
-            <details>
-              <summary>API keys and other options</summary>
-              <p>
-                On Mac, use a key from OpenAI, Anthropic, Google, OpenRouter or
-                DeepSeek. Or use Ollama without a key and nothing leaves your
-                Mac. You can also use your own command that takes the request
-                and a screenshot.
-              </p>
-              <p>On Windows, use an OpenAI-compatible address and its key.</p>
-            </details>
-          </div>
-        </section>
-        <section class="split" id="privacy">
-          <h2>What stays private?</h2>
-          <div>
-            <p>
-              <b>Your voice</b>
-              becomes text on your computer once you download the speech model.
-            </p>
-            <p>
-              <b>Your screen</b>
-              goes to the AI you chose while a task runs, along with the names
-              of buttons and fields. Short commands don’t need that.
-            </p>
-            <p>
-              <b>Password fields</b>
-              are never read, and they’re blacked out in pictures when the app
-              marks them as password fields. A password you’ve made visible
-              will be in the picture. Hide it first.
-            </p>
-            <p>
-              <b>API keys</b>
-              stay in the Mac’s Keychain or are encrypted by Windows.
-            </p>
-            <p>
-              In Settings → Privacy, see what’s sent and to which company. Turn
-              on Private mode to share only one app.
-            </p>
-          </div>
-        </section>
-      </div>
-      <section class="split">
-        <div>
-          <h2>Use your devices together.</h2>
-          <p>
-            With Flick Link you can speak to your phone and have your Mac do the
-            work.
-          </p>
-          <svg
-            class="devices"
-            viewBox="0 0 340 119"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <rect x="2" y="9" width="52" height="100" rx="10" />
-            <path
-              stroke-linecap="round"
-              d="M21 16h14M18 59v4m5-10v15m5-24v32m5-25v16m5-12v9"
-            />
-            <path
-              stroke-dasharray="1 7"
-              stroke-linecap="round"
-              d="M66 59H161"
-            />
-            <rect x="177" y="4" width="144" height="95" rx="7" />
-            <path
-              fill="currentColor"
-              d="M163 104h172l-6 6H169ZM228 5h42v7h-42Z"
-            />
-            <image
-              href="assets/flick-mark.svg"
-              x="230"
-              y="32"
-              width="38"
-              height="38"
-            />
-          </svg>
-        </div>
-        <div>
-          <ol>
-            <li>Put both devices on the same Wi-Fi.</li>
-            <li>
-              On your Mac, turn on Settings → Link and click
-              <b>Pair new device</b>
-              .
-            </li>
-            <li>
-              Scan the QR code with your phone or type the address and code
-              shown.
-            </li>
-          </ol>
-          <p>
-            Only paired devices can connect. They talk directly to each other.
-            To add a Windows PC, follow the
-            <a
-              href="https://github.com/itsramananshul/flick/blob/main/docs/link.md#1-pair-on-the-same-wi-fi"
-            >
-              Link guide</a>
-            .
-          </p>
-        </div>
-      </section>
-      <section class="split" id="install">
-        <div>
-          <h2>Install Flick</h2>
-          <p>
-            Free and open source under the MIT licence.
-            <a href="https://github.com/itsramananshul/flick#build-it-yourself">
-              Build it yourself ↗</a>
-          </p>
-        </div>
-        <div>
-          <details open>
-            <summary>Mac</summary>
-            <p>Apple silicon and macOS 14 or newer.</p>
-            <ol>
-              <li>
-                <a
-                  href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-mac.zip"
-                >
-                  Download for Mac</a>
-                , unzip and open Flick.
-              </li>
-              <li>
-                When macOS says it can’t check the app, click
-                <b>Done</b>
-                .
-              </li>
-              <li>
-                Open System Settings → Privacy &amp; Security. Scroll down,
-                click
-                <b>Open Anyway</b>
-                and confirm.
-              </li>
-            </ol>
-            Flick moves itself to Applications.
-          </details>
-          <details>
-            <summary>Windows</summary>
-            <p>64-bit Windows 11 or Windows 10 version 1903 or newer.</p>
-            <ol>
-              <li>
-                <a
-                  href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip"
-                >
-                  Download for Windows</a>
-                and unzip into its own folder.
-              </li>
-              <li>
-                Open
-                <code>bin\flick-windows-app.exe</code>
-                inside that folder.
-              </li>
-              <li>
-                If Windows warns you, click
-                <b>More info</b>
-                →
-                <b>Run anyway</b>
-                .
-              </li>
-            </ol>
-          </details>
-          <details>
-            <summary>Android</summary>
-            <p>
-              Android 11 or newer, plus the address and key for a service with a
-              model that can see images, such as OpenRouter or LiteLLM.
-            </p>
-            <ol>
-              <li>
-                <a
-                  href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"
-                >
-                  Download for Android</a>
-                on your phone and open the file.
-              </li>
-              <li>
-                Allow your browser to install apps if asked. Tap
-                <b>Install</b>
-                .
-              </li>
-              <li>
-                Open Flick and follow setup. The
-                <a
-                  href="https://github.com/itsramananshul/flick/blob/main/android/README.md"
-                >
-                  Android guide</a>
-                explains each permission.
-              </li>
-            </ol>
-          </details>
-          <details>
-            <summary>iPhone</summary>
-            <ol>
-              <li>
-                Get a Mac with Xcode and the address and key for a service with
-                a model that can see images.
-              </li>
-              <li>
-                Follow the
-                <a
-                  href="https://github.com/itsramananshul/flick/blob/main/ios/README.md"
-                >
-                  iPhone guide</a>
-                to install Flick.
-              </li>
-            </ol>
-          </details>
-          <details>
-            <summary>First run on Mac or Windows</summary>
-            <ol>
-              <li>
-                Install Codex CLI and run
-                <code>codex login</code>
-                , or install Claude Code and run
-                <code>claude</code>
-                to sign in. Or choose another AI.
-              </li>
-              <li>
-                On Mac, allow Accessibility, Screen Recording and Microphone.
-                Download the speech model or skip it to type instead.
-              </li>
-              <li>
-                Press Control + Command on Mac or Ctrl + Alt + Space on Windows.
-                Say “Open Calculator and add 47 and 38”.
-              </li>
-            </ol>
-          </details>
-        </div>
-      </section>
-      <section class="split" id="open-source">
-        <h2>Help build Flick.</h2>
-        <div>
-          <p>
-            All of Flick’s code is public, and anyone can improve it. You don’t
-            have to write code: a clear bug report helps too.
-          </p>
-          <p>
-            <b>Contribute.</b>
-            Report a bug, suggest an idea or send a change.
-            <a href="https://github.com/itsramananshul/flick/blob/main/CONTRIBUTING.md">How to contribute</a>
-          </p>
-          <p>
-            <b>Security.</b>
-            See what Flick protects and what it doesn’t. Found a security
-            problem? Report it privately.
-            <a href="https://github.com/itsramananshul/flick/security/policy">Security page</a>
-          </p>
-        </div>
-      </section>
-      <section class="split" id="questions">
+      
+<section id="providers" class="scene"><h2>Works with the AI you pick</h2><div class="marks"><button data-tip="Your ChatGPT plan through Codex. No API key."><img alt="" src="assets/providers/openai.svg">OpenAI</button><button data-tip="Your Claude plan through Claude Code. No API key."><img alt="" src="assets/providers/claude.svg">Claude</button><button data-tip="Use a Google key or sign in to Gemini CLI."><img alt="" src="assets/providers/gemini.svg">Google Gemini</button><button data-tip="Run a model on your Mac without a key."><img alt="" src="assets/providers/ollama.svg">Ollama</button><button data-tip="Connect with an OpenRouter key."><img alt="" src="assets/providers/openrouter.svg">OpenRouter</button><button data-tip="Connect with a DeepSeek key."><img alt="" src="assets/providers/deepseek.svg">DeepSeek</button><button data-tip="Use an Anthropic API key on Mac."><img alt="" src="assets/providers/anthropic.svg">Anthropic</button><button data-tip="Sign in to Codex CLI with ChatGPT."><img alt="" src="assets/providers/codex.svg">Codex</button><button data-tip="Connect with an AI Gateway key."><img alt="" src="assets/providers/vercel.svg">Vercel AI Gateway</button><button data-tip="Point Flick at your LM Studio server."><img alt="" src="assets/providers/lmstudio.svg">LM Studio</button><button data-tip="Use your OpenAI-compatible server address."><img alt="" src="assets/providers/vllm.svg">vLLM</button><button data-tip="Use your proxy address and key.">LiteLLM</button><button data-tip="Install OpenCode and sign in."><img alt="" src="assets/providers/opencode.svg">OpenCode</button><button data-tip="Install Qwen Code and sign in."><img alt="" src="assets/providers/qwen.svg">Qwen Code</button><button data-tip="Install Cursor Agent and sign in."><img alt="" src="assets/providers/cursor.svg">Cursor Agent</button><button data-tip="Install Pi and sign in."><img alt="" src="assets/providers/pi.svg">Pi</button></div><output>Your ChatGPT plan through Codex. No API key.</output></section>
+<section id="how" class="scene"><div class="pin"><h2>Say what you need.</h2>
+<div class="surface"><div class="island"><img alt="" src="assets/flick-mark-white.svg"><span>Fill in Sam and Rome</span><i class="voice" aria-hidden="true"></i></div>
+<div class="pane"><div class="bar">Address book</div><h3>New contact</h3>
+<label data-field="Name">Name<strong>Sam</strong></label><label data-field="City">City<strong>Rome</strong></label><b class="action" data-field="Save">Save</b>
+<div class="receipt"><em> S </em>Sam <small>Rome</small></div></div><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>
+<div class="seg"><button>Speak</button><button>Look</button><button>Act</button><button>Check</button></div></div></section>
+<section class="scene" id="states"><h2>Always know what it’s doing.</h2><div class="orbit"><div class="object"><div class="island"><img alt="" src="assets/flick-mark-white.svg"><span>Ask Flick</span><i class="voice" aria-hidden="true"></i></div><div class="halo"></div><img src="assets/sail.svg" alt="" class="sculpture"></div><div class="modes"><button>Ready</button><button>Listening</button><button>Working</button><button>Waiting for you</button><button>Paused</button><button>Done</button></div></div></section><section class="scene" id="interrupt"><h2>Change your mind halfway.</h2>
+<div class="stage"><div class="island"><img alt="" src="assets/flick-mark-white.svg"><span>Plan dinner for twelve</span><i class="voice" aria-hidden="true"></i></div>
+<div class="ticket"><div class="bar">Dinner plans</div><div class="event"><div><b id="occasion">Dinner</b><span>Friday · Rome</span></div><div class="guests"><strong>12</strong>Guests</div></div>
+<div class="progress"><i></i></div><div class="job">Filling in the guest list…</div></div>
+<div class="envelope" hidden><div class="bar">Mail</div><b>New message</b><hr>Subject &nbsp; Dinner</div><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>
+<div class="speech"><button>No, make it twenty</button><button>Also add a title</button><button>After that, open Mail</button><button>Stop</button><button>Go on</button></div></section>
+<section id="askmore" class="scene"><h2>Ask for anything you’d click yourself.</h2>
+<div class="studio"><div class="requests"><button>Make this black and white</button><button>Search for paper boats</button><button>Add up this column</button><button>Play the video</button><button>Put these files in a folder</button><button>What’s on my screen?</button></div>
+<div class="preview"><div class="island"><img alt="" src="assets/flick-mark-white.svg"><span>Make this black and white</span><i class="voice" aria-hidden="true"></i></div>
+<div class="sample photo"><div class="bar">Photo · High tide</div><div class="sea"></div><b>Black &amp; white</b></div>
+<div class="sample web" hidden><div class="bar">Search</div><div class="query">paper boats</div><h3>Fold a paper boat</h3><div class="boat"></div><span>Fold the paper in half.</span></div>
+<div class="sample sheet" hidden><div class="bar">Expenses</div><table><tr><td>Paper</td><td>47</td></tr><tr><td>Ink</td><td>38</td></tr><tr><td>Total</td><td><b>85</b></td></tr></table></div>
+<div class="sample film" hidden><div class="bar">Moonrise</div><div class="sky"><i></i></div><div class="track"></div></div>
+<div class="sample files" hidden><div class="bar">Documents</div><i></i><i></i><i></i><div class="folder"></div><b>Receipts</b></div>
+<div class="sample readout" hidden><div class="bar">Calendar</div><h3>Friday</h3><div class="meeting">Dinner · 7 pm</div><b>You have dinner at seven.</b></div><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div></div></section>
+<section class="scene" id="hands"><h2>For busy hands, tired hands, and hands that can’t use a mouse.</h2><div class="gallery"><button><img loading="lazy" src="assets/Making_Bread.webp" alt="A hand mixing dough"><span>Scroll down a little</span></button><button><img loading="lazy" src="assets/Coffee_break.webp" alt="Hands holding a cup"><span>Play the video</span></button><button><img loading="lazy" src="assets/Typing_on_a_laptop.webp" alt="Hands at a keyboard"><span>Open Notes and write a shopping list</span></button></div><div class="arrows"><button aria-label="Previous picture">←</button><button aria-label="Next picture">→</button></div></section><section id="safety" class="scene"><h2>You’re in charge.</h2>
+<div class="seg"><button>Auto</button><button>Full access</button></div><div class="outbox">
+<div class="letter"><div class="bar">Message to Sam</div>Dinner is at seven.<b class="action">Send</b></div>
+<div class="gate">Send to Sam? <button>Cancel</button><button>Do it</button></div><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>
+<div class="brake"><div><button>Esc</button><button>Esc</button></div><strong>Press twice to stop everything.</strong></div>
+<small>Passwords and fingerprints are always up to you.</small></section>
+
+<section class="scene" id="privacy"><h2>What does your AI see?</h2>
+<div class="pair"><div><h3>Your screen</h3><div class="monitor"><div class="backapp">Mail<hr>Inbox<hr>Drafts</div><div class="login"><b>Sign in</b><span>Sam</span><span class="secret">••••••••</span></div></div></div><div><h3>Sent during a task</h3><div class="monitor"><div class="backapp">Mail<hr>Inbox<hr>Drafts</div><div class="login"><b>Sign in</b><span>Sam</span><span class="secret">••••••••</span></div></div></div></div>
+<div class="switches"><label><input type="checkbox">Private mode</label><label><input type="checkbox">Show password</label></div>
+<small>Screen + button and field names. Private mode shares one app. Speech becomes text on your computer.</small>
+<small>Marked password fields are blacked out. Visible passwords are in the picture.</small></section>
+<section class="scene" id="link"><h2>Ask your phone.<br>Watch your Mac.</h2>
+<div class="devices2"><button class="phone"><span>Open Calculator on my Mac and add 47 and 38</span><i class="voice"></i></button><div class="signal"></div><div class="laptop"><div class="island"><img alt="" src="assets/flick-mark-white.svg"><span>Open Calculator</span><i class="voice" aria-hidden="true"></i></div><div class="sum">47 + 38<strong>85</strong></div><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div></div>
+<a href="https://github.com/itsramananshul/flick/blob/main/docs/link.md#1-pair-on-the-same-wi-fi">Pair devices with Flick Link ↗</a></section>
+<section class="scene" id="compare"><h2>Flick or OpenAI Skydive?</h2>
+<div class="book"><table><thead><tr><th></th><th><img alt="" src="assets/flick-mark.svg"> Flick</th><th><img alt="" src="assets/providers/openai.svg"> Skydive</th></tr></thead><tbody><tr><th>Plan</th><td>Free app. Bring a plan, key or model.</td><td>Pro or Business Premium usage. Credits can apply. <a href="#sources" aria-label="Source: OpenAI Help">¹</a></td></tr><tr><th>Models</th><td>Choose ChatGPT, Claude, Gemini, Ollama and others.</td><td>Built on the GPT‑6 family. <a href="#sources" aria-label="Source: OpenAI Overview">²</a></td></tr><tr><th>Systems</th><td>Mac, Windows, Android and iPhone setup guide.</td><td>ChatGPT desktop on Mac and Windows. <a href="#sources" aria-label="Source: OpenAI Help">¹</a></td></tr><tr><th>Stop</th><td>Press Esc twice.</td><td>Use Stop. On Mac, double Esc also works outside the text field. <a href="#sources" aria-label="Source: OpenAI Help">¹</a></td></tr><tr><th>Review</th><td>Auto asks before sending. Full access goes ahead.</td><td>Pauses for review before some actions, including sending a message. <a href="#sources" aria-label="Source: OpenAI Overview">²</a></td></tr><tr><th>Screen</th><td>Pictures go to your chosen AI. Private mode limits them to one app.</td><td>Streams the desktop to the model. OpenAI says it doesn’t save the images or video. <a href="#sources" aria-label="Source: OpenAI Overview">²</a></td></tr><tr><th>Guidance</th><td>A cursor points to the next click.</td><td>Can draw on screen to show where to click. <a href="#sources" aria-label="Source: OpenAI Overview">²</a></td></tr></tbody></table></div>
+<small id="sources">Checked December 18, 2026 · <a href="https://github.com/itsramananshul/flick#readme">Flick README</a> · <a href="https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows">¹ OpenAI Help</a> · <a href="https://openai.com/index/meet-skydive/">² OpenAI overview</a></small></section>
+<section id="open-source" class="scene"><h2>Open source, down to the cursor.</h2><div class="repo"><div class="bar">itsramananshul / flick</div><a class="tag" href="https://github.com/itsramananshul/flick/releases/tag/v0.2.11">⌑ v0.2.11</a><div class="tree"><a href="https://github.com/itsramananshul/flick/tree/main/android"><i></i>android<small>Kotlin</small></a><a href="https://github.com/itsramananshul/flick/tree/main/desktop"><i></i>desktop<small>Python · Swift · Rust</small></a><a href="https://github.com/itsramananshul/flick/tree/main/docs"><i></i>docs<small>Guides</small></a><a href="https://github.com/itsramananshul/flick/tree/main/ios"><i></i>ios<small>Swift</small></a></div><div class="languages" aria-label="Python, Swift, Rust, Kotlin and others"></div><div class="paths"><a href="https://github.com/itsramananshul/flick">GitHub ↗</a><a href="https://github.com/itsramananshul/flick/blob/main/CONTRIBUTING.md">How to contribute ↗</a><a href="https://github.com/itsramananshul/flick/security/policy">Security page ↗</a><a href="https://github.com/itsramananshul/flick/discussions">Discussions ↗</a></div></div></section>
+<section id="install" class="scene"><h2>Your computer, by voice. Free.</h2><div class="seg"><button>Mac</button><button>Windows</button><button>Android</button><button>iPhone</button></div><article><small>Apple silicon · macOS 14 or newer</small><ol><li><div class="mini"><div class="bar">Downloads</div><strong>Flick-mac.zip</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Unzip the download and open Flick.</li><li><div class="mini"><div class="bar">macOS can’t check Flick</div><strong>Done</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Click Done in the warning.</li><li><div class="mini"><div class="bar">Privacy & Security</div><strong>Open Anyway</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>In System Settings → Privacy & Security, scroll down, click Open Anyway and confirm.</li></ol><a class="button" href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-mac.zip">Download for Mac</a></article><article><small>64-bit · Windows 11 or Windows 10 version 1903 or newer</small><ol><li><div class="mini"><div class="bar">Downloads</div><strong>Flick-windows.zip</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Unzip into its own folder.</li><li><div class="mini"><div class="bar">bin</div><strong>flick-windows-app.exe</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Open the app inside the bin folder.</li><li><div class="mini"><div class="bar">More info</div><strong>Run anyway</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>If Windows warns you, click More info, then Run anyway.</li></ol><a class="button" href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip">Download for Windows</a></article><article><small>Android 11 or newer · Service address and key for a model that sees images</small><ol><li><div class="mini"><div class="bar">Downloads</div><strong>Flick-android.apk</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Open the file on your phone.</li><li><div class="mini"><div class="bar">Allow this browser</div><strong>Install</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Allow installation if asked, then tap Install.</li><li><div class="mini"><div class="bar">Flick</div><strong>Settings</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Open Flick and follow setup. <a href="https://github.com/itsramananshul/flick/blob/main/android/README.md">Permission guide ↗</a></li></ol><a class="button" href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk">Download for Android</a></article><article><small>Mac with Xcode · Service address and key for a model that sees images</small><ol><li><div class="mini"><div class="bar">Mac</div><strong>Xcode</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Have Xcode ready on your Mac.</li><li><div class="mini"><div class="bar">iPhone</div><strong>Flick</strong><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg></div>Follow the iPhone guide to put Flick on your phone.</li></ol><a class="button" href="https://github.com/itsramananshul/flick/blob/main/ios/README.md">iPhone guide</a></article><div class="build"><div>Build it yourself · Mac <button>Copy</button></div><pre>cd desktop
+python3 -m venv .venv &amp;&amp; .venv/bin/pip install -e ".[dev,local-stt]"
+cd app &amp;&amp; scripts/bundle.sh
+open build.noindex/Flick.app</pre><a href="https://github.com/itsramananshul/flick#build-it-yourself">Requirements and other systems ↗</a></div></section><section class="scene" id="questions">
         <h2>Questions</h2>
         <div>
           <details>
@@ -701,25 +362,5 @@
           </details>
         </div>
       </section>
-    </main>
-    <footer>
-      <a class="brand" href="./">
-        <img src="assets/flick-mark.svg" alt="" />
-        Flick</a>
-      <a href="https://github.com/itsramananshul/flick">GitHub</a>
-      <a href="https://github.com/itsramananshul/flick/releases">Releases</a>
-      <a
-        href="https://github.com/itsramananshul/flick/blob/main/docs/README.md"
-      >
-        Docs</a>
-      <a href="https://github.com/itsramananshul/flick/discussions">
-        Discussions</a>
-      <a href="https://github.com/itsramananshul/flick/issues">Issues</a>
-      <a href="https://github.com/itsramananshul/flick/blob/main/CONTRIBUTING.md">Contributing</a>
-      <a href="https://github.com/itsramananshul/flick/security/policy">Security</a>
-      <a href="https://github.com/itsramananshul/flick/blob/main/LICENSE">
-        MIT licence</a>
-      <small>Made by Anshul Raman · Not affiliated with OpenAI.</small>
-    </footer>
-  </body>
-</html>
+    <section id="home" class="scene"><canvas aria-hidden="true"></canvas><img src="assets/sail.svg" class="last" alt=""><div class="island"><img alt="" src="assets/flick-mark-white.svg"><span>Done</span><i class="voice" aria-hidden="true"></i></div><svg class="pointer" viewBox="0 0 100 100" aria-hidden="true"><use href="#sail"/><use href="#sail" style="stroke:#0b0b0c;stroke-width:6"/></svg><h2>Tell your computer<br>what to do.</h2><a href="#install" class="button">Download Flick</a></section></main><aside hidden id="restart" role="status">Stopped <button>Start again</button></aside>
+    <footer><div><a class="brand" href="./"><img src="assets/flick-mark-white.svg" alt="">Flick</a><div class="minilogos"><img alt="OpenAI" src="assets/providers/openai.svg"><img alt="Claude" src="assets/providers/claude.svg"><img alt="Google Gemini" src="assets/providers/gemini.svg"><img alt="Ollama" src="assets/providers/ollama.svg"><img alt="OpenRouter" src="assets/providers/openrouter.svg"><img alt="DeepSeek" src="assets/providers/deepseek.svg"></div></div><div><b>Product</b><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#install">Download</a><a href="assets/flick-video.mp4">Animated preview</a></div><div><b>Project</b><a href="https://github.com/itsramananshul/flick">GitHub</a><a href="https://github.com/itsramananshul/flick/releases">Releases</a><a href="https://github.com/itsramananshul/flick/blob/main/docs/README.md">Docs</a><a href="https://github.com/itsramananshul/flick/blob/main/LICENSE">MIT licence</a></div><div><b>Community</b><a href="https://github.com/itsramananshul/flick/discussions">Discussions</a><a href="https://github.com/itsramananshul/flick/issues">Issues</a><a href="https://github.com/itsramananshul/flick/blob/main/CONTRIBUTING.md">Contributing</a><a href="https://github.com/itsramananshul/flick/security/policy">Security</a></div><small>Made by Anshul Raman · Not affiliated with OpenAI. Names and logos belong to their owners.</small></footer></body></html>

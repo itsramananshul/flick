@@ -1,9 +1,8 @@
 // Port of the setup screen's seeded 3D simplex field.
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 let paused = false;
-(() => {
-  const canvas = document.querySelector("canvas"),
-    ctx = canvas.getContext("2d");
+document.querySelectorAll("canvas").forEach(canvas => {
+  const ctx = canvas.getContext("2d");
   const p = Array.from({ length: 256 }, (_, i) => i);
   let seed = 0x5eedf11cn;
   for (let i = 255; i; i--) {
@@ -97,10 +96,10 @@ let paused = false;
   reduced.addEventListener("change", draw);
   setInterval(() => {
     const now = performance.now();
-    if (visible && !document.hidden && !paused && !reduced.matches) {
+    if (!document.body.classList.contains("stopped") && visible && !document.hidden && !paused && !reduced.matches) {
       time += Math.min(60, now - last) / 1000;
       draw();
     }
     last = now;
   }, 1000 / 24);
-})();
+});
