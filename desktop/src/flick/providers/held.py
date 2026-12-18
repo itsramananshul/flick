@@ -33,6 +33,16 @@ class HeldProvider:
         # coordinate_space, supports_images, route, failed, why, warm...
         return getattr(self.inner, name)
 
+    def open_task(self):
+        """One open turn per task (chatgpt.PlanTask), behind this hold: the
+        brain plans with what this returns, so it must never be the inner one."""
+        opener = getattr(self.inner, "open_task", None)
+        kept = opener() if callable(opener) else None
+        if kept is None:
+            return None
+        self.inner = kept  # its close and the rest are reached through __getattr__
+        return self
+
     async def stream(
         self,
         messages: list[Message],

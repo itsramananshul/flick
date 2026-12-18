@@ -99,6 +99,21 @@ class RoutedProvider:
         self.fast_ms = None
         return self.lane
 
+    def open_task(self):
+        """The user's own planner may keep one turn open for the task
+        (chatgpt.PlanTask); the fast one still takes its steps."""
+        opener = getattr(self.strong, "open_task", None)
+        kept = opener() if callable(opener) else None
+        if kept is None:
+            return None
+        self.strong = kept
+        return self
+
+    def close(self) -> None:
+        close = getattr(self.strong, "close", None)
+        if callable(close):
+            close()
+
     async def warm(self) -> None:
         """Get both ready (a connection, a local process). Failures are left
         for the first request, as for a single provider."""
