@@ -505,7 +505,7 @@ async def main():
     chrome = subprocess.Popen(
         [a.chrome, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
          "--no-default-browser-check", "--disable-extensions", "--use-mock-keychain", "--mute-audio", "--force-renderer-accessibility",
-         f"--window-size={WIDTH},{HEIGHT}", "--enable-unsafe-swiftshader", "about:blank"],
+         f"--window-size={WIDTH},{HEIGHT}", "--force-device-scale-factor=2", "--enable-unsafe-swiftshader", "about:blank"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )  # fmt: skip
     try:
@@ -521,7 +521,7 @@ async def main():
             page = Page(ws)
             for domain in ("Page", "DOM", "Accessibility", "Runtime"):
                 await page(f"{domain}.enable")
-            await page("Emulation.setDeviceMetricsOverride", width=WIDTH, height=HEIGHT, deviceScaleFactor=2, mobile=False)
+            await page("Emulation.setDeviceMetricsOverride", width=WIDTH, height=HEIGHT, deviceScaleFactor=0, mobile=False)
             await page("Emulation.setFocusEmulationEnabled", enabled=True)
             await page("Page.navigate", url=Path(a.url[1:]).read_text().strip() if a.url.startswith("@") else a.url)
             for _ in range(120):

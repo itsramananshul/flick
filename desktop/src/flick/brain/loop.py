@@ -2817,7 +2817,12 @@ class Brain:
         including a cancel (user stop, session closed) or an unexpected error.
         A run that acts holds the acting lock (safety/acting.py) throughout."""
         with self.acting():
+            provider = self.provider
+            opener = getattr(provider, "open_task", None)
+            kept = opener() if callable(opener) else None
             try:
+                if kept is not None:  # it plans every step of this task, and only this one
+                    self.provider = kept
                 return await self._run(task)
             except BaseException:
                 for w in self._watchers:
@@ -2828,6 +2833,10 @@ class Brain:
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
                 raise
+            finally:
+                self.provider = provider
+                if kept is not None:
+                    kept.close()
 
     def acting(self):
         """The acting lock when this brain posts real input (not Dry-run or

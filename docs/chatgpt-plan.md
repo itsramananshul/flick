@@ -46,8 +46,53 @@ send a kind of turn to astra.
 earlier round is left out: there, focusing the slider clicked its middle and
 reset it, which was the test client's fault.
 
+## One open turn per task
+
+Flick used to start a new Codex thread for every step and send everything
+again: the rules, the task, the screen. Now a task keeps one Codex turn open
+(`chatgpt.PlanTask`). The model calls Flick's tool with its next lines; the
+answer to that call is the screen after they ran. A new picture is steered into
+the running turn (`turn/steer`). An element list that did not change is named,
+not repeated.
+
+Ten steps on a test page, half of them readable only in the picture, terra on
+priority, 3 runs each (1 run for the variant that failed), all ten steps right
+unless noted:
+
+| How | First command, after the first step | Ten steps |
+|---|---|---|
+| A new thread per step (before) | 1.70 s | 26.9 s |
+| One thread, a new turn per step | 1.80 s | 24.5 s |
+| One open turn, the picture in the tool's answer | | failed: the picture arrives as text, the model sees nothing |
+| **One open turn, the picture steered in** | **1.05 s** | **17.9 s** |
+| One open turn, three small pictures per step | 1.20 s | 20.9 s |
+| A new thread per step, three small pictures | | 25.2 s |
+
+More pictures per step did not help, so a step still sends one. Most of what
+the model reads each step is then cached by the service (about 10,700 of 11,950
+tokens at the median).
+
+The same setting in the finished code, whole tasks, median of 3 runs, all right:
+
+| Task | Open turn | New thread per step |
+|---|---|---|
+| Ten steps | 17.6 s | 23.6 s |
+| The form | 7.6 s | 14.7 s |
+| 2048, 30 moves (score) | 6.3 s (196) | 7.9 s (188 to 196) |
+| Image editor: black and white | 6.5 s | 8.6 s |
+| Image editor: warmer | 7.5 s | 7.6 s |
+
+The image-editor tasks need only one to three steps, so there is little to save.
+
+The turn is dropped, and the next step starts a new thread with the whole
+screen, when the user stops or says something new mid-step, when Codex reports
+an error, when the rules change (another kind of screen), and after 40 steps or
+60,000 tokens. `codex_keep_turn = false` turns all of this off. Pictures are the
+same masked frames as before.
+
 ## What Codex does not offer
 
 The plan's models take text and pictures (astra also audio). None takes video,
 and Codex's realtime threads take only text and audio. So a live video of the
-screen is not possible on the plan today.
+screen is not possible on the plan today. One open turn that is shown each new
+picture is the closest there is.

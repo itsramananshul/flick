@@ -293,6 +293,9 @@ class Config:
     # Ask for the plan's faster service tier when the model lists one. Some
     # models use up the plan sooner on it.
     codex_fast_tier: bool = True
+    # Keep one Codex turn open for a whole task and send it each new screen,
+    # instead of starting a new thread per step (docs/chatgpt-plan.md).
+    codex_keep_turn: bool = True
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
