@@ -170,6 +170,21 @@ def test_a_turn_the_model_closed_goes_on_in_the_same_thread():
     assert methods(sent) == ["thread/start", "turn/start", "turn/start", "turn/interrupt"]
 
 
+def test_a_model_that_thinks_it_is_finished_is_shown_the_screen_again():
+    """It wrote done, was sent the result to look at, and closed its turn
+    without a word: the step is planned on a new thread, not failed."""
+
+    async def steps(task, read):
+        await read(screen(1))
+        assert await read(screen(2), [FRAME]) == ['done "seen"\n']
+
+    nothing = [note("turn/completed", turn={"status": "completed"})]
+    sent, codex = play([['done "x"'], nothing, ['done "seen"']], steps)
+    assert codex.threads == 2
+    again = [m for m in sent if m.get("method") == "turn/start"][1]["params"]
+    assert [i["type"] for i in again["input"]] == ["image", "text"]
+
+
 def test_a_long_thread_starts_over(monkeypatch):
     monkeypatch.setattr(chatgpt, "KEEP_TURNS", 2)
 

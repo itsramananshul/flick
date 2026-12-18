@@ -262,6 +262,9 @@ UNVERIFIED_DONE_MAX = 3
 # A line of these that could not be read changes nothing in the app: a done
 # written after it may still be true.
 SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "point", "wait", "done"})
+# Times a task may be shown its result before a done is believed, when the
+# turn that said done drew, dragged or clicked its way by pixel (`_unseen`).
+LOOKS_MAX = 2
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
 
@@ -695,6 +698,8 @@ class Brain:
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
         self._turn_rejected: list[str] = []  # action lines of this turn that could not run as written
+        self._looking = False  # this turn is shown what the last one drew
+        self._looks = 0  # dones sent back once with the picture of what the turn did
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -2468,6 +2473,20 @@ class Brain:
                 return True
         return False
 
+    def _unseen(self) -> bool:
+        """This turn worked by pixel in a way that can go wrong unnoticed:
+        it drew or dragged, clicked more than once, or typed where it had
+        clicked. One click, keys, and anything done to a listed element are
+        not: what they did shows in the list or in the screen's change."""
+        if self.cfg.dry_run or self.cfg.guide:
+            return False
+        verbs = [line.split()[0] for line in self._turn_actions if line.split()]
+        if any(v in ("drag", "hold", "release") for v in verbs):
+            return True
+        clicks = sum(v in ("click", "double") for v in verbs)
+        typed = any(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
+        return clicks > 1 or (clicks == 1 and typed)
+
     def _done_refused(self, result: RunResult, summary: str, why: str) -> bool:
         """A done the check did not accept. True (stop, unverified) at the
         UNVERIFIED_DONE_MAX-th in a row: another turn only claims it again."""
@@ -2904,6 +2923,7 @@ class Brain:
                 self._turn_mutated
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
                 and not self._turn_rejected  # the same for a line that never ran
+                and not self._looking  # the planner was just asked to look at the result itself
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
@@ -2921,6 +2941,7 @@ class Brain:
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], []
             self._turn_rejected = []
+            self._looking = False
             changes0 = getattr(self.ring, "changes", None)
             newest = self.ring.newest()
             self._windows_at_turn = newest.meta.get("windows") if newest is not None else None
@@ -3075,6 +3096,22 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and self._unseen():
+                    # Nobody has seen what those lines did: the list does not
+                    # describe a canvas, and a drag that missed or text typed
+                    # into nothing still changes the screen somewhere.
+                    self._looks += 1
+                    self._looking = True
+                    self.print("done not taken yet: showing the result of the pixel steps first")
+                    self._log("done_look", turn=turn)
+                    self.feedback.append(
+                        "You wrote done before seeing what your last lines did. The picture shows the screen now. "
+                        "Compare it with the task, every part of it: if it is all there, reply with done alone; if "
+                        "something is missing, wrong or left over, put that right first."
+                    )
+                    self._want_picture = True
+                    self._done_summary = None
+                    continue
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:

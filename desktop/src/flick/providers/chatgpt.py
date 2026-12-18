@@ -925,6 +925,11 @@ class _NotAllowed(ProviderError):
     """Codex started something other than Flick's one tool: the task stops."""
 
 
+class _Silent(ProviderError):
+    """The open turn ended without a word about the new screen (the model had
+    written done and took itself to be finished)."""
+
+
 class _Refused(ProviderError):
     """Codex would not run this model or tier, before any line of the reply."""
 
@@ -1147,6 +1152,8 @@ class ChatGPTProvider:
                 async for delta in turn:
                     yield delta
                 return
+            except _Silent:
+                continue  # the thread is dropped: plan this step on a new one
             except _Refused as exc:
                 if not self._step_down(client, exc.kind):
                     raise
@@ -1368,6 +1375,8 @@ class ChatGPTProvider:
                     if t.get("status") == "failed":
                         err = t.get("error") or {}
                         raise _failure("Codex turn failed", err, bool(sent_lines))
+                    if goes_on and not sent_lines and not "".join(text).strip():
+                        raise _Silent("the planner returned no text")
                     keep = task is not None
                     break
             if not sent_lines and "".join(text).strip():
