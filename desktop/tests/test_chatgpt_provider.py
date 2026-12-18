@@ -478,11 +478,11 @@ async def fake_codex(t: MemoryTransport, on_turn):
             await t.from_codex.put({"id": rid, "result": {}})
 
 
-def run_memory(on_turn, consume):
+def run_memory(on_turn, consume, **kw):
     async def go():
         t = MemoryTransport()
         peer = asyncio.create_task(fake_codex(t, on_turn))
-        p = chatgpt.ChatGPTProvider("", argv=["codex", "app-server"], transport_factory=lambda argv, cwd: t)
+        p = chatgpt.ChatGPTProvider("", argv=["codex", "app-server"], transport_factory=lambda argv, cwd: t, **kw)
         try:
             return await consume(p), t
         finally:
@@ -526,6 +526,31 @@ def test_tool_call_lines_stream_out_and_codex_gets_an_answer():
     init = next(m for m in t.sent if m.get("method") == "initialize")["params"]
     assert init["capabilities"] == {"experimentalApi": True}
     assert not any(m.get("method") == "turn/interrupt" for m in t.sent)  # completed turns are not interrupted
+
+
+def test_the_turn_ends_with_the_tool_call_when_asked_to():
+    """The app's provider (create): the lines of the call are the turn, so the
+    stream ends with them and Codex is stopped, without the wait for the
+    model to answer the tool result."""
+    released = asyncio.Event()
+
+    async def turn(t):
+        await t.from_codex.put(
+            {"id": 7, **note("item/tool/call", callId="c", tool="flick_commands", arguments={"lines": ["press cmd+t"]})}
+        )
+        await released.wait()  # the model's closing words never come
+
+    async def consume(p):
+        chunks = [c async for c in p.stream(MSGS, images=[FRAME])]
+        await asyncio.sleep(0)  # the interrupt is sent without being awaited
+        await asyncio.sleep(0)
+        return chunks
+
+    chunks, t = run_memory(turn, consume, end_after_call=True)
+    assert chunks == ["press cmd+t\n"]
+    assert next(m for m in t.sent if m.get("id") == 7)["result"]["success"] is True  # Codex still got its answer
+    assert any(m.get("method") == "turn/interrupt" for m in t.sent)
+    assert chatgpt.create("", type("C", (), {"data_dir": "/tmp/x", "codex_bin": ""})()).end_after_call is True
 
 
 def test_a_cancelled_request_is_cancelled_at_every_loop_step():
@@ -671,7 +696,7 @@ def test_stopping_mid_turn_interrupts_codex():
 
 # ---------------------------------------------------------------- the stub process
 def test_stub_process_round_trip_is_locked_down_on_the_wire(codex):
-    p = provider_for(codex)
+    p = provider_for(codex, end_after_call=False)  # read the whole turn: the token counts come after the call
     out = collect(p)
     assert out == 'press cmd+t\ndone "opened a new Safari tab"\n'
     assert (p.timing.input_tokens, p.timing.output_tokens) == (1200, 30)

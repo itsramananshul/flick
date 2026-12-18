@@ -792,7 +792,16 @@ class ChatGPTProvider:
         turn_timeout_s: float = 45.0,
         first_line_s: float = 8.0,
         idle_gap_s: float = 15.0,
+        end_after_call: bool = False,
     ):
+        # The tool call is the turn: its lines are all the model was asked
+        # for ("call it once with all of them, then end your turn"). On: the
+        # stream ends as soon as those lines are out and Codex is told to
+        # stop, instead of waiting for the model to answer the tool result
+        # and close the turn itself (0.9 to 1.3 s more per turn, measured
+        # with scripts/profile_step.py). The next turn starts that much
+        # sooner. create() turns it on.
+        self.end_after_call = end_after_call
         self.model = "" if model in ("", "default") else model
         self.name = f"chatgpt:{self.model or 'default'}"
         self.codex_bin = codex_bin
@@ -974,6 +983,8 @@ class ChatGPTProvider:
                             sent_lines += 1
                             yield Delta(line + "\n", attempt_len, attempt)
                             attempt_len += len(line) + 1
+                        if lines and self.end_after_call:
+                            break  # the finally below stops the Codex turn
                         continue
                     await self._deny(client, msg)
                     raise ProviderError(
@@ -1061,4 +1072,5 @@ def create(model: str, config: Any) -> ChatGPTProvider:
         codex_bin=find_codex(config),
         workdir=str(data_dir / "chatgpt-workdir"),
         effort=getattr(config, "codex_effort", "low"),
+        end_after_call=True,
     )
