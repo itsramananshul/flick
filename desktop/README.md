@@ -351,7 +351,7 @@ Every line passes through `src/flick/safety/gate.py` before the app gets it.
 - Esc twice stops everything and releases held keys. The app handles this itself, so it works even if the brain hangs.
 - Only one run can use the mouse and keyboard at a time.
 
-[SECURITY.md](SECURITY.md) covers the limits, and how to report a problem.
+[SECURITY.md](../SECURITY.md) covers the limits, and how to report a problem.
 
 ## What leaves your computer
 
@@ -380,7 +380,7 @@ make test-clients  # the Windows and Linux clients
 make test-all      # everything
 ```
 
-The tests don't use the network, your screen or your mouse. [CONTRIBUTING.md](CONTRIBUTING.md) has the checks to run before you send a change.
+The tests don't use the network, your screen or your mouse. [CONTRIBUTING.md](../CONTRIBUTING.md) has the checks to run before you send a change.
 
 `make bench-speed` measures Flick's own delays without a model. The results in [BENCHMARKS.md](BENCHMARKS.md) were recorded on 15 and 16 December 2026, and each table says which step of the code it measured.
 

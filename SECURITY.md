@@ -8,6 +8,8 @@ Flick sees your screen and can use your mouse and keyboard. This page says what 
 
 Don't put the details of a vulnerability in a public issue. Open the repository's [Security tab](https://github.com/itsramananshul/flick/security) and choose **Report a vulnerability**. Only you and the maintainer can see the report.
 
+Say what you did, what happened, and which version and system you used (**Settings > About** shows the version). Leave out real passwords and private pictures. Fixes go into the [latest release](https://github.com/itsramananshul/flick/releases/latest), so check that the problem is still there.
+
 ## What Flick does to protect you
 
 **You see what is shared first.** Setup shows what is sent and to which company before the first picture leaves the computer. **Settings > Privacy** shows it at any time. Private mode limits Flick to one app.
@@ -24,9 +26,10 @@ Don't put the details of a vulnerability in a public issue. Open the repository'
 
 **Password fields are never read.** Their contents are left out of the list of controls on every system. Pictures are different:
 
-- The Mac app blacks out the password field you're in, in every picture. If it can't tell whether the field is a password field, it sends no picture.
-- It hides other password fields when the app or browser reports them to Accessibility. Custom controls that don't report themselves are not hidden.
-- The Windows app and `flick run` don't black out anything. A password that shows as dots stays dots, but one you've made visible is in the picture.
+- The Mac app blacks out the password field you're in. If it can't tell whether the field is a password field, it sends no picture. It hides other password fields when the app or browser reports them to Accessibility.
+- The Windows app (0.2.10 and newer) paints over password fields that the app or browser reports to UI Automation. While it can't place one in the picture, it holds the picture back or paints over the whole window.
+- Custom controls that don't say they are password fields are not hidden on either system. A password you've made visible can be in the picture too.
+- `flick run` doesn't black out anything.
 
 **Keys aren't kept in plain files.** The Mac app uses the Keychain and the Windows app encrypts them with DPAPI. The command line reads environment variables and never saves them. Logs and error messages leave keys out.
 
@@ -34,7 +37,7 @@ Don't put the details of a vulnerability in a public issue. Open the repository'
 
 **Only one agent acts at a time.** A second run that would use the mouse is refused.
 
-**Paired devices are authenticated.** [docs/link.md](../docs/link.md) describes pairing and what a paired device may do.
+**Paired devices are authenticated.** [docs/link.md](docs/link.md) describes pairing and what a paired device may do.
 
 **Downloads are checked.** Dependencies have exact versions, and speech models are checked with SHA-256. Both apps compare an update with the checksum in the same GitHub release. The Mac app also requires the same signing certificate as the copy you're running. The Windows app has no signature to check, so there the checksum catches a damaged download but not a release someone has tampered with.
 

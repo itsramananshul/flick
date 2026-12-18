@@ -10,7 +10,7 @@ Everything written about Flick, for using it and for working on it.
 | [Flick for Android](../android/README.md) | Install the Android app and use it |
 | [Flick for iPhone](../ios/README.md) | Put Flick on your iPhone and use it |
 | [Flick Link](link.md#set-it-up) | Pair your devices, so you can speak to one and have another do the work |
-| [Security](../desktop/SECURITY.md) | What Flick protects, what it doesn't, and how to report a problem |
+| [Security](../SECURITY.md) | What Flick protects, what it doesn't, and how to report a problem |
 
 ## Working on Flick
 
@@ -43,6 +43,6 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 
 | Page | What it's for |
 |---|---|
-| [Contributing](../desktop/CONTRIBUTING.md) | Set up, the rules and the checks to run |
+| [Contributing](../CONTRIBUTING.md) | Set up, the rules and the checks to run |
 | [Accounts and local files](../desktop/docs/README.md) | How Flick runs the AI apps on your computer, and where it keeps its files |
 | [Benchmarks](../desktop/BENCHMARKS.md) | Measured delays, without a model |
