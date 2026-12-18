@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "background_shortcut", "off_target_app", "open_not_found", "open_failed", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "address_bar_missed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -86,7 +86,7 @@
       "allOf": [
         {"if": {"properties": {"type": {"const": "session.create"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/SessionCreate"}}}},
         {"if": {"properties": {"type": {"const": "input.text.append"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputTextAppend"}}}},
-        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
+        {"if": {"properties": {"type": {"const": "input.audio.end"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputAudioEnd"}}}},
         {"if": {"properties": {"type": {"const": "computer.command.results"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/CommandResults"}}}},
         {"if": {"properties": {"type": {"const": "computer.input.nack"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/InputNack"}}}},
         {"if": {"properties": {"type": {"enum": ["task.activate", "task.dismiss", "task.finish"]}}}, "then": {"properties": {"data": {"$ref": "#/$defs/TaskAction"}}}},
@@ -121,8 +121,15 @@
       "description": "The brain always fills id, session and ts.",
       "required": ["type", "id", "session", "ts", "data"]
     },
+    "InputAudioEnd": {
+      "x-events": ["input.audio.end"], "x-direction": "client-to-brain",
+      "description": "The recording is over. cancel: forget it, nothing is transcribed or run.",
+      "type": "object", "additionalProperties": false,
+      "properties": {"cancel": {"type": "boolean"}},
+      "examples": [{}, {"cancel": true}]
+    },
     "Empty": {
-      "x-events": ["input.audio.end", "live.stop"], "x-direction": "client-to-brain",
+      "x-events": ["live.stop"], "x-direction": "client-to-brain",
       "type": "object", "additionalProperties": false, "properties": {},
       "examples": [{}]
     },

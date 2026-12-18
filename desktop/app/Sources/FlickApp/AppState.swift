@@ -870,6 +870,7 @@ final class AppState: ObservableObject {
             self.brainReportsVoiceLocal = created.voice_local
             self.rememberedTaskIDs.removeAll()
             self.sendMemory()  // before any queued request, so its plan gets it
+            self.resendRecording()
             self.startRecordedSpeech()
             let queued = self.pendingText
             self.pendingText.removeAll()
@@ -893,6 +894,8 @@ final class AppState: ObservableObject {
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
+            // The lost connection is the news; a recording not sent yet waits for the next one.
+            if !self.endWhenConnected { self.stopWaitingForWords() }
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
@@ -912,12 +915,21 @@ final class AppState: ObservableObject {
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self?.microphoneOpen ?? false }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
+        s.events.task = { [weak self] t in
+            self?.stopWaitingForWords()
+            self?.taskUpdated(t)
+        }
+        s.events.liveTranscript = { [weak self] t in
+            guard t.role == "user" else { return }
+            if t.final == true { self?.stopWaitingForWords() } else { self?.heardSoFar(t.text) }
+        }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            self?.stopWaitingForWords()
+            if e.code.hasPrefix("audio") { self?.talkLog("the brain on the recording: \(e.message)") }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.
@@ -934,6 +946,7 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        forgetHeardWords()
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -1013,8 +1026,9 @@ final class AppState: ObservableObject {
     /// Starts the watchdog for one capture run and wires the mic callbacks to
     /// that run's generation, so a late callback from an earlier run is ignored.
     /// `handsFree`: chunks go through the utterance detector instead of
-    /// straight to the brain.
-    private func beginAudioCapture(requiresLive: Bool, handsFree: Bool = false) {
+    /// straight to the brain. `talk`: the talk key or the mic button's
+    /// one request (`Recording`).
+    private func beginAudioCapture(requiresLive: Bool, handsFree: Bool = false, talk: Bool = false) {
         audioWarningShowing = false
         audioWatchLock.lock()
         audioGeneration &+= 1
@@ -1037,6 +1051,13 @@ final class AppState: ObservableObject {
             self.noteAudio(gen, at: self.audioClock())
             if handsFree {
                 self.handsFreeChunk(c, gen: gen)
+                return
+            }
+            if talk {
+                self.talkLock.lock()
+                self.talkInbox.append(c)
+                self.talkLock.unlock()
+                self.onMain { self.takeTalkAudio(gen) }
                 return
             }
             self.audioSeq &+= 1
@@ -1113,8 +1134,12 @@ final class AppState: ObservableObject {
                 stopHandsFree()
                 overlay.model.showError(Self.talkMicStopped)
             } else {
-                stopListening()
-                overlay.model.showError(Self.talkMicStopped)
+                if let r = recording, r.heard, r.samples > 0 {
+                    stopListening(by: "the microphone stalled")  // what was said still goes
+                } else {
+                    dropRecording(by: "the microphone stalled")
+                    overlay.model.showError(Self.talkMicStopped)
+                }
             }
             return
         }
@@ -1149,7 +1174,7 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
-        if listening { stopListening() }
+        if listening { stopListening(by: "Live") }
         stopHandsFree()  // Live streams the microphone to its own model
         mic.deviceID = chosenMicrophone
         mic.echoCancellation = false
@@ -1176,50 +1201,333 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .idle)
     }
 
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
-    func startListening() {
+    /// Push to talk: hold the talk shortcut (`stopListening` on release), or,
+    /// with `oneRequest`, the mic button: Flick finds the end itself. In Live
+    /// mode the mic is already open.
+    func startListening(oneRequest: Bool = false) {
         session?.stopSpeaking()  // the talk shortcut silences Flick at once
         guard !listening, !live, !handsFree else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
+        endReply()
+        forgetHeardWords()
+        stopWaitingForWords()
         mic.deviceID = chosenMicrophone
         mic.echoCancellation = false
-        beginAudioCapture(requiresLive: false)
+        recording = Recording(oneRequest: oneRequest)
+        takeInbox()
+        beginAudioCapture(requiresLive: false, talk: true)
         do {
             try mic.start()
             listening = true
             session?.userSpeaking(true)
             overlay.model.set(state: .listening)
+            talkLog("recording started by the \(oneRequest ? "mic button" : "talk key")")
         } catch {
+            recording = nil
             endAudioCapture()
             overlay.model.showError("Microphone unavailable")
+            talkLog("recording did not start: microphone unavailable")
         }
     }
 
-    func stopListening() {
+    /// The end of a recording, however it came: what was said goes to the
+    /// brain, now or as soon as it is connected.
+    func stopListening(by why: String = "the talk key") {
         guard listening, !live else { return }
         mic.stop()
+        takeTalkAudio(audioGeneration)  // the last samples, still waiting for the main thread
+        guard var r = recording else { return }
+        closeTalkMicrophone()
+        if !r.heard { r.audio = r.unheard }  // a quiet voice, a quick second click: the brain decides
+        recording = r
+        sendRecording()
+        overlay.model.set(state: .thinking)
+        waitForWords()
+        if status == .connected {
+            finishRecording()
+        } else {
+            endWhenConnected = true  // starting, or reconnecting: sent once it is up
+            if status != .connecting, reconnectAttempt == 0 { connect() }
+        }
+        talkLog(r.summary(by: why, outcome: status == .connected ? "sent" : "kept until the brain is connected"))
+    }
+
+    /// Esc on the strip: stop listening and send nothing.
+    func cancelListening() {
+        guard listening, !live else { return }
+        dropRecording(by: "Esc")
+        overlay.model.set(state: .idle)
+    }
+
+    private func dropRecording(by why: String) {
+        guard listening, !live else { return }
+        mic.stop()
+        takeTalkAudio(audioGeneration)
+        talkLog(recording?.summary(by: why, outcome: "not sent") ?? "recording ended by \(why), not sent")
+        closeTalkMicrophone()
+        // A held key's audio is in the brain already: it must not open the next request.
+        if recording?.sent ?? 0 > 0 { session?.dropAudio() }
+        recording = nil
+    }
+
+    private func closeTalkMicrophone() {
+        pressedAt = nil
         endAudioCapture()
         listening = false
+        hearing = false
         session?.userSpeaking(false)
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+        overlay.model.setMicLevel(0)
+    }
+
+    // MARK: - One recording: the talk key, or one request from the mic button
+
+    struct Recording {
+        /// The mic button: ends by itself. The talk key ends when it is let go.
+        let oneRequest: Bool
+        var detector = UtteranceDetector(tuning: .oneRequest)
+        /// Speech was found (the talk key: assumed). From then on audio goes to the brain.
+        var heard: Bool
+        /// The mic button's audio before that, kept here only.
+        var unheard: [Int16] = []
+        /// All that is for the brain, and how much of it this connection has:
+        /// after a reconnect it goes again from the start.
+        var audio: [Int16] = []
+        var sent = 0
+        var samples = 0
+        var loudest = -120.0
+        /// The last words the brain made out so far, and when they last changed (seconds in).
+        var lastWords = ""
+        var wordsAt: Double?
+        var started = Date()
+
+        init(oneRequest: Bool) {
+            self.oneRequest = oneRequest
+            heard = !oneRequest
+        }
+
+        var seconds: Double { Double(samples) / 24_000 }
+
+        /// One line for the app's log. Never the words.
+        func summary(by why: String, outcome: String) -> String {
+            String(format: "recording ended by %@: %.1f s, loudest %.0f dBFS, %@, %@ (%.1f s of audio)", why, seconds, loudest,
+                   oneRequest ? (heard ? "speech found" : "no speech found") : "held key", outcome, Double(audio.count) / 24_000)
+        }
+    }
+
+    private(set) var recording: Recording?
+    /// Microphone chunks on their way from the audio thread to the main one.
+    private let talkLock = NSLock()
+    private var talkInbox: [Data] = []
+    private var endWhenConnected = false
+
+    /// No speech for this long after the click: Flick stops by itself.
+    static let nothingHeardAfter: TimeInterval = 8
+    /// A room too loud to hear a pause in: the request ends when no new words came for this long.
+    static let noNewWordsAfter = 3.5
+    /// The brain takes 120 s at a time and drops a longer recording whole: end and send before that.
+    static let longestRecording: TimeInterval = 115
+    static let nothingHeard = "I didn't hear anything"
+    static let notConnected = "Not connected. Your words were not sent"
+    static let noWords = "No answer from speech. Try again"
+    /// A press this long on the mic button is a hold: letting go sends.
+    static let holdAfter: TimeInterval = 0.4
+
+    /// The recording is over: the brain transcribes it and runs it (tests replace it).
+    lazy var endRequest: () -> Void = { [weak self] in self?.session?.endAudio() }
+    /// Where the recording lines go (tests replace it).
+    lazy var talkLog: (String) -> Void = { AppLog.write($0) }
+
+    @discardableResult private func takeInbox() -> [Data] {
+        talkLock.lock()
+        defer { talkLock.unlock() }
+        let all = talkInbox
+        talkInbox.removeAll()
+        return all
+    }
+
+    /// Main thread: the microphone's new chunks, in order.
+    private func takeTalkAudio(_ gen: Int) {
+        guard audioGeneration == gen, recording != nil else { return }
+        for c in takeInbox() { recordingChunk(Self.samples(c)) }
+    }
+
+    private func recordingChunk(_ samples: [Int16]) {
+        guard var r = recording, !samples.isEmpty else { return }
+        r.samples += samples.count
+        r.loudest = max(r.loudest, UtteranceDetector.dbfs(samples))
+        var over = false
+        if r.oneRequest {
+            if !r.heard { r.unheard += samples }
+            for e in r.detector.push(samples) {
+                switch e {
+                case .started(let preroll):
+                    r.heard = true
+                    r.unheard.removeAll()
+                    r.audio += preroll
+                    hearing = true
+                case .audio(let s): r.audio += s
+                case .ended: over = true
+                }
+            }
+        } else {
+            r.audio += samples
+        }
+        recording = r
+        sendRecording()
+        guard listening, !stoppingRecording else { return }
+        stoppingRecording = true  // the closing microphone's last samples come through here too
+        defer { stoppingRecording = false }
+        if pressedAt != nil {
+            if !mouseIsDown() { micButtonUp() }
+            // Held: a pause is not the end, letting go is.
+            if pressedAt != nil, r.seconds < Self.longestRecording { return }
+        }
+        guard listening else { return }
+        if over, r.oneRequest {
+            stopListening(by: "end of speech")
+        } else if r.seconds >= Self.longestRecording {
+            stopListening(by: "its length")
+        } else if r.oneRequest, !r.heard, r.seconds >= Self.nothingHeardAfter {
+            dropRecording(by: "silence")
+            overlay.model.showError(Self.nothingHeard)
+        }
+    }
+
+    /// The words so far, from the brain while the user speaks; empty: sound
+    /// without words. The same words again after a while: the user is done, and
+    /// what the microphone still hears is the room.
+    private func heardSoFar(_ text: String) {
+        guard var r = recording, r.oneRequest, listening, r.heard else { return }
+        // Only the end counts: of a long recording the brain sends just the last part.
+        let last = text.lowercased().split { !$0.isLetter && !$0.isNumber }.suffix(3).joined(separator: " ")
+        guard let at = r.wordsAt, last.isEmpty || last == r.lastWords else {
+            r.lastWords = last
+            r.wordsAt = r.seconds
+            recording = r
+            return
+        }
+        guard pressedAt == nil else { return }  // held: letting go is the end
+        if r.seconds - at >= (r.lastWords.isEmpty ? Self.nothingHeardAfter : Self.noNewWordsAfter) {
+            stopListening(by: r.lastWords.isEmpty ? "no words" : "no new words")
+        }
+    }
+
+    private var stoppingRecording = false
+
+    /// What the brain does not have yet, in 40 ms chunks.
+    private func sendRecording() {
+        guard status == .connected, let r = recording, r.sent < r.audio.count else { return }
+        var at = r.sent
+        while at < r.audio.count {
+            let end = min(at + Self.handsFreeChunkSamples, r.audio.count)
+            sendUtteranceAudio(PCMChunker.littleEndian(Array(r.audio[at..<end])))
+            at = end
+        }
+        recording?.sent = at
+    }
+
+    private func finishRecording() {
+        endRequest()
+        recording = nil
+    }
+
+    /// A new connection: a recording still running, or waiting for the brain,
+    /// goes to it from the start.
+    func resendRecording() {
+        guard recording != nil else { return }
+        recording?.sent = 0
+        sendRecording()
+        guard endWhenConnected else { return }
+        endWhenConnected = false
+        talkLog("the recording kept for the brain is sent now")
+        finishRecording()
+    }
+
+    private(set) var pressedAt: TimeInterval?
+    /// The pointer's button is down now. The row with the pressed button
+    /// gives way to the listening row, so its release may never be reported.
+    var mouseIsDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
+
+    /// The pointer went down on the strip's mic button.
+    func micButtonDown() {
+        let starts = !micActive && companion.listening == .pushToTalk
+        micButtonTapped()
+        pressedAt = starts && listening ? audioClock() : nil
+    }
+
+    /// ... and up. A click leaves Flick listening until the request is over;
+    /// after a hold, letting go sends, like the talk key.
+    func micButtonUp() {
+        guard let at = pressedAt else { return }
+        pressedAt = nil
+        if listening, audioClock() - at >= Self.holdAfter { stopListening(by: "letting go of the mic button") }
+    }
+
+    /// How to finish, beside the words while Flick listens.
+    var finishHint: String {
+        if handsFree { return "Click the mic to stop" }
+        guard let r = recording else { return "" }
+        return !r.oneRequest || pressedAt.map({ audioClock() - $0 >= Self.holdAfter }) == true ? "Let go to send" : "Pause or click to send"
+    }
+
+    // MARK: - The words heard
+
+    /// Words are due: the request went to the brain and nothing came back yet.
+    private(set) var waitingForWords = false
+    private var wordsWatch: DispatchWorkItem?
+    static let wordsTimeout: TimeInterval = 30
+
+    private func waitForWords() {
+        stopWaitingForWords()
+        waitingForWords = true
+        let work = DispatchWorkItem { [weak self] in self?.wordsOverdue() }
+        wordsWatch = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.wordsTimeout, execute: work)
+    }
+
+    func stopWaitingForWords() {
+        wordsWatch?.cancel()
+        wordsWatch = nil
+        waitingForWords = false
+        endWhenConnected = false
+    }
+
+    /// No words, no task and no error from the brain: never left thinking.
+    func wordsOverdue() {
+        guard waitingForWords else { return }
+        let kept = endWhenConnected
+        stopWaitingForWords()
+        recording = nil
+        talkLog(kept ? "the recording was never sent: the brain did not connect" : "no answer for the recording in \(Int(Self.wordsTimeout)) s")
+        if overlay.model.state == .thinking || kept { overlay.model.showError(kept ? Self.notConnected : Self.noWords) }
+    }
+
+    /// The last request's words leave the strip when the next one begins.
+    private func forgetHeardWords() {
+        if overlay.model.bubble?.style == .transcript { overlay.model.bubble = nil }
     }
 
     /// Recorded speech (`FLICK_TEST_AUDIO`) started already: once per launch.
     var recordedSpeechStarted = false
 
-    /// With a recorded microphone, the first connection listens to it in the
-    /// chosen listening mode, as after the shortcut. Push to talk lets go
-    /// when the recording ends; always listening finds the end itself.
-    func startRecordedSpeech() {
+    /// With a recorded microphone, the first connection listens to it, the
+    /// way `FLICK_TEST_TALK` says (`TestAudio.Talk`). Only the held talk key
+    /// is let go when the recording ends; otherwise silence follows and the
+    /// app has to find the end itself.
+    func startRecordedSpeech(_ talk: TestAudio.Talk = TestAudio.talk()) {
         guard let recording = mic as? RecordedMicrophone, !recordedSpeechStarted else { return }
         recordedSpeechStarted = true
-        recording.onFinished = { [weak self] in
-            DispatchQueue.main.async { self?.stopListening() }
+        switch talk {
+        case .click: break  // a real click on the mic button starts it
+        case .button: micButtonTapped()
+        case .key:
+            recording.onFinished = { [weak self] in
+                DispatchQueue.main.async { self?.stopListening() }
+            }
+            startListening()
         }
-        if companion.listening == .always { startHandsFree() } else { startListening() }
     }
 
     // MARK: - Always listening
@@ -1257,12 +1565,14 @@ final class AppState: ObservableObject {
     /// The microphone is open for the user's voice (not Live).
     var micActive: Bool { listening || handsFree }
 
-    /// The strip's mic button (and ⌘D): the chosen listening mode.
+    /// The strip's mic button (and ⌘D): always listening on or off, or, in push
+    /// to talk, one request: Flick listens until the user is done, or until
+    /// the next click, which sends what was said so far.
     func micButtonTapped() {
         if companion.listening == .always {
             toggleHandsFree()
         } else {
-            listening ? stopListening() : startListening()
+            listening ? stopListening(by: "a click on the mic") : startListening(oneRequest: true)
         }
     }
 
@@ -1278,7 +1588,7 @@ final class AppState: ObservableObject {
             return
         }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if listening { stopListening() }
+        if listening { stopListening(by: "always listening") }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         detectorLock.lock()
@@ -1349,6 +1659,7 @@ final class AppState: ObservableObject {
         guard handsFree, audioGeneration == gen else { return }
         session?.stopSpeaking()
         endReply()  // the user is talking: their words take the island
+        forgetHeardWords()
         session?.resumeInput()  // a new instruction after Esc Esc, like typed text
         session?.userSpeaking(true)
         hearing = true
@@ -1358,6 +1669,7 @@ final class AppState: ObservableObject {
     private func heardSpeechEnd(_ gen: Int) {
         guard audioGeneration == gen else { return }
         hearing = false
+        talkLog("always listening: one utterance ended by end of speech, sent")
         session?.userSpeaking(false)
         // The brain's own label (Thinking, Working) follows once it has the words.
         if overlay.model.state == .listening { overlay.model.set(state: .idle) }

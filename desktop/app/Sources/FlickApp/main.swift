@@ -21,7 +21,10 @@ import SwiftUI
 //                                     end-to-end test on a throwaway copy (Updater.swift)
 //   FLICK_TEST_AUDIO=FILE Flick    tests only: FILE (WAV or AIFF, any rate) is heard in place
 //                                     of the microphone, at its pace, once the brain connects,
-//                                     in the chosen listening mode (RecordedMicrophone.swift)
+//                                     then silence (RecordedMicrophone.swift)
+//   FLICK_TEST_TALK=button|click|key
+//                                     button: the app taps its mic button (default); click: it
+//                                     waits for a real click; key: the talk key, held to the end
 //   FlickApp --render-fast-model DIR
 //                                     Settings > Agent > Fast model in its states, to PNG
 //                                     (FastModelSettings.swift); nothing shows on screen

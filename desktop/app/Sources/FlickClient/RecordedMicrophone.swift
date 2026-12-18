@@ -7,6 +7,21 @@ import Foundation
 public enum TestAudio {
     public static let variable = "FLICK_TEST_AUDIO"
 
+    /// How the recording is spoken to the app (`FLICK_TEST_TALK`).
+    public enum Talk: String, Sendable {
+        /// The app taps its own mic button when the brain connects. Silence
+        /// follows the recording and the app must find the end (the default).
+        case button
+        /// Nothing starts until the mic button is really clicked; every click plays it.
+        case click
+        /// The talk key, held until the recording ends.
+        case key
+    }
+
+    public static func talk(env: [String: String] = ProcessInfo.processInfo.environment) -> Talk {
+        env["FLICK_TEST_TALK"].flatMap(Talk.init(rawValue:)) ?? .button
+    }
+
     /// The file to hear, when the variable names one.
     public static func file(env: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
         guard let p = env[variable], !p.isEmpty else { return nil }

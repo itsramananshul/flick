@@ -172,6 +172,11 @@ public enum Theme {
         public static func arcLift(_ d: CGFloat) -> CGFloat { min(d * 0.14, 70) }
         /// The cursor waits this long on its last target before it goes home to the Strip.
         public static let linger: Double = 2.2
+        /// How long after a task ends the cursor goes home.
+        public static let taskEndLinger: Double = 0.8
+        /// After an action the cursor settles this far from the target, after this long.
+        public static let restOffset = CGSize(width: 16, height: 18)
+        public static let restDelay: Double = 0.45
     }
 
     public enum Accessibility {

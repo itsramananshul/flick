@@ -348,6 +348,7 @@ public final class ClientSession {
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
+        overlay?.model.taskRunning = false  // nothing more comes: the cursor goes home
         halt(nack: nil)
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
@@ -556,6 +557,9 @@ public final class ClientSession {
             send(EventType.inputAudioEnd, ["pointer": point])
         }
     }
+
+    /// The recording so far is cancelled: the brain forgets it.
+    public func dropAudio() { send(EventType.inputAudioEnd, ["cancel": true]) }
 
     struct AudioEnd: Encodable {
         var pointer: ClientState.Point
@@ -960,6 +964,9 @@ public final class ClientSession {
                 // The first response can take seconds. A confirmation
                 // is waiting for the user to click or type.
                 planning = l.label == "Thinking" || l.label == "Working"
+                // Paused: the user has taken over, so the cursor goes home too.
+                if planning { overlay?.model.taskRunning = true }
+                if ["Paused", "Listening", "Idle"].contains(l.label) { overlay?.model.taskRunning = false }
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
                     halt(nack: nil)
@@ -998,6 +1005,7 @@ public final class ClientSession {
             if let s = try? env.payload(SayEvent.self) { say(s.text, ack: s.ack ?? false) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
+                if ["done", "stopped", "failed", "cancelled"].contains(t.state) { overlay?.model.taskRunning = false }
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 events.task(t)
             }
@@ -1013,7 +1021,7 @@ public final class ClientSession {
             }
         case EventType.liveTranscript:
             if let t = try? env.payload(LiveTranscript.self) {
-                if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
+                if t.role == "user" { if !t.text.isEmpty { overlay?.model.transcript(t.text) } } else { overlay?.model.say(t.text) }
                 events.liveTranscript(t)
             }
         case EventType.liveActivity:
@@ -1430,6 +1438,7 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
+            overlay?.model.taskRunning = false
             voice.flush()
             escapePressed()
         }

@@ -316,7 +316,7 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
 @pytest.mark.parametrize("name", ["silence", "cough"])
 def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisper, monkeypatch):  # noqa: F811
     """Check 5: silence is not even transcribed; a cough's "[gunshot]" plans
-    nothing. Both say "No speech heard", and the next request still runs."""
+    nothing. The app says which of the two it was, and the next request still runs."""
     as_brain_host(monkeypatch, "macos")
     whisper.text = RECORDED[name]
 
@@ -324,7 +324,8 @@ def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisp
         await c.speak(name)
         await c.wait(lambda e: e["type"] == "error")
         await c.settle()
-        assert c.of("error") == [{"code": "audio", "message": "No speech heard"}]
+        said = {"silence": "I didn't hear anything", "cough": "I didn't catch that. Say it again"}[name]
+        assert c.of("error") == [{"code": "audio", "message": said}]
         assert planner.calls == [] and c.lines == [] and c.of("task.updated") == []
         mark = len(c.events)
         whisper.text = RECORDED["en_open_type"]

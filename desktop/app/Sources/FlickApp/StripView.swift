@@ -186,17 +186,22 @@ struct StripView: View {
         .animation(.easeOut(duration: 0.15), value: askFocused)
     }
 
+    /// The mic at the end of the line, in the same place while it listens:
+    /// then it is filled, and a click (or ⌘D) ends it.
     var micButton: some View {
-        Button { state.micButtonTapped() } label: {
-            Image(systemName: "mic.fill").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.Strip.text)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Color.white.opacity(0.08)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .keyboardShortcut("d", modifiers: .command)
-        .accessibilityLabel(state.micActive ? "Stop listening" : "Talk")
-        .help("Talk (\u{2318}D), or \(state.listenHint.lowercasedFirst) from any app")
+        let on = state.micActive
+        return Image(systemName: "mic.fill").font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(on ? Theme.Strip.onPrimary : Theme.Strip.text)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(on ? Theme.Strip.primary : Color.white.opacity(0.08)))
+            .contentShape(Circle())
+            .modifier(MicPress(state: state))
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(!on ? "Talk" : state.handsFree ? "Stop listening" : "Done talking")
+            .accessibilityAction { state.micButtonTapped() }
+            .help(!on ? "Talk (\u{2318}D), or \(state.listenHint.lowercasedFirst) from any app"
+                : state.handsFree ? "Stop listening (\u{2318}D)" : "Send what you said (\u{2318}D)")
     }
 
     /// Speaking: a live waveform and the words as they come.
@@ -204,21 +209,24 @@ struct StripView: View {
         HStack(spacing: 10) {
             Waveform(level: model.micLevel)
             HStack(spacing: 1) {
-                Text(heardWords.isEmpty ? "Listening" : heardWords)
+                Text(!heardWords.isEmpty ? heardWords : state.hearing ? "Hearing you" : "Listening")
                     .font(.system(size: 13.5, weight: heardWords.isEmpty ? .regular : .medium))
                     .foregroundStyle(heardWords.isEmpty ? Theme.Strip.text3 : Theme.Strip.text)
                     .lineLimit(1).truncationMode(.head)
                 Caret()
             }
             Spacer(minLength: 6)
-            Button { state.micButtonTapped() } label: {
-                Text("\u{2318}D type").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Strip.text3)
+            Text(state.finishHint).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Strip.text3)
+                .fixedSize()
+            if state.micActive { micButton }
+            if state.listening {
+                Button("") { state.cancelListening() }
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                    .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut("d", modifiers: .command)
-            .accessibilityLabel("Type instead")
             if !notch.present { trailingControls }
         }
+        .padding(.trailing, 4)
         .frame(height: 34)
     }
 
@@ -284,6 +292,7 @@ struct StripView: View {
         default: break
         }
         if let t = state.current, !t.title.isEmpty { return t.title }
+        if !heardWords.isEmpty { return heardWords }  // what it heard, before the task has a title
         if !model.labelText.isEmpty { return model.labelText }
         return model.state == .thinking ? "Thinking" : "Working"
     }
@@ -341,6 +350,7 @@ struct StripView: View {
             let first = a.split(separator: "\n").first.map(String.init) ?? a
             return "Done: " + first
         }
+        if !heardWords.isEmpty { return "Done: " + heardWords }
         return "Done"
     }
 
@@ -651,7 +661,7 @@ struct StripView: View {
             if !state.draft.isEmpty {
                 Keycap(text: "\u{21A9}", onInk: true).transition(.opacity)
             }
-            Button { state.micButtonTapped() } label: {
+            Group {
                 ZStack {
                     Circle().fill(state.micActive ? Theme.Strip.primary : Color.white.opacity(0.08))
                     Circle().strokeBorder(state.micActive ? Color.clear : Theme.Strip.lineStrong, lineWidth: 0.75)
@@ -664,8 +674,10 @@ struct StripView: View {
                 .frame(width: 30, height: 30)
                 .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut("d", modifiers: .command)
+            .modifier(MicPress(state: state))
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { state.micButtonTapped() }
             .accessibilityLabel(state.micActive ? "Stop listening" : "Talk")
             .help("Talk (\u{2318}D), or hold \(state.companion.talk.display) from any app")
         }
@@ -1196,6 +1208,24 @@ struct ProgressDot: View {
 }
 
 /// A live waveform: bars that follow the microphone level.
+/// The mic button's press: it starts when the pointer goes down, so a hold
+/// can talk while it lasts (AppState.micButtonDown). ⌘D is a click.
+struct MicPress: ViewModifier {
+    let state: AppState
+    @GestureState private var down = false
+
+    func body(content: Content) -> some View {
+        content
+            .gesture(DragGesture(minimumDistance: 0).updating($down) { _, down, _ in down = true })
+            .onChange(of: down) { _, d in d ? state.micButtonDown() : state.micButtonUp() }
+            .background {
+                Button("") { state.micButtonTapped() }
+                    .buttonStyle(.plain).keyboardShortcut("d", modifiers: .command)
+                    .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+            }
+    }
+}
+
 struct Waveform: View {
     let level: Double
     var bars = 14
@@ -1205,7 +1235,7 @@ struct Waveform: View {
             HStack(spacing: 2) {
                 ForEach(0..<bars, id: \.self) { i in
                     let wave = (sin(t * 9 + Double(i) * 0.75) + 1) / 2
-                    let h = 3 + 15 * max(0.12, min(1, level)) * (0.35 + 0.65 * wave)
+                    let h = 3 + 15 * min(1, level * 1.6) * (0.35 + 0.65 * wave)
                     Capsule().fill(Theme.Strip.text).frame(width: 2, height: h)
                 }
             }

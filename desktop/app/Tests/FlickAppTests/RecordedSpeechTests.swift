@@ -47,13 +47,31 @@ private func shortRecording() throws -> URL {
     let mic = RecordedMicrophone(file: url)
     mic.pace = 0
     let s = rig(.pushToTalk, mic: mic)
-    s.startRecordedSpeech()
+    s.startRecordedSpeech(.key)
     #expect(s.listening || s.overlay.model.state == .thinking, "listening started")
     for _ in 0..<200 where s.listening { try await Task.sleep(for: .milliseconds(10)) }
     #expect(!s.listening, "the end of the recording lets go of the talk key")
     #expect(s.overlay.model.state == .thinking)
-    s.startRecordedSpeech()
+    s.startRecordedSpeech(.key)
     #expect(!s.listening, "once per launch: a reconnect does not play it again")
+}
+
+/// The mic button's path: nobody lets go of anything when the recording ends.
+@MainActor @Test func theButtonPathIsNotReleasedForTheApp() async throws {
+    let url = try shortRecording()
+    defer { try? FileManager.default.removeItem(at: url) }
+    let mic = RecordedMicrophone(file: url)
+    mic.pace = 0
+    let s = rig(.pushToTalk, mic: mic)
+    s.startRecordedSpeech(.click)
+    #expect(!s.listening, "a real click starts it")
+    s.recordedSpeechStarted = false
+    s.startRecordedSpeech(.button)
+    #expect(s.listening && s.recording?.oneRequest == true)
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(s.listening && mic.onFinished == nil, "no silence came after it yet: still listening")
+    #expect(TestAudio.talk(env: [:]) == .button && TestAudio.talk(env: ["FLICK_TEST_TALK": "click"]) == .click)
+    s.cancelListening()
 }
 
 @MainActor @Test func alwaysListeningKeepsTheMicrophoneOpenAfterTheRecording() async throws {

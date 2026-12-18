@@ -111,8 +111,24 @@ public final class FlickModel: ObservableObject {
     var flight: Flight?
     /// The flight in the air is the way home: on landing the cursor docks.
     var goingHome = false
-    /// When a parked cursor goes home (the last action's landing + linger).
+    /// When a parked cursor goes home (the last action's landing + linger),
+    /// once no task runs.
     var returnAt: Double?
+    /// A task runs, its planning and waiting included: the cursor rests where
+    /// it last acted and the next flight starts there. It goes home once,
+    /// `Theme.Cursor.taskEndLinger` after this turns off.
+    public var taskRunning = false {
+        didSet {
+            if taskRunning { idleSince = nil }
+            if oldValue, !taskRunning, away, flight == nil { returnAt = Self.now + Theme.Cursor.taskEndLinger }
+        }
+    }
+    /// A running task with nothing to show for this long (no label, no line)
+    /// is taken as over: the cursor is never left out.
+    static let strandedAfter = 15.0
+    var idleSince: Double?
+    /// Where the cursor settles after an action: beside what it clicked, not on it.
+    var rest: (point: CGPoint, at: Double)?
     var landing: [(Double, () -> Void)] = []
     var lastAdvance: Double = 0
     var lastStateChange: Double = 0
@@ -265,18 +281,29 @@ public final class FlickModel: ObservableObject {
     }
 
     /// The previewed line will not run (blocked, declined, timed out, stopped,
-    /// or dropped by the brain): the cursor goes home to the Strip instead of
-    /// staying parked on a target nothing acts on. No ripple.
+    /// or dropped by the brain). No ripple. While the task goes on the cursor
+    /// rests there for the next line; otherwise it goes home to the Strip.
     public func cancelPreview(pointer: CGPoint = .zero) {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
-        goHome()
+        if taskRunning {
+            flightRipples = false  // still in the air: it lands as nothing
+            if flight == nil { rest = (Self.beside(pose.tip), Self.now) }
+        } else {
+            goHome()
+        }
+    }
+
+    /// Off to the lower right, so the cursor does not cover what it clicked.
+    static func beside(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: p.x + Theme.Cursor.restOffset.width, y: p.y + Theme.Cursor.restOffset.height)
     }
 
     /// Back to the Strip (no ripple); docks on landing.
     public func goHome() {
         returnAt = nil
+        rest = nil
         flightRipples = false
         guard away || flight != nil else { return }
         if Theme.Motion.reduce || !visible {
@@ -300,6 +327,7 @@ public final class FlickModel: ObservableObject {
         flightRipples = true
         goingHome = false
         returnAt = nil
+        rest = nil
         away = true
         if Theme.Motion.reduce {
             pose.tip = target
@@ -370,7 +398,15 @@ public final class FlickModel: ObservableObject {
                 } else {
                     if flightRipples { clickRipple(at: f.end) }
                     returnAt = t + Theme.Cursor.linger
+                    if !previewing, holdUntil == nil { rest = (Self.beside(f.end), t + Theme.Cursor.restDelay) }
                 }
+            }
+        } else if let r = rest, away {
+            if t >= r.at {
+                let k = Theme.Motion.reduce ? 1 : 1 - exp(-dt / 0.09)
+                p.tip.x += (r.point.x - p.tip.x) * k
+                p.tip.y += (r.point.y - p.tip.y) * k
+                if hypot(r.point.x - p.tip.x, r.point.y - p.tip.y) < 0.2 { (p.tip, rest) = (r.point, nil) }
             }
         } else if !away {
             p.tip = home  // docked: follows the Strip, never the pointer
@@ -390,7 +426,13 @@ public final class FlickModel: ObservableObject {
         pose = p
         // Parked on a target: home once it has waited, unless a point is
         // held, the pen is drawing, a confirmation is up, or it is previewing.
-        if away, flight == nil, tracePath == nil, holdUntil == nil, confirm == nil, !previewing,
+        // While a task runs it waits where it is for the next step.
+        if taskRunning, state == .idle || state == .done {
+            if let since = idleSince { if t - since > Self.strandedAfter { taskRunning = false } } else { idleSince = t }
+        } else {
+            idleSince = nil
+        }
+        if away, flight == nil, tracePath == nil, holdUntil == nil, confirm == nil, !previewing, !taskRunning,
            let r = returnAt, t >= r {
             goHome()
         }

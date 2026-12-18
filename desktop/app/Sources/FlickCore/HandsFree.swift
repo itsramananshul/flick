@@ -129,6 +129,11 @@ public struct UtteranceDetector: Sendable {
         public var bargeInMinVoiceDBFS = -38.0
         /// Within an utterance a frame this much under the onset threshold still counts as voice.
         public var hangoverDB = 4.0
+        /// One request only: within an utterance, sound this much quieter than
+        /// the speech itself is the room (a café, a street), not more speech,
+        /// and one loud moment in the quiet does not start the wait again.
+        /// nil: any sound above the noise floor goes on counting.
+        public var belowSpeechDB: Double?
         /// The noise floor is the quietest frame of this long.
         public var floorWindowMs = 5_000
         /// Heard this long before anything can count as speech (the floor has a first measure).
@@ -137,6 +142,16 @@ public struct UtteranceDetector: Sendable {
         public var maxFloorDBFS = -30.0
 
         public init() {}
+
+        /// The mic button's one request. The brain joins no pieces here, so a
+        /// short pause inside a sentence is waited out a little longer.
+        public static var oneRequest: Tuning {
+            var t = Tuning()
+            t.endSilenceMs = 900
+            t.maxUtteranceMs = 110_000
+            t.belowSpeechDB = 14
+            return t
+        }
 
         var frameSamples: Int { sampleRate * frameMs / 1000 }
     }
@@ -162,6 +177,8 @@ public struct UtteranceDetector: Sendable {
     private var voicedRun = 0
     private var silentRun = 0
     private var utteranceMs = 0
+    /// How loud this utterance's speech is: follows its voiced frames, mostly the loud ones.
+    private var speechLevel = -120.0
 
     public init(tuning: Tuning = Tuning()) {
         self.tuning = tuning
@@ -222,8 +239,15 @@ public struct UtteranceDetector: Sendable {
         noteLevel(db)
         if inSpeech {
             utteranceMs += ms
-            let voiced = db >= threshold(speaking: false) - tuning.hangoverDB
-            silentRun = voiced ? 0 : silentRun + ms
+            var voiced = db >= threshold(speaking: false) - tuning.hangoverDB
+            if let below = tuning.belowSpeechDB {
+                voiced = voiced && db >= speechLevel - below
+                if voiced { speechLevel += (db - speechLevel) * (db > speechLevel ? 0.3 : 0.02) }
+                // Speech going on takes the quiet back in a few frames; a clink does not.
+                silentRun = voiced ? max(0, silentRun - 5 * ms) : silentRun + ms
+            } else {
+                silentRun = voiced ? 0 : silentRun + ms
+            }
             if silentRun >= tuning.endSilenceMs || utteranceMs >= tuning.maxUtteranceMs {
                 inSpeech = false
                 silentRun = 0
@@ -246,6 +270,7 @@ public struct UtteranceDetector: Sendable {
         silentRun = 0
         let prerollFrames = max(1, (tuning.prerollMs + onset) / ms)
         let preroll = Array(history.suffix(prerollFrames).joined())
+        speechLevel = history.suffix(prerollFrames).map(Self.dbfs).max() ?? db
         utteranceMs = preroll.count * 1000 / tuning.sampleRate
         history.removeAll()
         return [.started(preroll: preroll)]

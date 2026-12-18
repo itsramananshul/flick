@@ -72,6 +72,11 @@ REWARM_EVERY_S = 20.0
 # recording has claimed after this long is dropped: the user is still
 # talking, or the recording was thrown away.
 SPECULATION_MAX_S = 6.0
+# The words on the strip while the user speaks (feed_partial): how much new
+# audio between two runs, and how much of a long recording each one covers
+# (the strip shows the last words; a whole minute would take seconds).
+PARTIAL_EVERY_S = 0.6
+PARTIAL_TAIL_S = 15
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
@@ -349,6 +354,9 @@ class Session:
         self.fresh_after = None
         self.capture = None
         self.transcription = None
+        self.partial_job = None  # transcribing what was said so far (feed_partial)
+        self.partial_at = 0  # bytes of the recording the last one covered
+        self.partial_cost = 0.0  # seconds it took
         # Always listening: pieces of one sentence said with pauses, before a
         # task starts (audio/utterance.py), acted on by `sentence_job`.
         self.sentence = HeldSpeech()
@@ -648,6 +656,7 @@ class Session:
                 self.rewarm()  # the user started to speak: the planner is ready when they stop
             self.audio.extend(payload)
             self.feed_early(payload)
+            self.feed_partial()
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
@@ -725,6 +734,47 @@ class Session:
         if self.spec is not None and self.spec.source is self.early and not self.early.valid:
             self.drop_spec()  # they went on talking: what was planned is not the request
 
+    # ------------------------------------------------------ the words, as they are said
+    async def show_heard(self, text, final):
+        """The user's words for the strip: partial while they speak, then the
+        request as it was understood. Only for a client that shows them.
+        Partial and empty: sound, but no words in it so far."""
+        if (text or not final) and "talk.transcript" in self.capabilities:
+            await self.emit("live.transcript", role="user", text=text[-400:], final=final)
+
+    def feed_partial(self):
+        """Transcribe what was said so far every PARTIAL_EVERY_S of new audio,
+        one run at a time, and only with speech-to-text that stays on this
+        computer. In a pause the early transcript does it (early_ready)."""
+        early = self.early
+        if early is None or early.valid or "talk.transcript" not in self.capabilities:
+            return
+        if self.partial_job is not None and not self.partial_job.done():
+            return
+        if len(self.audio) < self.partial_at:  # a new recording
+            self.partial_at = 0
+        if len(self.audio) - self.partial_at < 48000 * max(PARTIAL_EVERY_S, 3 * self.partial_cost):
+            return
+        self.partial_at = len(self.audio)
+        try:
+            self.partial_job = asyncio.get_running_loop().create_task(
+                self.partial(bytes(self.audio[-48000 * PARTIAL_TAIL_S :]), early)
+            )
+        except RuntimeError:
+            return  # no event loop (unit tests)
+
+    async def partial(self, pcm, early):
+        try:
+            text = ""
+            if heard_speech(pcm, 24000):
+                t0 = time.monotonic()
+                text = await early.stt.transcribe(pcm, 24000)
+                self.partial_cost = time.monotonic() - t0
+            if self.early is early:  # still the same recording
+                await self.show_heard(self.as_request(text), False)
+        except Exception as exc:
+            log(f"partial transcript skipped: {type(exc).__name__}")
+
     # ------------------------------------------------------ planning early
     def as_request(self, heard):
         """A transcript as the request it is: noise tags and filler sounds
@@ -768,6 +818,10 @@ class Session:
         """The early transcript is ready and the recording still runs: start
         planning it now. The model's reply is held (providers/held.py) until
         start() gets the same words from the finished recording."""
+        with suppress(Exception):
+            job = asyncio.get_running_loop().create_task(self.show_heard(self.as_request(heard), False))
+            self._spec_drops.add(job)  # kept until it is done
+            job.add_done_callback(self._spec_drops.discard)
         try:
             if self.spec is not None:
                 return
@@ -1037,8 +1091,12 @@ class Session:
             )
             if not text:
                 if not hands_free:  # a cough or a click between utterances is not news
-                    await self.emit("error", code="audio", message="No speech heard")
+                    spoke = heard_speech(pcm, 24000)
+                    message = "I didn't catch that. Say it again" if spoke else "I didn't hear anything"
+                    await self.emit("error", code="audio", message=message)
                 return
+            if not (hands_free and is_fragment(text)):
+                await self.show_heard(text, True)
             failure = "Speech recognized. Task did not start."
             if is_stop(text):
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
@@ -1140,6 +1198,10 @@ class Session:
                 hands_free = d.get("hands_free", False)
                 if not isinstance(hands_free, bool):
                     raise ValueError("invalid hands_free flag")
+                if d.get("cancel") is True:  # Esc on the strip: nothing is transcribed
+                    self.audio_overflow = False
+                    self.drop_audio()
+                    return
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.drop_audio()

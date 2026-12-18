@@ -499,7 +499,10 @@ What these runs found, now fixed:
 ### Spoken, through the real speech path
 
 `FLICK_TEST_AUDIO=<file>` now feeds a recording to the Mac app in place of
-the microphone (push to talk lets go when it ends). Each command below was
+the microphone. `FLICK_TEST_TALK` says how it is started: `button` (the
+default, the app presses its own microphone button and has to find the end of
+speech itself), `click` (waits for a real click on the button) or `key` (a
+held talk key, let go when the recording ends, as in the runs below). Each command below was
 made with `say`, converted to a 16 kHz mono WAV, and heard by the local
 Parakeet v3 model (English) in the real dev build, throwaway Chrome, the
 ChatGPT planner, Full access, push to talk. Times count from letting go.
