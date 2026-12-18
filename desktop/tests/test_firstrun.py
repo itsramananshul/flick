@@ -306,7 +306,7 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
 
     async def run():
         async with _session(Config(provider="fake:demo", decider="local"), mode) as (ws, s):
-            await _send(ws, "input.text.append", text="hi")
+            await _send(ws, "input.text.append", text="tidy this up")
             async with asyncio.timeout(5):
                 while True:
                     ev = json.loads(await ws.recv())
@@ -317,7 +317,7 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
                         break
             # The MCP/control path and a per-task provider override are refused too.
             with pytest.raises(DryRunOnly):
-                await s.call("run_task", text="hi", mode=mode)
+                await s.call("run_task", text="tidy this up", mode=mode)
             assert s.job is None and s.mode == mode
 
     asyncio.run(run())
