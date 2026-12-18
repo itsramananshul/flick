@@ -1,3 +1,5 @@
 .DS_Store
 # Local test captures; the published ones are in docs/screenshots
 /shots/
+# Python caches of scripts/
+__pycache__/
