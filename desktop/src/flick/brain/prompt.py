@@ -473,14 +473,21 @@ def commands_shown(confirmed: list[str], said: list[tuple[int, str]] | None = No
     it redid the sum with 20, could not see that this redo had started
     after the correction, and did it all again (51 commands for 19). In
     another app that is text typed or a message sent twice.
+
+    A long task: at most SAID_COMMANDS commands are shown, with a count of
+    the ones left out, and words said before the shown ones are kept in
+    front of them, so the planner never loses the words with their place.
     """
     marks = [(at, text) for at, text in said or [] if 0 < at <= len(confirmed)]
     if not marks:
         return ["Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none")]
     start = max(0, len(confirmed) - SAID_COMMANDS)
-    parts = [f"({start} earlier commands not shown)"] if start else []
+    parts = [f"({start} earlier commands of this task ran and are not shown)"] if start else []
+    # Words whose place is among the commands no longer shown stay, in front:
+    # everything listed then ran after them.
+    parts.extend(f"[before the commands shown here the user said: {text[:200]!r}]" for at, text in marks if at < start)
     for i in range(start, len(confirmed) + 1):
-        parts.extend(f"[here the user said: {text[:200]!r}]" for at, text in marks if max(at, start) == i)
+        parts.extend(f"[here the user said: {text[:200]!r}]" for at, text in marks if at == i and at >= start)
         if i < len(confirmed):
             parts.append(confirmed[i])
     return [

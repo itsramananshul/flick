@@ -1020,7 +1020,34 @@ def test_the_planner_sees_which_commands_ran_before_and_after_a_correction():
     assert "Confirmed commands: " + "; ".join((before + after)[-12:]) in quiet
     # A very long task: the newest commands, and how many are left out.
     long = ctx(before * 5 + after, [(80, "and one more")])
-    assert "(42 earlier commands not shown)" in long and "[here the user said: 'and one more']" in long
+    assert "(42 earlier commands of this task ran and are not shown)" in long
+    assert "[here the user said: 'and one more']" in long
+
+
+def test_words_said_more_than_sixty_commands_ago_stay_in_the_prompt():
+    """A long task: the place of the words has scrolled out of the list.
+    The words stay, in front of the commands shown, which all ran after
+    them, and the planner is told that earlier commands are not shown."""
+    from flick.brain.prompt import SAID_COMMANDS, build_context
+    from flick.types import Frame
+
+    frame = Frame(b"\xff\xd8jpeg", 1280, 800, 0.0)
+    before = [f'press #{i} "b{i}" (ok)' for i in range(10)]
+    after = [f'press #{i} "a{i}" (ok)' for i in range(SAID_COMMANDS + 15)]
+    c = build_context(
+        task="t", frame=frame, turn=9, max_turns=40, held="none", confirmed=before + after, feedback=[],
+        said=[(10, "No, make the first number 20."), (40, "and add 100 at the end")],
+    )
+    line = next(l for l in c.splitlines() if l.startswith("Confirmed commands, in order"))
+    assert "(25 earlier commands of this task ran and are not shown)" in line
+    first = "[before the commands shown here the user said: 'No, make the first number 20.']"
+    assert first in line and line.index(first) < line.index('press #15 "a15" (ok)')
+    assert 'press #14 "a14" (ok)' not in line and '"b9"' not in line
+    # Words whose place is still in the list are marked there.
+    here = "[here the user said: 'and add 100 at the end']"
+    assert line.index('press #29 "a29" (ok)') < line.index(here) < line.index('press #30 "a30" (ok)')
+    assert line.count("the user said") == 2 and line.rstrip().endswith(f'press #{SAID_COMMANDS + 14} "a{SAID_COMMANDS + 14}" (ok)')
+    assert "never run those again" in c
 
 
 def test_a_correction_said_mid_task_is_marked_in_the_next_prompt_after_what_ran_before_it():
