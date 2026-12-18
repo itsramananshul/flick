@@ -1,10 +1,6 @@
 //! X11 backends (Linux only): the window list, full-screen capture from the
 //! root window, Private-mode capture from the target's own window pixmaps
 //! (Composite), XTest input for drive mode and the XInput2 monitor.
-//!
-//! Never run on real Linux by its author: built and cross-checked from macOS
-//! (`cargo check --target x86_64-unknown-linux-gnu`); the Xvfb end-to-end test
-//! (`clients/linux/scripts/e2e.sh`) exercises it on a Linux runner.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -886,10 +882,22 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
                     _ => None,
                 };
                 if let Some((kind, detail, source)) = raw
-                    && let Some(u) = monitor::from_raw(kind, detail, source, &escape, &xtest, t)
-                    && tx.send(monitor::Signal::User(u)).is_err()
+                    && let Some(mut u) = monitor::from_raw(kind, detail, source, &escape, &xtest, t)
                 {
-                    return; // the session ended
+                    // Raw valuators can be relative mouse deltas or absolute
+                    // tablet units. Use root pixels for both physical and
+                    // XTest motion so the arbiter can subtract Flick's jumps.
+                    if kind == monitor::XI_RAW_MOTION
+                        && let Ok((x, y)) = x.pointer()
+                    {
+                        u.kind = flick_client_core::safety::UserEventKind::MouseMoveTo {
+                            x: x.into(),
+                            y: y.into(),
+                        };
+                    }
+                    if tx.send(monitor::Signal::User(u)).is_err() {
+                        return; // the session ended
+                    }
                 }
             }
         })
