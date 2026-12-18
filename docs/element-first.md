@@ -509,9 +509,11 @@ Not checked: a spoken command. The Mac app has no test-audio input
   is being planned is not done.
 - **Windows**: ChatGPT through Codex is sometimes slow to start a turn on
   the live desktop (16 to 45 s) and not when the same request is replayed;
-  the cause is not found. The Rust line parser has the empty-name
-  change but was not compiled on the Mac; the Windows client ignores the
-  new `ack` flag, so its strip still shows the start line after a task.
+  the cause is not found. The Rust line parser's empty-name change is
+  compiled and tested on Windows, and the Windows strip drops the `ack`
+  start line once a task is over. The Windows client does not send
+  `changed_rect`, so there every change counts when the brain decides
+  whether a "play N moves" turn's arrows moved anything.
 - **The Mac client does not answer `ax.hit`**, so a pixel click on a Mac
   close button the table leaves out is still scored by the click alone.
 
