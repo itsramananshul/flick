@@ -1693,6 +1693,8 @@ class Session:
         line = instant.acknowledgement(text)
         if line and self.mode != "guide":
             job = asyncio.get_running_loop().create_task(self.emit("say", text=line, ack=True))
+            if self.telemetry is not None:
+                self.telemetry.event("ack")  # when it was said, for the time from request to first word
             self._acks.add(job)
             job.add_done_callback(self._acks.discard)
 
