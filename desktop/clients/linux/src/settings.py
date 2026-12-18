@@ -23,6 +23,25 @@ from gi.repository import Gio
 os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH",""), *(str(Path.home()/d) for d in
     (".local/bin",".bun/bin",".cargo/bin",".opencode/bin",".npm-global/bin",".local/share/pnpm"))])
 CONFIG = Path(GLib.get_user_config_dir()) / "flick" / "desktop.json"
+STARTUP = CONFIG.parent.parent / "autostart" / "flick.desktop"
+
+
+def set_startup(enabled):
+    if not enabled:
+        STARTUP.unlink(missing_ok=True)
+        return
+    path = os.environ["APPIMAGE"]
+    if not os.path.isabs(path) or any(c in path for c in "\r\n"):
+        raise ValueError("Move Flick to your Applications folder and reopen it.")
+    # Exec uses desktop-entry quoting followed by field-code expansion.
+    escaped = re.sub(r'([\\`"$])', lambda m: chr(92) + m[1], path).replace("%", "%%")
+    entry = GLib.KeyFile()
+    for key, value in (("Type", "Application"), ("Name", "Flick"), ("Exec", '"' + escaped + '"')):
+        entry.set_string("Desktop Entry", key, value)
+    STARTUP.parent.mkdir(parents=True, exist_ok=True)
+    entry.save_to_file(str(STARTUP))
+
+
 AGENTS = {
     "chatgpt": ("ChatGPT", "OpenAI", "codex", ["login", "status"]),
     "claude-code": ("Claude Code", "Anthropic", "claude", ["auth", "status"]),
@@ -223,12 +242,15 @@ class Preferences(Gtk.Window):
         self.agent = Gtk.ComboBoxText()
         self.spec = prefs.get("provider", "")
         vendor, _, model = self.spec.partition(":")
+        self.statuses = {}
+        self.scan_id = 0
+        self.agent.append("choose", "Choose an agent…")
         for key, (title, company, *_) in AGENTS.items():
             self.agent.append(key, f"{title}  ·  {company}")
         self.agent.append(CUSTOM, "Your own endpoint")
         if vendor and vendor not in AGENTS and vendor != CUSTOM:
             self.agent.append(vendor, recipient(self.spec, ""))
-        self.agent.set_active_id(vendor or "chatgpt")
+        self.agent.set_active_id(vendor or "choose")
         self.model = field("Default model", model)
         self.endpoint = field("https://…/v1", prefs.get("endpoint",""))
         self.key = field("API key · leave blank to keep saved key")
@@ -240,11 +262,17 @@ class Preferences(Gtk.Window):
         self.endpoint.connect("changed", self.change)
         agents = self.add_page("Agent")
         self.disclosure = label("", "hint", 62)
-        pack(agents, self.agent, self.model, self.custom, self.disclosure)
+        self.help = label("", "hint", 62)
+        self.help.set_selectable(True)
+        self.docs = action("How to install Codex", self.open_docs)
+        pack(agents, self.agent, self.help, self.docs, self.model, self.custom, self.disclosure)
         self.found = column(6)
         pack(agents, self.found, action("Scan again", self.scan))
         self.scan()
         safety = self.add_page("Safety")
+        self.autostart = Gtk.CheckButton(label="Start Flick when I sign in")
+        self.autostart.set_active(STARTUP.exists())
+        self.autostart.set_sensitive(bool(os.environ.get("APPIMAGE")))
         self.mode = Gtk.ComboBoxText()
         self.mode.append("drive", "Drive · click and type")
         self.mode.append("guide", "Guide · point only")
@@ -252,7 +280,7 @@ class Preferences(Gtk.Window):
         self.full = Gtk.CheckButton(label="Full access · skip confirmation questions")
         self.full.set_active(prefs.get("full", False))
         pack(safety, label("Flick can see your screen and use your keyboard and mouse.", width=62),
-             self.mode, self.full, label("Auto asks before risky steps. Both modes keep the safety rules. "
+             self.mode, self.full, self.autostart, label("Auto asks before risky steps. Both modes keep the safety rules. "
              + ("Wayland cannot pause on mouse or keyboard input. Use Stop or your portal stop shortcut. "
                 "Choose the primary screen. " + ("" if layer else "This desktop uses a regular window without a cursor overlay.")
                 if wayland else "Move the mouse or type to pause. Press Esc twice to stop."), "hint", 62))
@@ -305,8 +333,39 @@ class Preferences(Gtk.Window):
         else:
             self.heading.set_text(title)
 
+    def open_docs(self):
+        try:
+            subprocess.Popen(["xdg-open", "https://developers.openai.com/codex/cli/"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env=clean_env())
+        except OSError:
+            self.note.set_text("Visit developers.openai.com/codex/cli/ in your browser.")
+
+    def instructions(self, key):
+        if key == "choose":
+            return "Select an installed agent or your own endpoint. For ChatGPT, install Codex, run codex login in Terminal, then scan again."
+        if key not in AGENTS:
+            return ""
+        name, _, tool, _ = AGENTS[key]
+        state = self.statuses.get(key)
+        if not state:
+            return "Checking " + name + "…"
+        missing = state == "Not installed"
+        if not missing and "Not signed in" not in state and "API key only" not in state:
+            return ""
+        if key == "chatgpt":
+            return ("Install Codex, then run " if missing else "Run ") + "codex login in Terminal, sign in with ChatGPT and scan again."
+        return ("Install " + name + ". " if missing else "") + "Run " + tool + " in Terminal, sign in and scan again."
+
     def change(self, *_):
         key = self.agent.get_active_id()
+        message = self.instructions(key)
+        self.help.set_text(message)
+        self.help.set_visible(bool(message))
+        self.docs.set_visible(bool(message) and key in ("choose","chatgpt"))
+        self.model.set_visible(not message)
+        self.disclosure.set_visible(not message)
+        self.next.set_sensitive(not message)
         self.custom.set_visible(key == CUSTOM)
         try:
             name = recipient(key, self.endpoint.get_text())
@@ -315,6 +374,10 @@ class Preferences(Gtk.Window):
         self.disclosure.set_text(f"During tasks, Flick sends requests, screen images and controls to {name}.")
 
     def scan(self):
+        self.scan_id += 1
+        scan_id = self.scan_id
+        self.statuses = {}
+        self.change()
         for w in self.found.get_children():
             w.destroy()
         self.found.add(label("Looking for installed agents…", "hint"))
@@ -322,26 +385,29 @@ class Preferences(Gtk.Window):
         def worker():
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 results = dict(pool.map(inspect_cli, AGENTS.items()))
-            GLib.idle_add(self.scanned, results)
+            GLib.idle_add(self.scanned, results, scan_id)
         threading.Thread(target=worker, daemon=True).start()
 
-    def scanned(self, results):
-        if not self.get_visible():
+    def scanned(self, results, scan_id):
+        if not self.get_visible() or scan_id != self.scan_id:
             return
         for w in self.found.get_children():
             w.destroy()
-        missing = []
+        self.statuses = results
+        if self.agent.get_active_id() == "choose":
+            ready = [k for k in results if not self.instructions(k)]
+            if len(ready) == 1:
+                self.agent.set_active_id(ready[0])
+        self.change()
         for key, status in results.items():
             title = AGENTS[key][0]
             if status == "Not installed":
-                missing.append(title)
                 continue
             pack(self.found, action(title+"  ·  "+status, lambda k=key: self.agent.set_active_id(k)))
         others = [b for b in OTHERS if shutil.which(b)]
         if others:
             pack(self.found, label("Detected, unsupported here: " + ", ".join(others), "hint"))
-        if missing:
-            pack(self.found, label("Not installed: " + ", ".join(missing), "hint", 62))
+
         self.found.show_all()
 
     def cancel(self):
@@ -354,6 +420,8 @@ class Preferences(Gtk.Window):
         vendor, model = self.agent.get_active_id(), self.model.get_text().strip()
         endpoint = self.endpoint.get_text().strip()
         try:
+            if message := self.instructions(vendor):
+                raise ValueError(message)
             if model and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/#-]*", model):
                 raise ValueError("Check the model name.")
             if vendor == CUSTOM:
@@ -377,8 +445,10 @@ class Preferences(Gtk.Window):
                           (endpoint == prefs.get("endpoint") and prefs.get("keyed"))),
                           controls=self.controls.get_active(), full=self.full.get_active(),
                           mode=self.mode.get_active_id(), always=self.always.get_active(), mic=self.mic.get_active_id())
+            if self.autostart.get_sensitive():
+                set_startup(self.autostart.get_active())
             save(values)
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError, GLib.Error) as e:
             if self.initial: self.page("Agent")
             self.note.set_text(str(e))
             return

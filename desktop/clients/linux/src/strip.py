@@ -47,7 +47,9 @@ CSS += b"""
 #hint {color:#a1a1a6;}
 #paper #hint {color:#525252;}
 #notice, #paper #notice {color:#db4545;}
+#paper #primary:disabled, #paper #primary:disabled label {background:#dedee2; color:#67676c;}
 menu, menuitem {background:#242426;}
+#paper menu, #paper menu * {color:#f5f5f7;}
 menuitem:hover {background:#505052;}
 check {background:#aaa; border:1px solid #777;}
 check:checked {background:#4c82f7; -gtk-icon-source:none;}
@@ -204,11 +206,31 @@ class Strip:
         self.generation = 0
         self.mic = False
         self.show("idle")
+        screen.connect("size-changed", self.reposition)
+        screen.connect("monitors-changed", self.reposition)
         if wayland:
             self.show("error", "Use Stop to interrupt. Wayland can’t auto-pause." if layer
                       else "Regular window. Use Stop to interrupt.")
         if prefs.get("always"):
             GLib.idle_add(self.toggle_mic)
+
+    def reposition(self, *_):
+        global monitor, area, scale
+        current = display.get_primary_monitor() or display.get_monitor(0)
+        if not current:
+            return
+        monitor = current
+        area = monitor.get_workarea()
+        scale = monitor.get_scale_factor()
+        if layer:
+            layer.set_monitor(self.win, monitor)
+            layer.set_monitor(self.cursor.win, monitor)
+        elif not wayland:
+            self.win.move(area.x + (area.width-self.win.get_size()[0])//2, area.y)
+        home = (area.x + area.width / 2 - px(188), area.y + px(22))
+        if self.cursor.dest == self.cursor.home:
+            self.cursor.pos = self.cursor.dest = home
+        self.cursor.home = home
 
     def toggle_mic(self):
         if self.mic:
