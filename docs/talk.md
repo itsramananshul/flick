@@ -250,6 +250,20 @@ command replaces the task, anything else is ignored.
   twice, and a planner that takes 5 s per call: the words keep coming and
   "stop" cancels that call within 0.3 s of being recognised.
 
+## After a pause
+
+A task the user started stops when they move the mouse or press a key, press
+Esc or say "stop", and the label is `Paused`: the strip says "Paused. Say or
+type go on to continue". For as long as the label stays `Paused`, however
+long, "go on", "continue", "carry on" and "keep going" (said or typed, with
+or without "Flick") continue that task: the same task starts again and the
+planner is told which lines ran before the pause, so it looks at the screen
+and goes on from where the task stands. "Stop" or "never mind" ends the
+paused task (label `Listening`), a new request starts as usual, and either
+way the pause is over: "go on" is ordinary talk again. While the computer
+plays sound only "Flick, go on" continues, and the strip shows the hint.
+A task the user did not start here, and Guide mode, are not continued.
+
 ## For the Windows client
 
 - Declare `talk.continuous` only once `LiveTranscript` in
@@ -265,3 +279,6 @@ command replaces the task, anything else is ignored.
 - Speech detection on the client, an utterance ends after about 0.7 s of
   quiet; frames and `input.audio.end {"hands_free": true}` as above.
 - Show the three states and the partial words.
+- "Go on" after a pause needs nothing from the client: keep showing the
+  `Paused` line while the label is `Paused`, and send what is said or typed
+  as always.
