@@ -85,30 +85,29 @@ def test_giving_up_aloud_is_tried_another_way_first():
 
 def test_what_is_not_there_is_tried_another_way():
     unsure = 'done "unconfirmed: the date is not on the page"\n'
-    brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "there"\n'])
+    brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "ok"\n', 'done "there"\n'])
     result = asyncio.run(brain.run("insert the date"))
     assert (result.status, result.summary) == ("done", "there")
 
 
-def test_a_done_written_on_the_result_needs_no_look_of_its_own():
-    """What to check goes along with the picture of the result."""
-    brain, provider = live(["press cmd+v\n", "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n'])
+def test_a_replaced_title_is_put_back_and_looked_at_again():
+    brain, provider = live(
+        ['press cmd+v\n', 'done "added"\n', "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n', 'done "added"\n']
+    )
     result = asyncio.run(brain.run("add it"))
-    assert (result.status, len(provider.calls)) == ("done", 3)
-    assert [c["images"] for c in provider.calls] == [1, 2, 2]
-    assert all("check this screen before you write done" in c["messages"][1].content for c in provider.calls[1:])
+    assert result.status == "done"
+    assert [c["images"] for c in provider.calls] == [1, 1, 2, 1, 2]
 
 
-def test_an_open_turn_is_not_sent_the_first_picture_again():
-    brain, provider = live(["press cmd+v\n", 'done "added"\n'])
-    provider.thread_id = "t1"
-    asyncio.run(brain.run("add it"))
-    assert [c["images"] for c in provider.calls] == [1, 1]
-    brain, provider = live(["press cmd+v\n", "press cmd+v\n", 'done "added"\n'])
-    threads = iter(["t1", "t1", "t2", "t2", "t2", "t2"])
-    brain._thread = lambda: next(threads)  # dropped and started anew: it never saw that picture
-    asyncio.run(brain.run("add it"))
-    assert [c["images"] for c in provider.calls] == [1, 1, 2]
+def test_clicks_on_the_fields_of_a_form_are_not_an_edit_of_a_document():
+    brain, _ = live(['done "x"\n'])
+    field = {"role": "field", "x": 0, "y": 0, "w": 90, "h": 20}
+    page = {"role": "document", "x": 0, "y": 0, "w": 900, "h": 900}
+    brain.table = SimpleNamespace(elements={1: page, 2: field, 3: {**field, "role": "checkbox", "y": 40}})
+    brain._turn_actions = ["click 10 10", 'type "Maya"', "click 10 50"]
+    assert brain._unseen() and not brain._changes_content()
+    brain._turn_actions = ["click 10 10", "click 500 500"]
+    assert brain._changes_content(), "one landed on the page itself"
 
 
 def test_a_click_proves_nothing_about_what_came_of_it():

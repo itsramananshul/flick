@@ -20,9 +20,14 @@ that work, and what each client has to provide. Nothing here names an app.
 - **Nobody looked yet** (`Brain._result_unseen`, `UNSEEN_LOOK`). A `done` in
   the same step as a click, a listed control, Return or typing no field read
   back is taken only after the next screen, whatever was clicked; only a
-  request that is that one step is done when the screen changed. A `done`
-  written on its own was written on the result, and what to check went along
-  with that picture (`CHECK_FIRST`), so it costs no extra step.
+  request that is that one step is done when the screen changed. Clicks on
+  the listed fields of a form are no edit of a document: a `done` written on
+  its own after them needs no further look. For an edit the separate look
+  stays: asked in advance, together with the picture of the result, the model
+  missed a replaced title in 8 of 8 runs; asked afterwards in none of 7.
+- **An element without a name** is pressed by its number, also when the model
+  adds the name it read off the picture (`given_name`). The gate reads that
+  name too.
 - **A result is traced back** (`Brain._new_result`, `RESULT_LOOK`). When the
   task entered numbers and the reply reports one that was neither asked nor
   entered (a sum, a conversion, a total), the model first goes through the

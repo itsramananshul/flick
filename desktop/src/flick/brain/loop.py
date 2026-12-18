@@ -37,6 +37,7 @@ from ..commands import (
     LineParser,
     Rejected,
     coordinate_space,
+    element_is_named,
     element_name,
     element_describe,
     element_is_named,
@@ -197,6 +198,22 @@ def named_times(text: str) -> list[float | None]:
             n = float(word)
         out.append(None if n is None else n * unit)
     return out
+
+
+NAMED_PRESS = re.compile(r'^\s*(?:press|click|select)\s+#(\d+)\s*:?\s*"(.+)"\s*$', re.I)
+
+
+def given_name(line: str, elements: dict[int, dict]) -> str | None:
+    """The name a line gives an element the list shows without one: the model
+    read it off the picture. There is no name it could contradict, so the
+    line is not refused for it. None when another element has that name."""
+    m = NAMED_PRESS.match(line)
+    el = elements.get(int(m[1])) if m else None
+    if not isinstance(el, dict) or element_name(el) or str(el.get("value") or "").strip():
+        return None
+    if any(isinstance(o, dict) and element_is_named(o, m[2]) for o in elements.values()):
+        return None
+    return m[2]
 
 
 def wait_ms(line: str) -> int | None:
@@ -389,14 +406,6 @@ UNSEEN_LOOK = (
     "nothing: does this screen show what the task asks for (the page that should open is open, the video plays, the "
     "form says it was saved)? If so, reply with done alone. If it is still loading, wait. If it did not happen, do it "
     "now."
-)
-# Sent with each new picture after a change, so a done written on it needs no
-# look of its own: the same questions as FINAL_LOOK, one turn earlier.
-CHECK_FIRST = (
-    "If the task is complete now, check this screen before you write done: everything asked for is there, the right "
-    "thing in the right place, count and colour, and nothing the user had before your first change (text, a heading, "
-    "a shape, a layer) is gone or replaced. If something is, undo until it is back and do it again in the right "
-    "place. What the screen does not show did not happen; if you cannot tell, write done \"unconfirmed: \" and what."
 )
 AFTER_REJECTED = "The lines after the rejected one did not run either. Go on from that step."
 # How near an action point a change must be to count as its effect (frame px).
@@ -851,9 +860,6 @@ class Brain:
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
         self._turn_rejected: list[str] = []  # action lines of this turn that could not run as written
         self._looking = False  # this turn is shown what the last one drew
-        self._before_sent = False  # this turn shows the planner `_before`
-        self._before_thread = ""  # the open turn that was shown it, and still has it (PlanTask)
-        self._checks_now = False  # this turn was planned on the result, with what to check (CHECK_FIRST)
         self._before: Frame | None = None  # the screen before the first change (since the last `open`)
         self._edited = False  # a change to what the user has open that no look has checked yet
         self._ever_edited = False
@@ -2367,15 +2373,7 @@ class Brain:
             self._settings_at_start = self._settings_in_front()
         table = self.table
         if self._before is None:
-            self._before, self._before_sent, self._before_thread = frame, False, ""
-        # The result of a change is in front of the model with what to check:
-        # a done it writes now has compared. An open turn still has the first
-        # picture; anywhere else it goes along again.
-        self._checks_now = self._edited and not self._show_before and not self.cfg.guide
-        if self._checks_now:
-            self.feedback.append(CHECK_FIRST)
-            self._want_picture = True
-            self._show_before = not (self._before_thread and self._before_thread == self._thread())
+            self._before = frame
         before, self._show_before = (self._before if self._show_before else None), False
         if (why := self._app_check()) and not self._told_not_in_front:
             self._told_not_in_front = self._want_picture = True
@@ -2386,7 +2384,6 @@ class Brain:
             )
         picture = self._picture(table)
         self._want_picture = False
-        self._before_sent = self._before_sent or (picture and self._before is frame) or before is not None
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -2486,12 +2483,16 @@ class Brain:
             **({"lane": lane} if lane else {}),
         )
 
+        named: dict[int, tuple[str, str]] = {}  # by line: as written, and the name it gave an element without one
         waits: dict[int, int] = {}  # by line: what a `wait` over the grammar's limit asked for
 
         def own_spelling(line: str) -> str:
             # Models ask for 15 or 20 s while a page loads. Refused, nothing
             # was waited for and a turn was lost (8 of 8 runs on Windows).
             if (ms := wait_ms(line)) is None:
+                if table and (name := given_name(line, table.elements)):
+                    named[parser.count] = (line.strip(), name)
+                    return line[: line.index('"')]
                 return plain_press(line)
             if ms > MAX_WAIT_MS:
                 waits[parser.count] = ms
@@ -2594,6 +2595,10 @@ class Brain:
                     if p.raw.split() and p.raw.split()[0].lower() not in SAYS_OR_LOOKS:
                         self._turn_rejected.append(p.raw)
                     continue
+                if p.index in named and isinstance(p.args.get("element"), dict):
+                    # The gate reads that name too: "Delete" off the picture is as risky as off the list.
+                    raw, name = named[p.index]
+                    p = replace(p, raw=raw, args={**p.args, "element": {**p.args["element"], "label": name}})
                 if p.verb == "wait" and p.index in waits:
                     p = replace(p, args={**p.args, "ms": waits[p.index]})
                 if self._turn_rejected and p.verb in MUTATING:
@@ -2931,10 +2936,6 @@ class Brain:
         typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
         return clicks > 1 or (clicks == 1 and (typed > self._types_read or self._off_list()))
 
-    def _thread(self) -> str:
-        """The open turn this task is planned on; "" when each step starts anew."""
-        return str(getattr(self.provider, "thread_id", "") or "")
-
     def _result_unseen(self) -> bool:
         """The turn that wrote done also took a step whose effect only the
         next screen shows: a click, a listed control, Return, or typing no
@@ -2967,8 +2968,9 @@ class Brain:
         a page's links and switches are not: their effect is in the list."""
         if self.cfg.dry_run or self.cfg.guide:
             return False
-        if self._unseen():
-            return True
+        points = self._action_points(self._turn_actions)
+        if self._unseen() and not (points and self._listed(points)):
+            return True  # several clicks, all on listed controls, fill in a form: no document is touched
         elements = self.table.elements if self.table is not None else {}
         writing = any(el.get("focused") and el.get("role") in DOCUMENT_ROLES for el in elements.values())
         for line in self._turn_actions:
@@ -2988,13 +2990,17 @@ class Brain:
     def _off_list(self) -> bool:
         """This turn's one click landed where this turn's list has no control."""
         points = self._action_points(self._turn_actions)
-        if self.table is None or not points:
+        return self.table is not None and bool(points) and not self._listed(points[-1:])
+
+    def _listed(self, points: list) -> bool:
+        """Every point is on a control of this turn's list, not on a page, a
+        picture or a plain text. Never true for a drag."""
+        if self.table is None or any(line.startswith(("drag ", "hold mouse")) for line in self._turn_actions):
             return False
-        x, y = points[-1]
-        return not any(
-            el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
-            for el in self.table.elements.values()
-            if not is_surface(el.get("role"))
+        controls = [el for el in self.table.elements.values() if not is_surface(el.get("role"))]
+        return all(
+            any(el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"] for el in controls)
+            for x, y in points
         )
 
     def _done_refused(self, result: RunResult, summary: str, why: str) -> bool:
@@ -3579,8 +3585,6 @@ class Brain:
                 break
             reread = rebusy = False
             result.commands += n
-            if self._before_sent:
-                self._before_thread, self._before_sent = self._thread(), False
             edited_before = self._edited
             self._acting_turns += bool(self._turn_actions)
             if self._changes_content():
@@ -3672,8 +3676,6 @@ class Brain:
                     self._check_result(found, turn)
                     self._done_summary = None
                     continue
-                if self._checks_now and not self._turn_mutated:
-                    self._edited = False  # it wrote done on the screen that shows the result, and had to check it
                 unseen = not self._edited and not unsure and self._result_unseen()
                 if unseen and self._looks < LOOKS_MAX and turn < self.cfg.max_turns:
                     # Live: a page still empty was clicked, "Opened a video", done.
