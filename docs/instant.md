@@ -116,6 +116,17 @@ failures in a row it is left out for a minute, then tried once more
 (`REST_AFTER`, `REST_S`). Without this a silent server cost every simple
 task the full 2.5 s.
 
+A LiteLLM proxy may cache answers by the request's text (the owner's
+does: the same prompt again comes back in a tenth of a second with an
+`x-litellm-cache-key` header). A plan must never come from there: every
+request to the `litellm` vendor ends with a line of its own (`uncached` in
+`providers/openai_compatible.py`), so the same request on the same screen,
+or a retry after a step that changed nothing, is a new text and reaches
+the model. Another screen is another prompt anyway (the element list is in
+it). The line is at the end, so the provider's own prompt cache still
+matches the long unchanged start. Settings > Test does the same, and shows
+no time for a reply that carries the cache header.
+
 Every line still goes through the same parser and safety gate, whoever
 wrote it. The run log's `turn` event says which lane (`fast` or `strong`)
 and `turn_done` which model.
@@ -351,6 +362,12 @@ names it. The section was driven through the accessibility tree.
 | the same, server answers 502 | handed to ChatGPT in the same turn after 8 ms; first action 3.0 s, done 4.2 s |
 | the same, server silent | handed over after 2.5 s; first action 5.4 s, done 6.3 s |
 | Switch off | the brain restarts with `--fast-provider off`; the same task: ChatGPT alone, first action 2.5 s, done 3.8 s, no request to the server |
+
+Against the same stand-in made to cache like the proxy (identical text
+answered at once, with the header): three presses of **Test** gave 0.39,
+0.38 and 0.38 s, and "clear the calculator" twice on the same screen was
+two requests (0.46 and 0.35 s to the first action); no reply came from the
+cache.
 
 No task was lost in either failure. Found on the way and fixed: "What
 Flick sends" (and History) opened one point wide since the redesign of 17
