@@ -326,7 +326,7 @@ runs. One run per cell, so small differences mean nothing.
 | Keep scrolling (instant, stopped after 14 s) | 12 scrolls, first after 0.2 s, then every 1.2 s | the same path |
 | Carousel: next slide twice | done, 3 turns, 10.5 s, one pixel swipe per turn | done, 2 turns, 8.1 s, Next by id twice in one turn |
 | 2048, 30 moves | done, 4 turns, 15.5 s, 0.52 s a move | done, 4 turns, 18.4 s, 0.61 s a move |
-| Calculator: 8+7+6+4+3+2+1 | 31, 8 turns, 38.7 s, 22 actions (typed it, then did it again by key) | 31, 5 turns, 25.0 s, 16 of 18 actions by id |
+| Calculator: 8+7+6+4+3+2+1 | 31, 8 turns, 38.7 s, 22 actions (typed it, then did it again by key) | 31, 3 turns, 16.7 s, 15 of 16 actions by id, the 15 keys in one turn |
 | Close Calculator, Full access | closed, 4.1 s, not asked | closed, 4.1 s, not asked |
 | Close Calculator, Auto, answer No | asked ("quits or closes"), left open | asked, left open |
 | Close Calculator, Auto, answer Yes | asked, closed, 3.8 s | asked, closed, 4.1 s |
@@ -343,9 +343,10 @@ Reading the table:
   do not use the list.
 - **2048** is a game board: the list has nothing to add, the picture goes
   every turn, and the larger prompt cost a little.
-- The Calculator run in the right column was made before the client kept 64
-  tables: its one failed line (`stale_target`) is that limit. It was not run
-  again, because the owner came back to the Mac.
+- The Calculator run in the right column is from the client that keeps 64
+  tables, made later the same evening at a load average of about 20. The
+  run before that change took 5 turns and 25.0 s: its thirteenth key was
+  refused as `stale_target`, which was that limit.
 - "Close Safari" was run on Calculator. The owner's Safari was open, and a
   close test never runs on an app that holds his data.
 - The volume cannot be read back on this Mac, so that row is checked by the
