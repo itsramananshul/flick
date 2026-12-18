@@ -318,6 +318,9 @@ def sort_idle(
     in_talk = since_talk is not None and since_talk < TALK_QUIET_S
     if in_talk:
         return Sorted("ignore", why="in the middle of talk")
+    if (m := _LATER.match(body)) is not None and said(body[m.end() :]):
+        # "After that, open Mail", said as the task ended: nothing to wait for.
+        body = body[m.end() :].strip(" ,.;")
     request = resolve(body)
     if knows(body) or knows(request) or is_request(request):
         return Sorted("start", request, "a request")

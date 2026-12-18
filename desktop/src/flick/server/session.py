@@ -1427,6 +1427,9 @@ class Session:
             text = self.sentence.take()
             if self.guard_tripped():
                 continue
+            if self.talk_on:
+                # "Open Dictionary. No, Chess.", said in two breaths: open Chess.
+                text = talk.resolve(text) or text
             try:
                 await self.start(text, user=True)  # spoken by the user
             except MissingKey as exc:

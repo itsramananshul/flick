@@ -171,6 +171,13 @@ def test_a_request_starts_when_nothing_runs(text, carries):
     assert (s.kind, s.text) == ("start", carries)
 
 
+
+def test_after_that_with_nothing_running_is_the_request():
+    """Live: the task ended while "After that, open Chess." was being said."""
+    assert talk.sort_idle("After that, open Chess.") == talk.Sorted("start", "open Chess", "a request")
+    assert talk.sort_idle("After that we went home and nobody said a word.").kind == "ignore"
+
+
 @pytest.mark.parametrize(
     "text",
     [
