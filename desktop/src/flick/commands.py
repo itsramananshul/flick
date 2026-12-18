@@ -13,6 +13,10 @@ One command per line; a line is executed as soon as its newline arrives.
                                        folder; the client resolves the name)
     menu "File > Export…"   (choose an entry of the menus of the app in front)
     lookup "words"      (search those menus; the brain answers, nothing is sent)
+    find "what" | find "what" #N | find "what" X1 Y1 X2 Y2
+                        (a moment in a video, by what can be seen: in the
+                         video file itself, else through timeline N, or a
+                         ruler from its start to its end; the brain looks)
     howto "question"    (how the app in front does something, from the web; the
                          brain asks, never the client)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
@@ -81,6 +85,7 @@ VERBS = {
     "set",
     "lookup",
     "howto",
+    "find",
     "ink",
     "copy",
     "select",
@@ -583,6 +588,26 @@ def parse_line(
             return bad('point X Y takes an optional quoted label: point X Y "label"')
         return Command("point_at", {"x": xy[0], "y": xy[1], "label": label}, raw, index)
 
+    if verb == "find":
+        fm = re.match(r"""(["'])(.+?)(?<!\\)\1\s*(.*)$""", rest, re.S)
+        if fm is None:
+            return None  # "find the button" is prose
+        what, where = " ".join(_unquote(fm.group(1) + fm.group(2) + fm.group(1)).split()), fm.group(3).strip()
+        if not (what and len(what) <= MAX_OPEN_CHARS and what.isprintable()):
+            return bad(f"find needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
+        args = {"text": what}
+        if where.startswith("#"):
+            at = _element_line("set", "set", "set", f'{where} "0%"', raw, index, elements)
+            if not isinstance(at, Command):
+                return at
+            args |= {k: v for k, v in at.args.items() if k != "text"}
+        elif where:
+            v = _nums([t for t in re.split(r"[\s,]+", where) if t], 4)
+            if v is None or not (in_bounds(v[0], v[1]) and in_bounds(v[2], v[3])) or v[0] == v[2]:
+                return bad('find takes nothing more, a timeline #N, or the ruler from its start to its end: find "…" X1 Y1 X2 Y2')
+            args |= {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3]}
+        return Command(verb, args, raw, index)
+
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
 
@@ -781,6 +806,8 @@ def format_command(cmd: Command) -> str:
         return f"click {a['x']} {a['y']}{tail}"
     if cmd.verb == "drag":
         return f"drag {a['x1']} {a['y1']} {a['x2']} {a['y2']}"
+    if cmd.verb == "find":
+        return f"find {quote(a['text'])} {a['x1']} {a['y1']} {a['x2']} {a['y2']}"
     if cmd.verb == "scroll":
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb in RECT_VERBS:
@@ -804,7 +831,7 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Parsed:
     """
     if cmd.verb in draw.ALL_DRAW_VERBS:
         return draw.to_frame(cmd, width, height)
-    if cmd.verb not in COORD_VERBS or "el_at" in cmd.args:
+    if (cmd.verb not in COORD_VERBS and cmd.verb != "find") or "el_at" in cmd.args or (cmd.verb == "find" and "x1" not in cmd.args):
         return cmd  # `scroll #N`: its point is the element's, already in frame pixels
     a = dict(cmd.args)
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):

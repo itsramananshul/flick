@@ -147,6 +147,8 @@ public final class ClientSession {
     var spots = TurnSpots()
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
+    /// Files told to the brain in `context.result`: the only ones `video.query` may read.
+    var filesNamed: Set<String> = []
     /// Runs dry-run commands. Internal so tests can read what it recorded.
     let simulation = Executor(mode: .dryRun)
     /// Changes on every stop. A command checks it on the executor queue right
@@ -674,7 +676,19 @@ public final class ClientSession {
         if config.isPrivate && bound == nil { return send(EventType.contextResult, ContextResult(query_id: q.query_id)) }
         hitWork.async { [weak self] in
             let answer = ContextReader.read(q, app: AXSearch.app(target: target, bound: bound), targeted: targeted)
-            DispatchQueue.main.async { self?.send(EventType.contextResult, answer) }
+            DispatchQueue.main.async {
+                for path in (answer.files?.paths ?? []) + [answer.document].compactMap({ $0 }) { self?.filesNamed.insert(path) }
+                self?.send(EventType.contextResult, answer)
+            }
+        }
+    }
+
+    /// `video.query`: only a file named to the brain in this session.
+    func answerVideo(_ q: VideoQuery) {
+        let known = filesNamed
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let answer = await VideoReader.answer(q, known: known)
+            DispatchQueue.main.async { self?.send(EventType.videoResult, answer) }
         }
     }
 
@@ -1065,6 +1079,8 @@ public final class ClientSession {
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
         case EventType.contextQuery:
             if let q = try? env.payload(ContextQuery.self) { answerContext(q) }
+        case EventType.videoQuery:
+            if let q = try? env.payload(VideoQuery.self) { answerVideo(q) }
         case EventType.menusQuery:
             if let q = try? env.payload(MenusQuery.self) { answerMenus(q) }
         case EventType.liveState:

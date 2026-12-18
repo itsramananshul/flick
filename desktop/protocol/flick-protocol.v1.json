@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "media", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "media", "video", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "background_shortcut", "off_target_app", "open_not_found", "open_failed", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "address_bar_missed", "menu_not_found", "menu_disabled", "set_no_range", "set_out_of_range", "set_failed", "no_player", "media_failed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "ax-set", "ax-step", "click-at-value", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -73,10 +73,10 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements", "context.result", "menus.result", "memory.set", "answer.insert", "draw.event", "routines.set",
+          "live.start", "live.stop", "ax.result", "ax.elements", "context.result", "menus.result", "video.result", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query", "context.query", "menus.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "context.query", "menus.query", "video.query"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -99,6 +99,7 @@
         {"if": {"properties": {"type": {"const": "ax.elements"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXElements"}}}},
         {"if": {"properties": {"type": {"const": "context.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ContextResult"}}}},
         {"if": {"properties": {"type": {"const": "menus.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MenusResult"}}}},
+        {"if": {"properties": {"type": {"const": "video.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/VideoResult"}}}},
         {"if": {"properties": {"type": {"const": "memory.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MemorySet"}}}},
         {"if": {"properties": {"type": {"const": "routines.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/RoutinesSet"}}}},
         {"if": {"properties": {"type": {"const": "answer.insert"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AnswerInsert"}}}},
@@ -118,7 +119,8 @@
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
         {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
         {"if": {"properties": {"type": {"const": "context.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ContextQuery"}}}},
-        {"if": {"properties": {"type": {"const": "menus.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/MenusQuery"}}}}
+        {"if": {"properties": {"type": {"const": "menus.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/MenusQuery"}}}},
+        {"if": {"properties": {"type": {"const": "video.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/VideoQuery"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -417,6 +419,24 @@
       },
       "examples": [{"query_id": "menus_1", "app": "Slides", "version": "16.2", "entries": [{"path": ["File", "Export…"], "key": "cmd+shift+e"}, {"path": ["Arrange", "Group"], "enabled": false}, {"path": ["File", "Open Recent", "Garden"], "data": true}]}]
     },
+    "VideoResult": {
+      "x-events": ["video.result"], "x-direction": "client-to-brain", "x-swift": "VideoResult",
+      "description": "Pictures out of a video file, read on this computer. Refused with not_the_users_file unless this client named the file in a context.result of this session; not_a_video, cannot_read.",
+      "type": "object", "required": ["query_id", "frames"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"},
+        "error": {"type": "string"},
+        "duration": {"type": "number", "minimum": 0, "description": "Seconds."},
+        "fps": {"type": "number", "minimum": 0},
+        "frames": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/VideoFrame"}}
+      },
+      "examples": [{"query_id": "video_1", "duration": 63.4, "fps": 30, "frames": [{"t": 1.5, "jpeg": "/9j/4AAQ"}]}, {"query_id": "video_2", "error": "not_a_video", "frames": []}]
+    },
+    "VideoFrame": {
+      "x-direction": "client-to-brain", "x-swift": "VideoFrame",
+      "type": "object", "required": ["t", "jpeg"], "additionalProperties": false,
+      "properties": {"t": {"type": "number", "minimum": 0, "description": "Seconds from the start of the video."}, "jpeg": {"type": "string", "description": "Base64."}}
+    },
     "MenuEntry": {
       "x-direction": "client-to-brain", "x-swift": "MenuEntryInfo",
       "description": "Run with the line menu \"File > Export…\": the path joined with \" > \". The client answers menu_not_found or menu_disabled when it cannot.",
@@ -612,6 +632,18 @@
       "type": "object", "required": ["query_id"], "additionalProperties": false,
       "properties": {"query_id": {"type": "string"}},
       "examples": [{"query_id": "menus_1"}]
+    },
+    "VideoQuery": {
+      "x-events": ["video.query"], "x-direction": "brain-to-client", "x-swift": "VideoQuery",
+      "description": "Only sent to clients with the video capability, when a request looks for a moment in a video file it is about. distinct: the start of every scene and an even spread, else evenly spread moments.",
+      "type": "object", "required": ["query_id", "path", "count"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"}, "path": {"type": "string"},
+        "start": {"type": "number", "minimum": 0}, "end": {"type": "number", "minimum": 0},
+        "count": {"type": "integer", "minimum": 1, "maximum": 64}, "edge": {"type": "integer", "minimum": 64, "maximum": 1280},
+        "distinct": {"type": "boolean"}
+      },
+      "examples": [{"query_id": "video_1", "path": "~/Movies/talk.mov", "count": 32, "edge": 320, "distinct": true}]
     },
     "ContextQuery": {
       "x-events": ["context.query"], "x-direction": "brain-to-client", "x-swift": "ContextQuery",

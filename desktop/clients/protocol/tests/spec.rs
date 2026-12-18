@@ -178,6 +178,7 @@ fn client_payloads_round_trip_with_every_field() {
     check::<AxElements>(&s, "AXElements");
     check::<AxResult>(&s, "AXResult");
     check::<MenusResult>(&s, "MenusResult");
+    check::<VideoResult>(&s, "VideoResult");
     check::<MenuEntry>(&s, "MenuEntry");
     check::<ContextResult>(&s, "ContextResult");
     check::<ContextSelection>(&s, "ContextSelection");

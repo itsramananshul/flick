@@ -58,6 +58,9 @@ import Testing
         "AXQuery": { _ = try JSONDecoder().decode(AXQuery.self, from: $0) },
         "ContextQuery": { _ = try JSONDecoder().decode(ContextQuery.self, from: $0) },
         "ContextResult": { _ = try JSONDecoder().decode(ContextResult.self, from: $0) },
+        "VideoQuery": { _ = try JSONDecoder().decode(VideoQuery.self, from: $0) },
+        "VideoResult": { _ = try JSONDecoder().decode(VideoResult.self, from: $0) },
+        "VideoFrame": { _ = try JSONDecoder().decode(VideoFrame.self, from: $0) },
         "MenusQuery": { _ = try JSONDecoder().decode(MenusQuery.self, from: $0) },
         "MenusResult": { _ = try JSONDecoder().decode(MenusResult.self, from: $0) },
     ]

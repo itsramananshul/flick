@@ -41,6 +41,7 @@ pub mod ev {
     pub const DRAW_EVENT: &str = "draw.event";
     pub const MENUS_RESULT: &str = "menus.result";
     pub const CONTEXT_RESULT: &str = "context.result";
+    pub const VIDEO_RESULT: &str = "video.result";
     // brain -> client
     pub const SESSION_CREATED: &str = "session.created";
     pub const LABEL_UPDATED: &str = "computer.label.updated";
@@ -60,9 +61,10 @@ pub mod ev {
     /// `menus` and `context` capabilities, which this client does not have yet.
     pub const MENUS_QUERY: &str = "menus.query";
     pub const CONTEXT_QUERY: &str = "context.query";
+    pub const VIDEO_QUERY: &str = "video.query";
 }
 
-pub const CLIENT_TO_BRAIN: [&str; 21] = [
+pub const CLIENT_TO_BRAIN: [&str; 22] = [
     ev::SESSION_CREATE,
     ev::INPUT_TEXT_APPEND,
     ev::INPUT_AUDIO_END,
@@ -84,8 +86,9 @@ pub const CLIENT_TO_BRAIN: [&str; 21] = [
     ev::DRAW_EVENT,
     ev::MENUS_RESULT,
     ev::CONTEXT_RESULT,
+    ev::VIDEO_RESULT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 17] = [
+pub const BRAIN_TO_CLIENT: [&str; 18] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -103,6 +106,7 @@ pub const BRAIN_TO_CLIENT: [&str; 17] = [
     ev::AX_QUERY,
     ev::MENUS_QUERY,
     ev::CONTEXT_QUERY,
+    ev::VIDEO_QUERY,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.

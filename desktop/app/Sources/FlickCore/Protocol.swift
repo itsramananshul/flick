@@ -20,6 +20,7 @@ public enum EventType {
     public static let axElements = "ax.elements"
     public static let contextResult = "context.result"
     public static let menusResult = "menus.result"
+    public static let videoResult = "video.result"
     /// The user's local memory as short planner context ("" = none).
     public static let memorySet = "memory.set"
     public static let routinesSet = "routines.set"
@@ -34,6 +35,7 @@ public enum EventType {
     public static let axQuery = "ax.query"
     public static let contextQuery = "context.query"
     public static let menusQuery = "menus.query"
+    public static let videoQuery = "video.query"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
@@ -332,6 +334,55 @@ public struct MenusResult: Codable, Equatable, Sendable {
         self.app = app
         self.entries = entries
         self.truncated = truncated
+    }
+}
+
+/// `video.query`: pictures out of a video file this client named before in `context.result`.
+public struct VideoQuery: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var path: String
+    /// Seconds; the whole video when left out.
+    public var start: Double?
+    public var end: Double?
+    public var count: Int
+    /// Longest edge of a picture in pixels.
+    public var edge: Int?
+    /// The moments that show the most (the start of every scene), not an even spread.
+    public var distinct: Bool?
+
+    public init(query_id: String, path: String, start: Double? = nil, end: Double? = nil, count: Int, edge: Int? = nil, distinct: Bool? = nil) {
+        self.query_id = query_id
+        self.path = path
+        self.start = start
+        self.end = end
+        self.count = count
+        self.edge = edge
+        self.distinct = distinct
+    }
+}
+
+public struct VideoResult: Codable, Equatable, Sendable {
+    public var query_id: String
+    /// not_the_users_file, not_a_video or cannot_read.
+    public var error: String?
+    public var duration: Double?
+    public var fps: Double?
+    public var frames: [VideoFrame] = []
+
+    public init(query_id: String, error: String? = nil) {
+        self.query_id = query_id
+        self.error = error
+    }
+}
+
+public struct VideoFrame: Codable, Equatable, Sendable {
+    /// Seconds from the start of the video.
+    public var t: Double
+    public var jpeg: String
+
+    public init(t: Double, jpeg: String) {
+        self.t = t
+        self.jpeg = jpeg
     }
 }
 
@@ -836,7 +887,7 @@ public enum Flick {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "media", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"]
+    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "media", "video", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"]
     /// Instant commands that need no model or key (src/flick/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

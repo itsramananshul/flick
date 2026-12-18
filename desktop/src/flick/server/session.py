@@ -58,6 +58,7 @@ from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, 
 from .context import TIMEOUT_S as CONTEXT_TIMEOUT_S, context_hint, points_at
 from ..ways import Ways
 from .menus import TIMEOUT_S as MENUS_TIMEOUT_S, Menus
+from .seek import is_video
 from . import routines
 from ..link import runtime as link
 
@@ -386,6 +387,7 @@ class Session:
         # task starts (audio/utterance.py), acted on by `sentence_job`.
         self.sentence = HeldSpeech()
         self.sentence_job = None
+        self.video = None  # (when, path) of the last video file a request was about
         self.playing_for_user = False  # Flick started what is playing: a bare "stop" means that too
         self.speech_began = 0.0  # when the audio now in `audio` began (monotonic)
         self.sound_at = None  # when the client last said the computer plays sound (monotonic)
@@ -1933,7 +1935,7 @@ class Session:
                 await self.live_stop()
             case "ax.result":
                 self.resolve(d["query_id"], d)
-            case "context.result" | "menus.result":
+            case "context.result" | "menus.result" | "video.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
                 # From a client bound to one target app (its tables hold that
@@ -2091,6 +2093,7 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
                 menus="menus" in self.capabilities and not self.local,
                 media="media" in self.capabilities and not self.local,
+                video="video" in self.capabilities and not self.local,
                 sets="set" in self.capabilities and not self.local,
             ),
         )
@@ -2124,6 +2127,8 @@ class Session:
             b.look_up = getattr(planner, "look_up", None)
             b.cfg.howto = b.look_up is not None
         b.at_hand = self.at_hand if planning and model is None and not guide else None
+        if planning and model is None and not guide and b.cfg.video:
+            b.video_file, b.read_video = self.video_file, self.read_video
         return b
 
     def remembers_ways(self) -> bool:
@@ -2912,7 +2917,37 @@ class Session:
         answer = await self.request(key, "context.query", CONTEXT_TIMEOUT_S, query_id=key)
         if self.planning is not None:
             self.planning.hand = answer  # what is the user's there never goes into a web question
+        self.note_video(answer)
         return context_hint(answer)
+
+    def note_video(self, answer):
+        """The video a request was about, for the next ones ("cut it where
+        the dog comes in"): kept like the earlier requests, in this process."""
+        files = answer.get("files") if isinstance(answer, dict) and isinstance(answer.get("files"), dict) else {}
+        paths = files.get("paths") if isinstance(files.get("paths"), list) else []
+        for path in [(answer or {}).get("document"), *paths]:  # the one the window shows first
+            if isinstance(path, str) and is_video(path):
+                self.video = (self.clock.now(), path)
+                return
+
+    async def video_file(self):
+        """The video file the request is about: the one in front or selected
+        now, else the last one a request was about in the last half hour."""
+        if "context" in self.capabilities:
+            key = "ctx_" + uuid.uuid4().hex
+            was, self.video = self.video, None
+            self.note_video(await self.request(key, "context.query", CONTEXT_TIMEOUT_S, query_id=key) or {})
+            self.video = self.video or was
+        if self.video is None or self.clock.now() - self.video[0] > HISTORY_TTL_S:
+            return None
+        return self.video[1]
+
+    # A long video is decoded at hundreds of places for one answer.
+    VIDEO_TIMEOUT_S = 30.0
+
+    async def read_video(self, **fields):
+        key = "video_" + uuid.uuid4().hex
+        return await self.request(key, "video.query", self.VIDEO_TIMEOUT_S, query_id=key, **fields)
 
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard

@@ -19,7 +19,7 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import CLOSE_REASON, MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
-from . import context, howto
+from . import context, howto, moments, seek
 
 
 def target(cmd, frame):
@@ -299,7 +299,7 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
-        if cmd.verb in ("lookup", "howto"):
+        if cmd.verb in ("lookup", "howto", "find"):
             return ExecResult(cmd)  # answered here (SessionBrain); no client knows the line
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
@@ -808,6 +808,29 @@ class SessionBrain(Brain):
         if not answer:
             return "The web search gave no answer. Go on without it, or say what was tried."
         return howto.answer_hint(asked, answer)
+
+    video_file = None  # async () -> the path of the video file the request is about, or None
+    read_video = None  # async (**fields) -> the client's video.result
+
+    async def _find(self, cmd):
+        """A moment in a video by what can be seen in it (seek.py)."""
+        if self.video_file is None:
+            return await super()._find(cmd)
+        await self.executor.s.emit("say", text="Looking through the video", ack=True)
+        path = await self.video_file()
+        job = asyncio.ensure_future(seek.find(self, cmd, path, self.read_video))
+        until, t0 = self.clock.now() + moments.TIMEOUT_S, self.clock.now()
+        try:
+            while not job.done() and self.clock.now() < until and not self._stopping():
+                await asyncio.wait({job}, timeout=0.1)
+            answer = job.result() if job.done() else "Looking through the video took too long. Look for the place yourself, or say so."
+        except Exception as exc:  # the model or the file: no reason to fail the task
+            self._log("find_failed", error=type(exc).__name__)
+            answer = f"Looking through the video failed ({type(exc).__name__}). Look for the place yourself, or say so."
+        finally:
+            job.cancel()
+        self._log("find", ms=round((self.clock.now() - t0) * 1000), in_file=path is not None)
+        return answer
 
     async def _fitting_commands(self):
         """Once for each app the task gets to: its menu commands that share words with the request."""
