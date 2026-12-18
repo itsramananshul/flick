@@ -34,8 +34,9 @@ def test_the_result_of_pixel_steps_is_seen_before_done(lines):
     result = asyncio.run(brain.run("draw it"))
     assert (result.status, result.summary) == ("done", "it is all there")
     second = provider.calls[1]
-    assert "before seeing what your last lines did" in second["messages"][1].content
-    assert second["images"], "with the picture"
+    assert "gone, replaced or changed" in second["messages"][1].content
+    assert second["images"] == 2, "the screen now, and the one before the first change"
+    assert "Image 2 is the screen before your first change" in second["messages"][1].content
 
 
 @pytest.mark.parametrize("lines", ["click 100 100", "press tab", 'press down\npress down\npress return'])
@@ -45,11 +46,49 @@ def test_a_plain_step_is_done_at_once(lines):
     assert len(provider.calls) == 1
 
 
-def test_it_is_asked_twice_at_most():
-    brain, provider = live([f'drag 1 {i} 300 300\ndone "drawn {i}"\n' for i in range(1, 6)])
+def test_a_change_nobody_compared_is_not_called_done():
+    brain, provider = live([f'drag 1 {i} 300 300\ndone "drawn {i}"\n' for i in range(1, 8)])
     result = asyncio.run(brain.run("draw it"))
-    assert (result.status, result.summary) == ("done", "drawn 3")
-    assert len(provider.calls) == 3
+    assert (result.status, result.summary) == ("unverified", "drawn 4")
+    assert len(provider.calls) == 4, "three looks at most"
+
+
+def test_what_the_model_cannot_confirm_is_said_plainly():
+    brain, _ = live(['drag 1 1 300 300\ndone "ok"\n', 'done "unconfirmed: the table may be off the page"\n'])
+    result = asyncio.run(brain.run("draw it"))
+    assert (result.status, result.summary) == ("unverified", "the table may be off the page")
+
+
+def test_a_replaced_title_is_put_back_and_looked_at_again():
+    brain, provider = live(
+        ['press cmd+v\n', 'done "added"\n', "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n', 'done "added"\n']
+    )
+    result = asyncio.run(brain.run("add it"))
+    assert result.status == "done"
+    assert [c["images"] for c in provider.calls] == [1, 1, 2, 1, 2]
+
+
+@pytest.mark.parametrize(
+    "line, role, writing, changes",
+    [
+        ("press #1", "AXMenuItem", False, True),
+        ("press #1", "AXButton", True, True),  # a toolbar button while the document has the keyboard
+        ("press #1", "AXButton", False, False),
+        ("press cmd+b", "", False, True),
+        ("press cmd+shift+z", "", False, True),
+        ("press cmd+l", "", False, False),
+        ("press return", "", False, False),
+        ("press backspace", "", False, True),
+        ("press left", "", False, False),
+    ],
+)
+def test_which_steps_may_have_changed_the_document(line, role, writing, changes):
+    brain, _ = live(['done "x"\n'])
+    brain.table = SimpleNamespace(
+        elements={1: {"role": role, "x": 0, "y": 0, "w": 9, "h": 9}, 2: {"role": "AXTextArea", "focused": writing}}
+    )
+    brain._turn_actions = [line]
+    assert brain._changes_content() is changes
 
 
 def test_text_the_field_read_back_needs_no_look():

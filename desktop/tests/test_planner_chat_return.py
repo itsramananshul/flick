@@ -52,7 +52,8 @@ async def replay(monkeypatch, elements, script, *, task, decider, risk=None, sta
         monkeypatch.delenv(key, raising=False)
     if risk is not None:
         monkeypatch.setenv("FLICK_FAKE_ANSWERS", json.dumps({"risk": risk, "step_done": step_done}))
-    planner = FakeProvider(script=script)
+    # After the script, the final look at what it changed.
+    planner = FakeProvider(script=[*([script] if isinstance(script, str) else script), 'done "looked"\n'])
     monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
     as_brain_host(monkeypatch, "macos")

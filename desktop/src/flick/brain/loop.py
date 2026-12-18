@@ -20,7 +20,7 @@ from typing import Callable, TextIO, Protocol
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult
 from ..act.focus import FrontApp, bring_to_front
-from ..act.keys import plain_press
+from ..act.keys import parse_combo, plain_press
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
@@ -278,7 +278,18 @@ UNVERIFIED_DONE_MAX = 3
 SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "point", "wait", "done"})
 # Times a task may be shown its result before a done is believed, when the
 # turn that said done drew, dragged or clicked its way by pixel (`_unseen`).
-LOOKS_MAX = 2
+LOOKS_MAX = 3
+# Shortcuts that move around or manage windows; any other one with Cmd,
+# Control or Option may change what the user has open.
+MOVING_KEYS = frozenset("acfghklmnopqrstw0123456789,=-+[]/`") | {
+    "tab", "space", "left", "right", "up", "down", "home", "end", "pageup", "pagedown", "escape", "return",
+}
+# Where text is written on many lines: a button pressed while one has the
+# keyboard may put something in place of what is selected there.
+DOCUMENT_ROLES = frozenset({"AXTextArea", "textarea", "document"})
+MENU_ITEM_ROLES = frozenset({"AXMenuItem", "menuitem"})
+# A done that says the result could not be checked (see the final look).
+UNCONFIRMED = re.compile(r"^\s*unconfirmed\b[\s:.,-]*", re.I)
 
 # Roles that hold content rather than being a control: a click inside one may
 # have hit anything.
@@ -290,6 +301,16 @@ GAVE_UP = re.compile(
     r"\b(?:could(?: no|no|n'|n’)t|can(?: no|no|'|’)t|unable|was(?:n't|n’t| not) able|(?:is|was)(?:n't|n’t| not) possible"
     r"|did(?:n't|n’t| not) work)\b",
     re.I,
+)
+# Sent with the pictures when a task that changed something says done.
+FINAL_LOOK = (
+    "You wrote done: check it first, on the pictures. 1. Is every part of what the task asks for there now, the right "
+    "thing in the right place, count and colour? 2. Compare with the screen before your first change: is anything "
+    "the user had there (text, a heading, a shape, a layer) gone, replaced or changed, that the task did not ask to "
+    "change? If so it was replaced by accident: undo until it is back, clear the selection or put the insertion point "
+    "where the new thing belongs, and do it again. If something is missing or wrong, put it right. If all is right, "
+    "reply with done alone. If you cannot tell, inspect that part; if you still cannot, write done \"unconfirmed: \" "
+    "and what you could not confirm. Never say it worked when the pictures do not show it."
 )
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
@@ -733,6 +754,10 @@ class Brain:
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
         self._turn_rejected: list[str] = []  # action lines of this turn that could not run as written
         self._looking = False  # this turn is shown what the last one drew
+        self._before: Frame | None = None  # the screen before the first change (since the last `open`)
+        self._edited = False  # a change to what the user has open that no look has checked yet
+        self._ever_edited = False
+        self._show_before = False  # this turn gets `_before` next to the screen as it is now
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
 
@@ -1874,6 +1899,8 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+            if not self._ever_edited:
+                self._before = None  # another app or page: what it shows first is what counts
         if cmd.verb in ("type", "el_type") and res.error is None and res.field_value is not None:
             self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
             self._types_read += 1
@@ -2162,6 +2189,9 @@ class Brain:
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         table = self.table
+        if self._before is None:
+            self._before = frame
+        before, self._show_before = (self._before if self._show_before else None), False
         picture = self._picture(table)
         self._want_picture = False
         request_t = self.clock.now()
@@ -2187,6 +2217,11 @@ class Brain:
         if self.confirmed:
             # Every command so far was planned before these words reached a prompt.
             self.said_at.extend((len(self.confirmed), text) for text in self.unheard())
+        if before is not None:
+            self.feedback.append(
+                f"Image {len(frames)} is the screen now. Image {len(frames) + len(self.extra_images) + 1} is the screen "
+                "before your first change (look at what it held, never click by it)."
+            )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         parts = dict(
@@ -2221,7 +2256,7 @@ class Brain:
         # Element first: a rich list is the screen, and the screenshot goes
         # along only when the turn needs it (`_picture`), as a lighter copy.
         shots = [lighter(f) for f in frames] if table is not None and table.rich else list(frames)
-        images = (shots if picture else []) + self.extra_images
+        images = (shots if picture else []) + self.extra_images + ([lighter(before)] if before is not None else [])
         self.extra_images = []
         prompt = system_prompt(
             self.space,
@@ -2586,6 +2621,33 @@ class Brain:
         clicks = sum(v in ("click", "double") for v in verbs)
         typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
         return clicks > 1 or (clicks == 1 and (typed > self._types_read or self._off_list()))
+
+    def _changes_content(self) -> bool:
+        """This turn may have changed what the user has open (a document, a
+        picture, a drawing) in a way only a look can check: pixel work
+        (`_unseen`), one click where the list has no control, a menu item, a
+        shortcut that is not for moving around, deleting, or a button while a
+        document has the keyboard. Text a field read back, a game's keys and
+        a page's links and switches are not: their effect is in the list."""
+        if self.cfg.dry_run or self.cfg.guide:
+            return False
+        if self._unseen():
+            return True
+        elements = self.table.elements if self.table is not None else {}
+        writing = any(el.get("focused") and el.get("role") in DOCUMENT_ROLES for el in elements.values())
+        for line in self._turn_actions:
+            verb, _, rest = line.partition(" ")
+            if verb != "press":
+                continue
+            if m := re.match(r"#(\d+)", rest):
+                role = (elements.get(int(m[1])) or {}).get("role")
+                if role in MENU_ITEM_ROLES or (writing and role not in TEXT_ROLES):
+                    return True
+                continue
+            keys = parse_combo(rest.replace(" ", "")) or []
+            if keys and (keys[-1] in ("backspace", "delete", "del") or (set(keys) & CHORD_MODIFIERS and keys[-1] not in MOVING_KEYS)):
+                return True
+        return False
 
     def _off_list(self) -> bool:
         """This turn's one click landed where this turn's list has no control."""
@@ -3071,6 +3133,7 @@ class Brain:
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
                 and not self._turn_rejected  # the same for a line that never ran
                 and not self._looking  # the planner was just asked to look at the result itself
+                and not self._edited  # only the planner's own look compares it with what was there
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
@@ -3176,6 +3239,8 @@ class Brain:
                 break
             reread = rebusy = False
             result.commands += n
+            if self._changes_content():
+                self._edited = self._ever_edited = True
             if self._closed is not None and not self.killswitch.stopped:
                 # What the user asked to close is closed: the task is done.
                 # Never on to the next window or tab.
@@ -3244,7 +3309,12 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
-                if not self._gave_up and turn < self.cfg.max_turns and not self.cfg.guide and GAVE_UP.search(summary):
+                unsure = UNCONFIRMED.match(summary)
+                if (
+                    not (self._gave_up or unsure or self.cfg.guide)
+                    and turn < self.cfg.max_turns
+                    and GAVE_UP.search(summary)
+                ):
                     self._gave_up = self._looking = True
                     self._stronger()
                     self.print("gave up: asked once to try another way")
@@ -3258,22 +3328,27 @@ class Brain:
                     self._want_picture = True
                     self._done_summary = None
                     continue
-                if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and self._unseen():
-                    # Nobody has seen what those lines did: the list does not
-                    # describe a canvas, and a drag that missed or text typed
-                    # into nothing still changes the screen somewhere.
+                if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and (self._edited or (unsure and not self._looks)):
+                    # Nobody has compared the result with what was there: the
+                    # list does not describe a document or a canvas, a drag
+                    # can miss, and an insert can take the place of what was
+                    # selected. Live: "add a table" replaced the title, done.
                     self._looks += 1
-                    self._looking = True
-                    self.print("done not taken yet: showing the result of the pixel steps first")
+                    self._looking = self._show_before = True
+                    self._edited = False
+                    self.print("done not taken yet: the result is compared with the screen before it")
                     self._log("done_look", turn=turn)
-                    self.feedback.append(
-                        "You wrote done before seeing what your last lines did. The picture shows the screen now. "
-                        "Compare it with the task, every part of it: if it is all there, reply with done alone; if "
-                        "something is missing, wrong or left over, or something else the user had is gone, put that right first."
-                    )
+                    self.feedback.append(FINAL_LOOK)
                     self._want_picture = True
                     self._done_summary = None
                     continue
+                if unsure or self._edited:
+                    # Said plainly rather than claimed: nobody has seen that it worked.
+                    said = summary[unsure.end() :].strip() if unsure else ""
+                    result.status, result.summary = "unverified", said or summary
+                    result.error = said or "the last change was not compared with what was there before"
+                    self._log("done_check", ok=False, reason="not confirmed")
+                    break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
