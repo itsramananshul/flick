@@ -38,6 +38,8 @@ from ..commands import (
     coordinate_space,
     element_name,
     element_describe,
+    element_is_named,
+    element_role,
     parse_line,
     quote,
 )
@@ -647,6 +649,9 @@ class Brain:
         # (commands run so far, the words) for what the user said while the task ran,
         # taken when a prompt first carries the words (prompt.commands_shown).
         self.said_at: list[tuple[int, str]] = []
+        # Names of controls a command could not press because the screen had
+        # moved on (stale_target), until the next list says what became of them.
+        self._lost_controls: list[tuple[str, str]] = []  # (name, role)
         self.hints: list[str] = []
         # Hints that go to the model but stay out of run logs (the user's memory).
         self.private_hints: list[str] = []
@@ -843,6 +848,45 @@ class Brain:
             turn_task.cancel()
             await asyncio.gather(turn_task, return_exceptions=True)
             raise
+
+    def lost_controls(self, table) -> list[str]:
+        """What became of each control a command could not press because the
+        screen had moved on, read off this turn's list: its new id, or that
+        no control has that name any more.
+
+        Live: `press #4 "All Clear"` failed because the button had become
+        "Clear". The planner pressed "Clear" for it, which in that app keeps
+        the operation that was pending, and the sum came out wrong. A similar
+        name is not the same control.
+        """
+        lost, self._lost_controls = self._lost_controls, []
+        items = getattr(table, "elements", None)
+        if not lost or not isinstance(items, dict):
+            return []
+        out = []
+        for name, role in lost:
+            # The same kind of control under the same name: a field with a
+            # button's name is not the button.
+            ids = [
+                n
+                for n, el in items.items()
+                if isinstance(el, dict) and element_role(el) == role and element_is_named(el, name)
+            ]
+            if len(ids) == 1:
+                out.append(f"{quote(name[:80])} is #{ids[0]} in this turn's list: use that id.")
+            elif ids:
+                out.append(
+                    f"{len(ids)} controls are named {quote(name[:80])} in this turn's list "
+                    f"({', '.join(f'#{n}' for n in ids[:6])}): pick the one in the place you meant."
+                )
+            else:
+                out.append(
+                    f"No control is named {quote(name[:80])} any more: it is gone or has another name now. Do not "
+                    "take a control with a similar name for the same one, it may do less or something else. Read "
+                    "this turn's list and the screen, press what does what the task needs, and check the result "
+                    "before you go on."
+                )
+        return out
 
     def unheard(self) -> list[str]:
         """What the user said after the last prompt was built: no turn saw it."""
@@ -1851,6 +1895,9 @@ class Brain:
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             why = " (the screen changed there after your picture: look again and go on)" if res.error == "stale_target" else ""
+            el = cmd.args.get("element") if res.error == "stale_target" else None
+            if isinstance(el, dict) and (lost := element_name(el)) and (lost, element_role(el)) not in self._lost_controls:
+                self._lost_controls.append((lost, element_role(el)))
             self.feedback.append(f"{cmd.as_written} failed: {res.error}{why}")
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
@@ -2136,6 +2183,7 @@ class Brain:
                 f"Use image {len(frames)} for screen coordinates. "
                 f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
             )
+        self.feedback.extend(self.lost_controls(table))
         if self.confirmed:
             # Every command so far was planned before these words reached a prompt.
             self.said_at.extend((len(self.confirmed), text) for text in self.unheard())

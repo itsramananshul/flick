@@ -439,6 +439,62 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
     asyncio.run(run())
 
 
+def _after_a_stale_press(monkeypatch, *now):
+    """The prompt of the turn after `press #2 "Search"` failed with
+    stale_target and the client sent a list holding `now`."""
+    planner = FakeProvider(script=['press #2 "Search"\n', 'done "new"'])
+    monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
+
+    async def run():
+        async with client(decider="fake") as (ws, s):
+            await send(ws, "ax.elements", **payload(FIELD, SEARCH))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="run the search")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "ax.elements", **payload(*now, table="t2", seq=18))
+            await ws.send(frame(18, "red"))
+            await send(
+                ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=False, error="stale_target")]
+            )
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            await until(ws, "task.updated", state="done")
+            return planner.calls[1]["messages"][1].content
+
+    return asyncio.run(run())
+
+
+def test_a_control_that_is_gone_is_said_to_be_gone_and_a_similar_name_is_not_it(monkeypatch):
+    """Live: `press #4 "All Clear"` failed because the button had become
+    "Clear"; the planner pressed "Clear" for it, which kept the pending
+    operation, and the sum came out wrong."""
+    renamed = dict(SEARCH, title="Search again", id="search-again")
+    prompt = _after_a_stale_press(monkeypatch, FIELD, renamed)
+    assert "stale_target" in prompt
+    assert 'No control is named "Search" any more' in prompt
+    assert "Do not take a control with a similar name for the same one" in prompt
+    assert '#2 button "Search again"' in prompt, "the fresh list is what the planner reads"
+
+
+def test_a_control_that_only_moved_is_given_its_new_id(monkeypatch):
+    moved = dict(SEARCH, n=7)
+    prompt = _after_a_stale_press(monkeypatch, FIELD, moved)  # the field named "Search" is not the button
+    assert '"Search" is #7 in this turn\'s list: use that id.' in prompt
+    assert "No control is named" not in prompt
+
+
+def test_a_stale_press_is_explained_once_and_only_from_a_list():
+    from flick.brain import loop
+
+    b = loop.Brain.__new__(loop.Brain)
+    b._lost_controls = [("Search", "button")]
+    assert b.lost_controls(None) == [] and b._lost_controls == [], "no list this turn: nothing is claimed"
+    b._lost_controls = [("Search", "button")]
+    two = table(dict(SEARCH, n=3), dict(SEARCH, n=9))
+    assert b.lost_controls(two) == ['2 controls are named "Search" in this turn\'s list (#3, #9): pick the one in the place you meant.']
+    assert b.lost_controls(two) == []
+
+
 def test_local_executor_refuses_element_commands():
     from flick.act.executor import Executor
     from flick.act.quartz import DryRunBackend
