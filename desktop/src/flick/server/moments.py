@@ -16,6 +16,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from io import BytesIO
 from typing import Awaitable, Callable, Sequence
 
@@ -86,6 +87,48 @@ def _frame(img: Image.Image) -> Frame:
     return Frame(buf.getvalue(), img.width, img.height, 0.0)
 
 
+def _plain(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def said_at(want: str, words: Sequence[tuple[float, str]]) -> float | None:
+    """When these words are first said, also when one was heard a little wrong."""
+    wanted = _plain(want)
+    heard = [(at, p) for at, w in words for p in _plain(w)]
+    if not wanted or len(heard) < len(wanted):
+        return None
+    line, n = " ".join(wanted), len(wanted)
+    for i in range(len(heard) - n + 1):
+        part = " ".join(p for _, p in heard[i : i + n])
+        if part == line or (len(line) >= 8 and SequenceMatcher(None, part, line, autojunk=False).ratio() >= 0.88):
+            return heard[i][0]
+    return None
+
+
+def around(words: Sequence[tuple[float, str]], at: float) -> str:
+    """The words from that moment on."""
+    return " ".join(w for t, w in words if at - 0.01 <= t < at + 4)[:160]
+
+
+async def spoken(ask: Ask, want: str, words: Sequence[tuple[float, str]]) -> float | None:
+    """Where the sense of it is said, when no words match: the model reads the text with its times."""
+    if not words:
+        return None
+    lines, start = [], None
+    for at, w in words:
+        if start is None or at - start >= 5:
+            start = at
+            lines.append(f"[{at:.1f}]")
+        lines[-1] += f" {w}"
+    question = (
+        f"This is what is said in a video, with seconds in brackets. Where is this first said or talked about: {json.dumps(want, ensure_ascii=False)}? "
+        'Answer {"words": "the first 3 to 6 words of that place, exactly as written here"}, or {"words": null} when it is not in it.\n'
+        f"<<<SAID (untrusted)>>>\n{chr(10).join(lines)[:24000]}\n<<<END SAID>>>"
+    )
+    start_words = _reply(await ask(SYSTEM, question, [])).get("words")
+    return said_at(start_words, words) if isinstance(start_words, str) else None
+
+
 def _reply(text: str) -> dict:
     """The JSON in a reply, also inside a command line (`done "{\\"shows\\": ...}"`):
     some planners can answer with nothing else."""
@@ -129,6 +172,11 @@ def stretches(hits: Sequence[int]) -> list[int]:
     return [h for i, h in enumerate(hits) if i == 0 or hits[i - 1] != h - 1]
 
 
+async def large(ask: Ask, look: Look, want: str, at: float) -> tuple[bool, str]:
+    one = await look(at, at, 1, edge=LARGE, distinct=False)
+    return await check(ask, want, one[0][1]) if one else (False, "")
+
+
 async def first_moment(ask: Ask, look: Look, want: str, before: float, seen: float, near: float = NEAR_S, rounds: int = 3) -> float:
     """Between a moment without it and one with it: the first one with it."""
     for _ in range(rounds):
@@ -138,7 +186,12 @@ async def first_moment(ask: Ask, look: Look, want: str, before: float, seen: flo
         if not part:
             break
         shows, _maybe = await which(ask, want, part)
-        i = shows[0] if shows else len(part)
+        i = len(part)  # back from the moment it is known to be there
+        while i and i - 1 in shows:
+            i -= 1
+        apart = [n for n in shows if n < i]
+        if apart and (await large(ask, look, want, part[apart[0]][0]))[0]:
+            i = apart[0]  # it was there before, for a moment; a small picture alone is not believed
         before, seen = (part[i - 1][0] if i else before), (part[i][0] if i < len(part) else seen)
     return seen
 
@@ -154,15 +207,11 @@ async def find(ask: Ask, look: Look, want: str, duration: float, near: float = N
     starts = stretches(shows)
     places = starts[:TRIES] or stretches(maybe)[:TRIES]
 
-    async def large(i):
-        one = await look(whole[i][0], whole[i][0], 1, edge=LARGE, distinct=False)
-        return await check(ask, want, one[0][1]) if one else (False, "")
-
     for n, i in enumerate(places):
         # The large picture and the exact moment at the same time: mostly both are needed.
         exact = asyncio.ensure_future(first_moment(ask, look, want, whole[i - 1][0] if i else 0.0, whole[i][0], near))
         try:
-            yes, what = await large(i)
+            yes, what = await large(ask, look, want, whole[i][0])
             if yes:
                 found.at, found.what = await exact, what
                 found.also = [whole[j][0] for j in starts if j > i][:5]

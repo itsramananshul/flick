@@ -218,6 +218,7 @@ FIND_LINE = (
     'find "the man in the glasses"   (the moment in the video the request is about where this is first shown; the time comes '
     'with the next screen. Never play or drag through a video to look for something. Without its file: find "…" #N with the '
     'timeline from the list, or find "…" X1 Y1 X2 Y2 along the ruler, from the start of the video to its end)\n'
+    'find said "welcome to the garden"   (the same for something that is said in it)\n'
 )
 # With a provider that can search the web.
 HOWTO_COMMAND_LINE = (

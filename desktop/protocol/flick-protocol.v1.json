@@ -428,9 +428,10 @@
         "error": {"type": "string"},
         "duration": {"type": "number", "minimum": 0, "description": "Seconds."},
         "fps": {"type": "number", "minimum": 0},
-        "frames": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/VideoFrame"}}
+        "frames": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/VideoFrame"}},
+        "sound": {"type": "string", "description": "PCM16 mono at 16 kHz, base64; empty for a video without sound."}
       },
-      "examples": [{"query_id": "video_1", "duration": 63.4, "fps": 30, "frames": [{"t": 1.5, "jpeg": "/9j/4AAQ"}]}, {"query_id": "video_2", "error": "not_a_video", "frames": []}]
+      "examples": [{"query_id": "video_1", "duration": 63.4, "fps": 30, "frames": [{"t": 1.5, "jpeg": "/9j/4AAQ"}]}, {"query_id": "video_2", "error": "not_a_video", "frames": []}, {"query_id": "video_3", "duration": 63.4, "frames": [], "sound": "AAAA"}]
     },
     "VideoFrame": {
       "x-direction": "client-to-brain", "x-swift": "VideoFrame",
@@ -641,7 +642,8 @@
         "query_id": {"type": "string"}, "path": {"type": "string"},
         "start": {"type": "number", "minimum": 0}, "end": {"type": "number", "minimum": 0},
         "count": {"type": "integer", "minimum": 1, "maximum": 64}, "edge": {"type": "integer", "minimum": 64, "maximum": 1280},
-        "distinct": {"type": "boolean"}
+        "distinct": {"type": "boolean"},
+        "sound": {"type": "boolean", "description": "The sound of start..end instead of pictures, at most 90 s."}
       },
       "examples": [{"query_id": "video_1", "path": "~/Movies/talk.mov", "count": 32, "edge": 320, "distinct": true}]
     },

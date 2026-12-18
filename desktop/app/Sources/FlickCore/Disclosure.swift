@@ -211,6 +211,13 @@ public enum Disclosure {
             + " when a task may need one; your bookmarks, history, recent files and windows there are left out unless you name one."
     }
 
+    /// Looking for a moment in a video (`find`, src/flick/server/seek.py).
+    public static func inVideos(remote: Bool) -> String {
+        "When you ask for a moment in a video, Flick reads that one file on this Mac, and no other. "
+            + (remote ? "A few dozen small pictures of it and one or two large ones go to the model. " : "The pictures it looks at stay on this Mac. ")
+            + "What is said in it is turned into text on this Mac" + (remote ? "; the text goes along only when your words alone do not find the place." : ".")
+    }
+
     /// The web lookup (`howto`, src/flick/server/howto.py): only with a provider that can search.
     public static func webLookUp(provider: String) -> String? {
         guard BrainLaunch.provider(named: provider).vendor == "chatgpt" else { return nil }

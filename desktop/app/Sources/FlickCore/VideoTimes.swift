@@ -4,6 +4,9 @@ import Foundation
 public enum VideoTimes {
     public static let maxFrames = 64
     public static let maxSamples = 600
+    /// Seconds of sound in one answer.
+    public static let maxSound = 90.0
+    public static let soundRate = 16_000
 
     /// `count` moments spread over start..end, each in the middle of its share.
     public static func spread(_ start: Double, _ end: Double, _ count: Int) -> [Double] {

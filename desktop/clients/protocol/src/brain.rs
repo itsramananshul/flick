@@ -492,6 +492,8 @@ pub struct VideoResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fps: Option<f64>,
     pub frames: Vec<VideoFrame>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

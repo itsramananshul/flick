@@ -17,6 +17,7 @@ One command per line; a line is executed as soon as its newline arrives.
                         (a moment in a video, by what can be seen: in the
                          video file itself, else through timeline N, or a
                          ruler from its start to its end; the brain looks)
+    find said "words"   (the same, by what is said in the video file)
     howto "question"    (how the app in front does something, from the web; the
                          brain asks, never the client)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
@@ -589,14 +590,19 @@ def parse_line(
         return Command("point_at", {"x": xy[0], "y": xy[1], "label": label}, raw, index)
 
     if verb == "find":
-        fm = re.match(r"""(["'])(.+?)(?<!\\)\1\s*(.*)$""", rest, re.S)
+        fm = re.match(r"""(?:said\s+)?(["'])(.+?)(?<!\\)\1\s*(.*)$""", rest, re.S)
         if fm is None:
             return None  # "find the button" is prose
+        said = fm.group(0)[: fm.start(1)].strip()
         what, where = " ".join(_unquote(fm.group(1) + fm.group(2) + fm.group(1)).split()), fm.group(3).strip()
         if not (what and len(what) <= MAX_OPEN_CHARS and what.isprintable()):
             return bad(f"find needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
         args = {"text": what}
-        if where.startswith("#"):
+        if said:
+            if where:
+                return bad('find said "words" takes nothing more')
+            args["said"] = True
+        elif where.startswith("#"):
             at = _element_line("set", "set", "set", f'{where} "0%"', raw, index, elements)
             if not isinstance(at, Command):
                 return at

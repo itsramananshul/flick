@@ -349,8 +349,12 @@ public struct VideoQuery: Codable, Equatable, Sendable {
     public var edge: Int?
     /// The moments that show the most (the start of every scene), not an even spread.
     public var distinct: Bool?
+    /// The sound of start..end instead of pictures, at most `VideoTimes.maxSound` seconds.
+    public var sound: Bool?
 
-    public init(query_id: String, path: String, start: Double? = nil, end: Double? = nil, count: Int, edge: Int? = nil, distinct: Bool? = nil) {
+    public init(query_id: String, path: String, start: Double? = nil, end: Double? = nil, count: Int, edge: Int? = nil,
+                distinct: Bool? = nil, sound: Bool? = nil) {
+        self.sound = sound
         self.query_id = query_id
         self.path = path
         self.start = start
@@ -368,6 +372,8 @@ public struct VideoResult: Codable, Equatable, Sendable {
     public var duration: Double?
     public var fps: Double?
     public var frames: [VideoFrame] = []
+    /// PCM16 mono at 16 kHz, base64; "" for a video without sound.
+    public var sound: String?
 
     public init(query_id: String, error: String? = nil) {
         self.query_id = query_id

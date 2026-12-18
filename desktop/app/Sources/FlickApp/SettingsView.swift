@@ -345,6 +345,8 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
                 Text(Disclosure.atHand(remote: !state.shownRecipients.isEmpty))
                     .font(T.callout).foregroundStyle(P.ink2)
+                Text(Disclosure.inVideos(remote: !state.shownRecipients.isEmpty))
+                    .font(T.callout).foregroundStyle(P.ink2)
                 if let line = Disclosure.webLookUp(provider: state.provider) {
                     Text(line).font(T.callout).foregroundStyle(P.ink2)
                 }

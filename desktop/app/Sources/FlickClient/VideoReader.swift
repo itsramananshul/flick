@@ -18,8 +18,15 @@ enum VideoReader {
         func refused(_ why: String) -> VideoResult { out.error = why; return out }
         guard known.contains(q.path) else { return refused("not_the_users_file") }
         let url = URL(fileURLWithPath: (q.path as NSString).expandingTildeInPath)
-        guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) || type.conforms(to: .video) else { return refused("not_a_video") }
+        guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .movie) || type.conforms(to: .video) || (q.sound == true && type.conforms(to: .audio)) else { return refused("not_a_video") }
         let asset = AVURLAsset(url: url)
+        if q.sound == true {
+            guard let length = try? await asset.load(.duration), length.seconds.isFinite, length.seconds > 0,
+                  let pcm = await sound(of: asset, from: max(0, q.start ?? 0), to: min(length.seconds, q.end ?? length.seconds)) else { return refused("cannot_read") }
+            out.duration = length.seconds
+            out.sound = pcm.base64EncodedString()
+            return out
+        }
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let length = try? await asset.load(.duration), length.seconds.isFinite, length.seconds > 0 else { return refused("cannot_read") }
         out.duration = length.seconds
@@ -67,6 +74,30 @@ enum VideoReader {
             if case .success(let at, let image, _) = r, let t = back[at.value] { out[t] = image }
         }
         return out
+    }
+
+    /// PCM16 mono at 16 kHz; empty for a file without sound, nil when it cannot be read.
+    private static func sound(of asset: AVAsset, from start: Double, to end: Double) async -> Data? {
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), let reader = try? AVAssetReader(asset: asset) else { return nil }
+        guard !tracks.isEmpty, end > start else { return Data() }
+        let mix = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: VideoTimes.soundRate, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+        ])
+        guard reader.canAdd(mix) else { return nil }
+        reader.add(mix)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 6000),
+                                       duration: CMTime(seconds: min(end - start, VideoTimes.maxSound), preferredTimescale: 6000))
+        guard reader.startReading() else { return nil }
+        var pcm = Data()
+        while let buffer = mix.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(buffer) {
+            let n = CMBlockBufferGetDataLength(block)
+            var part = Data(count: n)
+            let ok = part.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: n, destination: $0.baseAddress!) }
+            guard ok == kCMBlockBufferNoErr else { return nil }
+            pcm.append(part)
+        }
+        return reader.status == .failed ? nil : pcm
     }
 
     static func brightness(_ image: CGImage) -> [UInt8] {

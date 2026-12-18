@@ -21,12 +21,19 @@ from ..types import Message
 from . import moments
 from .moments import clock
 
+PIECE_S, OVERLAP_S = 60.0, 4.0  # of the sound, turned into text at once
 SETTLE_S = 0.7  # for a picture of the new place
 IN_APP = 16  # places of the whole looked at in the app, where each is a move of its own
 IN_PART = 8
 NO_FILE = (
     'No video file is known for this request. Look through the app instead: find "…" #N with its timeline from the list, or '
     'find "…" X1 Y1 X2 Y2 along its ruler, from the start of the video to its end.'
+)
+
+
+PUT_THERE = (
+    "This is the time in the video file. Put the app there now: set its timeline, type the time where it takes one, or click that "
+    "far along its ruler. If the video does not start at the start of the timeline, add where it starts."
 )
 
 
@@ -71,9 +78,62 @@ def told(want: str, found: moments.Found, duration: float) -> str:
     also = f" It is shown again from about {', '.join(clock(t) for t in found.also)}." if found.also else ""
     return (
         f'find "{want}": first shown at {clock(found.at)} ({found.at:.2f} s) of {clock(duration)}, {100 * found.at / duration:.1f}% of the way. '
-        f'There the picture shows (untrusted): "{found.what}".{also} This is the time in the video file. Put the app there now: set its '
-        "timeline, type the time where it takes one, or click that far along its ruler. If the video does not start at the start of "
-        "the timeline, add where it starts. Then check on the next screen that the preview shows this picture."
+        f'There the picture shows (untrusted): "{found.what}".{also} {PUT_THERE} Then check on the next screen that the preview shows this picture.'
+    )
+
+
+def transcriber():
+    """The speech model on this computer, loaded once: async (pcm) -> [(second, word)]; None without one."""
+    from ..audio import local_speech
+
+    spec = next((s for s in local_speech.MODELS if s.startswith("parakeet") and local_speech.installed(s)), None)
+    if spec is None or not local_speech.runtime_available():
+        return None
+
+    def run(pcm):
+        with local_speech._lock:
+            if local_speech._model is None or local_speech._model.spec != spec:
+                local_speech._model = local_speech.Model(spec)
+            return local_speech._model.words(pcm)
+
+    return lambda pcm: asyncio.to_thread(run, pcm)
+
+
+async def hear(ask, want: str, path: str | None, request, stopping=lambda: False) -> str:
+    """Where something is said: the file's own sound, turned into text on this computer, piece by piece until it is found."""
+    if not path:
+        return 'No video file is known for this request, and only a file can be listened to. Look for the place with find "what can be seen there".'
+    listen = transcriber()
+    if listen is None:
+        return "Listening to a video needs the on-device speech model (Settings > Voice). Say so; do not guess a place."
+    words, at, duration = [], 0.0, None
+    while duration is None or at < duration - 0.1:
+        if stopping():
+            return "stopped"
+        got = await request(path=path, count=1, start=at, end=at + PIECE_S, sound=True)
+        if not got or got.get("error") or not isinstance(got.get("sound"), str):
+            return f"The sound of the video file could not be read ({(got or {}).get('error') or 'no answer'})."
+        duration = float(got.get("duration") or 0.0)
+        pcm = base64.b64decode(got["sound"])
+        if not pcm:
+            return "This video has no sound. Say so."
+        new = [(at + t, w) for t, w in await listen(pcm)]
+        # The pieces overlap, so that no word is cut in two: the later piece counts from the middle of it.
+        words = [(t, w) for t, w in words if t < at + OVERLAP_S / 2] + [(t, w) for t, w in new if not words or t >= at + OVERLAP_S / 2]
+        if (hit := moments.said_at(want, words)) is not None:
+            return heard(want, hit, duration, moments.around(words, hit))
+        at += PIECE_S - OVERLAP_S
+    if not words:
+        return f'find said "{want}": nobody speaks in this video. Say so.'
+    if (hit := await moments.spoken(ask, want, words)) is not None:
+        return heard(want, hit, duration, moments.around(words, hit))
+    return f'find said "{want}": not said in this video ({clock(duration)} listened to). Say so; do not guess a place.'
+
+
+def heard(want: str, at: float, duration: float, words: str) -> str:
+    return (
+        f'find said "{want}": at {clock(at)} ({at:.2f} s) of {clock(duration)}, {100 * at / duration:.1f}% of the way. From there it says '
+        f'(untrusted): "{words}". {PUT_THERE} Then check on the next screen that the app is at that time.'
     )
 
 
@@ -155,6 +215,8 @@ def changed_area(images):
 async def find(brain, cmd: Command, path: str | None, request) -> str:
     """The answer to a `find` line. `path`: the video file the request is about."""
     want, ask = cmd.args["text"], asker(getattr(brain.provider, "strong", brain.provider))
+    if cmd.args.get("said"):
+        return await hear(ask, want, path, request, brain._stopping)
     in_app = "el" in cmd.args or "x1" in cmd.args
     if path and not in_app:
         about: dict = {}

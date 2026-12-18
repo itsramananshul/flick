@@ -72,6 +72,21 @@ def test_a_small_picture_that_deceives_is_no_find():
     assert asyncio.run(moments.find(model([], sure=False), look, "a red wall", LENGTH)).at is None
 
 
+def test_a_small_picture_taken_for_it_does_not_move_the_moment():
+    """Live: on the second sheet the model also named six pictures of another man, from before."""
+    sees, first = model([]), []
+
+    async def ask(system, question, pictures):
+        got = await sees(system, question, pictures)
+        if not question.startswith("Does") and "1 to 16" in question and not first:
+            first.append(got)
+            return json.dumps({"shows": [1, 2, 3, *json.loads(got)["shows"]]})
+        return got
+
+    found = asyncio.run(moments.find(ask, look, "a red wall", LENGTH))
+    assert first and 0 <= found.at - SHOWN[0] <= moments.NEAR_S
+
+
 def test_clock():
     assert [moments.clock(s) for s in (12.4, 59.96, 3723.5, 0)] == ["0:12.4", "1:00", "1:02:03.5", "0:00"]
 
@@ -135,3 +150,58 @@ def test_the_part_of_the_screen_that_changes():
     b.paste("white", (50, 20, 90, 60))
     assert seek.changed_area([a, b]) == (42, 12, 98, 68)
     assert seek.changed_area([a, a]) is None
+
+
+TALK = [(0.3, "Welcome"), (0.8, "to"), (0.9, "the"), (1.0, "garden."), (70.0, "Plant"), (70.4, "the"), (70.6, "tomatoes"), (71.2, "now.")]
+
+
+def test_words_that_are_said():
+    assert moments.said_at("plant the tomatoes", TALK) == 70.0
+    assert moments.said_at("Plant the tomatos!", TALK) == 70.0  # heard a little differently
+    assert moments.said_at("water the roses", TALK) is None and moments.said_at("", TALK) is None
+
+
+def test_a_film_is_listened_to_piece_by_piece_until_it_is_found(monkeypatch):
+    asked = []
+
+    async def request(**fields):
+        asked.append(fields)
+        return {"duration": 200.0, "frames": [], "sound": base64.b64encode(json.dumps(fields["start"]).encode()).decode()}
+
+    async def listen(pcm):
+        start = json.loads(pcm)
+        return [(t - start, w) for t, w in TALK if start <= t < start + seek.PIECE_S]
+
+    monkeypatch.setattr(seek, "transcriber", lambda: listen)
+    hear = lambda want, ask=None: asyncio.run(seek.hear(ask, want, "~/talk.mov", request))  # noqa: E731
+    assert "at 1:10 (70.00 s) of 3:20" in hear("plant the tomatoes")
+    assert len(asked) == 2 and all(f["sound"] is True and f["path"] == "~/talk.mov" for f in asked)
+
+    async def sense(system, question, pictures):
+        assert not pictures and "[70.0] Plant the tomatoes now." in question
+        return 'done "{\\"words\\": \\"Plant the tomatoes\\"}"'
+
+    assert "at 1:10" in hear("where it is about vegetables", sense)
+
+    async def nowhere(system, question, pictures):
+        return '{"words": null}'
+
+    assert "not said in this video" in hear("the price of gold", nowhere)
+
+
+def test_no_file_no_speech_model_no_sound(monkeypatch):
+    async def silent(**fields):
+        return {"duration": 10.0, "frames": [], "sound": ""}
+
+    monkeypatch.setattr(seek, "transcriber", lambda: None)
+    assert "on-device speech model" in asyncio.run(seek.hear(None, "x", "~/a.mov", silent))
+    assert "only a file can be listened to" in asyncio.run(seek.hear(None, "x", None, silent))
+    monkeypatch.setattr(seek, "transcriber", lambda: 1)
+    assert "no sound" in asyncio.run(seek.hear(None, "x", "~/a.mov", silent))
+
+
+def test_the_line_for_words():
+    parse = lambda s: parse_line(s, width=1000, height=800)  # noqa: E731
+    assert parse('find said "plant the tomatoes"').args == {"text": "plant the tomatoes", "said": True}
+    assert not isinstance(parse('find said "x" 1 2 3 4'), Command)
+    assert parse("find said words") is None
