@@ -896,3 +896,38 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
         .map_err(|err| format!("monitor thread: {err}"))?;
     Ok(())
 }
+
+/// Grab only the microphone chord, including Num Lock and Caps Lock.
+pub fn mic_shortcut(toggle: impl Fn() + Send + 'static) -> Result<(), String> {
+    let x = X11::connect()?;
+    let code = x.keycodes_for(0x20)?.first().ok_or("No space key")?.0;
+    use xproto::{GrabMode, ModMask};
+    for locks in [0u16, 2, 16, 18] {
+        x.conn
+            .grab_key(
+                false,
+                x.root,
+                ModMask::CONTROL | ModMask::M1 | ModMask::from(locks),
+                code,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            )
+            .map_err(e)?
+            .check()
+            .map_err(e)?;
+    }
+    std::thread::spawn(move || {
+        let mut down = false;
+        while let Ok(event) = x.conn.wait_for_event() {
+            match event {
+                Event::KeyPress(k) if k.detail == code && !down => {
+                    down = true;
+                    toggle();
+                }
+                Event::KeyRelease(k) if k.detail == code => down = false,
+                _ => {}
+            }
+        }
+    });
+    Ok(())
+}

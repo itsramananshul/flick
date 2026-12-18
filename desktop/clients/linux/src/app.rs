@@ -1,6 +1,8 @@
 //! One typed task per owner-authenticated session. Only a pause keeps it
 //! alive, so "go on" resumes the same task without capturing during idle.
+use crate::voice::Mic;
 use crate::{CLIENT_NAME, display, launch, monitor, real_backends, require_monitor, x11};
+use flick_client_core::vad;
 use flick_client_core::{
     Client, ClientConfig,
     owner::Owner,
@@ -40,6 +42,10 @@ impl Drop for Brain {
 fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner), String> {
     let provider = options["provider"].as_str().ok_or("Choose an agent in Settings.")?;
     let mut command = Command::new(std::env::var_os("FLICK_PYTHON").unwrap_or_else(|| "python3".into()));
+    if std::env::var_os("FLICK_APPDIR").is_some() {
+        command.env_remove("LD_LIBRARY_PATH");
+    }
+    command.env("PATH", crate::app::agent_path());
     if provider.starts_with("openai-compatible:") {
         command
             .env(
@@ -72,7 +78,11 @@ fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owne
                 "--decider",
                 "local",
                 "--stt",
-                "off",
+                if options["listen"] == true {
+                    "parakeet:v3"
+                } else {
+                    "off"
+                },
             ])
             .env("FLICK_EXIT_WITH_APP", "1")
             .env("FLICK_OWNER_TOKEN", &owner.token)
@@ -99,6 +109,19 @@ fn send(out: &mut ChildStdin, msg: Value) -> Result<(), String> {
     writeln!(out, "{msg}").map_err(|_| "Strip closed".into())
 }
 
+fn agent_path() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let extras = [
+        ".local/bin",
+        ".bun/bin",
+        ".cargo/bin",
+        ".opencode/bin",
+        ".npm-global/bin",
+        ".local/share/pnpm",
+    ];
+    std::env::join_paths(std::env::split_paths(&path).chain(extras.map(|p| home.join(p)))).unwrap_or(path)
+}
 pub(crate) fn gtk() -> Command {
     Command::new(std::env::var_os("FLICK_GTK").unwrap_or_else(|| "/usr/bin/python3".into()))
 }
@@ -123,6 +146,14 @@ pub fn run() -> Result<(), String> {
     let input = ui.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
+    let hot = tx.clone();
+    if x11::mic_shortcut(move || {
+        let _ = hot.send(json!(["toggle"]));
+    })
+    .is_err()
+    {
+        send(&mut out, json!(["shortcut-unavailable"]))?;
+    }
     let flag = stop.clone();
     thread::spawn(move || {
         for line in BufReader::new(input).lines().map_while(Result::ok) {
@@ -137,8 +168,16 @@ pub fn run() -> Result<(), String> {
             }
         }
         flag.store(true, Ordering::Release);
+        let _ = tx.send(json!(["quit"]));
     });
     while let Ok(cmd) = rx.recv() {
+        if cmd[0] == "quit" {
+            break;
+        }
+        if cmd[0] == "toggle" {
+            send(&mut out, cmd)?;
+            continue;
+        }
         if cmd[0] != "ask" {
             continue;
         }
@@ -198,11 +237,28 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
     let mut pending: Option<(String, Instant, Instant)> = None;
     let mut last = None;
     let mut say = String::new();
-    let mut first = true;
+    let voice = options["listen"] == true;
+    let mut mic = if voice {
+        Some(Mic::open(options["mic"].as_str().unwrap_or(""))?)
+    } else {
+        None
+    };
+    let mut first = !text.is_empty();
+    let mut busy = first;
+    let mut levels = std::collections::VecDeque::from([0.0f32; 14]);
+    let mut words = String::new();
+    let mut level_at = Instant::now();
+    let mut listening_since = None;
+    if voice {
+        send(out, json!(["mic", true]))?;
+    }
     loop {
         c.poll_user()?;
         if c.stopped() {
             return Err("Stopped".into());
+        }
+        if let Some(m) = &mic {
+            c.sound_playing = Some(m.playing());
         }
         let front = x.front().and_then(|binding| {
             Some(FrontApp {
@@ -221,6 +277,13 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
         )?;
         for msg in rx.try_iter() {
             match msg[0].as_str() {
+                Some("toggle") => send(out, json!(["toggle"]))?,
+                Some("ask") if voice && !busy && !paused => {
+                    c.capture_once()?;
+                    c.send_text(msg[1].as_str().unwrap_or(""))?;
+                    c.planning = true;
+                    busy = true;
+                }
                 Some("resume") if paused => {
                     paused = false;
                     c.capture_once()?;
@@ -248,7 +311,55 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             c.answer_confirmation(&pending.take().unwrap().0, false)?;
             return Err("Confirmation timed out".into());
         }
-        if !paused && pending.is_none() && last.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(400)) {
+        if let Some(m) = &mut mic {
+            for pcm in m.chunks()? {
+                for event in m.vad.push(&pcm) {
+                    match event {
+                        vad::Event::Start(pre) => {
+                            words.clear();
+                            c.speaking(true, c.now());
+                            for chunk in pre {
+                                c.send_audio(&chunk)?
+                            }
+                        }
+                        vad::Event::Speech(chunk) => c.send_audio(&chunk)?,
+                        vad::Event::End => {
+                            c.speaking(false, c.now());
+                            c.send_state(
+                                Vec::new(),
+                                Point {
+                                    x: px.into(),
+                                    y: py.into(),
+                                },
+                                front.as_ref(),
+                            )?;
+                            c.end_audio(Some((px.into(), py.into())))?;
+                            listening_since = Some(Instant::now());
+                        }
+                    }
+                }
+                if m.vad.speaking()
+                    && !busy
+                    && !paused
+                    && pending.is_none()
+                    && level_at.elapsed() >= Duration::from_millis(65)
+                {
+                    levels.pop_front();
+                    levels.push_back(((vad::level_db(&pcm) + 55.) / 45.).clamp(0., 1.));
+                    send(out, json!(["listening", words, levels]))?;
+                    level_at = Instant::now();
+                }
+            }
+            if listening_since.is_some_and(|t| t.elapsed() > Duration::from_secs(15)) && !busy && !paused {
+                listening_since = None;
+                send(out, json!(["idle"]))?;
+            }
+        }
+        if (busy || mic.as_ref().is_some_and(|m| m.vad.speaking()) || listening_since.is_some())
+            && !paused
+            && pending.is_none()
+            && last.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(400))
+        {
             c.capture_once()?;
             last = Some(Instant::now());
         }
@@ -297,17 +408,51 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                     && pending.is_none()
                     && !paused =>
             {
-                send(out, json!(["listening", t.text, []]))?;
+                words = t.text;
+                if !busy {
+                    send(out, json!(["listening", words, levels]))?;
+                }
+            }
+            Some(BrainEvent::Transcript(t))
+                if t.is_final == Some(true) && t.role == flick_client_core::protocol::brain::Speaker::User =>
+            {
+                listening_since = None;
+                if matches!(t.decision.as_deref(), Some("resume" | "start" | "command")) {
+                    paused = false;
+                    busy = true;
+                    c.planning = true;
+                    send(out, json!(["working", t.text]))?;
+                } else if !busy && !paused {
+                    send(out, json!(["idle"]))?;
+                }
             }
             Some(BrainEvent::Say(s)) if !s.ack => say = s.text,
             Some(BrainEvent::Error(e)) => return Err(e.message),
             Some(BrainEvent::TaskUpdated(t)) if !paused => match t.state.as_str() {
                 "active" => {
+                    busy = true;
+                    c.planning = pending.is_none();
                     if pending.is_none() {
                         send(out, json!(["working", t.title]))?
                     }
                 }
                 "queued" => {}
+                "done" if voice => {
+                    busy = false;
+                    c.planning = false;
+                    listening_since = None;
+                    send(
+                        out,
+                        json!([
+                            "done",
+                            if say.is_empty() {
+                                t.title
+                            } else {
+                                std::mem::take(&mut say)
+                            }
+                        ]),
+                    )?;
+                }
                 "done" => return Ok(if say.is_empty() { t.title } else { say }),
                 _ => return Err(if say.is_empty() { t.state } else { say }),
             },

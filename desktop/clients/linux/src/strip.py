@@ -178,7 +178,27 @@ class Strip:
         self.capsule = None
         self.full = prefs.get("full", False)
         self.generation = 0
+        self.mic = False
         self.show("idle")
+        if prefs.get("always"):
+            GLib.idle_add(self.toggle_mic)
+
+    def toggle_mic(self):
+        if self.mic:
+            self.mic=False
+            send("stop")
+            return
+        if self.state not in ("idle","done","error","ask"):
+            return
+        self.restore()
+        if not speech_ready():
+            self.show("error","Download Parakeet in Voice settings first.")
+            return
+        try:
+            send("ask","",self.full,dict(options(),listen=True))
+            self.show("working","Starting microphone…")
+        except ValueError as e:
+            self.show("error",str(e))
 
     def click(self, _, event):
         if event.button == 3:
@@ -187,6 +207,9 @@ class Strip:
             self.show("ask")
 
     def key(self, _, event):
+        if event.keyval == Gdk.KEY_d and event.state & Gdk.ModifierType.CONTROL_MASK:
+            self.toggle_mic()
+            return True
         if event.keyval == Gdk.KEY_Escape and self.state in ("ask", "paused"):
             self.restore()
             if self.state == "paused":
@@ -224,19 +247,38 @@ class Strip:
 
     def settings(self):
         self.restore()
+        if self.mic:
+            self.mic=False
+            send("stop")
         self.win.hide()
         def reopen():
             self.full = prefs.get("full", False)
             self.show("idle")
+            if prefs.get("always"):
+                GLib.idle_add(self.toggle_mic)
         window = Preferences(False, reopen)
         window.connect("destroy", lambda *_: reopen())
 
     def toggle(self):
+        if self.mic:
+            self.toggle_mic()
         self.full = not self.full
         self.access.set_label("Full access" if self.full else "Auto")
         self.access.set_name("primary" if self.full else "auto")
 
     def show(self, state, *data):
+        if state=="toggle":
+            return self.toggle_mic()
+        if state=="mic":
+            self.mic=data[0]
+            state="idle"
+        elif state=="error":
+            self.mic=False
+            if data[0]=="Stopped" and not self.win.get_visible():
+                return
+        elif state=="shortcut-unavailable":
+            self.show("error","Ctrl+Alt+Space is in use. Click the microphone.")
+            return
         if state == "point":
             self.logo.set_opacity(.28)
             self.cursor.fly(tuple(n / scale for n in data))
@@ -276,6 +318,10 @@ class Strip:
             b = self.button("", lambda: (self.restore(), send("stop")))
             b.get_child().set_markup('<span foreground="#E5484D">▪</span>  Stop')
 
+        if self.mic:
+            dot=Gtk.Label()
+            dot.set_markup('<span foreground="#34C46A">●</span>')
+            row.pack_start(dot,False,False,0)
         if idle:
             line("Full access" if self.full else "Flick").set_name("muted")
         elif state in ("ask", "paused"):
@@ -295,6 +341,9 @@ class Strip:
             entry.connect("icon-release", lambda e, *_: self.submit(e))
             row.pack_start(entry, True, True, 0)
             if state == "ask":
+                mic=self.button("", self.toggle_mic)
+                mic.set_image(Gtk.Image.new_from_icon_name("audio-input-microphone-symbolic",Gtk.IconSize.MENU))
+                mic.set_tooltip_text("Microphone · Ctrl+D")
                 self.access = self.button("Full access" if self.full else "Auto", self.toggle, self.full)
                 self.button("⚙", self.settings)
                 self.access.set_tooltip_text("Full access skips risk confirmations. Both modes keep safety rules.")
@@ -394,7 +443,7 @@ class Strip:
                     GLib.timeout_add(1100, lambda: self.logo.set_opacity(1))
                 return False
             GLib.timeout_add(800, home)
-        width = min(area.width, px((132 if self.full else 90) if idle else 420))
+        width = min(area.width, px(((132 if self.full else 90) + 20*self.mic) if idle else 420))
         row.set_size_request(width, px(34 if idle else 44))
         self.win.move(area.x + (area.width-width)//2, area.y)
         self.win.show_all()

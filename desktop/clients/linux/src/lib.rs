@@ -45,6 +45,8 @@ mod app;
 pub mod atspi_dbus;
 #[cfg(target_os = "linux")]
 mod launch;
+#[cfg(target_os="linux")]
+mod voice;
 #[cfg(target_os = "linux")]
 pub mod portal_dbus;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]

@@ -354,6 +354,9 @@ class Preferences(Gtk.Window):
             if self.initial and self.pages.get_visible_child_name() != "Voice":
                 self.page("Safety" if self.pages.get_visible_child_name() == "Agent" else "Voice")
                 return
+            if self.always.get_active() and not speech_ready():
+                self.note.set_text("Download the speech model before turning on the microphone.")
+                return
             if vendor == CUSTOM and self.key.get_text():
                 endpoint_key(endpoint, self.key.get_text())
             values = dict(provider=vendor+":"+model, endpoint=endpoint if vendor == CUSTOM else "",
@@ -386,10 +389,36 @@ class Preferences(Gtk.Window):
         cr.fill()
 
     def sources(self):
-        pass
+        try:
+            out = subprocess.check_output(["pactl","list","short","sources"], timeout=2,
+                                          stderr=subprocess.DEVNULL, text=True)
+            for row in out.splitlines():
+                fields = row.split()
+                if len(fields)>1 and not fields[1].endswith(".monitor"):
+                    self.mic.append(fields[1],fields[1][:48])
+            if prefs.get("mic"):
+                self.mic.set_active_id(prefs["mic"])
+        except (OSError,subprocess.SubprocessError):
+            self.voice_note.set_text("No PulseAudio or PipeWire Pulse server. Check your sound settings.")
+        if speech_ready():
+            self.voice_note.set_text("Parakeet v3 is installed. Say “Flick” before commands while other audio plays.")
 
     def install(self):
-        self.note.set_text("Speech model installation is unavailable in this build.")
+        self.voice_note.set_text("Preparing the download…")
+        def worker():
+            try:
+                with subprocess.Popen([brain_python(), "-I","-m","flick.cli","speech-model","install"],
+                        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,env=clean_env()) as proc:
+                    for line in proc.stdout:
+                        if line.startswith("progress "):
+                            GLib.idle_add(self.voice_note.set_text, f"Downloading · {float(line.split()[1]):.0%}")
+                    if proc.wait()==0:
+                        GLib.idle_add(self.voice_note.set_text,"Ready · Parakeet v3 runs locally.")
+                        return
+            except (OSError,ValueError):
+                pass
+            GLib.idle_add(self.voice_note.set_text,"Download failed. Check your connection and disk space.")
+        threading.Thread(target=worker,daemon=True).start()
 
     def update(self):
         self.note.set_text("Update checks are unavailable in this build.")
@@ -429,3 +458,16 @@ def plain_error(message):
     if message in ("stopped", "failed", "unverified"):
         return "Check the result before trying again."
     return message
+
+def brain_python():
+    return os.getenv("FLICK_PYTHON","python3")
+
+
+def speech_ready():
+    try:
+        return subprocess.run([brain_python(), "-I","-c",
+            "from flick.audio.local_speech import installed;raise SystemExit(not installed('parakeet:v3'))"],
+            env=clean_env(), timeout=4, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL).returncode==0
+    except (OSError,subprocess.TimeoutExpired):
+        return False
