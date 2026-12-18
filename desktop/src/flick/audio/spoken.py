@@ -46,6 +46,15 @@ def _address(m: re.Match) -> str:
     return m.group(0)
 
 
+def addresses(s: str) -> str:
+    """`s` with each spelled-out address written as one ("wikipedia dot org")."""
+    fixed = _DOTTED.sub(_address, s)
+    if fixed != s:
+        # "github.com slash anthropics": a path, only right after an address.
+        fixed = re.sub(r"(\.[A-Za-z]{2,})\s+slash\s+(?=\w)", r"\1/", fixed)
+    return fixed
+
+
 def spoken(text: str) -> str:
     """`text` (one spoken request) as it would be typed."""
     s = (text or "").strip()
@@ -53,8 +62,4 @@ def spoken(text: str) -> str:
     if first and not first.lower().rstrip(".,!?").startswith(KEEP):
         s = _GLUED.sub(lambda m: m.group(1) + (" " + m.group(2) if m.group(2) else "") + " ", s, count=1)
     s = re.sub(r"^goto\b", "go to", s, flags=re.I)
-    fixed = _DOTTED.sub(_address, s)
-    if fixed != s:
-        # "github.com slash anthropics": a path, only right after an address.
-        fixed = re.sub(r"(\.[A-Za-z]{2,})\s+slash\s+(?=\w)", r"\1/", fixed)
-    return fixed
+    return addresses(s)

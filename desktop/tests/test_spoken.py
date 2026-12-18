@@ -132,3 +132,14 @@ def test_a_glued_address_opens_with_no_model(monkeypatch):
     seen, planner = session_run(monkeypatch, "OpenWikipedia.org")
     lines = [c["line"] for k, d in seen if k == "computer.commands" for c in d["cmds"]]
     assert lines == ['open "https://Wikipedia.org"'] and not planner.calls
+
+
+@pytest.mark.parametrize("text", ["open wikipedia dot org", "go to github dot com", "Open docs dot google dot com."])
+def test_a_typed_spelled_out_address_opens_too(text):
+    intent = instant.match(text, platform="macos")
+    assert intent is not None and intent.kind == "open" and intent.text.startswith("https://") and " " not in intent.text
+
+
+def test_a_quoted_name_keeps_its_words():
+    intent = instant.match('open "notes dot com"', platform="macos")
+    assert intent is None or intent.text == "notes dot com"

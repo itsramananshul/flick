@@ -58,6 +58,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from .act.keys import parse_combo
+from .audio.spoken import addresses
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
@@ -403,7 +404,8 @@ def match(
     # or "go to the inbox" is a task for the model.
     if match_open := re.fullmatch(r"(open|go\s+to|visit|navigate\s+to|head\s+(?:over\s+)?to)\s+(.+)", request, re.I):
         web_only = not match_open[1].lower().startswith("open")
-        rest = match_open[2]
+        # "wikipedia dot org", typed the way it is said, is the address.
+        rest = addresses(match_open[2]) if _quoted(match_open[2]) is None else match_open[2]
         quoted = _quoted(rest)
         if quoted is not None or not any(c.isspace() for c in rest):
             link = instant_link(quoted or rest)
