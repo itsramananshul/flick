@@ -17,6 +17,8 @@ use super::app::log;
 
 /// The first check, this long after launch (the brain starts first).
 const FIRST_CHECK: Duration = Duration::from_secs(5);
+/// Why a click could not be acted on.
+const STOPPED: &str = "Flick's updater is not running. Quit Flick and open it again.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -92,14 +94,18 @@ impl Updates {
     }
 
     pub fn check_now(&self) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(Ask::Check);
-        }
+        self.ask(Ask::Check, "Could not check for updates");
     }
 
     pub fn install(&self) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(Ask::Install);
+        self.ask(Ask::Install, "Could not install the update");
+    }
+
+    /// A click always does something: with nobody to take it, it says so.
+    fn ask(&self, what: Ask, failed: &str) {
+        if !self.tx.as_ref().is_some_and(|tx| tx.send(what).is_ok()) {
+            log(&format!("{failed}: no updater thread"));
+            set(&self.shared, State::Failed(failed.into(), STOPPED.into()));
         }
     }
 
@@ -117,6 +123,19 @@ fn set(shared: &Mutex<Shared>, state: State) {
     let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
     s.state = state;
     s.seq += 1;
+}
+
+fn get(shared: &Mutex<Shared>) -> State {
+    shared.lock().unwrap_or_else(|e| e.into_inner()).state.clone()
+}
+
+/// Run one step; if it crashes, the page says so and offers Check now again
+/// instead of staying at "Checking" or "Installing" for good.
+fn guarded(shared: &Mutex<Shared>, step: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(step)).is_err() {
+        log("update: a step crashed");
+        set(shared, State::Failed("The update did not finish".into(), "Something went wrong in Flick. Check for updates again.".into()));
+    }
 }
 
 fn local_time() -> String {
@@ -147,6 +166,11 @@ fn check(shared: &Mutex<Shared>) {
 fn install(shared: &Mutex<Shared>) {
     let found = shared.lock().unwrap_or_else(|e| e.into_inner()).found.clone();
     let Some(found @ Found::Available { version, .. }) = found else {
+        // A check that ran since the click found nothing to install; its own
+        // answer is on the page, unless there was none.
+        if !matches!(get(shared), State::UpToDate | State::Failed(..)) {
+            set(shared, State::Failed("There is no update to install".into(), "Check for updates again.".into()));
+        }
         return;
     };
     let v = version;
@@ -182,10 +206,61 @@ fn worker(shared: &Mutex<Shared>, rx: &Receiver<Ask>) {
         };
         match ask {
             Ask::Check => {
-                check(shared);
+                guarded(shared, || check(shared));
                 next = Instant::now() + CHECK_EVERY;
             }
-            Ask::Install => install(shared),
+            Ask::Install => guarded(shared, || install(shared)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn available() -> State {
+        State::Available(Version(9, 9, 9))
+    }
+
+    /// On the Mac a click on Restart did nothing and said nothing.
+    #[test]
+    fn a_click_acts_or_says_why_not() {
+        // The updater thread never ran, or has ended.
+        let (tx, rx) = channel();
+        drop(rx);
+        for tx in [None, Some(tx)] {
+            let u = Updates { tx, ..Updates::fixed(available(), None) };
+            let before = u.seq();
+            u.install();
+            assert!(matches!(u.state().0, State::Failed(_, why) if why == STOPPED));
+            assert!(u.seq() > before, "the page redraws");
+            u.check_now();
+            assert!(matches!(u.state().0, State::Failed(_, why) if why == STOPPED));
+        }
+        // It runs: the click reaches it, whatever the page showed before.
+        for state in [available(), State::Checking, State::Installing(Version(9, 9, 9))] {
+            let (tx, rx) = channel();
+            let u = Updates { tx: Some(tx), ..Updates::fixed(state, None) };
+            u.install();
+            assert!(matches!(rx.try_recv(), Ok(Ask::Install)));
+        }
+    }
+
+    #[test]
+    fn an_install_with_nothing_to_install_says_so() {
+        let u = Updates::fixed(available(), None);
+        install(&u.shared);
+        assert!(matches!(u.state().0, State::Failed(..)));
+        // The answer of a check made since the click stays.
+        let u = Updates::fixed(State::UpToDate, None);
+        install(&u.shared);
+        assert_eq!(u.state().0, State::UpToDate);
+    }
+
+    #[test]
+    fn a_crashed_step_never_leaves_the_page_stuck() {
+        let u = Updates::fixed(State::Checking, None);
+        guarded(&u.shared, || panic!("test"));
+        assert!(matches!(u.state().0, State::Failed(..)), "Check now is offered again");
     }
 }
