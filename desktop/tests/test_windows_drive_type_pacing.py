@@ -106,7 +106,8 @@ def test_a_1001_character_line_never_reaches_the_client_and_the_model_splits_it(
     over, half = "a" * 1_001, "a" * 500
     script = [
         f'type "{over}"\npress return\n',
-        f'type "{half}"\ntype "{half}a"\ndone "typed"\n',
+        f'type "{half}"\ntype "{half}a"\n',
+        'done "typed"\n',
     ]
     result, brain, sent = _run(_session(monkeypatch), script)
     # The long line and the Return after it were never sent; the split lines were.
@@ -121,7 +122,7 @@ def test_a_1001_character_line_never_reaches_the_client_and_the_model_splits_it(
 
 def test_a_1000_character_line_is_sent_whole(monkeypatch):
     line = "a" * 1_000
-    result, brain, sent = _run(_session(monkeypatch), [f'type "{line}"\ndone "typed"\n'])
+    result, brain, sent = _run(_session(monkeypatch), [f'type "{line}"\n', 'done "typed"\n'])
     assert sent == [f'type "{line}"']
     assert result.status == "done"
     assert not any("refused" in c for c in brain.confirmed)
@@ -131,7 +132,7 @@ def test_a_1000_character_line_is_sent_whole(monkeypatch):
 def test_other_platforms_and_modes_send_the_long_line(monkeypatch, platform, mode):
     line = "a" * 1_001
     s = _session(monkeypatch, platform, mode)
-    result, brain, sent = _run(s, [f'type "{line}"\ndone "typed"\n'])
+    result, brain, sent = _run(s, [f'type "{line}"\n', 'done "typed"\n'])
     assert sent == [f'type "{line}"']
 
 

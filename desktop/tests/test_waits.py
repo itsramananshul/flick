@@ -66,5 +66,6 @@ def test_how_long_a_wait_runs(task, asked, seconds):
 def test_times_and_lines_are_read():
     assert named_times("wait half a minute, then every 5 seconds") == [30.0, 5.0]
     assert named_times("wait a couple of seconds") == [None]
-    assert named_times("open the 3 second clip") == []
+    assert named_times("open the 3 second clip") == named_times("set a timer for 5 minutes") == []
+    assert named_times("pause for 5 minutes") == [300.0]
     assert [wait_ms(x) for x in ("wait 20000", "wait 2.5 s", "wait", "press 1")] == [20000, 2500, None, None]

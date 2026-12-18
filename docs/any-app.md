@@ -63,7 +63,7 @@ that work, and what each client has to provide. Nothing here names an app.
 | Picture after every step, longest edge 1280, password fields masked | yes | yes |
 | `ax.elements` for **every visible window of the app in front**, front to back: tool palettes, inspectors and other floating panels, popovers, dialogs | yes | yes, also tool windows; not a window a dialog blocks |
 | Elements covered by another window of the app left out | yes | yes, and what is scrolled out of view |
-| The accessibility tree of embedded web content asked for in any app that carries it, not by app name | yes | yes: the page is there on the first read (Chromium, Electron, WebView2 measured) |
+| The accessibility tree of web content, in any app and in a window that was just opened. On the Mac the role of the **application element** is asked before every read (`AXPresence`): that is what makes a web engine build its tree, reading the windows is not. The tree comes a moment later and changes no pixel, so the table is read again after 0.3 and 1 s | yes | yes: the page is there on the first read (Chromium, Electron, WebView2 measured) |
 | `drag`, `hold mouse` / `move` / `release mouse`, modifier held during a click | yes | yes |
 | `field_value` after typing, when a field can be read back | yes | yes |
 | `front_is_browser` from the system's registered browsers | yes | yes |

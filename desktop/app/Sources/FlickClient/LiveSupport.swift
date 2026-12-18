@@ -55,6 +55,7 @@ public enum AXSearch {
     static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [(AXNode, AXElementInfo)]) {
         guard let a, let m = mapping else { return (nil, []) }
         let root = AXNode.application(pid: a.processIdentifier)
+        AXPresence.ask(root.element, pid: a.processIdentifier)
         var out: [(AXNode, AXElementInfo)] = []
         let windows = root.allWindows
         // Open menus, popovers, sheets and dialogs are walked first, so the

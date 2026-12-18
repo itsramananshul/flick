@@ -28,8 +28,9 @@ def test_a_failed_verifier_check_does_not_reset_repeated_actions():
     brain, provider, backend, _ = _live('type "video"\ndone "opened"\n', max_turns=6)
     result = asyncio.run(brain.run("open the video"))
     assert result.status == "stuck" and result.turns == 3 and len(provider.calls) == 3
-    feedback = provider.calls[2]["messages"][1].content
-    assert "Verifier thinks" in feedback and "exactly the same actions" in feedback
+    second, third = (provider.calls[i]["messages"][1].content for i in (1, 2))
+    assert "Verifier thinks" in second
+    assert "nobody has seen what it did" in third and "exactly the same actions" in third
 
 
 def test_shorter_third_attempt_reports_only_the_skipped_prefix():

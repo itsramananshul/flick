@@ -729,6 +729,7 @@ public final class ClientSession {
     var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
+    var lastElementsFrame: (seq: UInt32, mapping: Mapping)?  // the newest frame a table was read for
     public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
 
     /// After each frame, read the target app's element table for it and send
@@ -745,6 +746,7 @@ public final class ClientSession {
         if wholeScreen && (config.captureMode != .screen || !config.screenElements) { return }
         let bound = capturer?.bound
         if config.isPrivate && bound == nil { return }
+        lastElementsFrame = (seq, mapping)
         if readingElements {
             pendingElements = (seq, mapping)
             return
@@ -754,21 +756,25 @@ public final class ClientSession {
         let reader = screenReader
         axWork.async { [weak self] in
             let t0 = Date()
+            let readAt = ProcessInfo.processInfo.systemUptime
+            let app = wholeScreen ? AXSearch.app(target: nil) : AXSearch.app(target: target, bound: bound)
             let entries: [ElementEntry<AXNode>]
             let truncated: Bool
             if wholeScreen {
-                let read = reader.table(front: AXSearch.app(target: nil), mapping: mapping)
+                let read = reader.table(front: app, mapping: mapping)
                 entries = read.entries
                 truncated = read.truncated
             } else {
-                let read = ElementReader.table(of: AXSearch.app(target: target, bound: bound), mapping: mapping)
+                let read = ElementReader.table(of: app, mapping: mapping)
                 entries = read.entries
                 truncated = read.truncated
             }
             let ms = Date().timeIntervalSince(t0) * 1000
+            let again = app.map { AXPresence.treeMayFollow(firstAsked: AXPresence.firstAsked($0.processIdentifier), readAt: readAt) } ?? false
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.readingElements = false
+                if again { self.readElementsAgain() }
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
                 self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated, ms: ms)
@@ -776,6 +782,17 @@ public final class ClientSession {
                     self.pendingElements = nil
                     self.refreshElements(seq: next.seq, mapping: next.mapping)
                 }
+            }
+        }
+    }
+
+    /// An app that was asked for its tree for the first time builds it after
+    /// the read, and a page that is already drawn sends no frame for it.
+    func readElementsAgain() {
+        for wait in AXPresence.followUps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard let self, let last = self.lastElementsFrame else { return }
+                self.refreshElements(seq: last.seq, mapping: last.mapping)
             }
         }
     }

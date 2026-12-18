@@ -791,6 +791,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         if pid != getpid() { enableManualAccessibility(pid: pid) }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
+        if pid != getpid() { AXPresence.ask(app, pid: pid) }  // a page's password fields are in its tree only
         let end = ProcessInfo.processInfo.systemUptime + deadline
         func late() -> Bool { ProcessInfo.processInfo.systemUptime >= end }
         func text(_ r: AXRead<String>) -> String { if case .value(let s) = r { return s }; return "" }

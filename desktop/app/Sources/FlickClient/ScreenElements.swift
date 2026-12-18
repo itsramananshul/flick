@@ -158,6 +158,7 @@ public final class ScreenElementReader: @unchecked Sendable {
     func scanApp(pid: pid_t, display: CGRect) -> ScanResult<AXNode> {
         let root = AXNode.application(pid: pid)
         AXUIElementSetMessagingTimeout(root.element, 0.25)
+        AXPresence.ask(root.element, pid: pid)
         let onScreen = ScreenCapturer.windowBounds(pid: pid).map { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) }
         // Windows the user can see: on this Space and not minimized, front to
         // back as the window server draws them (AX lists a floating panel

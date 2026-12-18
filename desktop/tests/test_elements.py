@@ -392,7 +392,7 @@ def test_whole_screen_client_sends_its_table_and_acts_by_id(monkeypatch):
 
 
 def test_planner_gets_the_table_and_acts_by_id(monkeypatch):
-    planner = FakeProvider(script=['type #1 "Jev"\npress #2\ndone "searched"\n'])
+    planner = FakeProvider(script=['type #1 "Jev"\npress #2\n', 'done "searched"\n'])
     monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
 
     async def run():

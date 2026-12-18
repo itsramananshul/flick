@@ -279,7 +279,7 @@ def test_a_later_failed_command_does_not_hide_the_clicks_change():
     # (2.0). Before #263 the failed type's time replaced the click's, so this
     # frame did not count and the click was reported as no change.
     result, provider = click_then_failed_type_brain(captured=1.7, failed_at=2.0)
-    assert result.status == "done" and len(provider.calls) == 2  # the failed type: looked at before it is done
+    assert result.status == "done" and len(provider.calls) == 3  # the failed type: looked at before it is done
     assert "No visible screen change" not in provider.calls[1]["messages"][1].content
 
 
@@ -288,7 +288,7 @@ def test_a_frame_captured_before_the_click_is_still_no_change_after_a_later_fail
     # `at`; before #263 that dropped the click's post time, so any counted
     # change passed, this one included.
     result, provider = click_then_failed_type_brain(captured=1.4, failed_at=None)
-    assert len(provider.calls) == 2, result
+    assert len(provider.calls) == 3, result
     assert "No visible screen change after click 746 519" in provider.calls[1]["messages"][1].content
     assert result.status == "done" and result.summary == "already submitted"
 

@@ -173,10 +173,14 @@ OPEN_QUIET_S = 0.8
 # named is waited out in full (`TIMED`).
 WAIT_QUIET_S = 0.4
 WAIT_MAX_S = 3.0
+_COUNT = (
+    r"(\d+(?:\.\d+)?|half an?|an?|one|two|three|four|five|six|eight|ten|fifteen|twenty|thirty|forty|sixty|few|couple(?: of)?)\s*-?\s*"
+)
+# Longer units only where the waiting itself is asked for: "set a timer for 5
+# minutes" is no wait.
 TIMED = re.compile(
-    r"\b(?:wait|pause|hold|after|every|for|in)\s+(?:\w+\s+){0,2}?(\d+(?:\.\d+)?|half an?|an?|one|two|three|four|five|six"
-    r"|eight|ten|fifteen|twenty|thirty|forty|sixty|few|couple(?: of)?)\s*-?\s*"
-    r"(s|secs?|seconds?|m|mins?|minutes?|h|hours?)\b",
+    rf"\b(?:wait|pause|hold|after|every|for|in)\s+(?:\w+\s+){{0,2}}?{_COUNT}(s|secs?|seconds?)\b"
+    rf"|\b(?:wait|pause|hold)\s+(?:\w+\s+){{0,2}}?{_COUNT}(m|mins?|minutes?|h|hours?)\b",
     re.I,
 )
 NUMBER_WORDS = {
@@ -192,7 +196,7 @@ def named_times(text: str) -> list[float | None]:
     """The waits the user named, in seconds; None for "a few seconds"."""
     out: list[float | None] = []
     for m in TIMED.finditer(text):
-        word, unit = m[1].lower(), {"m": 60.0, "h": 3600.0}.get(m[2][0].lower(), 1.0)
+        word, unit = (m[1] or m[3]).lower(), {"m": 60.0, "h": 3600.0}.get((m[2] or m[4])[0].lower(), 1.0)
         n = 0.5 if word.startswith("half") else NUMBER_WORDS.get(word)
         if n is None and word[0].isdigit():
             n = float(word)
@@ -3684,6 +3688,10 @@ class Brain:
                     self.print("done not taken yet: nobody has seen what the last step did")
                     self._log("done_look", turn=turn, reason="unseen")
                     self.feedback.append(UNSEEN_LOOK)
+                    if self._after_repeat(changes0, result) or self._done_refused(
+                        result, summary, "nobody has seen what its last step did"
+                    ):
+                        break
                     self._done_summary = None
                     continue
                 if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and (self._edited or (unsure and not self._looks)):
@@ -3697,10 +3705,14 @@ class Brain:
                     self.print("done not taken yet: the result is compared with the screen before it")
                     self._log("done_look", turn=turn)
                     self.feedback.append(FINAL_LOOK)
+                    if self._after_repeat(changes0, result):
+                        break
                     self._want_picture = True
                     self._done_summary = None
                     continue
                 if unsure or self._edited or unseen:
+                    if not unsure and self._after_repeat(changes0, result):
+                        break
                     # Said plainly rather than claimed: nobody has seen that it worked.
                     said = summary[unsure.end() :].strip() if unsure else ""
                     result.status, result.summary = "unverified", said or summary
