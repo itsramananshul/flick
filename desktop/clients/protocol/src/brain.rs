@@ -177,6 +177,10 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// [x, y, w, h] in global points: the frontmost app's front window, cut
+    /// to the visible screen, never one of the client's own windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_window: Option<[f64; 4]>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -232,6 +236,12 @@ pub struct AxElement {
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// True for the text field that has the keyboard; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<bool>,
+    /// True for a selected tab, row, radio button or menu title; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
