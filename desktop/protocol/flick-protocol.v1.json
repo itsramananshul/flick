@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "background_shortcut", "off_target_app", "open_not_found", "open_failed", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "address_bar_missed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -536,9 +536,9 @@
     },
     "LiveTranscript": {
       "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
-      "description": "To a client whose session.create capabilities include talk.continuous (one microphone mode, docs/talk.md), a final user transcript also carries decision: start, add, change, later, replace, answer, stop, ignore or wait. Unknown values are to be read as ignore.",
+      "description": "To a client whose session.create capabilities include talk.continuous (one microphone mode, docs/talk.md), a final user transcript also carries decision: start, add, change, later, replace, answer, stop, ignore or wait. Unknown values are to be read as ignore. To a client that also declares talk.hint, an ignore may carry hint: name, for a clear request left alone only because the computer plays sound; unknown hints are to be ignored.",
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
-      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}, "decision": {"type": "string"}},
+      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}, "decision": {"type": "string"}, "hint": {"type": "string"}},
       "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
     },
     "LiveActivity": {

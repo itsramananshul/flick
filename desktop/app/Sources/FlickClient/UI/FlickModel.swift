@@ -28,6 +28,9 @@ public final class FlickModel: ObservableObject {
         /// Heard, and not meant for Flick: shown dimmed for a moment, never
         /// as a request or as what a task was about.
         public var quiet = false
+        /// Quiet, and a request Flick left alone because the computer plays
+        /// sound: the strip adds that "Flick" first does it.
+        public var needsName = false
         /// Characters visible at `time` (type-on 22 ms per char, capped 0.9 s).
         public func visible(at time: Double) -> Int {
             guard style == .say else { return text.count }
@@ -178,12 +181,17 @@ public final class FlickModel: ObservableObject {
     /// How long words that were not meant for Flick stay on the strip.
     public static let overheardFor: TimeInterval = 1.6
 
+    /// The same for a request left alone because of sound: long enough to
+    /// read what to say instead.
+    public static let needsNameFor: TimeInterval = 5
+
     /// Words the open microphone heard that Flick does nothing with: dimmed,
     /// and gone after a moment unless something else took the line.
-    public func overheard(_ text: String) {
-        let u = Utterance(text: text, style: .transcript, start: Self.now, quiet: true)
+    /// `needsName`: they were a request, and "Flick" in front would do it.
+    public func overheard(_ text: String, needsName: Bool = false) {
+        let u = Utterance(text: text, style: .transcript, start: Self.now, quiet: true, needsName: needsName)
         bubble = u
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.overheardFor) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (needsName ? Self.needsNameFor : Self.overheardFor)) { [weak self] in
             if self?.bubble == u { self?.bubble = nil }
         }
     }

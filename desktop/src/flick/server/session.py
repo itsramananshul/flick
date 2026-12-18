@@ -256,6 +256,9 @@ HANDS_FREE_WAIT_S = 20.0
 DECIDE_S = 4.0
 # A correction this soon after a request that already ran is of that request.
 CORRECT_S = 8.0
+# Sound the computer played up to this long before an utterance began still
+# counts as played while it was said (sound_during).
+SOUND_BEFORE_S = 0.5
 # "keep scrolling": a page at a time, this long apart, until the page stops
 # moving (two steps with no change on screen), the user says anything else,
 # or the task's own time limit (max_seconds) is up.
@@ -367,6 +370,7 @@ class Session:
         self.sentence = HeldSpeech()
         self.sentence_job = None
         self.speech_began = 0.0  # when the audio now in `audio` began (monotonic)
+        self.sound_at = None  # when the client last said the computer plays sound (monotonic)
         # One microphone mode (talk.py, docs/talk.md), for a client with the
         # capability talk.continuous.
         self.early_seen = None  # the first clause as the last partial transcript read it
@@ -763,14 +767,17 @@ class Session:
             self.drop_spec()  # they went on talking: what was planned is not the request
 
     # ------------------------------------------------------ the words, as they are said
-    async def show_heard(self, text, final, decision=None):
+    async def show_heard(self, text, final, decision=None, hint=None):
         """The user's words for the strip: partial while they speak, then the
         request as it was understood. Only for a client that shows them.
         Partial and empty: sound, but no words in it so far. `decision`: what
         was done with a finished utterance (docs/talk.md), for a client of
-        the one microphone mode."""
+        the one microphone mode. `hint`: "name" with an ignored request that
+        would have started with "Flick" in front."""
         if (text or not final) and "talk.transcript" in self.capabilities:
             more = {"decision": decision} if decision and final and self.talk_on else {}
+            if more and hint and "talk.hint" in self.capabilities:
+                more["hint"] = hint  # an older client refuses a field it does not know
             await self.emit("live.transcript", role="user", text=text[-400:], final=final, **more)
 
     def feed_partial(self):
@@ -841,6 +848,14 @@ class Session:
         """The client says the computer itself is playing sound, or just was
         (client.state sound_playing). Not said is quiet."""
         return self.state.get("sound_playing") is True
+
+    def sound_during(self, began):
+        """Sound was playing at some time while an utterance that began at
+        `began` was said, or shortly before, or is now: a video's line is the
+        video's, however soon after it the sound stopped."""
+        if self.sound_playing():
+            return True
+        return self.sound_at is not None and began is not None and self.sound_at >= began - SOUND_BEFORE_S
 
     def sorted_idle(self, text, playing=None):
         now = time.monotonic()
@@ -923,12 +938,13 @@ class Session:
         if self.telemetry:
             self.telemetry.event("talk_sorted", kind="stop", by="rule", ms=round((time.monotonic() - t0) * 1000, 1))
 
-    def sorted_event(self, kind, by, ended, why=None):
+    def sorted_event(self, kind, by, ended, why=None, hint=None):
         """`why`: the rule's reason, for a run log that has to say why words
-        were left alone ("the computer is playing sound")."""
+        were left alone ("the computer is playing sound"). `hint`: what the
+        strip was told to show with them."""
         if self.telemetry:
             ms = None if ended is None else round((time.monotonic() - ended) * 1000)
-            more = {"why": why} if why else {}
+            more = ({"why": why} if why else {}) | ({"hint": hint} if hint else {})
             self.telemetry.event("talk_sorted", kind=kind, by=by, ms=ms, task_id=self.current, **more)
 
     def hold(self, text, ended):
@@ -939,11 +955,12 @@ class Session:
         if self.sentence_job is None or self.sentence_job.done():
             self.sentence_job = asyncio.create_task(self.act_on_sentence())
 
-    async def heard(self, text, ended=None, echo=False, ran=None):
+    async def heard(self, text, ended=None, echo=False, ran=None, sound=False):
         """One microphone mode: a finished utterance, sorted (talk.py), and
         what is done with it. `echo`: the client heard Flick's own voice in
         it, so only a stop word counts. `ran`: its first clause already ran
-        while it was being said (early_candidate)."""
+        while it was being said (early_candidate). `sound`: the computer
+        played sound while it was said (sound_during)."""
         if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))):
             await self.stop_said(text)
             return
@@ -977,24 +994,29 @@ class Session:
         if self.turn_busy():
             await self.heard_busy(text, ended)
             return
-        s = self.sorted_idle(text)
-        if s.kind == "ignore" and (again := self.corrects_last(text)) is not None:
+        playing = sound or self.sound_playing()
+        s = self.sorted_idle(text, playing=playing)
+        if s.kind == "ignore" and (again := self.corrects_last(text, playing)) is not None:
             s = talk.Sorted("start", again, "corrects the last request")
-        self.sorted_event(s.kind, "rule", ended, s.why)
-        await self.show_heard(text, True, s.kind)
+        # A clear request that only the sound kept from starting: the strip
+        # says what was heard and that "Flick" in front does it. Nothing of
+        # the kind for talk, which is left alone with or without sound.
+        hint = "name" if s.why == talk.SOUND_WHY and self.sorted_idle(text, playing=False).kind == "start" else None
+        self.sorted_event(s.kind, "rule", ended, s.why, hint)
+        await self.show_heard(text, True, s.kind, hint)
         if s.kind == "start":
             self.asked_at = None
             self.hold(s.text, ended)
         elif s.kind == "ignore" and talk.counts_as_talk(text):
             self.talk_ended = time.monotonic() if ended is None else ended
 
-    def corrects_last(self, text):
+    def corrects_last(self, text, playing=None):
         """The request meant when `text` corrects the one that started a few
         seconds ago and has already ended ("Open Safari." "No, Chrome."), or None."""
         fix = talk.correction(talk.without_name(text) if talk.addressed(text) else text)
         if not fix or self.last_said is None or time.monotonic() - self.last_said[1] > CORRECT_S:
             return None
-        if self.sound_playing() and not talk.addressed(text):
+        if (self.sound_playing() if playing is None else playing) and not talk.addressed(text):
             return None
         request = talk.corrected(self.last_said[0], fix)
         return request if talk.is_request(request) else None
@@ -1513,7 +1535,7 @@ class Session:
 
         self.queue_speech(after)
 
-    async def listen(self, pcm, early=None, hands_free=False, ended=None, echo=False, ran=None):
+    async def listen(self, pcm, early=None, hands_free=False, ended=None, echo=False, ran=None, sound=False):
         try:
             failure = None
             text = None
@@ -1552,7 +1574,7 @@ class Session:
                 return
             if hands_free and self.talk_on:
                 failure = "Speech recognized. Task did not start."
-                await self.heard(text, ended, echo=echo, ran=ran)
+                await self.heard(text, ended, echo=echo, ran=ran, sound=sound)
                 return
             if not (hands_free and is_fragment(text)):
                 await self.show_heard(text, True)
@@ -1695,7 +1717,10 @@ class Session:
                     pcm = bytes(self.audio)
                     self.audio.clear()
                     ended = time.monotonic()
-                    self.queue_speech(lambda: self.listen(pcm, early, hands_free=True, ended=ended, echo=echo, ran=ran))
+                    sound = self.sound_during(self.speech_began)
+                    self.queue_speech(
+                        lambda: self.listen(pcm, early, hands_free=True, ended=ended, echo=echo, ran=ran, sound=sound)
+                    )
                     return
                 if self.transcription and not self.transcription.done():
                     self.drop_audio()  # never prepend it to the next utterance
@@ -1751,6 +1776,8 @@ class Session:
                 self.state.pop("frames_held_since", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
+                if self.sound_playing():
+                    self.sound_at = self.state_t
                 if "drive_consent" in d:
                     self.consent = self.drive_consent(d["drive_consent"])
                     if not self.consent and self.mode == "drive":

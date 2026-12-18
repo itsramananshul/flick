@@ -88,6 +88,9 @@ struct StripView: View {
         guard expanded else { return .idle }
         if strip.details { return .details }
         if model.state == .listening { return .listen }
+        // A request that sound kept from starting: what was heard and how to
+        // say it take the line for a moment, unless he is typing.
+        if needsName, model.state == .idle, state.draft.isEmpty { return .listen }
         if model.state.busy { return .step }
         if model.state == .done || model.state == .error { return .done }
         return .ask
@@ -207,14 +210,14 @@ struct StripView: View {
     /// Speaking: a live waveform and the words as they come.
     var listenRow: some View {
         HStack(spacing: 10) {
-            Waveform(level: model.micLevel)
+            if !needsName { Waveform(level: model.micLevel) }
             HStack(spacing: 1) {
                 Text(!heardWords.isEmpty ? heardWords : !overheardWords.isEmpty ? overheardWords
                      : state.hearing ? "Hearing you" : "Microphone on")
                     .font(.system(size: 13.5, weight: heardWords.isEmpty ? .regular : .medium))
                     .foregroundStyle(heardWords.isEmpty ? Theme.Strip.text3 : Theme.Strip.text)
-                    .lineLimit(1).truncationMode(.head)
-                Caret()
+                    .lineLimit(1).truncationMode(needsName ? .tail : .head)
+                if !needsName { Caret() }
             }
             .layoutPriority(1)  // the words get the room, then the space after them
             Spacer(minLength: 6)
@@ -228,9 +231,13 @@ struct StripView: View {
         .frame(height: 34)
     }
 
+    /// Beside the words: how to finish, or, for a request that was heard and
+    /// left alone because the Mac plays sound, how to say it so that it is done.
     var finishHint: some View {
-        Text(state.finishHint).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Strip.text3)
+        Text(needsName ? Self.needsNameHint : state.finishHint).font(.system(size: 11, weight: .medium))
+            .foregroundStyle(needsName ? Theme.Strip.text : Theme.Strip.text3)
             .fixedSize()
+            .accessibilityLabel(needsName ? "Sound is playing. Say Flick first." : state.finishHint)
     }
 
     /// Flick's reply (AppState.reply) takes the island's line until the user
@@ -268,6 +275,11 @@ struct StripView: View {
         guard let b = model.bubble, b.style == .transcript, b.quiet else { return "" }
         return b.text
     }
+
+    /// The overheard words were a request that sound kept from starting.
+    var needsName: Bool { model.bubble.map { $0.style == .transcript && $0.quiet && $0.needsName } ?? false }
+
+    static let needsNameHint = "Say \u{201C}Flick\u{201D} first"
 
     /// Said while a task runs: the words take the step's line while they are
     /// being said, so talking over a task is seen to be heard.

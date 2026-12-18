@@ -284,6 +284,10 @@ def sort_busy(text: str) -> Sorted:
     return Sorted("unsure", body, "no command")
 
 
+# Why words were left alone while the computer played sound.
+SOUND_WHY = "the computer is playing sound"
+
+
 def sort_idle(
     text: str,
     *,
@@ -314,7 +318,7 @@ def sort_idle(
     if awaiting and (confirm_answer(body) is not None or len(said(body).split()) <= 12):
         return Sorted("start", body, "an answer to what Flick asked")
     if playing:
-        return Sorted("ignore", why="the computer is playing sound")
+        return Sorted("ignore", why=SOUND_WHY)
     in_talk = since_talk is not None and since_talk < TALK_QUIET_S
     if in_talk:
         return Sorted("ignore", why="in the middle of talk")

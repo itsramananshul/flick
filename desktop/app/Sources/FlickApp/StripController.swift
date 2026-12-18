@@ -175,6 +175,16 @@ final class StripController {
                 if shown { self.expand(focus: false, byUser: false) } else if !self.openedByUser { self.collapseLater(1.5) }
             }
             .store(in: &bag)
+        // So does a request that was heard and left alone because the Mac
+        // plays sound: the line says what to say instead.
+        model.$bubble.map { $0?.needsName == true }.removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] shown in
+                guard let self, shown else { return }
+                self.expand(focus: false, byUser: false)
+                if !self.openedByUser { self.collapseLater(FlickModel.needsNameFor + 0.5) }
+            }
+            .store(in: &bag)
         state.$letModelSeeFlick.removeDuplicates()
             .sink { [weak self] on in self?.panel?.setVisibleToCapture(on) }
             .store(in: &bag)

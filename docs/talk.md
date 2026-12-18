@@ -54,7 +54,7 @@ Nothing new on the wire.
 | Event | When | New for `talk.continuous` |
 |---|---|---|
 | `live.transcript` `{role:"user", text, final:false}` | every 0.6 s of speech or so, while an utterance is being said; also during a task | sent during a task too |
-| `live.transcript` `{role:"user", text, final:true, decision}` | once per utterance that had words | the `decision` field |
+| `live.transcript` `{role:"user", text, final:true, decision}` | once per utterance that had words | the `decision` field, and `hint` with some `ignore` |
 | `task.updated` with `state:"queued"` | a request said with "after that", "when you are done": it waits its turn and starts by itself | queued spoken requests |
 | `task.updated`, `computer.commands` **before** `input.audio.end` | a first clause that is complete and safe starts while the user still speaks ("open Safari, search for…") | yes: do not assume a task starts only after the utterance ended |
 | `say` `{text, ack:true}` | what is starting ("Opening Safari") | unchanged |
@@ -75,6 +75,15 @@ Nothing new on the wire.
 | `wait` | half a sentence; held until the rest comes | the words |
 
 A client must treat a value it does not know as `ignore`.
+
+`hint`, only with `ignore` and only to a client that declares the
+capability `talk.hint` (a client that refuses unknown fields must add the
+optional `hint` string to its transcript type first): `"name"` means the words were a clear request
+that was left alone only because the computer plays sound (below). The
+client shows the words as for any `ignore` and beside them
+`Say “Flick” first`, for 5 s instead of the usual moment, and opens its
+strip for that long if it was closed. No dialog, no sound. Ordinary talk never carries a hint. A client ignores a
+hint it does not know.
 
 ## What the client shows
 
@@ -182,16 +191,44 @@ when its turn comes, like a request said to an idle Flick.
 
 **While the computer itself plays sound.** The microphone also hears a
 video, music or a call, and Flick cannot tell that voice from the user's.
-The client says so in `client.state` as `sound_playing`: another app has
-sound going out now, or had in the last 3 s (the system says which
-processes play; no sound is read, and the client's own voice never counts).
-While it is true an idle brain starts something only for words said to
-"Flick" by name, or an answer in the half minute after Flick asked.
-Nothing starts before the sentence ends without the name, and "no,
-Chrome" corrects nothing. "Stop" works as ever, a running task is sorted
-as ever, and with nothing playing every rule above is unchanged. The cost:
-with music on, a request needs "Flick, ..." in front. An app that keeps its
-sound output open while silent counts as playing.
+The client says so in `client.state` as `sound_playing`, by this rule, the
+same on every client:
+
+- True while another app has sound going out to an output that the room
+  can hear. The system says which processes play and to which output; no
+  sound is read, and the client's own voice never counts.
+- An output that cannot be heard does not count: muted, volume at nothing,
+  or the computer's own headphone jack. Decide from the output the app
+  really plays to, not from the one chosen in the settings, and read it
+  anew every time (headphones plugged in or out, the volume keys). An
+  output that does not say what it is (Bluetooth, USB) counts as heard: a
+  Bluetooth loudspeaker looks like Bluetooth headphones.
+- True for a while after the sound stopped: as long as the sound lasted,
+  at least 1 s and at most 3 s. A beep holds for a second, a video for
+  three. Sound that starts again inside that time is the same sound going
+  on.
+- Send `client.state` at least twice a second while the microphone is on.
+
+The brain counts sound as playing for an utterance when a report said so
+at any time from half a second before its first audio frame until it is
+sorted. So a line of a video starts nothing even when the sound stopped
+right after it, and a short hold lets nothing through.
+
+While sound counts as playing an idle brain starts something only for
+words said to "Flick" by name, or an answer in the half minute after
+Flick asked. Nothing starts before the sentence ends without the name,
+and "no, Chrome" corrects nothing. "Stop" works as ever, a running task
+is sorted as ever, and with nothing playing every rule above is
+unchanged. The cost: with music on, a request needs "Flick, ..." in
+front, and the strip says so when it hears one (`hint`, above). An app
+that keeps its output open while silent still counts as playing when the
+output can be heard: the client cannot tell silence from sound without
+reading the sound.
+
+Known problems. With Bluetooth or USB headphones the guard stays on,
+because such an output does not say that it is headphones: a request then
+needs "Flick, ..." while anything plays, and the strip says so. An app that
+holds a heard output open in silence does the same.
 
 What this cannot do: tell his voice from another voice. A short command
 said by a video after a few seconds of quiet ("open the door") still
@@ -218,6 +255,11 @@ command replaces the task, anything else is ignored.
 - Declare `talk.continuous` only once `LiveTranscript` in
   `clients/protocol/src/brain.rs` takes the optional `decision` string (it
   denies unknown fields today).
+- `sound_playing` by the rule under "While the computer itself plays
+  sound": only outputs that can be heard, the hold as long as the sound
+  lasted (1 to 3 s), `client.state` twice a second while the mic is on.
+- Declare `talk.hint` once `LiveTranscript` takes the optional `hint`
+  string, and show `Say “Flick” first` for `hint: "name"`.
 - One mic control: on or off. No push to talk, no one-request button, no
   separate Live choice.
 - Speech detection on the client, an utterance ends after about 0.7 s of

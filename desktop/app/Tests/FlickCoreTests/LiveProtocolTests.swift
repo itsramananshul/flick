@@ -24,6 +24,16 @@ import Testing
         for kept in ["start", "add", "change", "later", "replace", "answer", "stop", "wait"] { #expect(try !said(kept).ignored) }
         #expect(try !said(nil).ignored && !said("ignore", final: false).ignored, "an older brain, and partial words")
 
+        // A request left alone because the computer plays sound: the strip
+        // says that "Flick" first does it. Only with words that were ignored.
+        func hinted(_ decision: String, _ hint: String) throws -> LiveTranscript {
+            try envelope(#"{"type":"live.transcript","id":"e5","ts":1,"data":{"role":"user","text":"open Chess","final":true,"decision":"\#(decision)","hint":"\#(hint)"}}"#)
+                .payload(LiveTranscript.self)
+        }
+        #expect(try hinted("ignore", "name").needsName)
+        #expect(try !hinted("start", "name").needsName && !hinted("ignore", "some-later-hint").needsName)
+        #expect(try !said("ignore").needsName, "ordinary talk")
+
         let a = try envelope(#"{"type":"live.activity","id":"e3","ts":1,"data":{"who":"agent","active":false,"interrupted":true}}"#)
         #expect(try a.payload(LiveActivity.self).interrupted == true)
 
@@ -77,7 +87,7 @@ import Testing
 
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .drive, inputBackend: "cgevent")
-        #expect(c.capabilities == ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript", "talk.continuous"])
+        #expect(c.capabilities == ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"])
     }
 
     @Test func voiceFramesRoundTrip() throws {

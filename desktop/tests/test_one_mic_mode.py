@@ -444,6 +444,90 @@ def test_a_video_playing_starts_nothing_and_stop_and_the_name_still_work(monkeyp
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+def hints(events):
+    return [e["data"].get("hint") for e in events if e["type"] == "live.transcript" and e["data"].get("final")]
+
+
+def test_a_clear_request_left_alone_for_sound_is_shown_with_how_to_say_it(monkeypatch):
+    async def run():
+        session, events, started = talking(monkeypatch)
+        session.state["sound_playing"] = True
+        try:
+            # A client that does not say it takes the hint gets none.
+            await session.heard("Open Chess.")
+            assert hints(events) == [None]
+            events.clear()
+            session.capabilities |= {"talk.hint"}
+            await session.heard("Open Chess.")
+            await session.heard("I told him we would come on Friday, and then it rained the whole day.")
+            await session.heard("Okay.")
+            await session.heard("Flick, open Chess.")
+            await settle(session)
+            assert started == ["open Chess."]
+            # Only the request: nothing for talk, and nothing once it starts.
+            assert hints(events) == ["name", None, None, None]
+            assert [d for _, d in finals(events)][:3] == ["ignore"] * 3
+            # With no sound nothing is left alone, so nothing is hinted.
+            session.state.pop("sound_playing")
+            session.talk_ended = None
+            await session.heard("Open Mail.")
+            await session.heard("He never called back, did he, after all that talk about the house.")
+            assert hints(events)[4:] == [None, None]
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_sound_while_the_words_were_said_counts_though_it_has_stopped(monkeypatch):
+    """A clip that says "open Safari" and ends: by the time the words are
+    transcribed the client reports quiet again, and it still starts nothing."""
+
+    async def run():
+        session, events, started = talking(monkeypatch)
+        try:
+            now = time.monotonic()
+            # Sound was reported in the middle of the utterance, quiet since.
+            session.sound_at = now - 1.0
+            assert session.sound_during(now - 2.0)
+            session.capabilities |= {"talk.hint"}
+            await session.heard("Open Safari.", sound=session.sound_during(now - 2.0))
+            await settle(session)
+            assert started == [] and hints(events) == ["name"]
+            # An alert that ended well before he spoke holds nothing up.
+            session.sound_at = now - 3.0
+            assert not session.sound_during(now - 2.0)
+            session.talk_ended = None
+            await session.heard("Open Safari.", sound=session.sound_during(now - 2.0))
+            await settle(session)
+            assert started == ["Open Safari."]
+            # Never reported: quiet.
+            session.sound_at = None
+            assert not session.sound_during(now)
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_the_client_state_marks_when_sound_was_last_playing(monkeypatch):
+    async def run():
+        session, events, started = talking(monkeypatch)
+        try:
+            await session.receive(json.dumps({"type": "client.state", "data": {"sound_playing": False}}))
+            assert session.sound_at is None
+            before = time.monotonic()
+            await session.receive(json.dumps({"type": "client.state", "data": {"sound_playing": True}}))
+            assert session.sound_at is not None and session.sound_at >= before
+            at = session.sound_at
+            await session.receive(json.dumps({"type": "client.state", "data": {"sound_playing": False}}))
+            assert session.sound_at == at and not session.sound_playing()
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 def test_flick_own_voice_starts_nothing_but_stop_still_stops(monkeypatch):
     async def run():
         session, events, started = talking(monkeypatch)
