@@ -343,8 +343,13 @@ enum AppWindows {
         }
         // Setup is white (dot waves); the app after it is black smoked glass, always.
         w.appearance = NSAppearance(named: name == "onboarding" ? .aqua : .darkAqua)
-        if name == "settings" { w.setContentSize(SettingsView.size) }
-        if name == "onboarding" { w.setContentSize(OnboardingView.size) }
+        switch name {
+        case "settings": w.setContentSize(SettingsView.size)
+        case "onboarding": w.setContentSize(OnboardingView.size)
+        // With no sizing options the window does not take its view's size by
+        // itself: "What Flick sends" and History opened one point wide.
+        default: w.setContentSize(host.sizeThatFits(in: CGSize(width: 4000, height: 4000)))
+        }
         return w
     }
 }
