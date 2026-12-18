@@ -1,0 +1,222 @@
+import Foundation
+import Testing
+@testable import FlickApp
+@testable import FlickClient
+@testable import FlickCore
+
+/// Settings > Updates with a downloaded update: what a click and the
+/// automatic restart do. No app quits and no helper starts.
+@MainActor
+private final class Ready {
+    let updater: Updater
+    let dir: URL
+    var events: [String] = []
+    var log: [String] = []
+    var busy: Updater.Busy?
+    var away: TimeInterval = 0
+    var now: TimeInterval = 1_000
+    var refuse: String?
+
+    init() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("flick-updater-\(UUID().uuidString)")
+        let new = dir.appendingPathComponent(".Flick-update/unpacked/Flick.app")
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        let suite = "dev.flick.desktop.updater-tests-\(UUID().uuidString)"
+        updater = Updater(feed: URL(string: "http://127.0.0.1:9/none")!, automatic: true,
+                          app: dir.appendingPathComponent("Flick.app"), defaults: UserDefaults(suiteName: suite)!)
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        updater.staged = ("9.9.9", new)
+        updater.preview(.ready("9.9.9"))
+        updater.busy = { [unowned self] in self.busy }
+        updater.stopTask = { [unowned self] in self.events.append("stop task"); self.busy = nil }
+        updater.handOver = { [unowned self] _, _, _ in
+            if let refuse = self.refuse { throw UpdateError(refuse) }
+            self.events.append("hand over")
+        }
+        updater.quit = { [unowned self] in self.events.append("quit") }
+        updater.userIdle = { [unowned self] in self.away }
+        updater.now = { [unowned self] in self.now }
+        updater.log = { [unowned self] in self.log.append($0) }
+    }
+
+    func settle(_ want: Int) async {
+        for _ in 0..<500 where events.count < want { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+    deinit { try? FileManager.default.removeItem(at: dir) }
+}
+
+@MainActor @Test(arguments: [nil, .other("the brain says \"Thinking\""), .other("the user is speaking")] as [Updater.Busy?])
+func restartNowRestartsWhateverTheLabelSays(_ busy: Updater.Busy?) async throws {
+    let r = try Ready()
+    r.busy = busy
+    await r.updater.install(now: true)
+    #expect(r.updater.phase == .installing("9.9.9"), "shown at once")
+    #expect(r.updater.statusLine == "Restarting into version 9.9.9…")
+    await r.settle(2)
+    #expect(r.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func restartNowStopsARunningTaskFirst() async throws {
+    let r = try Ready()
+    r.busy = .task
+    await r.updater.install(now: true)
+    await r.updater.install(now: true)  // an impatient second click
+    await r.settle(3)
+    #expect(r.events == ["stop task", "hand over", "quit"])
+}
+
+@MainActor @Test func aFailedHandOverSaysSoAndCanBeTriedAgain() async throws {
+    let r = try Ready()
+    r.refuse = "the update helper did not start"
+    await r.updater.install(now: true)
+    for _ in 0..<200 where r.log.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+    #expect(r.updater.phase == .failed("Flick couldn't restart into version 9.9.9: the update helper did not start"))
+    #expect(r.events.isEmpty && r.updater.canRestart)
+    r.refuse = nil
+    await r.updater.install(now: true)
+    await r.settle(2)
+    #expect(r.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func aDownloadThatIsGoneIsSaid() async throws {
+    let r = try Ready()
+    try FileManager.default.removeItem(at: r.updater.staged!.app)
+    await r.updater.install(now: true)
+    #expect(r.updater.phase == .failed("The downloaded update is gone. Check again."))
+}
+
+@MainActor @Test func theAutomaticRestartWaitsForATaskAndSaysWhyOnce() async throws {
+    let r = try Ready()
+    r.busy = .task
+    r.away = 9_000
+    for _ in 0..<100 { r.now += 600; r.updater.restartIfIdle() }
+    #expect(r.events.isEmpty)
+    #expect(r.log == ["version 9.9.9 is ready and waits: a task is running"])
+    r.busy = nil
+    r.away = 5
+    r.updater.restartIfIdle()
+    #expect(r.log.last == "version 9.9.9 is ready and waits: the Mac is in use")
+    r.away = 121
+    r.updater.restartIfIdle()
+    await r.settle(2)
+    #expect(r.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func aStuckStateDoesNotBlockTheAutomaticRestartForever() async throws {
+    let r = try Ready()
+    r.busy = .other("Flick is speaking")
+    r.away = 9_000
+    r.updater.restartIfIdle()
+    r.now += 599
+    r.updater.restartIfIdle()
+    #expect(r.events.isEmpty)
+    r.now += 2
+    r.updater.restartIfIdle()
+    await r.settle(2)
+    #expect(r.events == ["hand over", "quit"] && r.log.contains { $0.contains("taken as stuck") })
+}
+
+@MainActor @Test func theHelperIsKnownToRunBeforeFlickQuits() throws {
+    let r = try Ready()
+    let staging = r.dir.appendingPathComponent(".Flick-update")
+    // No app to swap: the helper says it started, then waits for this test's process.
+    try Updater.handOver(staging: staging, current: r.dir.appendingPathComponent("Flick.app"),
+                         new: staging.appendingPathComponent("unpacked/Flick.app"))
+    #expect(FileManager.default.fileExists(atPath: staging.appendingPathComponent("swap.sh.started").path))
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+    p.arguments = ["-f", r.dir.lastPathComponent]
+    try p.run()
+    p.waitUntilExit()
+}
+
+@MainActor @Test func aRolledBackVersionIsShown() throws {
+    let r = try Ready()
+    r.updater.defaults.set("9.9.9", forKey: "updateTried")
+    try "the new Flick stopped at once; the old one is back".write(
+        to: r.updater.stagingDir.appendingPathComponent("swap.sh.failed"), atomically: true, encoding: .utf8)
+    r.updater.start()
+    #expect(r.updater.lastFailure == "The last update didn't work: the new Flick stopped at once; the old one is back.")
+    #expect(r.updater.defaults.string(forKey: "updateFailed") == "9.9.9")
+}
+
+// MARK: - What counts as busy
+
+@MainActor
+private func app(_ name: String) -> AppState {
+    KeychainStore.service = "dev.flick.desktop.\(name)"
+    let store = UserDefaults(suiteName: "dev.flick.desktop.\(name)")!
+    store.removePersistentDomain(forName: "dev.flick.desktop.\(name)")
+    let s = AppState(store: store)
+    s.keyIsSaved = { _ in false }
+    s.provider = "OpenAI"
+    s.model = "gpt-6-luna"
+    s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
+    s.ensureBrain = { _, _ in }
+    s.scheduleReconnect = { _, _ in }
+    s.flickSpeaking = { false }
+    s.tasks = []
+    s.session = ClientSession(config: SessionConfig(), overlay: s.overlay)
+    s.status = .connected
+    s.brainSession = "now"
+    s.wire(s.session!)
+    return s
+}
+
+@MainActor private func thinking(_ s: AppState) throws {
+    s.session!.handle(try Envelope(type: EventType.labelUpdated, ts: 0, data: .object(["label": .string("Thinking")])))
+}
+
+private func record(_ state: String, run: String) -> TaskRecord {
+    TaskRecord(id: UUID().uuidString, run: run, title: "t", state: state, started: Date(), mode: "drive")
+}
+
+/// The owner's case: Flick was ended in the middle of a task, the record
+/// stayed "active" in history.json, and no restart ever happened again.
+@Test func aTaskCutOffInAnEarlierRunIsNotRunning() throws {
+    let old = [record("active", run: "old/1"), record("queued", run: "old/2"), record("done", run: "old/3")]
+    let loaded = TaskBook.endingUnfinished(try JSONDecoder().decode([TaskRecord].self, from: JSONEncoder().encode(old)))
+    #expect(loaded.map(\.state) == ["stopped", "stopped", "done"])
+    #expect(loaded[0].ended != nil && loaded[0].notes == [TaskBook.cutOff] && loaded[2].notes.isEmpty)
+}
+
+@MainActor @Test func aLostConnectionEndsItsTaskAndItsLabel() throws {
+    let s = app("busy-lost")
+    s.tasks = [record("active", run: "now/1")]
+    try thinking(s)
+    #expect(s.busy == .task && s.label == .thinking)
+    s.session!.events.disconnected("the brain stopped")
+    #expect(s.busy == nil && s.label == .idle && s.tasks[0].state == "stopped")
+    #expect(![.thinking, .working, .waiting].contains(s.overlay.model.state))
+}
+
+@MainActor @Test func reconnectingOrRefusedConsentLeavesNothingBusy() throws {
+    let s = app("busy-consent")
+    s.tasks = [record("active", run: "now/1")]
+    try thinking(s)
+    s.showDisclosure = {}
+    s.consent = Disclosure.Consent(accepted: [])
+    s.connect()
+    #expect(s.status == .off && s.busy == nil && s.overlay.model.state != .thinking)
+}
+
+@MainActor @Test func aLabelWithoutATaskIsClearedAfterAMinute() throws {
+    let s = app("busy-label")
+    var now: TimeInterval = 500
+    s.audioClock = { now }
+    try thinking(s)
+    #expect(s.busy == .other("the brain says \"Thinking\""))
+    now += 61
+    #expect(s.busy == nil && s.label == .idle && s.overlay.model.state == .idle)
+}
+
+@MainActor @Test func stoppingForTheRestartClosesTheTask() throws {
+    let s = app("busy-stop")
+    s.tasks = [record("active", run: "now/1")]
+    try thinking(s)
+    var nack: Envelope?
+    s.session!.connection.sentTap = { if $0.type == EventType.inputNack { nack = $0 } }
+    s.stopForRestart()
+    #expect(nack?.data["scope"]?.string == "escape")
+    #expect(s.busy == nil && s.tasks[0].state == "stopped")
+}

@@ -192,7 +192,7 @@ public final class BrainProcess {
         let deadline = Date().addingTimeInterval(startTimeout)
         while Date() < deadline {
             if Self.listening(host: host, port: port) { return .started }
-            if !p.isRunning { break }
+            if !p.isRunning || quitting { break }
             Thread.sleep(forTimeInterval: 0.2)
         }
         let tail = BrainLaunch.redact(logTail(), secrets: Array(keys.values))
@@ -230,5 +230,16 @@ public final class BrainProcess {
     }
 
     /// Stop the brain we started (no-op for a brain someone else runs).
-    public func stop() { queue.sync { stopNow() } }
+    /// A start still waiting for its brain gives up at once, so quitting does not wait for it.
+    public func stop() {
+        quitting = true
+        queue.sync { stopNow() }
+        quitting = false
+    }
+
+    private var quitting: Bool {
+        get { tokenLock.withLock { isQuitting } }
+        set { tokenLock.withLock { isQuitting = newValue } }
+    }
+    private var isQuitting = false
 }

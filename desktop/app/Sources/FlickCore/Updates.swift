@@ -202,8 +202,11 @@ public enum Updates {
     # Flick's update helper. Arguments: pid current new backup log [settle seconds] [origin]
     pid="$1"; cur="$2"; new="$3"; bak="$4"; log="$5"; settle="${6:-8}"; origin="${7:-}"
     say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
+    # What went wrong, for the old Flick to show when it is back.
+    fail() { say "update: $*"; printf '%s' "$*" > "$0.failed"; }
     # Only the app goes to the background, with no tie to this script's output.
     start() { cd "$HOME" || return 1; nohup "$1/Contents/MacOS/Flick" >> "$log" 2>&1 < /dev/null & echo $!; }
+    : > "$0.started"
     i=0
     while kill -0 "$pid" 2>/dev/null; do
       i=$((i + 1)); [ "$i" -gt 600 ] && { say "update: Flick $pid did not quit; nothing changed"; exit 1; }
@@ -212,12 +215,12 @@ public enum Updates {
     rm -rf "$bak"
     had=0
     if [ -e "$cur" ]; then
-      mv "$cur" "$bak" || { say "update: could not move the old Flick aside; nothing changed"; start "$cur" >/dev/null; exit 1; }
+      mv "$cur" "$bak" || { fail "could not move the old Flick aside; nothing changed"; start "$cur" >/dev/null; exit 1; }
       had=1
     fi
     if ! mv "$new" "$cur"; then
       if [ "$had" = 1 ]; then
-        say "update: could not move the new Flick in; the old one is back"
+        fail "could not move the new Flick in; the old one is back"
         mv "$bak" "$cur"; start "$cur" >/dev/null
       else
         say "update: could not move the new Flick in; nothing changed"
@@ -233,7 +236,7 @@ public enum Updates {
       esac
       say "update: the new Flick is running ($npid); the old copy is removed"
     elif [ "$had" = 1 ]; then
-      say "update: the new Flick stopped at once; the old one is back"
+      fail "the new Flick stopped at once; the old one is back"
       rm -rf "$cur"; mv "$bak" "$cur"; start "$cur" >/dev/null; exit 1
     else
       say "update: the new Flick stopped at once; it is removed again"
