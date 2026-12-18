@@ -1,10 +1,12 @@
 """Agent CLIs signed in on this computer ("Signed in on this Mac").
 
 Runs each CLI's own status command, all at once, each with its own
-deadline: `codex login status`, `claude auth status`, `agy login --status`,
-`opencode auth list`, `pi auth check` and `cursor-agent status`. Gemini CLI and
-Qwen Code have no status command: they are only looked for, never run (a bare
-run could start a model turn), and report "sign-in state unknown".
+deadline: `codex login status`, `claude auth status`, `opencode auth list`,
+`pi auth check` and `cursor-agent status`. Gemini CLI and Qwen Code have no
+status command: they are only looked for, never run (a bare run could start a
+model turn), and report "sign-in state unknown". Antigravity, which Flick
+cannot plan with, is never run either, only shown as installed: on Windows its
+status command updated the CLI and opened a Terminal window.
 Same boundary as the ChatGPT plan provider (providers/chatgpt.py):
 
 - The CLI is found in the usual install folders, then absolute PATH folders
@@ -77,6 +79,7 @@ def _classify_claude(code: int, text: str) -> str:
 
 
 CONFIGURED = "configured"
+INSTALLED = "installed"  # found and never run
 
 
 def _classify_opencode(code: int, text: str) -> str:
@@ -130,10 +133,10 @@ CLIS = (
     AgentCLI(
         "antigravity",
         "agy",
-        ("login", "--status"),
+        (),
         "Antigravity",
         "a Gemini API key (no Antigravity route yet)",
-        _classify_exit,
+        lambda *_: INSTALLED,
     ),
     AgentCLI(
         "opencode",
@@ -248,7 +251,7 @@ def check(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = 
     if not argv:
         return MISSING
     if not cli.args:
-        return UNKNOWN
+        return cli.classify(0, "")
     child = child_env(cli, argv[0], env, home)
     with tempfile.TemporaryDirectory(prefix="flick-status-") as cwd:
         r = run_status([*argv, *cli.args], child, cwd, timeout)
@@ -286,6 +289,7 @@ def summary(found: dict[str, str]) -> list[str]:
         TIMED_OUT: f"no answer within {TIMEOUT:g} s",
         MISSING: "not found",
         CONFIGURED: "integrations configured (sign-in unverified)",
+        INSTALLED: "installed; Flick can't use it yet",
     }
     lines = []
     for c in CLIS:

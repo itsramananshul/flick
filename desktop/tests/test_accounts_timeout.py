@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from flick import accounts
 
 
@@ -50,3 +52,9 @@ def test_run_status_kills_the_process_when_killpg_is_missing(monkeypatch):
     monkeypatch.delattr(accounts.os, "killpg", raising=False)
     assert accounts.run_status(["probe"], {}, ".") is None
     assert killed == [True]
+
+
+def test_a_cli_flick_cannot_use_is_never_run(monkeypatch):
+    monkeypatch.setattr(accounts, "launcher", lambda *a: ["agy"])
+    monkeypatch.setattr(accounts, "run_status", lambda *a: pytest.fail("ran it"))
+    assert accounts.detect(tuple(c for c in accounts.CLIS if c.id == "antigravity")) == {"antigravity": accounts.INSTALLED}
