@@ -47,7 +47,8 @@ mod style;
 mod tray;
 #[cfg(windows)]
 mod updates;
-mod vad;
+#[cfg(windows)]
+use flick_client_core::vad;
 mod view;
 #[cfg(windows)]
 mod widgets;
