@@ -131,6 +131,27 @@ public final class SoundWatch: @unchecked Sendable {
         return false
     }
 
+    /// Every process with sound going out, heard in the room or not (a muted
+    /// video plays too). Not this one, and not one that also listens: that is
+    /// a call, not a player.
+    public static func sounding() -> Set<SoundingApp> {
+        guard let ids: [AudioObjectID] = list(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) else { return [] }
+        return Set(ids.compactMap { id in
+            guard number(id, kAudioProcessPropertyIsRunningOutput) != 0, number(id, kAudioProcessPropertyIsRunningInput) == 0 else { return nil }
+            let pid = pid_t(truncatingIfNeeded: number(id, kAudioProcessPropertyPID))
+            return pid == getpid() ? nil : SoundingApp(pid: pid, bundle: text(id, kAudioProcessPropertyBundleID))
+        })
+    }
+
+    private static func text(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var value: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<CFString?>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return "" }
+        return value.map { $0.takeRetainedValue() as String } ?? ""
+    }
+
     /// Can the room, and so the microphone, hear this output? Read anew every
     /// time, so plugging headphones in or out and the volume keys count at
     /// the next reading.

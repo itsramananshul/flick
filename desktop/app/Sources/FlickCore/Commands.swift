@@ -58,6 +58,10 @@ public enum Command: Equatable, Sendable {
     /// Choose an entry of the menus of the app in front, by its path, without
     /// opening them. No OS events, but it acts: refused in Guide.
     case menu(path: [String])
+    /// Make what is playing stop, or the player in front play: looked up first,
+    /// never a blind toggle. `any`: without one in front, the app the system
+    /// counts as playing. Acts: refused in Guide.
+    case media(play: Bool, any: Bool)
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -123,6 +127,7 @@ public enum Command: Equatable, Sendable {
         case .open: return "open"
         case .quit: return "quit"
         case .menu: return "menu"
+        case .media: return "media"
         case .copyRegion: return "copy"
         case .pointAt, .pointElement: return "point"
         case .draw(let d): return d.shape.rawValue
@@ -131,7 +136,7 @@ public enum Command: Equatable, Sendable {
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy", "menu", "set"].contains(verb) }
+    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy", "menu", "media", "set"].contains(verb) }
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -163,7 +168,7 @@ public enum CommandParser {
     static let inkVerbs: Set<String> = DrawParser.verbs
     static let verbs: Set<String> = Set([
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "quit", "menu", "point", "ink", "copy", "set",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "quit", "menu", "media", "point", "ink", "copy", "set",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
@@ -358,6 +363,12 @@ public enum CommandParser {
             guard let v = nums(tokens, 4) else { return bad("drag needs X1 Y1 X2 Y2") }
             if !(inBounds(v[0], v[1]) && inBounds(v[2], v[3])) { return bad("drag point outside screenshot") }
             return ok(.drag(x1: v[0], y1: v[1], x2: v[2], y2: v[3]))
+        case "media":
+            let words = tokens.map { $0.lowercased() }
+            guard let first = words.first, ["play", "pause"].contains(first), words.count == 1 || words == ["play", "any"] else {
+                return bad("media needs play or pause")
+            }
+            return ok(.media(play: first == "play", any: words.count == 2))
         case "scroll":
             guard let v = nums(tokens, 4) else { return bad("scroll needs X Y DX DY") }
             if !inBounds(v[0], v[1]) { return bad("scroll point outside screenshot") }

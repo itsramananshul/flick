@@ -413,6 +413,8 @@ RECOVERY_HINTS = {
     "set_no_range": "it has no value that can be set. Press it, drag it, or use the keyboard shortcuts of the app.",
     "set_out_of_range": "it does not reach that value. Write a percentage, or a value within its range.",
     "set_failed": "it did not move. Drag it, click at the place, or use the keyboard shortcuts of the app.",
+    "no_player": "no control here says play or pause. Use the app's own play control or key, and check on the next screen.",
+    "media_failed": "the player did not follow. Look at it, and use its own control.",
     "menu_disabled": "it is greyed out. Select the object it works on first, then choose it again.",
     # The one refusal after a key went out: cmd+l, which only moves focus.
     "address_bar_missed": "the page still has the keyboard, not the address bar, so nothing after it was typed. "

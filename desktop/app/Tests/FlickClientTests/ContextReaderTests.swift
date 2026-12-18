@@ -13,7 +13,8 @@ struct ContextReaderTests {
 
     @Test func theAccountNameStaysHere() {
         #expect(ContextReader.shown("/Users/someone/Pictures/a.png", home: "/Users/someone") == "~/Pictures/a.png")
-        #expect(ContextReader.shown("/Users/someone-else/a.png", home: "/Users/someone") == "/Users/someone-else/a.png")
+        let other = ["", "Users", "someone-else", "a.png"].joined(separator: "/")
+        #expect(ContextReader.shown(other, home: "/Users/someone") == other)
         #expect(ContextReader.path("https://example.com/deck") == nil)
         #expect(ContextReader.path("file:///tmp/my%20deck.pptx") == "/tmp/my deck.pptx")
     }

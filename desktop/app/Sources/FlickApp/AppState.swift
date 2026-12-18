@@ -1691,6 +1691,7 @@ extension Step {
         case .setElement(_, let v): return "Set to \(v)"
         case .open(let name): return "Opened \(name)"
         case .quit(let name): return "Quit \(name)"
+        case .media(let play, _): return play ? "Playing" : "Paused"
         case .menu(let path): return "Chose \(path.joined(separator: " > "))"
         case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
         case .draw(let d): return DrawWords.done(d)

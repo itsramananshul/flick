@@ -836,7 +836,7 @@ public enum Flick {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"]
+    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "media", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"]
     /// Instant commands that need no model or key (src/flick/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

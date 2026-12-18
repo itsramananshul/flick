@@ -190,6 +190,8 @@ public enum EventPlanner {
             return []  // acted on through accessibility, not planned as OS events
         case .open, .quit:
             return []  // done through NSWorkspace, not OS input events
+        case .media:
+            return []  // the executor presses the player's control or posts the media key
         case .menu:
             return []  // chosen through Accessibility, not OS input events
         case .copyRegion:

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import re
 import struct
 import sys
 import time
@@ -113,6 +114,8 @@ HISTORY_END = "<<<END EARLIER TASKS>>>"
 
 
 PAUSED_S = 600  # a paused task keeps its line this long; after it only "Flick, go on" continues it
+# A request to play something: "stop" after it means that.
+PLAYS = re.compile(r"\s*(?:(?:and|then|now|please|flick)[\s,]+)*(?:play|resume|unpause)\b", re.I)
 
 
 def history_hint(history):
@@ -383,6 +386,7 @@ class Session:
         # task starts (audio/utterance.py), acted on by `sentence_job`.
         self.sentence = HeldSpeech()
         self.sentence_job = None
+        self.playing_for_user = False  # Flick started what is playing: a bare "stop" means that too
         self.speech_began = 0.0  # when the audio now in `audio` began (monotonic)
         self.sound_at = None  # when the client last said the computer plays sound (monotonic)
         # One microphone mode (talk.py, docs/talk.md), for a client with the
@@ -996,10 +1000,12 @@ class Session:
             self.early_run = None  # it did not run: the whole sentence is still to do
             log(f"early clause skipped: {type(exc).__name__}")
 
-    async def stop_said(self, text):
+    async def stop_said(self, text, sound=None):
         """ "stop", "wait": at once and without a model, also from words that
-        are still being said."""
+        are still being said. `sound`: the computer played sound while they
+        were (sound_during)."""
         t0 = time.monotonic()
+        still = self.may_pause(text, self.sound_during(self.speech_began) if sound is None else sound)  # before stop()
         await self.show_heard(text, True, "stop")
         ended = self.resumable(named=True) is not None  # "stop" or "never mind" to a paused task: it is over
         await self.stop()
@@ -1007,6 +1013,8 @@ class Session:
             self.shelved = None
             await self.label("Listening")
         link.user_stopped()  # and the user's tasks on paired devices
+        if still:
+            self.pause_playing(text)
         if self.telemetry:
             self.telemetry.event("talk_sorted", kind="stop", by="rule", ms=round((time.monotonic() - t0) * 1000, 1))
 
@@ -1034,7 +1042,7 @@ class Session:
         while it was being said (early_candidate). `sound`: the computer
         played sound while it was said (sound_during)."""
         if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))):
-            await self.stop_said(text)
+            await self.stop_said(text, sound)
             return
         if echo:
             self.sorted_event("ignore", "echo", ended)
@@ -1669,8 +1677,11 @@ class Session:
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
+                still = self.may_pause(text, hands_free and self.sound_during(self.speech_began))
                 await self.stop()
                 link.user_stopped()  # and the user's tasks on paired devices
+                if still:
+                    self.pause_playing(text)
                 return
             if hands_free:
                 await self.hear(text, ended)
@@ -2079,6 +2090,7 @@ class Session:
                 draw="draw" in self.capabilities and not self.local,
                 draw_visible="draw.visible" in self.capabilities and not self.local,
                 menus="menus" in self.capabilities and not self.local,
+                media="media" in self.capabilities and not self.local,
                 sets="set" in self.capabilities and not self.local,
             ),
         )
@@ -2207,6 +2219,8 @@ class Session:
         # always planned by the model.
         if routine is None and (key is None or queued) and provider is None:
             intent = None
+            if user and is_stop(text) and self.may_pause(text):  # typed, with nothing to stop
+                return self.start_instant(text, instant.Intent("still", text="media pause"), mode, user=True)
             if not planned:
                 intent = instant.match(
                     text,
@@ -2235,6 +2249,7 @@ class Session:
                 # turned out to be no app (planned).
                 intent = self.element_intent(text)
             if intent is not None:
+                intent = self.media_intent(intent)
                 if spec is not None:
                     await spec.drop()  # it lets go of the acting lock before the instant lines need it
                 if user and intent.kind == "open":
@@ -2292,6 +2307,36 @@ class Session:
             return None
         line = instant.element_line(text, self.elements.for_frame(frame.width, frame.height))
         return instant.Intent("element", text=line) if line else None
+
+    def media_intent(self, intent):
+        """"Play", "pause" for a client that looks at what is playing first
+        (capability `media`): its line instead of the blind media key. A bare
+        "play" in the app the last request worked in is for that app: without
+        a player there the model looks, and nothing in the background starts."""
+        if intent.keys != ("playpause",) or not intent.text or "media" not in self.capabilities or self.target_app:
+            return intent
+        front, last = self.state.get("frontmost_app"), self.history[-1:]
+        here = bool(front and last and last[0][3].partition(";")[0] == f"in {front}")
+        any_app = intent.text == "play" and not here
+        return instant.Intent("media", text=f"media {intent.text}{' any' if any_app else ''}")
+
+    def may_pause(self, text, sound=False):
+        """Does "stop" mean what is playing? Only when Flick itself has nothing
+        to stop. `sound`: the words came from the open microphone while the
+        computer played sound. A video that says "stop" must not stop itself:
+        then only with Flick's name, or when Flick started it."""
+        if "media" not in self.capabilities or self.target_app or self.mode != "drive":
+            return False
+        if self.turn_busy() or self.sentence or self.later or self.deciding or self.asking or self.live is not None:
+            return False
+        return not sound or talk.addressed(text) or self.playing_for_user
+
+    def pause_playing(self, text):
+        """Pause what is playing, if anything is: the client looks first. When
+        it finds nothing, "stop" meant nothing more."""
+        if self.turn_busy():
+            return
+        self.start_instant(text, instant.Intent("still", text="media pause"), user=True)
 
     def acknowledge(self, text):
         """Say at once what is being done ("Opening Safari", "Searching for
@@ -2448,6 +2493,8 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome, b.worked_on())
+                if result.status == "done" and (PLAYS.match(t.title) or any(c.startswith("media play") for c in b.confirmed)):
+                    self.playing_for_user = True
                 with suppress(OSError):  # a full disk is no reason to fail a finished task
                     b.learn(result)
                 self.follow_up_late(b, result)
@@ -2550,7 +2597,8 @@ class Session:
         to_model = False
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
-                await self.fresh(allow_held=True)
+                if intent.kind != "still":  # right after a stop, and it reads no pixels
+                    await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel())
                 # Frames held by the app: the newest is from before the hold.
                 # An instant command reads no pixels, only the screen's size,
@@ -2580,7 +2628,7 @@ class Session:
                         b = self.brain(decider=decider, model=NoModel())
                         b.executor.frame_free = intent.kind != "element"
                         await b.raw(lines)
-                if intent.kind == "element" and self._missed(b):
+                if intent.kind in ("element", "media") and self._missed(b):
                     # The control moved, is covered or is gone (stale_target,
                     # wrong_element, covered_target, a hold): nothing was
                     # pressed, and the model plans the request on a new list.
@@ -2604,6 +2652,7 @@ class Session:
                     {
                         "element": "instant: the control could not be pressed; the model takes it",
                         "search": "instant: the address bar did not take the keyboard; the model takes it",
+                        "media": "instant: no control says what is playing; the model takes it",
                     }.get(intent.kind, "instant: no app by that name; the model takes it"),
                     t.id,
                 )
@@ -2613,6 +2662,10 @@ class Session:
                 status = "handed"
                 raise _Handed
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
+            if intent.kind in ("media", "still") and not failed:
+                self.playing_for_user = intent.text.startswith("media play")
+            if intent.kind == "still":
+                failed, lines = [], []  # nothing that could be paused: nothing to report
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):
                 self.stopped.add(t.id)

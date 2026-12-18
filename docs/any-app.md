@@ -106,6 +106,14 @@ then "this app has no such tool", with what would give the same result.
 - **Exact values** (capability `set`). A slider, a timeline or a volume control
   is put at a time, a share of its range or a number and read back, instead of
   being dragged and looked at again.
+- **Play, pause and stop** (capability `media`). `media play` and `media pause`
+  look first: what the control of the player in front offers (a button or menu
+  entry named Pause means it is playing), then which processes have sound going
+  out. Never a blind toggle, and what came of it is read again. "Stop" ends
+  what Flick is doing; when it is doing nothing, it pauses what is playing,
+  without the model. While the computer plays sound, a bare "stop" from the
+  open microphone does that only if Flick started the playing, else with
+  Flick's name: a video that says "stop" does not stop itself.
 - **Ways that worked** (`ways.py`, `~/.flick/ways.json`). After a task that
   ended done in one app: the app, its version, the telling words of the request
   and the names of the controls, menu commands and shortcuts used. The next
@@ -135,6 +143,7 @@ then "this app has no such tool", with what would give the same result.
 | `menus`: answers `menus.query` with every entry that does something, read **without opening a menu**; `enabled`, `checked`, shortcut, and `data: true` for the user's own things. Runs the line `menu "A > B"`; `menu_not_found` and `menu_disabled` when it cannot | yes (`MenuReader`, `MenuCommands`) | to do; the format is open until the Windows side has answered |
 | `context`: answers `context.query` with the selection, selected files (home folder written as `~` or `%USERPROFILE%`), document and kind of clipboard, within 0.6 s | yes (`ContextReader`) | to do |
 | `set`: runs the line `set #N "0:12"` (a time, `35%` of the range, or a number in the control's own units) on a control with a range: its own value first, then a click at the place corrected by what it shows, then steps. `field_value` says where it is now and its range; `set_no_range`, `set_out_of_range`, `set_failed` when it cannot | yes (`SetValue`) | to do: the range value pattern gives all of it; the format is open until the Windows side has answered |
+| `media`: runs `media pause`, `media play` and `media play any` (`any`: without a player in front, the media key). `no_player` when nothing says whether something plays, `media_failed` when the player did not follow | yes (`Playback`, `SoundWatch.sounding`) | to do; until then "pause" and "play" stay the media key |
 | `stale_target` when the place changed after the picture | yes | yes |
 
 The brain turns `press cmd+shift+>` into the keys that make it

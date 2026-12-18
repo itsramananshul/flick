@@ -208,6 +208,11 @@ SET_LINE = (
     "number. It is read back for you; never drag or click along one to find the place)\n"
 )
 
+# With a client that looks at what is playing first (capability `media`).
+MEDIA_LINE = (
+    "media play | media pause   (start or stop the player of the app in front; it looks first and says what it found. "
+    "If it finds no player, use the app's own play control or key, and check on the next screen)\n"
+)
 # With a provider that can search the web.
 HOWTO_COMMAND_LINE = (
     'howto "how do I remove the background of a picture"   (ask the web how the app in front does it; the answer comes with '
@@ -377,6 +382,7 @@ def system_prompt(
     menus: bool = False,
     howto: bool = False,
     sets: bool = False,
+    media: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -431,6 +437,8 @@ def system_prompt(
         prompt = element_first(prompt)
         if sets:
             prompt = prompt.replace("scroll #N DX DY ", SET_LINE + "scroll #N DX DY ", 1)
+        if media:
+            prompt = prompt.replace("scroll #N DX DY ", MEDIA_LINE + "scroll #N DX DY ", 1)
         if menu_bar:
             prompt = prompt.replace(MAC_MENU_LINE, MAC_MENU_LINE_LISTED, 1)
     if menus:

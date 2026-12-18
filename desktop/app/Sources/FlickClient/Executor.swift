@@ -329,6 +329,7 @@ public final class Executor {
         if case .open(let name) = cmd { return open(name) }
         if case .quit(let name) = cmd { return quit(name) }
         if case .menu(let path) = cmd { return menu(path) }
+        if case .media(let play, let any) = cmd { return media(play: play, any: any, mapping: mapping) }
         if let out = mediaKey(cmd) { return out }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
@@ -921,6 +922,10 @@ public final class Executor {
         case .failed: return fail("menu_failed")
         }
     }
+
+    /// What has sound going out, and the player in front (Playback.swift). Replaceable in tests.
+    var soundingApps: () -> Set<SoundingApp> = { SoundWatch.sounding() }
+    var findPlayer: (() -> Player?)?
 
     // MARK: - copy X Y W H
 

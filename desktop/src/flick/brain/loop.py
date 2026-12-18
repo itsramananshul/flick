@@ -486,6 +486,7 @@ class BrainConfig:
     draw_visible: bool = False
     howto: bool = False  # the provider can search the web for how an app does something (server/howto.py)
     sets: bool = False  # the client puts sliders and timelines at a value (capability `set`)
+    media: bool = False  # the client looks at what is playing before it plays or pauses (capability `media`)
     menus: bool = False  # the client reads and chooses menu commands (capability `menus`)
     # The Flick app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
@@ -2558,6 +2559,7 @@ class Brain:
             draw_visible=self.cfg.draw_visible,
             menus=self.cfg.menus,
             sets=self.cfg.sets,
+            media=self.cfg.media,
             howto=self.cfg.howto,
             full_access=not self.gate.confirmations,
             menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),

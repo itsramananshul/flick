@@ -77,6 +77,7 @@ VERBS = {
     "open",
     "quit",
     "menu",
+    "media",
     "set",
     "lookup",
     "howto",
@@ -104,7 +105,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus", "el_set"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu", "media"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -623,6 +624,12 @@ def parse_line(
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
+
+    if verb == "media":
+        words = [t.lower() for t in tokens]
+        if words not in (["play"], ["play", "any"], ["pause"]):
+            return bad("media needs play or pause") if words and words[0] in ("play", "pause", "stop") else None
+        return Command(verb, {"play": words[0] == "play", "any": len(words) == 2}, raw, index)
 
     if verb in {"move", "double"}:
         xy = _nums(tokens, 2)

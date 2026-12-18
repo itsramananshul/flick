@@ -315,6 +315,8 @@ _MEDIA = re.compile(
     r"|(?:pause|resume|unpause)\s+(?:the\s+)?(?:video|music|song|playback|audio|podcast))$",
     re.I,
 )
+# Music and the like play in any app, not only in the one in front.
+_SOUND_ONLY = re.compile(r"\b(?:music|song|playback|audio|podcast)$", re.I)
 # A web search from the address bar of the browser in front. The words after
 # it are the query, unless they name a place to search in ("on YouTube", "in
 # my mail") or chain another step: those go to the model.
@@ -353,7 +355,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | scroll_on | press | click | type | repeat | search | element | say
+    kind: str  # open | scroll | scroll_on | press | click | type | repeat | search | element | media | still | say
     text: str = ""  # open: the name; type: the text; search: the query; element: the whole command line; say: the reply
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -455,7 +457,9 @@ def match(
 
     if _MEDIA.match(low) and resolve_platform(platform) in ("macos", "windows"):
         # These clients post the media key; the Linux client does not have it yet.
-        return Intent("press", keys=("playpause",))
+        # `text`: what was asked, for a client that looks before it presses (`media`).
+        what = "pause" if low.startswith("pause") else "play" if "/" not in low and "pause" not in low.split() else ""
+        return Intent("press", keys=("playpause",), text=what + (" any" if what == "play" and _SOUND_ONLY.search(low) else ""))
 
     m = _SEARCH.match(s)
     if m and browser:
@@ -684,7 +688,7 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         # visited before), so "search for amazon" searches instead of opening
         # amazon.com; with nothing completed it deletes nothing.
         return [f"press {intent.keys[0]}+l", "type " + quote(intent.text), "press del", "press return"]
-    if k == "element":
+    if k in ("element", "media", "still"):
         return [intent.text]
     if k == "say":
         return ["say " + quote(intent.text)]
