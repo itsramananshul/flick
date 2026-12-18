@@ -332,10 +332,10 @@ cost about 9 s.
 | Search for mechanical keyboards | done, 2 turns, 32.6 s (1 retry), a picture each turn | done, 2 turns, 24.9 s (1 retry), no picture |
 | Open a YouTube video about how bridges are built | done, 14 turns, 93.2 s, pixel clicks after nine waits for the page | done, 5 turns, 45.1 s (1 retry), `press #31` |
 | Carousel: next slide twice | two sideways scrolls in 1 turn, 9.6 s | slide 3, 2 turns, 22.7 s (1 retry), Next by pixel, then by id |
-| 2048, 30 moves | done, 3 turns, 48.8 s (1 retry), 30 key presses | not done, 3 of 3 runs: the first turn timed out twice |
+| 2048, 30 moves | done, 3 turns, 48.8 s (1 retry), 30 key presses | not done, 3 of 3 runs: the first turn timed out twice. After the fixes below: 2 of 4 runs done (4 turns, 36.1 s; 5 turns, 84.5 s) |
 | Calculator: 8+7+6+4+3+2+1 | 31, 1 turn, 7.7 s, typed with Return | 31, 2 turns, 13.2 s, the 14 keys by id in one turn |
 | Close Calculator, Full access | closed, 6.3 s, not asked, a pixel click on its X | closed, 3.9 s, not asked, alt+f4 |
-| Close Calculator, Auto | closed, 8.5 s, **not asked**: a pixel click on its X | asked after 5.7 s (alt+f4), left open (nobody answered) |
+| Close Calculator, Auto | closed, 8.5 s, **not asked**: a pixel click on its X. Now asked: `click 1889 112 (button "Close Calculator")`, left open | asked after 5.7 s (alt+f4), left open (nobody answered) |
 
 Reading the table:
 
@@ -345,18 +345,59 @@ Reading the table:
 - **Close in Auto by pixel is not asked.** Without the list the model
   clicked Calculator's X by its pixels, and the gate scored the click 0.5
   and let it run. With the list the same request was `press alt+f4` and was
-  asked. Open below.
+  asked. Fixed: see "Asking what is under a click" below.
 - **2048 with the list never got a first line from ChatGPT**: three runs,
   each turn ended at the 8 s limit twice, while the screenshot column ran
   the same page fine. The game board is not in the list (the page exposes
   no controls for it); the prompt held Chrome's own controls and the
   taskbar, 2.5 KB, smaller than the Calculator prompt that worked.
+  Fixed as far as Flick can: see "Slow ChatGPT turns" below.
 - **The carousel** was a local test page (Previous and Next buttons, no
   autoplay). The two scrolls of the left column landed on slide 5 on a
   page that moved one slide per 60 px of scroll, and on slide 2 on a page
   that took one slide per gesture: they came 0.1 s apart. The right column
   pressed Next.
 - The table includes the taskbar on every turn, as designed.
+
+### Asking what is under a click
+
+The whole-screen table leaves out the classic title-bar buttons of Win32
+windows, and a pixel click names no element at all. A pixel `click` or
+`double` that the table does not put on a button, menu item, link, check
+box or radio button now makes the brain ask the client what a click there
+would press: `ax.query` with `at: [x, y]` in frame pixels, a client that
+advertises `ax.hit`. Windows answers with UI Automation's
+`ElementFromPoint`, then the nearest pressable ancestor, and whether it sits
+in a dialog; never a password field, and in a private session only the
+target app. The gate scores that element like one from the table: a
+"Close" button (Calculator's X is named "Close Calculator", automation id
+"Close"), a Quit or Close menu item or a close-tab button asks in Auto,
+as alt+f4 does. Full access never asks, and the question is not sent when
+confirmations are off. The query waits at most 1 s; no answer leaves the
+click scored as before. The Mac client does not advertise `ax.hit` yet, and
+Linux answers nothing.
+
+### Slow ChatGPT turns
+
+Logging the exact prompt showed nothing wrong with it: the same request,
+replayed through the same Codex app server off the live desktop, got its
+first line in about 3 s with or without the list, warm or cold. Live, Codex
+took 4 to 10 s before it even acknowledged the request, and sometimes 16
+to 45 s to the first line, in the screenshot column too. The list was not
+the cause; the cause is not found (not the list, CPU, the event loop, the
+binary or its arguments). Two things made those slow turns fail, and both
+are fixed:
+
+- The client kept the frame mapping of the last 64 frames, about 16 s of a
+  changing page. After a long turn every line was refused as
+  `no_frame_mapping`. Now only lines with a point need their frame; a key
+  press or typed text runs on the newest mapping.
+- After ChatGPT wrote nothing within 8 s, the retry had the same 8 s. The
+  turn after a silent one now waits up to the whole turn's deadline for its
+  first line.
+
+Two of four runs then did 30 moves. The two failures were a turn of over
+45 s and a retry that also stayed silent for 16 s (before the second fix).
 
 ## Live results (Mac, 17 December 2026)
 
@@ -466,11 +507,13 @@ Not checked: a spoken command. The Mac app has no test-audio input
   own controls and anything open on top are read, and the table says it was
   cut. A read still follows every changed frame: backing off while nothing
   is being planned is not done.
-- **Windows**: a pixel click on a window's close button is not asked in
-  Auto (see the Windows table), and 2048 with the list got no first line
-  from ChatGPT in three runs. The Rust line parser has the empty-name
+- **Windows**: ChatGPT through Codex is sometimes slow to start a turn on
+  the live desktop (16 to 45 s) and not when the same request is replayed;
+  the cause is not found. The Rust line parser has the empty-name
   change but was not compiled on the Mac; the Windows client ignores the
   new `ack` flag, so its strip still shows the start line after a task.
+- **The Mac client does not answer `ax.hit`**, so a pixel click on a Mac
+  close button the table leaves out is still scored by the click alone.
 
 Fixed since the first live pass: the strip, the confirm pill and drawings
 register the part that takes clicks with `OwnWindows`, and Flick's own
