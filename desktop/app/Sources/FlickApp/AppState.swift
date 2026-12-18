@@ -1688,6 +1688,7 @@ extension Step {
         case .pressElement: return "Pressed"
         case .typeElement(_, let t): return "Typed \"\(t)\""
         case .focusElement: return "Focused"
+        case .setElement(_, let v): return "Set to \(v)"
         case .open(let name): return "Opened \(name)"
         case .quit(let name): return "Quit \(name)"
         case .menu(let path): return "Chose \(path.joined(separator: " > "))"

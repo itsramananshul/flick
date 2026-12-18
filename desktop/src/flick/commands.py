@@ -20,6 +20,8 @@ One command per line; a line is executed as soon as its newline arrives.
                          puts the picture on the clipboard)
     press #N | click #N  type #N "text"  focus #N   (act on element N of the
                                                      accessibility table)
+    set #N "0:12"       (put slider, timeline or volume control N at a value: a
+                         time, "35%" of its range, or a number; capability `set`)
     press #N "name"     (the name the table shows for #N, as a check: a
                          slipped id is caught, or put right when exactly one
                          element has that name)
@@ -75,6 +77,7 @@ VERBS = {
     "open",
     "quit",
     "menu",
+    "set",
     "lookup",
     "howto",
     "ink",
@@ -100,7 +103,7 @@ VERB_ALIASES = {
 # Commands that change the outside world (used by safety and timing).
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
-ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
+ELEMENT_VERBS = {"el_press", "el_type", "el_focus", "el_set"}
 MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
@@ -132,6 +135,7 @@ MAX_OPEN_CHARS = 200
 MAX_MENU_CHARS = 400
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
+_SET_VALUE = re.compile(r"-?\d{1,9}(?:[.,]\d{1,6})?|\d{1,3}(?:[.,]\d{1,6})?\s?%|(?:\d{1,3}:)?\d{1,3}:\d{2}(?:[.,]\d{1,3})?")
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
 # `press #3 (button "Send")`: the role words before the quoted name, at most.
 ECHO_ROLE_CHARS = 41
@@ -435,6 +439,12 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         if tail:
             return bad("focus #N takes no options")
         kind = "el_focus"
+    elif verb == "set":
+        text = _unquote(tail) if len(tail) >= 2 and tail[0] in "\"'" and tail[-1] == tail[0] else tail
+        text = " ".join(text.split())
+        if not _SET_VALUE.fullmatch(text):
+            return bad('set #N needs a time, a percentage or a number: set #N "0:12", set #N "35%", set #N "7"')
+        kind = "el_set"
     else:
         if tail.startswith(":"):
             tail = tail[1:].strip()
@@ -473,7 +483,7 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         line = f"{'focus' if kind == 'el_focus' else 'press'} #{n}"
     else:
         args["text"] = text
-        line = f"type #{n} {quote(text)}"
+        line = f"{'set' if kind == 'el_set' else 'type'} #{n} {quote(text)}"
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
@@ -554,9 +564,9 @@ def parse_line(
             return None if verb_word[0].isupper() else bad("ink needs a shape: box, circle, arrow, line, pen, clear...")
         verb, rest = sub_verb, sub.group(2).strip()
 
-    if verb == "select" and not rest.startswith("#"):
+    if verb in ("select", "set") and not rest.startswith("#"):
         return None  # "select the file..." is prose; only `select #N` is a command
-    if verb == "focus" or (verb in {"press", "click", "type", "point", "select", "scroll"} and rest.startswith("#")):
+    if verb == "focus" or (verb in {"press", "click", "type", "point", "select", "scroll", "set"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)
 
     if verb == "point" and re.match(_NUM, rest):

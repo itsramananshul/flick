@@ -30,7 +30,7 @@ import Testing
 
     @Test func elementCommandsPlanNoOSEvents() throws {
         var held = HeldState()
-        for c in [Command.pressElement(n: 1), .typeElement(n: 1, text: "x"), .focusElement(n: 1)] {
+        for c in [Command.pressElement(n: 1), .typeElement(n: 1, text: "x"), .focusElement(n: 1), .setElement(n: 1, value: "5")] {
             #expect(try EventPlanner.plan(c, mapping: nil, held: &held).isEmpty)
         }
     }

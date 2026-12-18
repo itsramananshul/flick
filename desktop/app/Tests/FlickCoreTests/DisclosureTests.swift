@@ -88,7 +88,7 @@ import Testing
     @Test func followUpsSayWhatGoesAlongAndThatNothingIsSaved() {
         #expect(Disclosure.followUps(remote: true).hasPrefix("Each request also carries your last few tasks"))
         #expect(!Disclosure.followUps(remote: false).contains("carries"))
-        #expect(Disclosure.webLookUp(provider: "gemini") == nil && Disclosure.webLookUp(provider: "chatgpt:default")?.contains("general question") == true)
+        #expect(Disclosure.webLookUp(provider: "gemini") == nil && Disclosure.webLookUp(provider: ChatGPTPlan.providerName)?.contains("general question") == true)
         #expect(Disclosure.atHand(remote: true).contains("also carries") && !Disclosure.atHand(remote: false).contains("carries"))
         for remote in [true, false] { #expect(Disclosure.followUps(remote: remote).contains("not saved to disk")) }
     }

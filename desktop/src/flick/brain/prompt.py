@@ -202,6 +202,12 @@ Finding a tool in an app, also one you have never seen, in this order:
 - Check on the next screen that a command did what was asked. If it did something else, undo it.
 - Only when all of this found nothing, say in one sentence that this app has no such tool, and what would give the same result instead.
 """
+# With a client that puts a control at a value (capability `set`).
+SET_LINE = (
+    'set #N "0:12"              (put a slider, a timeline or a volume control at a value: a time, "35%" of its range, or a '
+    "number. It is read back for you; never drag or click along one to find the place)\n"
+)
+
 # With a provider that can search the web.
 HOWTO_COMMAND_LINE = (
     'howto "how do I remove the background of a picture"   (ask the web how the app in front does it; the answer comes with '
@@ -370,6 +376,7 @@ def system_prompt(
     full_access: bool = False,
     menus: bool = False,
     howto: bool = False,
+    sets: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -422,6 +429,8 @@ def system_prompt(
         return prompt + el + seen + _language_hint(language)
     if elements:
         prompt = element_first(prompt)
+        if sets:
+            prompt = prompt.replace("scroll #N DX DY ", SET_LINE + "scroll #N DX DY ", 1)
         if menu_bar:
             prompt = prompt.replace(MAC_MENU_LINE, MAC_MENU_LINE_LISTED, 1)
     if menus:

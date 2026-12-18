@@ -144,6 +144,8 @@ extension Executor {
             }
             if axFocus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: point) }
             return fail("covered_target", "another window covers it and it refused focus")
+        case .setElement(_, let value):
+            return setValue(value, of: node, frame: now.frame, mapping: m, clicks: hittable)
         case .typeElement(_, let text):
             if let failed = focusField() { return failed }
             // Keys go to the app in front and to whatever has the keyboard
@@ -188,6 +190,8 @@ extension Executor {
             }
             out.observed["role"] = now.role
             out.observed["value"] = String(after.suffix(Self.fieldTail))
+            // The name the brain reads (server/dispatch.py): the typed text and a little before it.
+            out.observed["field_value"] = String(after.suffix(min(2000, text.count + Self.fieldTail)))
             if !Self.normalizeAXText(after).contains(want) { out.observed["read_back"] = "the field does not show the typed text" }
             return out
         default:

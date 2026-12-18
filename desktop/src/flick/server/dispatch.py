@@ -382,7 +382,7 @@ class WireSink(Executor):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
-        if cmd.verb in ("type", "el_type") and isinstance(observed, dict):
+        if cmd.verb in ("type", "el_type", "el_set") and isinstance(observed, dict):
             value = observed.get("field_value")
             if isinstance(value, str) and len(value) <= MAX_FIELD_VALUE:
                 result.field_value = value
@@ -410,6 +410,9 @@ RECOVERY_HINTS = {
     "covered_target": "another window covers that element, so nothing was clicked. Bring its app or window to the "
     "front first (press its Dock or taskbar item, or open it by name), then use the next list.",
     "menu_not_found": "the app in front has no such entry now. Lookup what the step does, and write the path as shown.",
+    "set_no_range": "it has no value that can be set. Press it, drag it, or use the keyboard shortcuts of the app.",
+    "set_out_of_range": "it does not reach that value. Write a percentage, or a value within its range.",
+    "set_failed": "it did not move. Drag it, click at the place, or use the keyboard shortcuts of the app.",
     "menu_disabled": "it is greyed out. Select the object it works on first, then choose it again.",
     # The one refusal after a key went out: cmd+l, which only moves focus.
     "address_bar_missed": "the page still has the keyboard, not the address bar, so nothing after it was typed. "
@@ -688,6 +691,8 @@ class SessionBrain(Brain):
                 self._refusals = self._refusals | {refusal}
                 if refusal[0] == "menu_not_found" and self.menus is not None:
                     hint = self.menus.instead(self.notes_app() or "", cmd.args["text"]) or hint
+                if refusal[0].startswith("set_") and (there := _clean_text(error.partition(":")[2].strip())):
+                    hint = f"{there[:160]}. {hint}"
                 self.feedback.append(f"{cmd.raw} did not run ({refusal[0]}): {hint}")
             else:
                 self.killswitch.trigger("command failed or denied")

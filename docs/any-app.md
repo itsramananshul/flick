@@ -103,6 +103,9 @@ then "this app has no such tool", with what would give the same result.
   brain asks once what is selected: text or entries in the app in front, files
   in the file manager even when it is behind, the open document. Of the
   clipboard only the kind. Nothing from a password field.
+- **Exact values** (capability `set`). A slider, a timeline or a volume control
+  is put at a time, a share of its range or a number and read back, instead of
+  being dragged and looked at again.
 - **Ways that worked** (`ways.py`, `~/.flick/ways.json`). After a task that
   ended done in one app: the app, its version, the telling words of the request
   and the names of the controls, menu commands and shortcuts used. The next
@@ -131,6 +134,7 @@ then "this app has no such tool", with what would give the same result.
 | `secret: true` beside it when that prompt wants a password, a fingerprint or a passkey | yes (`SystemPrompt.asksForSecret`) | yes: Windows Hello, passkey, credential and sign-in prompts, or a password field in one of the prompts above. The administrator's question on its own screen can be neither seen nor pressed: the client holds the picture back, its strip says what is waiting, and the brain waits up to 2 minutes |
 | `menus`: answers `menus.query` with every entry that does something, read **without opening a menu**; `enabled`, `checked`, shortcut, and `data: true` for the user's own things. Runs the line `menu "A > B"`; `menu_not_found` and `menu_disabled` when it cannot | yes (`MenuReader`, `MenuCommands`) | to do; the format is open until the Windows side has answered |
 | `context`: answers `context.query` with the selection, selected files (home folder written as `~` or `%USERPROFILE%`), document and kind of clipboard, within 0.6 s | yes (`ContextReader`) | to do |
+| `set`: runs the line `set #N "0:12"` (a time, `35%` of the range, or a number in the control's own units) on a control with a range: its own value first, then a click at the place corrected by what it shows, then steps. `field_value` says where it is now and its range; `set_no_range`, `set_out_of_range`, `set_failed` when it cannot | yes (`SetValue`) | to do: the range value pattern gives all of it; the format is open until the Windows side has answered |
 | `stale_target` when the place changed after the picture | yes | yes |
 
 The brain turns `press cmd+shift+>` into the keys that make it

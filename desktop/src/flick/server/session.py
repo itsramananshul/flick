@@ -2079,6 +2079,7 @@ class Session:
                 draw="draw" in self.capabilities and not self.local,
                 draw_visible="draw.visible" in self.capabilities and not self.local,
                 menus="menus" in self.capabilities and not self.local,
+                sets="set" in self.capabilities and not self.local,
             ),
         )
         if planning and self.draw_notes:

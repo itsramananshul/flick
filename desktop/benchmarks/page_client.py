@@ -366,6 +366,12 @@ class Client:
             await self.page("Page.navigate", url=target)
         elif verb == "wait":  # as the real clients do; newer brains wait themselves
             await asyncio.sleep(min(int(rest or 0), 10000) / 1000)
+        elif verb == "set":  # the page says what the control did: window.setValue(name, value) -> [error, shown]
+            n, value = rest.split(" ", 1)
+            row = next((r for r in self.table if r["n"] == int(n[1:])), None)
+            err, shown = await self.page.js(f"window.setValue({json.dumps((row or {}).get('title') or '')},{value})")
+            self.shown = shown
+            return err
         elif verb == "menu":  # a page that plays an app has its own: window.menu(path) -> null or the error
             return await self.page.js(f"window.menu?window.menu({rest}.split(' > ')):'menu_not_found'")
         elif verb in ("inspect", "say", "done", "note", "copy"):
@@ -417,6 +423,8 @@ class Client:
                     r = dict(cmd_id=cmd["cmd_id"], ok=error is None, at=self.now())
                     if error:
                         r["error"] = error
+                    elif cmd["line"].startswith("set #"):
+                        r["observed"] = dict(field_value=self.shown)
                     await self.send("computer.command.results", results=[r])
             elif kind == "ax.query":
                 # A page that plays a desktop says what is at a point (window.at), as the Mac client does.
@@ -452,7 +460,7 @@ class Client:
         async with connect(a.brain, max_size=None, proxy=None) as ws:
             self.ws = ws
             receiver = asyncio.create_task(self.receive())
-            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else []) + (["menus", "context"] if a.menus else [])
+            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else []) + (["menus", "context", "set"] if a.menus else [])
             owner = {}
             if a.token:
                 nonce = secrets.token_hex(32)

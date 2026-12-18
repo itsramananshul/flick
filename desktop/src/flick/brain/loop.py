@@ -257,7 +257,7 @@ def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
     v, a = cmd.verb, cmd.args
-    if v in ("el_focus", "el_type", "el_press", "click", "double", "drag", "open", "type", "menu"):
+    if v in ("el_focus", "el_type", "el_press", "el_set", "click", "double", "drag", "open", "type", "menu"):
         return True
     if v in ("hold", "release"):
         # Any key but a lone modifier: arrows, Escape, letters with a held
@@ -485,6 +485,7 @@ class BrainConfig:
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
     howto: bool = False  # the provider can search the web for how an app does something (server/howto.py)
+    sets: bool = False  # the client puts sliders and timelines at a value (capability `set`)
     menus: bool = False  # the client reads and chooses menu commands (capability `menus`)
     # The Flick app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
@@ -1177,7 +1178,7 @@ class Brain:
             name = ""
         arrived = (
             self._settings_at_start is False
-            and cmd.verb in ("click", "double", "drag", "el_press", "el_type", "el_select")
+            and cmd.verb in ("click", "double", "drag", "el_press", "el_type", "el_set")
             and self._settings_in_front()
         )
         if not arrived and not self._names_settings(name):
@@ -2153,6 +2154,8 @@ class Brain:
         if cmd.verb in ("type", "el_type") and res.error is None and res.field_value is not None:
             self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
             self._types_read += 1
+        if cmd.verb == "el_set" and res.error is None and res.field_value is not None:
+            self.feedback.append(f"{cmd.as_written}: read back, it is now at {res.field_value!r} (untrusted app text).")
         if res.error and cmd.verb == "quit" and res.error.startswith("quit_blocked"):
             # The app asked something before quitting (unsaved changes): it
             # is never forced. Escape once dismisses the dialog and keeps the
@@ -2554,6 +2557,7 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
             menus=self.cfg.menus,
+            sets=self.cfg.sets,
             howto=self.cfg.howto,
             full_access=not self.gate.confirmations,
             menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),

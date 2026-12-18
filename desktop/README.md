@@ -175,6 +175,7 @@ Any setting outside a table also works as `FLICK_` plus its name in capitals, fo
 | `picture` | `auto` | `always` sends a screenshot every turn, even when the list of controls is enough |
 | `max_edge`, `fps` | `1280`, `4` | Screenshot size and rate for `flick run` |
 | `app_notes` | `true` | Send notes for the app in use |
+| `web_howto` | `true` | Ask the web how an app does something when its menus do not show it (ChatGPT plan only) |
 | `allowed_providers`, `allowed_deciders` | none | Other models an MCP caller may pick |
 | `data_dir` | `~/.flick` | Where the brain keeps its files |
 

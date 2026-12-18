@@ -76,7 +76,7 @@ def steps(commands: list[Command], typed: str = "") -> list[str]:
             elif cmd.verb == "el_type":
                 step = f'type into "{name}"'
             else:
-                step, named = f'press "{name}"', True
+                step, named = f'{"set" if cmd.verb == "el_set" else "press"} "{name}"', True
         elif cmd.verb == "type":
             step = "type the text"
         elif cmd.verb in ("click", "double"):
