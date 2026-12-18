@@ -74,9 +74,11 @@ def test_without_a_cache_codex_is_asked_every_time(codex):
 
 def test_a_kept_list_the_app_server_refuses_is_dropped_and_asked_again(tmp_path, monkeypatch):
     p = chatgpt.ChatGPTProvider(codex_bin="/x/codex", workdir=str(tmp_path / "work"))
-    cache = tmp_path / "work" / "mcp-servers.json"
-    cache.parent.mkdir()
+    cache = tmp_path / "chatgpt-mcp-servers.json"  # beside the work folder, not in it
     cache.write_text("{}", encoding="utf-8")
+    old = tmp_path / "work" / "mcp-servers.json"  # where an earlier build kept it
+    old.parent.mkdir()
+    old.write_text("{}", encoding="utf-8")
     launches = []
 
     def launch(codex, run=None, cache=None):
@@ -92,6 +94,7 @@ def test_a_kept_list_the_app_server_refuses_is_dropped_and_asked_again(tmp_path,
     monkeypatch.setattr(chatgpt, "shared_client", shared)
     asyncio.run(p._client())
     assert launches == [True, False]  # the second launch asked Codex, not the cache
+    assert not list(old.parent.iterdir())  # the model's work folder holds nothing
 
 
 def test_a_refusal_without_a_kept_list_is_reported_at_once(tmp_path, monkeypatch):

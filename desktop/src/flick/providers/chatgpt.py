@@ -809,7 +809,9 @@ class ChatGPTProvider:
         self.timing = StreamTiming()
 
     def _names_cache(self) -> Path | None:
-        return Path(self.workdir) / "mcp-servers.json" if self.workdir else None
+        # Beside the work folder, never in it: that folder is the model's
+        # working directory and holds nothing.
+        return Path(self.workdir).with_name("chatgpt-mcp-servers.json") if self.workdir else None
 
     def _launch(self) -> list[str]:
         if self._argv is None:
@@ -824,6 +826,8 @@ class ChatGPTProvider:
         argv = await asyncio.to_thread(self._launch) if self._argv is None else self._argv
         if self.workdir:
             Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
+            # An earlier build kept the list inside the work folder.
+            (Path(self.workdir) / "mcp-servers.json").unlink(missing_ok=True)
         try:
             client = await shared_client(argv, self.workdir, self._factory)
         except ProviderError:
