@@ -259,6 +259,9 @@ STALL_STOP = 5
 # Turns in a row whose done the check did not accept (no change, or step_done
 # below the threshold): then the run ends unverified instead of trying again.
 UNVERIFIED_DONE_MAX = 3
+# A line of these that could not be read changes nothing in the app: a done
+# written after it may still be true.
+SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "point", "wait", "done"})
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
 
@@ -687,6 +690,7 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
+        self._turn_rejected: list[str] = []  # action lines of this turn that could not run as written
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -2205,6 +2209,8 @@ class Brain:
                     self.feedback.append(f"rejected {p.raw!r}: {p.reason}")
                     self._want_picture = True
                     self._log("rejected", raw=p.raw, reason=p.reason)
+                    if p.raw.split() and p.raw.split()[0].lower() not in SAYS_OR_LOOKS:
+                        self._turn_rejected.append(p.raw)
                     continue
                 if held_move is not None:
                     move, held_move = held_move, None
@@ -2880,6 +2886,7 @@ class Brain:
             if (
                 self._turn_mutated
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
+                and not self._turn_rejected  # the same for a line that never ran
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
@@ -2896,6 +2903,7 @@ class Brain:
             self._moved_only = self._turn_verbs == {"move"}
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], []
+            self._turn_rejected = []
             changes0 = getattr(self.ring, "changes", None)
             newest = self.ring.newest()
             self._windows_at_turn = newest.meta.get("windows") if newest is not None else None
@@ -3010,6 +3018,26 @@ class Brain:
             if self._done_summary is not None:
                 summary = self._done_summary
                 acted = self._last_mutating_cmd is not None
+                if self._turn_rejected and not self.cfg.guide:
+                    # Written as if every line had run, and one never did.
+                    missed = "; ".join(self._turn_rejected[:3])
+                    self.print("done refused: a line before it did not run")
+                    self._log("done_check", ok=False, reason="a line before it was rejected")
+                    self.feedback.append(
+                        f"You wrote done, but this never ran: {missed}. Do that step another way and check the "
+                        "result. Only if the task is complete without it, reply with done alone."
+                    )
+                    await self._settle()
+                    if self._after_repeat(changes0, result):
+                        break
+                    if self._done_refused(result, summary, "a line before it did not run"):
+                        break
+                    if turn < self.cfg.max_turns:
+                        self._done_summary = None
+                        continue
+                    result.status, result.summary = "unverified", summary
+                    result.error = "model said done but a line before it did not run (no turns left)"
+                    break
                 if (self.cfg.verify_done or acted) and await self._settle():
                     # The done turn's own action changed nothing on screen
                     # (public #624): that is not done, whatever the summary says.

@@ -167,6 +167,17 @@ def quote(text: str) -> str:
 
 
 NAME_KEYS = ("title", "label", "placeholder", "help", "id")
+# Text on the screen: what it says is its value, and nothing else names it.
+# Apps that draw their own controls often give only this ("Black & White..."
+# in a menu that is plain text to the accessibility tree).
+TEXT_VALUE_ROLES = frozenset({"AXStaticText", "AXHeading", "AXCell"})
+
+
+def _own_text(el: dict) -> str:
+    """What a piece of text says, or "" for anything else (what is typed in a
+    field is the user's text, not the field's name)."""
+    v = el.get("value")
+    return v.strip() if el.get("role") in TEXT_VALUE_ROLES and isinstance(v, str) else ""
 
 
 def element_name(el: dict) -> str:
@@ -186,9 +197,10 @@ def element_role(el: dict) -> str:
 
 
 def element_describe(el: dict) -> str:
-    """`button "Send"`; an unnamed element by its nearest named ancestor
-    (`button in "Message actions"`). Untrusted app text, name capped at 80."""
-    name = element_name(el)
+    """`button "Send"`; text by what it says; an unnamed element by its
+    nearest named ancestor (`button in "Message actions"`). Untrusted app
+    text, name capped at 80."""
+    name = element_name(el) or _own_text(el)
     if name:
         return f"{element_role(el)} {quote(name[:80])}"
     ancestor = el.get("ancestor")
@@ -200,9 +212,12 @@ def element_describe(el: dict) -> str:
 def element_names(el: dict) -> list[str]:
     """Every name the element goes by, for the safety gate's name floor: all
     of title, label, placeholder, help and id (an icon button titled "🗑"
-    may have id "delete-button"), and the nearest named ancestor when the
-    element has no name of its own."""
+    may have id "delete-button"), what a short piece of text says (a label
+    someone can press, not a paragraph that mentions a risky word), and the
+    nearest named ancestor when the element has no name of its own."""
     out = [v.strip() for k in NAME_KEYS if isinstance(v := el.get(k), str) and v.strip()]
+    if (said := _own_text(el)) and len(said) <= SHOWN_NAME_CHARS and said not in out:
+        out.append(said)
     if not out and isinstance(a := el.get("ancestor"), str) and a.strip():
         out.append(a.strip())
     return out
@@ -213,13 +228,14 @@ def _same_name(a: str) -> str:
 
 
 def element_is_named(el: dict, name: str) -> bool:
-    """Is `name` what the table shows for this element? Any of its names,
-    whole or as far as the table's line shows it, letter case and spacing
-    aside."""
+    """Is `name` what the table shows for this element? Any of its names, or
+    its value, whole or as far as the table's line shows it, letter case and
+    spacing aside."""
     want = _same_name(name)
     if not want:
         return False
-    for own in element_names(el):
+    value = el.get("value")
+    for own in [*element_names(el), *([value] if isinstance(value, str) else [])]:
         have = _same_name(own)
         if want == have or want == _same_name(own[:SHOWN_NAME_CHARS]):
             return True
@@ -235,7 +251,9 @@ def element_by_name(elements, name: str) -> int | None:
     found = [
         n
         for n, el in items.items()
-        if isinstance(el, dict) and el.get("enabled") is not False and element_is_named(el, name)
+        if isinstance(el, dict)
+        and el.get("enabled") is not False
+        and element_is_named({k: v for k, v in el.items() if k != "value" or _own_text(el)}, name)
     ]
     return found[0] if len(found) == 1 else None
 
