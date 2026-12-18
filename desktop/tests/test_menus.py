@@ -171,6 +171,17 @@ def test_an_entry_that_shares_one_word_does_not_hide_the_right_one():
     asyncio.run(go())
 
 
+def test_a_guessed_shortcut_is_called_one():
+    m = Menus(None)
+    assert m.no_shortcut("Cutter", ["cmd", "o"]) is None  # nothing known about the app
+    m._lists["Cutter"] = MenuList("Cutter", {"entries": [{"path": ["Edit", "Undo"], "key": "cmd+z"}, {"path": ["File", "New"], "key": "cmd+shift+n"}]})
+    assert "shortcut cmd+o" in m.no_shortcut("Cutter", ["cmd", "o"])
+    for known in (["shift", "cmd", "n"], ["cmd", "v"], ["cmd", "right"], ["b"], []):
+        assert m.no_shortcut("Cutter", known) is None
+    m._lists["Bare"] = MenuList("Bare", {"entries": [{"path": ["Edit", "Undo"]}]})
+    assert m.no_shortcut("Bare", ["cmd", "o"]) is None  # its list has no shortcuts at all
+
+
 def test_a_path_the_app_does_not_have_is_answered_with_what_it_has():
     m = Menus(None)
     assert m.instead("Slides", "Format > Crop") is None

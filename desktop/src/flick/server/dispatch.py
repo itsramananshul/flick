@@ -702,7 +702,11 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
-            self._ran.append((self.notes_app() or "", cmd))
+            app = self.notes_app() or ""
+            self._ran.append((app, cmd))
+            if cmd.verb == "press" and self.menus is not None and self._searched_menus:
+                if told := self.menus.no_shortcut(app, cmd.args.get("keys") or []):
+                    self.feedback.append(told)
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -811,6 +815,7 @@ class SessionBrain(Brain):
 
     video_file = None  # async () -> the path of the video file the request is about, or None
     read_video = None  # async (**fields) -> the client's video.result
+    found_in_file = None  # what the last `find` looked for in the file
 
     async def _find(self, cmd):
         """A moment in a video by what can be seen in it (seek.py)."""

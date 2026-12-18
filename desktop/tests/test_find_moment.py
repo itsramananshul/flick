@@ -12,6 +12,7 @@ from PIL import Image
 from flick.brain.prompt import system_prompt
 from flick.commands import Command, grid_to_frame, parse_line
 from flick.config import Config
+from flick.providers.chatgpt import PlanTask
 from flick.server import moments, seek
 from flick.server.session import Session
 
@@ -143,6 +144,29 @@ def test_the_file_is_asked_for_by_its_name_and_read_by_the_client():
     assert all(f["path"] == "~/Movies/talk.mov" for f in asked) and abs(found.at - SHOWN[0]) < 0.3
     said = seek.told("a red wall", found, LENGTH)
     assert "first shown at 1:01" in said and "51." in said
+
+
+def test_a_known_file_is_looked_at_before_the_apps_timeline():
+    """Live: the open turn's own `strong` (a flag) was taken for a provider, and
+    the app was moved through the whole video although its file was known."""
+
+    class Plan:
+        async def stream(self, messages, *, images=(), max_tokens=0):
+            yield await model([])(messages[0].content, messages[1].content, images)
+
+    class Brain:
+        provider = PlanTask(Plan())
+        _stopping = staticmethod(lambda: False)
+
+    async def request(**fields):
+        got = await look(fields.get("start", 0.0), fields.get("end", LENGTH), fields["count"])
+        return {"duration": LENGTH, "frames": [{"t": t, "jpeg": base64.b64encode(j).decode()} for t, j in got]}
+
+    brain, line = Brain(), Command("find", {"text": "a red wall", "el": 1}, 'find "a red wall" #1')
+    assert "first shown at 1:01" in asyncio.run(seek.find(brain, line, "~/Movies/talk.mov", request))
+    # The same again: now the app itself is looked through, which this one cannot do.
+    with pytest.raises(AttributeError):
+        asyncio.run(seek.find(brain, line, "~/Movies/talk.mov", request))
 
 
 def test_the_part_of_the_screen_that_changes():

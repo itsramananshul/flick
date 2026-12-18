@@ -369,7 +369,7 @@ class Client:
             await asyncio.sleep(min(int(rest or 0), 10000) / 1000)
         elif verb == "set":  # the page says what the control did: window.setValue(name, value) -> [error, shown]
             n, value = rest.split(" ", 1)
-            row = next((r for r in self.table if r["n"] == int(n[1:])), None)
+            row = next((r for r in self.tables.get(self.table_id, {}).values() if r["n"] == int(n[1:])), None)
             err, shown = await self.page.js(f"window.setValue({json.dumps((row or {}).get('title') or '')},{value})")
             self.shown = shown
             return err

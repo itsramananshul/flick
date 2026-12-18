@@ -43,6 +43,9 @@ def is_video(path: str) -> bool:
 
 def asker(provider):
     """One question with pictures to the planner's model, apart from the task's own turns."""
+    provider = getattr(provider, "_provider", provider)  # not the open turn of this task
+    strong = getattr(provider, "strong", None)  # of two planners, the one the user picked
+    provider = strong if hasattr(strong, "stream") else provider
 
     async def ask(system, question, pictures):
         said = ""
@@ -214,16 +217,21 @@ def changed_area(images):
 
 async def find(brain, cmd: Command, path: str | None, request) -> str:
     """The answer to a `find` line. `path`: the video file the request is about."""
-    want, ask = cmd.args["text"], asker(getattr(brain.provider, "strong", brain.provider))
+    want, ask = cmd.args["text"], asker(brain.provider)
     if cmd.args.get("said"):
         return await hear(ask, want, path, request, brain._stopping)
     in_app = "el" in cmd.args or "x1" in cmd.args
-    if path and not in_app:
+    # A known file is looked at first also when a timeline was named: the app
+    # is not moved through the whole video for it. Asked again with the
+    # timeline, the app itself is looked through (it may show another video).
+    again, brain.found_in_file = getattr(brain, "found_in_file", None) == want, want
+    if path and not (in_app and again):
         about: dict = {}
         look = in_file(request, path, about)
         if not await look(0.0, 0.0, 1, edge=64):
             return f"The video file could not be read ({about['error']}). {NO_FILE}"
-        return told(want, await moments.find(ask, look, want, about["duration"]), about["duration"])
+        answer = told(want, await moments.find(ask, look, want, about["duration"]), about["duration"])
+        return f"{answer} If the app shows another video than this file, write the same find again with its timeline."
     if not in_app:
         return NO_FILE
     app = InApp(brain, cmd)
