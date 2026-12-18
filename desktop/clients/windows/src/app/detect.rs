@@ -1,11 +1,17 @@
 //! Which agent CLIs are on this PC and whether they are signed in.
 //!
-//! Each CLI is asked with its own status command, all at once, each with
-//! its own deadline. Flick never opens another tool's credential files; the
+//! The rule: Flick runs a command only of a CLI it can run tasks through.
+//! Any other is only looked for, never run: what a CLI does besides its
+//! answer is its own affair (`agy login --status` starts a server and, now
+//! and then, a Terminal window).
+//!
+//! Each of those CLIs is asked with its own status command, all at once, each
+//! with its own deadline. Flick never opens another tool's credential files; the
 //! command's output is reduced to a category here and dropped (it can hold
 //! an email address). The command runs with no window, an empty working
-//! folder and an environment without keys or tokens, in a job that is killed
-//! with everything it started if it runs past its deadline.
+//! folder and an environment without keys or tokens, in a job from before its
+//! first instruction: everything it started ends with its answer, or at its
+//! deadline.
 
 use super::settings::{Agent, Provider};
 use std::{
@@ -52,6 +58,7 @@ pub struct Cli {
     pub name: &'static str,
     pub binary: &'static str,
     /// The CLI's own sign-in status command; `--version` when it has none.
+    /// Empty when Flick cannot run tasks through it: it is never run.
     pub args: &'static [&'static str],
     classify: fn(i32, &str) -> Status,
     /// Extra folders its installer uses, relative to the user profile.
@@ -114,21 +121,18 @@ fn cursor(code: i32, text: &str) -> Status {
     }
 }
 
-fn exit(code: i32, _: &str) -> Status {
-    if code == 0 { Status::SignedIn } else { Status::SignedOut }
-}
-
 /// No sign-in status command: found is all there is to say.
 fn version(_: i32, _: &str) -> Status {
     Status::Installed
 }
 
-const fn only_version(id: &'static str, name: &'static str, binary: &'static str) -> Cli {
-    Cli { id, name, binary, args: &["--version"], classify: version, dirs: &[], drives: None }
+/// Only shown: Flick cannot run tasks through it, so it is never run.
+const fn shown(id: &'static str, name: &'static str, binary: &'static str, dirs: &'static [&'static str]) -> Cli {
+    Cli { id, name, binary, args: &[], classify: version, dirs, drives: None }
 }
 
 const fn agent(id: &'static str, name: &'static str, binary: &'static str, agent: Agent) -> Cli {
-    Cli { drives: Some(Provider::Agent(agent)), ..only_version(id, name, binary) }
+    Cli { args: &["--version"], drives: Some(Provider::Agent(agent)), ..shown(id, name, binary, &[]) }
 }
 
 /// The plans Flick runs tasks through first, then every other agent CLI it
@@ -174,20 +178,12 @@ pub const CLIS: [Cli; 13] = [
     },
     agent("qwen", "Qwen Code", "qwen", Agent::Qwen),
     agent("pi", "Pi", "pi", Agent::Pi),
-    only_version("aider", "Aider", "aider"),
-    Cli {
-        id: "antigravity",
-        name: "Antigravity",
-        binary: "agy",
-        args: &["login", "--status"],
-        classify: exit,
-        dirs: &["AppData/Local/agy/bin"],
-        drives: None,
-    },
-    only_version("copilot", "GitHub Copilot CLI", "copilot"),
-    only_version("goose", "Goose", "goose"),
-    only_version("amp", "Amp", "amp"),
-    only_version("crush", "Crush", "crush"),
+    shown("aider", "Aider", "aider", &[]),
+    shown("antigravity", "Antigravity", "agy", &["AppData/Local/agy/bin"]),
+    shown("copilot", "GitHub Copilot CLI", "copilot", &[]),
+    shown("goose", "Goose", "goose", &[]),
+    shown("amp", "Amp", "amp", &[]),
+    shown("crush", "Crush", "crush", &[]),
 ];
 
 /// Folders per-user installers put CLIs in, relative to the user profile:
@@ -252,17 +248,21 @@ pub fn secret_name(name: &str) -> bool {
     ["KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"].iter().any(|s| n.contains(s))
 }
 
-/// Find the CLI, then ask its status command and its version, at once.
+/// Find the CLI, then ask its status command and its version, at once, when
+/// Flick can run tasks through it.
 #[cfg(windows)]
 pub fn scan(cli: &Cli) -> Found {
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     let Some(exe) = find(cli, std::env::var_os("PATH").as_deref(), home.as_deref()) else {
         return Found { status: Status::Missing, version: None };
     };
+    if cli.drives.is_none() {
+        return Found { status: Status::Installed, version: None };
+    }
     let only_version = cli.args == ["--version"];
     let asked = std::thread::scope(|s| {
-        let v = (!only_version).then(|| s.spawn(|| run(&exe, cli, &["--version"])));
-        let status = run(&exe, cli, cli.args);
+        let v = (!only_version).then(|| s.spawn(|| run(&exe, cli, &["--version"], TIMEOUT)));
+        let status = run(&exe, cli, cli.args, TIMEOUT);
         (status, v.and_then(|v| v.join().ok().flatten()))
     });
     let (status, version) = match asked {
@@ -275,9 +275,23 @@ pub fn scan(cli: &Cli) -> Found {
     Found { status, version }
 }
 
+/// Run one command and everything it starts, with no window, until it ends or
+/// `timeout` is over; then nothing of it runs any more.
 #[cfg(windows)]
-fn run(exe: &Path, cli: &Cli, args: &[&str]) -> Option<(i32, String)> {
-    use std::{io::Read, os::windows::process::CommandExt, process::Stdio};
+fn run(exe: &Path, cli: &Cli, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
+    use std::{
+        io::Read,
+        os::windows::{io::AsRawHandle, process::CommandExt},
+        process::Stdio,
+    };
+    use windows_sys::Win32::{
+        Foundation::HANDLE,
+        System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED},
+    };
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtResumeProcess(process: HANDLE) -> i32;
+    }
     static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let cwd = std::env::temp_dir().join(format!("flick-status-{}-{}-{n}", std::process::id(), cli.id));
@@ -290,15 +304,19 @@ fn run(exe: &Path, cli: &Cli, args: &[&str]) -> Option<(i32, String)> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     if cli.id == "claude" {
         cmd.env("CLAUDE_CODE_SAFE_MODE", "1");
     }
     let result = (|| {
+        let job = super::worker::Job::new().ok()?;
         let mut child = cmd.spawn().ok()?;
-        let job = super::worker::Job::new().ok();
-        if let Some(j) = &job {
-            j.adopt(&child);
+        // In the job before it runs, so nothing it starts is left out.
+        // SAFETY: our own live child.
+        if !job.adopt(&child) || unsafe { NtResumeProcess(child.as_raw_handle()) } < 0 {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
         }
         let mut out = child.stdout.take()?;
         let mut err = child.stderr.take()?;
@@ -313,10 +331,12 @@ fn run(exe: &Path, cli: &Cli, args: &[&str]) -> Option<(i32, String)> {
         let started = std::time::Instant::now();
         loop {
             if let Ok(Some(status)) = child.try_wait() {
+                // What it left running goes too: it may hold the pipe open.
+                drop(job);
                 let text = String::from_utf8_lossy(&reader.join().ok()?).into_owned();
                 return Some((status.code().unwrap_or(-1), text));
             }
-            if started.elapsed() > TIMEOUT {
+            if started.elapsed() > timeout {
                 drop(job); // kills the CLI and anything it started
                 let _ = child.kill();
                 let _ = child.wait();
@@ -351,7 +371,44 @@ mod tests {
         assert_eq!(cursor(1, "Not logged in"), Status::SignedOut);
         assert_eq!(version(0, "0.1.0"), Status::Installed);
         assert_eq!(version(1, "unknown flag"), Status::Installed);
-        assert_eq!(exit(3, ""), Status::SignedOut);
+    }
+
+    #[test]
+    fn only_a_cli_flick_can_use_is_ever_run() {
+        for c in &CLIS {
+            assert_eq!(c.drives.is_some(), !c.args.is_empty(), "{}", c.id);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_command_ends_with_everything_it_started() {
+        let dir = std::env::temp_dir().join(format!("flick-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ticks = dir.join("ticks.txt");
+        // A child that goes on writing to the same pipe and to a file.
+        let child = dir.join("child.cmd");
+        std::fs::write(&child, format!("@echo off\r\n:again\r\necho x>>\"{}\"\r\nping -n 2 127.0.0.1 >nul\r\ngoto again\r\n", ticks.display())).unwrap();
+        let leaves = dir.join("leaves.cmd");
+        std::fs::write(&leaves, "@echo off\r\nstart /b cmd /c \"%~dp0child.cmd\"\r\nping -n 2 127.0.0.1 >nul\r\necho Logged in\r\nexit 3\r\n").unwrap();
+        let hangs = dir.join("hangs.cmd");
+        std::fs::write(&hangs, "@call \"%~dp0child.cmd\"\r\n").unwrap();
+        let written = || std::fs::metadata(&ticks).map_or(0, |m| m.len());
+        let still = || {
+            std::thread::sleep(Duration::from_millis(300));
+            let at = written();
+            std::thread::sleep(Duration::from_millis(2500));
+            at > 0 && at == written()
+        };
+        let started = std::time::Instant::now();
+        let (code, text) = run(&leaves, &CLIS[0], &[], TIMEOUT).expect("an answer");
+        assert!(started.elapsed() < Duration::from_secs(8), "the child held the answer up");
+        assert_eq!((code, text.trim()), (3, "Logged in"));
+        assert!(still(), "its child went on");
+        std::fs::remove_file(&ticks).unwrap();
+        assert_eq!(run(&hangs, &CLIS[0], &[], Duration::from_secs(2)), None);
+        assert!(still(), "what ran past its deadline went on");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

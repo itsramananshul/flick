@@ -530,7 +530,7 @@ pub fn agent_rows(cv: &Canvas, g: &Gfx, p: &Palette, paper: bool, x: f32, y: f32
             cv.text(&stt, tx + name.w + 8., line1_y + (name.h - stt.h) / 2. + 1., p.dim);
             let line = match cli.drives {
                 Some(Provider::Agent(a)) => agent_line(a),
-                _ => "Found and checked. Flick for Windows can't run tasks through it yet.",
+                _ => "Flick for Windows can't run tasks through it yet.",
             };
             let note = g.text(line, style::NOTE, br.x - 12. - tx, false)?;
             cv.text(&note, tx, line1_y + name.h + 1., p.dim);
