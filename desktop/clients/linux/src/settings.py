@@ -9,7 +9,11 @@ if os.getenv("FLICK_APPDIR"):
 import gi
 gi.require_version("Gtk","3.0")
 gi.require_version("Gdk","3.0")
-from gi.repository import Gtk, GLib
+from gi.repository import GLib
+# GTK uses argv[0] ("-c" for the embedded strip) in the app switcher.
+GLib.set_prgname("dev.flick.Flick")
+GLib.set_application_name("Flick")
+from gi.repository import Gtk
 import concurrent.futures
 from pathlib import Path
 import re
