@@ -28,6 +28,43 @@ public enum OwnWindows {
         takingClicks[source] = rects
     }
 
+    /// Click-taking surfaces (by `source`) whose window takes mouse events
+    /// right now: the pill while the pointer is over it.
+    private static var live: Set<String> = []
+
+    /// Record whether `source`'s window takes mouse events right now.
+    public static func setLive(_ source: String, _ taking: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if taking { live.insert(source) } else { live.remove(source) }
+    }
+
+    /// Flick is posting input. Its click-taking surfaces (the strip, the
+    /// question at the cursor, the drawings) then let every event through,
+    /// so a click Flick aims at an element under the pill lands on the
+    /// element, never on the pill.
+    public static var passThrough: Bool { InjectedInput.shared.posting }
+
+    /// Would one of Flick's own windows take a click at `p` now?
+    public static func takesClick(at p: CGPoint) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return live.contains { takingClicks[$0]?.contains { $0.contains(p) } ?? false }
+    }
+
+    /// Wait until none of Flick's windows would take a click at `p`. While
+    /// Flick posts input they turn click-through on their next 60 Hz frame
+    /// (`passThrough`); a window that was taking clicks because the pointer
+    /// rested on it needs that frame. False when one still would after `timeout`.
+    public static func waitClear(at p: CGPoint, timeout: Double = 0.3, takes: (CGPoint) -> Bool = takesClick) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while takes(p) {
+            if !(Date() < deadline) { return false }
+            usleep(4_000)
+        }
+        return true
+    }
+
     public static func snapshot() -> (clickThrough: Set<Int>, takingClicks: [CGRect]) {
         lock.lock()
         defer { lock.unlock() }

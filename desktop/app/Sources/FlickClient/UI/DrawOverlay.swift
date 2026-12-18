@@ -276,6 +276,7 @@ public final class DrawOverlayController {
     public func hide() {
         panels.forEach { $0.orderOut(nil) }
         OwnWindows.setTakingClicks([], source: "drawings")
+        OwnWindows.setLive("drawings", false)
     }
 
     func rebuild() {
@@ -310,11 +311,13 @@ public final class DrawOverlayController {
                                                         time: t, bounds: bounds(for:))
         let hover: String? = { if case .shape(let i)? = hit { return i }; if case .close(let i)? = hit { return i }; return nil }()
         if hover != store.hover { store.hover = hover }
-        let interactive = hit != nil
+        // Never while Flick posts input: its own click goes to what is under the drawing.
+        let interactive = hit != nil && !OwnWindows.passThrough
         for p in panels {
             let on = interactive && OverlayGeometry.frame(of: p.display).contains(pointer)
             if p.ignoresMouseEvents == on { p.ignoresMouseEvents = !on }
         }
+        OwnWindows.setLive("drawings", panels.contains { !$0.ignoresMouseEvents })
         // Drive mode treats these as windows on top (OwnWindows).
         var rects = Array(store.cardFrames.values)
         if let h = store.hover, let it = items.first(where: { $0.id == h }) {

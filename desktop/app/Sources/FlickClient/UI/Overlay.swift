@@ -62,9 +62,10 @@ public final class StripPanel: NSPanel {
     public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     /// Which of Flick's click-taking surfaces this is (drive mode's own-window check).
-    public var clickSource = "strip"
+    public let clickSource: String
 
-    public init(size: CGSize) {
+    public init(size: CGSize, clickSource: String = "strip") {
+        self.clickSource = clickSource
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         level = .statusBar
@@ -86,7 +87,10 @@ public final class StripPanel: NSPanel {
     public override var canBecomeMain: Bool { false }
 
     public override var ignoresMouseEvents: Bool {
-        didSet { OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents) }
+        didSet {
+            OwnWindows.set(windowNumber, ignoresMouseEvents: ignoresMouseEvents)
+            OwnWindows.setLive(clickSource, !ignoresMouseEvents)
+        }
     }
 
     public override func sendEvent(_ event: NSEvent) {
@@ -103,13 +107,20 @@ public final class StripPanel: NSPanel {
         OwnWindows.setTakingClicks(r.map { [$0.insetBy(dx: -2, dy: -2)] } ?? [], source: clickSource)
     }
 
-    /// Called at 60 Hz with the pointer: mouse events on only over the shape.
+    /// Called at 60 Hz with the pointer: mouse events on only over the
+    /// shape, and never while Flick posts input (`OwnWindows.passThrough`):
+    /// its pointer gliding to an element under the pill must not turn the
+    /// pill on and take the click.
     public func track(pointer: CGPoint) {
-        let over = hitRect?.insetBy(dx: -2, dy: -2).contains(pointer) ?? false
+        let over = Self.takesMouse(pointer: pointer, hitRect: hitRect, flickPosting: OwnWindows.passThrough)
         if ignoresMouseEvents == over { ignoresMouseEvents = !over }
     }
 
     public func setVisibleToCapture(_ on: Bool) { sharingType = on ? .readOnly : .none }
+
+    static func takesMouse(pointer: CGPoint, hitRect: CGRect?, flickPosting: Bool) -> Bool {
+        !flickPosting && (hitRect?.insetBy(dx: -2, dy: -2).contains(pointer) ?? false)
+    }
 }
 
 /// Everything drawn on one screen: ink, the landing ring, and Flick's own

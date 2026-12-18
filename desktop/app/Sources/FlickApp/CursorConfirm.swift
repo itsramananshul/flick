@@ -63,8 +63,7 @@ final class CursorConfirm {
     func track(pointer: CGPoint) { if panel?.isVisible == true { panel?.track(pointer: pointer) } }
 
     private func makePanel() -> StripPanel {
-        let p = StripPanel(size: Self.size)
-        p.clickSource = "confirm"
+        let p = StripPanel(size: Self.size, clickSource: "confirm")
         let host = NSHostingView(rootView: CursorConfirmView(model: model).environment(\.glassBlending, .behindWindow))
         host.frame = NSRect(origin: .zero, size: Self.size)
         p.contentView = host

@@ -489,14 +489,14 @@ import Testing
         let dock = Executor.dockArea(screens: screens, primaryHeight: 956)
         #expect(dock == [CGRect(x: 0, y: 881, width: 1470, height: 75)])
         let info = [row(dockPID, layer: 20, 0, 0, 1470, 956, name: "Dock"), row(target, layer: 0, 80, 60, 1280, 820)]
-        let stack = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], ownTakingClicks: [], dock: dock)
+        let stack = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], dock: dock)
         func refused(_ x: Double, _ y: Double) -> Bool {
             CaptureSource.offWindow([OSEvent(.mouseDown, x: x, y: y)], stack: stack, pointer: (0, 0)) != nil
         }
         #expect(!refused(861, 569))  // a video link in the middle of the page
         #expect(refused(400, 900))  // on the Dock itself
         // Without the Dock's real area (older callers) the row counts whole, as before.
-        let whole = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], ownTakingClicks: [])
+        let whole = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [])
         #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 861, y: 569)], stack: whole, pointer: (0, 0)) != nil)
         // An auto-hidden Dock: a strip of a few points where it pops up.
         let hidden = Executor.dockArea(screens: [(frame: CGRect(x: 0, y: 0, width: 1470, height: 956),
@@ -536,13 +536,13 @@ import Testing
         var cursor = row(server, layer: 2_147_483_630, 715, 465, 28, 40, name: "Window Server")
         cursor[kCGWindowName as String] = "Cursor"
         let info = [cursor, row(target, layer: 0, 80, 60, 1280, 820)]
-        let stack = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [], ownTakingClicks: [])
+        let stack = Executor.clickStack(info, target: target, own: 700, ownClickThrough: [])
         #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 720, y: 473)], stack: stack, pointer: (0, 0)) == nil)
         // Other Window Server windows, such as the menu bar, still block.
         var bar = row(server, layer: 24, 0, 0, 1470, 33, name: "Window Server")
         bar[kCGWindowName as String] = "Menubar"
         let barStack = Executor.clickStack([bar, row(target, layer: 0, 0, 0, 1470, 900)], target: target, own: 700,
-                                           ownClickThrough: [], ownTakingClicks: [])
+                                           ownClickThrough: [])
         #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 300, y: 10)], stack: barStack, pointer: (0, 0)) != nil)
     }
 
@@ -551,8 +551,8 @@ import Testing
     @Test func clickStackCountsWindowsOnEveryLayer() {
         let target: Int32 = 500, other: Int32 = 600, own: Int32 = 700
         func refused(_ info: [[String: Any]], _ x: Double, _ y: Double,
-                     clickThrough: Set<Int> = [], takingClicks: [CGRect] = []) -> Bool {
-            let stack = Executor.clickStack(info, target: target, own: own, ownClickThrough: clickThrough, ownTakingClicks: takingClicks)
+                     clickThrough: Set<Int> = []) -> Bool {
+            let stack = Executor.clickStack(info, target: target, own: own, ownClickThrough: clickThrough)
             return CaptureSource.offWindow([OSEvent(.mouseDown, x: x, y: y)], stack: stack, pointer: (0, 0)) != nil
         }
         let base = row(target, layer: 0, 100, 100, 400, 300)
@@ -581,13 +581,58 @@ import Testing
         #expect(!refused(overlay, 200, 200, clickThrough: [42]))
         #expect(refused(overlay, 200, 200))
         #expect(refused(overlay, 200, 200, clickThrough: [41]))
-        // The pill on a click-through overlay still blocks.
-        #expect(refused(overlay, 200, 200, clickThrough: [42], takingClicks: [CGRect(x: 180, y: 180, width: 60, height: 40)]))
-        #expect(!refused(overlay, 300, 300, clickThrough: [42], takingClicks: [CGRect(x: 180, y: 180, width: 60, height: 40)]))
         // A window number in the click-through set but owned by another app still blocks.
         #expect(refused([row(other, layer: 3, 150, 150, 100, 80, number: 42), base], 200, 200, clickThrough: [42]))
         // Nothing under the point (desktop): refused.
         #expect(refused([base], 50, 50))
+    }
+
+    /// Flick's own pill is never a cover and never the click's target: the
+    /// stack ignores it, it lets Flick's input through while Flick posts,
+    /// and the click waits for the frame that switches it.
+    @Test func flicksOwnPillNeverTakesFlicksClick() {
+        let base = row(500, layer: 0, 100, 100, 400, 300)
+        let overlay = row(700, layer: 25, 0, 0, 800, 600, number: 42)
+        let stack = Executor.clickStack([overlay, base], target: 500, own: 700, ownClickThrough: [42])
+        #expect(CaptureSource.offWindow([OSEvent(.mouseDown, x: 200, y: 200)], stack: stack, pointer: (0, 0)) == nil)
+
+        // The pill takes the mouse only under the real pointer, never while Flick posts.
+        let pill = CGRect(x: 180, y: 180, width: 60, height: 40)
+        #expect(StripPanel.takesMouse(pointer: CGPoint(x: 200, y: 200), hitRect: pill, flickPosting: false))
+        #expect(!StripPanel.takesMouse(pointer: CGPoint(x: 200, y: 200), hitRect: pill, flickPosting: true))
+        #expect(!StripPanel.takesMouse(pointer: CGPoint(x: 400, y: 400), hitRect: pill, flickPosting: false))
+
+        // Live and under the point: the click waits for it.
+        let source = "test-pill-\(UUID().uuidString)"
+        OwnWindows.setTakingClicks([pill], source: source)
+        OwnWindows.setLive(source, true)
+        #expect(OwnWindows.takesClick(at: CGPoint(x: 200, y: 200)))
+        #expect(!OwnWindows.takesClick(at: CGPoint(x: 300, y: 300)))
+        #expect(!OwnWindows.waitClear(at: CGPoint(x: 200, y: 200), timeout: 0.02))
+        OwnWindows.setLive(source, false)
+        #expect(!OwnWindows.takesClick(at: CGPoint(x: 200, y: 200)) && OwnWindows.waitClear(at: CGPoint(x: 200, y: 200), timeout: 0))
+        OwnWindows.setTakingClicks([], source: source)
+        // The wait polls until the pill turns click-through.
+        var polls = 0
+        #expect(OwnWindows.waitClear(at: .zero, timeout: 1, takes: { _ in polls += 1; return polls < 3 }))
+        #expect(polls == 3)
+
+        // Through the executor: the mouse goes down only once the point is
+        // clear; a pill that never clears refuses the click and posts no button.
+        let poster = RecordingPoster()
+        let ex = Executor(mode: .drive, targetApp: nil, poster: poster)
+        ex.glide = false
+        let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
+        var asked: [CGPoint] = []
+        ex.ownWindowClear = { asked.append($0); return true }
+        #expect(ex.execute(.click(x: 200, y: 200, button: .left, count: 1), mapping: m).ok)
+        let g = m.toGlobal(200, 200)  // frame pixels to global points (the pixel's centre)
+        #expect(asked == [CGPoint(x: g.x, y: g.y)] && poster.log.contains { $0.0.kind == .mouseDown })
+        poster.clear()
+        ex.ownWindowClear = { _ in false }
+        let refused = ex.execute(.click(x: 200, y: 200, button: .left, count: 1), mapping: m)
+        #expect(!refused.ok && refused.error == Executor.ownWindowInTheWay)
+        #expect(!poster.log.contains { $0.0.kind == .mouseDown || $0.0.kind == .mouseUp } && ex.held.isEmpty)
     }
 
     /// End to end through the executor: a floating panel from another pid
@@ -597,7 +642,7 @@ import Testing
         let ex = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
         let info = [row(600, layer: 3, 150, 150, 100, 80, name: "Slack"), row(0, layer: 24, 0, 0, 1000, 24, name: "Window Server"),
                     row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]
-        ex.windowStack = { Executor.clickStack(info, target: 500, own: 700, ownClickThrough: [], ownTakingClicks: []) }
+        ex.windowStack = { Executor.clickStack(info, target: 500, own: 700, ownClickThrough: []) }
         let m = Mapping(shotW: 1000, shotH: 1000, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1000, heightPt: 1000, scale: 1))
 
         // The brain gets a fixed line; only the local note names the app on top.
@@ -617,18 +662,17 @@ import Testing
         #expect(ex.execute(.click(x: 400, y: 300, button: .left, count: 1), mapping: m).ok)
     }
 
-    /// The blocker is the first window under the point, including
-    /// Flick's own pill, and a window without an owner name still reads.
+    /// The blocker is the first window under the point, and a window
+    /// without an owner name still reads.
     @Test func offTargetNamesTheFirstWindowUnderThePoint() {
         let info = [row(600, layer: 3, 150, 150, 100, 80, name: "Slack"), row(601, layer: 0, 120, 120, 300, 200, name: "Mail"),
                     row(602, layer: 0, 400, 380, 50, 50), row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]
-        func blocker(_ x: Double, _ y: Double, pill: [CGRect] = []) -> String? {
-            let stack = Executor.clickStack(info, target: 500, own: 700, ownClickThrough: [], ownTakingClicks: pill)
+        func blocker(_ x: Double, _ y: Double) -> String? {
+            let stack = Executor.clickStack(info, target: 500, own: 700, ownClickThrough: [])
             return CaptureSource.offTarget([OSEvent(.mouseDown, x: x, y: y)], stack: stack, pointer: (0, 0))?.blocker?.owner
         }
         #expect(blocker(200, 200) == "Slack")  // Slack's panel is above Mail
         #expect(blocker(300, 300) == "Mail")
-        #expect(blocker(200, 200, pill: [CGRect(x: 190, y: 190, width: 20, height: 20)]) == "Flick")
         #expect(blocker(410, 390) == nil)  // a window with no owner name
         for owner in [nil, ""] as [String?] {
             let msg = Executor.offTarget(app: "FixtureApp", blocker: StackedWindow(x: 0, y: 0, w: 1, h: 1, isTarget: false, owner: owner))

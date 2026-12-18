@@ -86,8 +86,7 @@ public final class Executor {
         let own = OwnWindows.snapshot()
         let primary = NSScreen.screens.first?.frame.height ?? 0
         let dock = Self.dockArea(screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) }, primaryHeight: primary)
-        return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, ownTakingClicks: own.takingClicks,
-                               dock: dock)
+        return Self.clickStack(info, target: pid, own: self.ownPID, ownClickThrough: own.clickThrough, dock: dock)
     }
 
     /// Where the Dock really is, in Quartz global points: on each display the
@@ -111,18 +110,16 @@ public final class Executor {
     /// floating panels, banners, the Dock, menus and popovers count like any
     /// window, so another app's on top of the target blocks the point. Rows
     /// with alpha 0 are dropped. Flick's own windows are dropped only when
-    /// they ignore mouse events (`ownClickThrough`, by window number), and
-    /// the parts of those that still take clicks (`ownTakingClicks`, Quartz
-    /// global points) go on top as blocking.
+    /// they ignore mouse events (`ownClickThrough`, by window number). The
+    /// parts of those that take clicks (the pill) are not a cover either:
+    /// while Flick posts input they let it through (`ownWindowClear`).
     ///
     /// The Dock's window covers the whole display on recent macOS, clear
     /// outside the Dock itself, and blocked every click as "the Dock".
     /// `dock` (dockArea): the Dock's rows count only where the Dock is.
     static func clickStack(_ info: [[String: Any]], target pid: pid_t, own: pid_t,
-                           ownClickThrough: Set<Int>, ownTakingClicks: [CGRect], dock: [CGRect]? = nil) -> [StackedWindow] {
-        var out = ownTakingClicks.map {
-            StackedWindow(x: Double($0.minX), y: Double($0.minY), w: Double($0.width), h: Double($0.height), isTarget: false, owner: "Flick")
-        }
+                           ownClickThrough: Set<Int>, dock: [CGRect]? = nil) -> [StackedWindow] {
+        var out: [StackedWindow] = []
         for w in info {
             guard let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
             if let a = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, a <= 0 { continue }
@@ -196,6 +193,14 @@ public final class Executor {
     struct TargetLeftFront: Error {}
     /// Keys refused before they are posted; `message` is the outcome's error.
     struct RefusedKeys: Error { let message: String }
+    /// One of Flick's own windows still took clicks at the point (`ownWindowClear`).
+    struct OwnWindowInTheWay: Error {}
+    static let ownWindowInTheWay = "covered_target: Flick's own window did not let the click through; nothing was clicked"
+    /// Before a click or scroll at a point: none of Flick's own windows (the
+    /// strip, the question at the cursor, the drawings) would take it. They
+    /// let Flick's input through (`OwnWindows.passThrough`); this waits for
+    /// the frame that switches one the pointer rested on. Tests replace it.
+    public var ownWindowClear: (CGPoint) -> Bool = { OwnWindows.waitClear(at: $0) }
     static let sessionChordRefused = "bad_command: system chord (lock, log out or Force Quit) is never sent"
     static let appOnlyChordRefused = "bad_command: system shortcut (app search, app switcher, screenshot, Dock, "
         + "VoiceOver or a focus key) is not sent while keys go only to the shared app"
@@ -389,6 +394,8 @@ public final class Executor {
                                    postedAt: t, planned: planned, cursor: cursor)
             } catch let refused as RefusedKeys {
                 return ExecOutcome(ok: false, error: refused.message, via: "none", planned: planned, cursor: cursor)
+            } catch is OwnWindowInTheWay {
+                return ExecOutcome(ok: false, error: Self.ownWindowInTheWay, via: "none", planned: planned, cursor: cursor)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
@@ -417,9 +424,10 @@ public final class Executor {
                 if e.kind == .unicode, shortcutModifierHeld || e.flags & Self.shortcutFlags != 0 {
                     throw RefusedKeys(message: Self.modifiedTypeRefused)
                 }
+                let at = e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } }
+                if mode == .drive, e.kind == .mouseDown || e.kind == .scroll, let at, !ownWindowClear(at) { throw OwnWindowInTheWay() }
                 try poster.post(e, to: Self.isKey(e) ? keysTo ?? target : target)
                 if e.kind != .sleep { postedCount += 1 }
-                let at = e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } }
                 // Track only events actually posted, including partial chords and drags.
                 switch e.kind {
                 case .keyDown:

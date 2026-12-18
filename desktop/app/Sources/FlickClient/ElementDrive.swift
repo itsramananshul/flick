@@ -44,14 +44,14 @@ extension Executor {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return true  // the window list is unavailable: let the click try
         }
-        let ownWindows = OwnWindows.snapshot()
         let primary = NSScreen.screens.first?.frame.height ?? 0
         let dock = dockArea(screens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) }, primaryHeight: primary)
-        // Flick's own windows (the strip, the overlay, the drawing layer) are
-        // see-through and pass clicks on, except the parts that say they take
-        // clicks (`takingClicks`): they never count as covering an element.
+        // Flick's own windows (the strip, the overlay, the drawing layer)
+        // never count as covering an element: they are see-through, and the
+        // parts that take clicks (the pill) let Flick's own input through
+        // (`OwnWindows.passThrough`, `ownWindowClear`).
         let others = info.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != own }
-        let stack = clickStack(others, target: pid, own: own, ownClickThrough: [], ownTakingClicks: ownWindows.takingClicks, dock: dock)
+        let stack = clickStack(others, target: pid, own: own, ownClickThrough: [], dock: dock)
         if stack.first(where: { $0.contains(Double(p.x), Double(p.y)) })?.isTarget ?? false { return true }
         return reachesThroughCover(pid, at: p)
     }
