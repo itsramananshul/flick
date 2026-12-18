@@ -1,6 +1,6 @@
 # Windows and Linux clients
 
-This Rust workspace holds the Windows and X11 apps and two command-line clients, `flick-windows` and `flick-linux`. The Mac app is in [`../app`](../app).
+This Rust workspace holds the Windows and Linux apps and two command-line clients, `flick-windows` and `flick-linux`. The Mac app is in [`../app`](../app).
 
 - [Windows](windows/README.md): the app, its command-line client and the installer
 - [MONOREPO.md](MONOREPO.md): what each folder holds, and the build and test commands
@@ -22,7 +22,7 @@ The tests use the same fakes (`core/src/fakes.rs`). `make test-clients` also run
 
 Make `Flick-linux.AppImage` executable and run it. Use `--appimage-extract-and-run` on machines without FUSE. The image includes GTK, Python, the brain, speech recognition libraries, fonts and audio clients. The desktop supplies its accessibility and session buses, audio server, and display server. Updates in Settings use GitHub Releases and check the matching entry in `SHA256SUMS.txt` before replacing a writable AppImage.
 
-On first launch, choose an installed agent or enter a model and an OpenAI-compatible endpoint. A supplied key is stored through Secret Service. If no keyring is available, Flick explains why it cannot save the key. Settings also controls accessible control sharing, Guide or Drive, microphone and automatic listening.
+On first launch, choose a signed-in agent or enter a model and an OpenAI-compatible endpoint. A supplied key is stored through Secret Service. If no keyring is available, Flick explains why it cannot save the key. For ChatGPT, install Codex, run `codex login` and select **Scan again**. Settings also controls sharing accessible controls, Guide or Drive, microphone, automatic listening and starting at login. Keep the AppImage in place if you enable login startup.
 
 Click the microphone or use Ctrl+D in Ask. On X11, Ctrl+Alt+Space toggles listening globally. Install the local Parakeet v3 model in Voice first. Audio comes from PulseAudio or PipeWire's Pulse server. Say “Flick” before a command while other audio plays.
 
@@ -56,15 +56,17 @@ Headless requests cannot authorize Drive. The graphical app handles consent.
 | One app | The app's own windows, through Composite, on black | ScreenCast portal. You pick the window |
 | Controls | AT-SPI for the foreground app or the private target | AT-SPI for the private target |
 | Input | XTest | RemoteDesktop portal |
-| Esc twice | XInput2 | GlobalShortcuts portal, Super+Esc by default |
+| Emergency stop | Esc twice via XInput2 | GlobalShortcuts portal, Ctrl+Alt+Period requested |
 
-Wayland defaults to Guide on first setup. Pick the primary monitor. The portal does not establish the owner of a selected window. Flick withholds the frame if a password field is exposed because global coordinates can be unreliable. Drive requires both RemoteDesktop devices and a bound stop shortcut. Wayland does not provide X11-style physical input verification or pause-on-input. Use Stop or the compositor-assigned shortcut. GTK layer shell places the strip on KDE and wlroots. Other desktops use a regular window. The cursor overlay requires layer shell and one monitor.
+Wayland defaults to Guide on first setup. Pick the primary monitor. For Drive, enable **Allow Remote Interaction** on GNOME or approve remote control on Plasma, then accept a stop shortcut. Without both pointer and keyboard access and a bound shortcut, Drive won't start. The portal asks to share again for each task. Flick installs a user launcher and icon on Wayland so the portal can identify the AppImage.
+
+Wayland cannot verify physical clicks or pause on input. Use Stop or the shortcut shown by the desktop. GTK layer shell places the strip on Plasma and supported wlroots desktops. GNOME uses a normal window. Drag the arrow to move it and use Alt+Tab if it goes behind another app. The cursor overlay requires layer shell and one monitor. The portal does not establish the owner of a selected window. Flick withholds the frame when a password field is exposed because global coordinates can be unreliable.
 
 ### What has been tested
 
 X11 testing used Debian 12, Openbox, Xvfb and TigerVNC with a scripted provider and a separate live brain. The integration test covers password geometry, Private capture, element actions and held-key release. Voice testing used a synthetic audio source. Clean Ubuntu 22.04 and 24.04, Debian 12 and Fedora 43 root filesystems were used to check AppImage setup over a shared X display.
 
-The Wayland strip and keyboard entry ran on nested KWin and Sway. The ordinary window ran on Mutter. GNOME Shell needed a login service unavailable in the container. Neither virtual portal delivered screen frames, so Wayland capture, driving, shortcut activation and physical hardware remain unverified.
+An Ubuntu 26.04.1 LTS KVM guest ran three desktop sessions as an ordinary user. On Xubuntu (Xfce session 4.20.4), checks covered setup, login startup, monitor resizing, the microphone shortcut and live-model tasks. On GNOME Shell 50.1 and Plasma 6.6.7, a scripted provider exercised real Wayland portal permissions, screen capture, pointer and keyboard input, and emergency stop. Both remembered the shortcut after reboot and requested remote access again. Sway was tested for strip placement and typing only. Physical hardware and live-model Wayland tasks remain untested.
 
 ## Dependencies
 
