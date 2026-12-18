@@ -9,14 +9,16 @@ use std::sync::{Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use flick_client_core::safety::UserEvent;
-use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
-    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_QUIT,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
+    MSLLHOOKSTRUCT, PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_MOUSEMOVE, WM_QUIT, WindowFromPoint,
 };
 
+use super::probe;
 use crate::hooks::{self, Pumped, Shortcut};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
@@ -79,6 +81,13 @@ pub fn user_input_count() -> u64 {
     USER_INPUT.load(Ordering::SeqCst)
 }
 
+/// One of Flick's own windows: a follow-up typed in its field, or a click on
+/// its buttons, is the user talking to Flick (`hooks::in_own_window`).
+fn own_window(h: HWND) -> bool {
+    // SAFETY: a plain query of this process.
+    !h.is_invalid() && probe::pid_of(h) == unsafe { GetCurrentProcessId() }
+}
+
 fn forward(e: Option<UserEvent>) {
     if let Some(e) = &e
         && hooks::counts_as_user_input(e)
@@ -98,14 +107,17 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let own = OWN.read().map(|g| g.clone()).unwrap_or_default();
-        forward(hooks::keyboard(
+        let e = hooks::keyboard(
             wparam.0 as u32,
             k.vkCode,
             k.dwExtraInfo,
             held(),
             &own,
             now(),
-        ));
+        );
+        // SAFETY: a plain query.
+        let typed_here = own_window(unsafe { GetForegroundWindow() });
+        forward(e.map(|e| if typed_here { hooks::in_own_window(e) } else { e }));
     }
     // SAFETY: always pass the event on; the monitor never swallows input.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -115,7 +127,11 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to an MSLLHOOKSTRUCT.
         let m = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        forward(hooks::mouse(wparam.0 as u32, m.dwExtraInfo, m.pt.x, m.pt.y, now()));
+        let e = hooks::mouse(wparam.0 as u32, m.dwExtraInfo, m.pt.x, m.pt.y, now());
+        // Moving counts wherever the pointer is, as on the Mac.
+        // SAFETY: a plain query.
+        let here = wparam.0 as u32 != WM_MOUSEMOVE && own_window(unsafe { WindowFromPoint(m.pt) });
+        forward(e.map(|e| if here { hooks::in_own_window(e) } else { e }));
     }
     // SAFETY: as above.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }

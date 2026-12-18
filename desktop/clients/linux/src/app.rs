@@ -303,14 +303,12 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                 Some("ask") if voice && !busy && !paused => {
                     c.capture_once()?;
                     c.send_text(msg[1].as_str().unwrap_or(""))?;
-                    c.planning = true;
                     busy = true;
                 }
                 Some("resume") if paused => {
                     paused = false;
                     c.capture_once()?;
                     c.send_text("go on")?;
-                    c.planning = true;
                 }
                 Some("answer") if pending.as_ref().is_some_and(|p| msg[1] == p.0) => {
                     let (id, shown, until) = pending.take().unwrap();
@@ -325,7 +323,6 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                     if !yes {
                         return Err("Cancelled".into());
                     }
-                    c.planning = true;
                     send(out, json!(["working", text]))?;
                 }
                 _ => {}
@@ -402,7 +399,6 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             )?;
             c.send_text(text)?;
             first = false;
-            c.planning = true;
         }
         let event = c.pump(Duration::from_millis(16))?;
         for pos in positions.try_iter() {
@@ -415,19 +411,16 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             Some(BrainEvent::ConfirmRequest(r)) => {
                 let secs = r.countdown_s.clamp(0., 59.);
                 let now = Instant::now();
-                c.planning = false;
                 x11::LEFT_PRESS.store(0, Ordering::Release);
                 send(out, json!(["confirm", r.confirm_id, r.summary, secs]))?;
                 pending = Some((r.confirm_id, now, now + Duration::from_secs_f64(secs)));
             }
             Some(BrainEvent::Commands(_)) if pending.take().is_some() => {
                 // The brain can accept a spoken response before the strip is clicked.
-                c.planning = true;
                 send(out, json!(["working", text]))?;
             }
             Some(BrainEvent::Label(l)) if l.label == "Paused" => {
                 paused = true;
-                c.planning = false;
                 pending = None;
                 send(out, json!(["paused"]))?;
             }
@@ -449,7 +442,6 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                 if matches!(t.decision.as_deref(), Some("resume" | "start" | "command")) {
                     paused = false;
                     busy = true;
-                    c.planning = true;
                     send(out, json!(["working", t.text]))?;
                 } else if !busy && !paused {
                     send(out, json!(["idle"]))?;
@@ -460,7 +452,6 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             Some(BrainEvent::TaskUpdated(t)) if !paused => match t.state.as_str() {
                 "active" => {
                     busy = true;
-                    c.planning = pending.is_none();
                     if pending.is_none() {
                         send(out, json!(["working", t.title]))?
                     }
@@ -468,7 +459,6 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                 "queued" => {}
                 "done" if voice => {
                     busy = false;
-                    c.planning = false;
                     listening_since = None;
                     send(
                         out,

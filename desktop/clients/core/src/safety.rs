@@ -68,7 +68,8 @@ pub enum UserEventKind {
     /// over (live, it stopped "open Safari" on the Mac).
     Modifier,
     /// A key of one of the client's own shortcuts (the talk key with its
-    /// modifiers, and its auto-repeat while held): the user talking to Flick.
+    /// modifiers, and its auto-repeat while held), or a key, click or scroll
+    /// in one of its own windows: the user talking to Flick.
     OwnShortcut,
     /// Pointer motion with where it went (physical pixels). Counts only when
     /// it travels `MIN_TRAVEL`, so a resting hand's jitter never stops a task.
@@ -108,6 +109,8 @@ const MOVE_COUNT: usize = 3;
 pub struct InputArbiter {
     pub kill: KillSwitch,
     moves: Vec<(f64, Option<(i32, i32)>)>,
+    /// Where the pointer was last, moved by the user or by the agent.
+    pointer: Option<(i32, i32)>,
     /// Pointer motion before this time (the events' clock) is the user
     /// talking to Flick.
     quiet_until: f64,
@@ -124,6 +127,7 @@ impl InputArbiter {
         InputArbiter {
             kill: KillSwitch::new(),
             moves: Vec::new(),
+            pointer: None,
             quiet_until: f64::NEG_INFINITY,
         }
     }
@@ -139,6 +143,19 @@ impl InputArbiter {
     }
 
     pub fn observe(&mut self, e: UserEvent, agent_busy: bool) -> Decision {
+        if let UserEventKind::MouseMoveTo { x, y } = e.kind {
+            let before = self.pointer.replace((x, y));
+            if e.tag == EVENT_TAG
+                && let Some((x0, y0)) = before
+            {
+                // The agent took the pointer to a button. That way is not the
+                // user's: without this a hand resting on the mouse, seen on
+                // both sides of it, travelled as far as the agent did.
+                for (_, at) in &mut self.moves {
+                    *at = at.map(|(ax, ay)| (ax + x - x0, ay + y - y0));
+                }
+            }
+        }
         if e.tag == EVENT_TAG {
             return Decision::Ignore;
         }

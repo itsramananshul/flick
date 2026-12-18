@@ -149,10 +149,6 @@ fn field_tail(value: &str, typed: &str) -> String {
 
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
-    /// An interactive client may also yield while the model is thinking.
-    /// Leave off while asking for a click or waiting for the user to resume.
-    pub planning: bool,
-    interrupted: bool,
     t: T,
     b: Backends,
     started: Instant,
@@ -182,6 +178,13 @@ pub struct Client<T: Transport> {
     /// Results not sent yet.
     finished: Vec<CommandResult>,
     stopped: bool,
+    /// The brain works on a task: from its label Thinking or Working until
+    /// another one. The user can take over then too, not only while a
+    /// command runs. Off while it waits for the user (a confirmation).
+    planning: bool,
+    /// The user took over and the brain has not ended the task yet: what it
+    /// still sends for it never runs.
+    taken_over: bool,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
@@ -223,8 +226,6 @@ impl<T: Transport> Client<T> {
             cfg,
             t,
             b,
-            planning: false,
-            interrupted: false,
             started: Instant::now(),
             ids: 0,
             session: None,
@@ -244,6 +245,8 @@ impl<T: Transport> Client<T> {
             wake: None,
             finished: Vec::new(),
             stopped: false,
+            planning: false,
+            taken_over: false,
             monitor: None,
             interactive_confirmations: false,
             pending_confirm: None,
@@ -591,23 +594,21 @@ impl<T: Transport> Client<T> {
         match event {
             BrainEvent::SessionCreated(c) => self.session = Some(c.session.clone()),
             BrainEvent::Label(l) => {
-                if l.label == "Paused" {
-                    self.interrupted = false;
-                }
+                self.planning = matches!(l.label.as_str(), "Thinking" | "Working");
                 if matches!(l.label.as_str(), "Paused" | "Listening") {
                     // The task ended. As on macOS, what is left never runs and
                     // nothing stays held; the brain forgets its holds here too.
                     self.queue.clear();
                     self.wake = None;
                     self.release_input();
+                    self.taken_over = false;
                 }
                 self.labels.push(l.label.clone());
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
-            // In flight when the user took over. Wait for the brain to
-            // acknowledge the pause before accepting any further input.
-            BrainEvent::Commands(_) if self.interrupted => {}
+            // Sent before the brain heard that the user took over.
+            BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_) if self.taken_over => {}
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
@@ -1126,21 +1127,21 @@ impl<T: Transport> Client<T> {
     /// Feed one user input event from the OS monitor. Esc twice stops the
     /// session for good; other user input NACKs what is in flight.
     ///
-    /// Takeover follows the macOS client: it applies while commands are in
-    /// flight or the agent holds a key or button, and not in background or
-    /// guide mode (the user keeps working elsewhere there). Esc twice applies
-    /// in every mode. Both let go of whatever the agent holds.
+    /// Takeover follows the macOS client: it applies from the moment the
+    /// brain starts on a task until it ends (planning and waiting included),
+    /// while commands are in flight or the agent holds a key or button; once
+    /// per task; and not in background or guide mode (the user keeps working
+    /// elsewhere there) or while a confirmation waits for the user. Esc twice
+    /// applies in every mode. Both let go of whatever the agent holds.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
-        let busy = interrupts && (self.planning || !self.queue.is_empty() || !self.b.input.held().is_empty());
+        let working = self.planning || !self.queue.is_empty() || !self.b.input.held().is_empty();
+        let busy = interrupts && working && !self.taken_over && !self.stopped;
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
             Decision::Ignore => return Ok(d),
             Decision::Interrupt => {
-                if self.planning {
-                    self.planning = false;
-                    self.interrupted = true;
-                }
+                self.taken_over = true;
                 NackScope::UserInput
             }
             Decision::KillAll => {
@@ -1148,6 +1149,7 @@ impl<T: Transport> Client<T> {
                 NackScope::Escape
             }
         };
+        self.planning = false;
         let released = self.release_input();
         self.wake = None;
         let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
