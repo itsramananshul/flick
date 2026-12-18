@@ -602,8 +602,10 @@ def parse_line(
             path = [p.strip() for p in text.split(" > ") if p.strip()]
             if len(path) < 2 or len(text) > MAX_MENU_CHARS or not text.isprintable():
                 return bad('menu needs a path like "File > Export…"')
-            # Checked like the press of a menu item with this name; the path counts as a name too.
-            item = {"role": "AXMenuItem", "title": path[-1], "help": " > ".join(path)}
+            # Checked like the press of a menu item with this name; the submenus it sits in
+            # ("Table > Delete > Row") count as a name too, the menu bar's own titles do not:
+            # "Format" there holds fonts and colours, not a disk.
+            item = {"role": "AXMenuItem", "title": path[-1], "help": " > ".join(path[1:])}
             return Command(verb, {"text": text, "path": path, "element": item}, raw, index)
         return Command(verb, {"text": text}, raw, index)
 

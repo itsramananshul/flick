@@ -324,6 +324,13 @@ def sends_keys(cmd: Command) -> bool:
     return cmd.verb == "hold" and cmd.args.get("key") != "mouse"
 
 
+# What to do about a line the client refused, by its error.
+REFUSED_WHY = {
+    "stale_target": " (the screen changed there after your picture: look again and go on)",
+    "menu_not_found": " (the app in front has no such entry now: lookup what the step does, and write the path as shown)",
+    "menu_disabled": " (greyed out: select the object it works on first, then choose it again)",
+}
+
 # Same kind of action, no visible change, this many turns in a row: tell the
 # model to change approach (WARN), then stop and say why (STOP).
 STALL_WARN = 3
@@ -2161,7 +2168,7 @@ class Brain:
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
-            why = " (the screen changed there after your picture: look again and go on)" if res.error == "stale_target" else ""
+            why = REFUSED_WHY.get(res.error, "")
             el = cmd.args.get("element") if res.error == "stale_target" else None
             if isinstance(el, dict) and (lost := element_name(el)) and (lost, element_role(el)) not in self._lost_controls:
                 self._lost_controls.append((lost, element_role(el)))

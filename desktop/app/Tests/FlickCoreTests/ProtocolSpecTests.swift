@@ -37,6 +37,9 @@ import Testing
         "LiveStart": { _ = try JSONDecoder().decode(LiveStart.self, from: $0) },
         "AXElementInfo": { _ = try JSONDecoder().decode(AXElementInfo.self, from: $0) },
         "AXResult": { _ = try JSONDecoder().decode(AXResult.self, from: $0) },
+        "ContextSelection": { _ = try JSONDecoder().decode(ContextSelection.self, from: $0) },
+        "ContextFiles": { _ = try JSONDecoder().decode(ContextFiles.self, from: $0) },
+        "MenuEntryInfo": { _ = try JSONDecoder().decode(MenuEntryInfo.self, from: $0) },
         "AXElements": { _ = try JSONDecoder().decode(AXElements.self, from: $0) },
         "SessionCreated": { _ = try JSONDecoder().decode(SessionCreated.self, from: $0) },
         "LabelUpdated": { _ = try JSONDecoder().decode(LabelUpdated.self, from: $0) },
@@ -53,6 +56,10 @@ import Testing
         "LiveTranscript": { _ = try JSONDecoder().decode(LiveTranscript.self, from: $0) },
         "LiveActivity": { _ = try JSONDecoder().decode(LiveActivity.self, from: $0) },
         "AXQuery": { _ = try JSONDecoder().decode(AXQuery.self, from: $0) },
+        "ContextQuery": { _ = try JSONDecoder().decode(ContextQuery.self, from: $0) },
+        "ContextResult": { _ = try JSONDecoder().decode(ContextResult.self, from: $0) },
+        "MenusQuery": { _ = try JSONDecoder().decode(MenusQuery.self, from: $0) },
+        "MenusResult": { _ = try JSONDecoder().decode(MenusResult.self, from: $0) },
     ]
 
     @Test func everySpecExampleDecodesIntoItsSwiftType() throws {

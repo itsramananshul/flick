@@ -2,6 +2,13 @@ import AppKit
 import ApplicationServices
 import FlickCore
 
+/// For `flick-client menus`.
+public enum MenuProbe {
+    public static func read(_ app: NSRunningApplication) -> [MenuEntryInfo] {
+        MenuReader.read(MenusQuery(query_id: "probe"), app: app).entries
+    }
+}
+
 /// Reads an app's menus without opening them, and chooses an entry.
 /// Call it off the main thread.
 enum MenuReader {

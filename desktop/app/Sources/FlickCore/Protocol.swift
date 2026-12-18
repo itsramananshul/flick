@@ -315,6 +315,8 @@ public struct ContextFiles: Codable, Equatable, Sendable {
 /// `menus.query`: the commands in the menus of the app in front.
 public struct MenusQuery: Codable, Equatable, Sendable {
     public var query_id: String
+
+    public init(query_id: String) { self.query_id = query_id }
 }
 
 public struct MenusResult: Codable, Equatable, Sendable {

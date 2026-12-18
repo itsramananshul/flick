@@ -9,7 +9,7 @@ struct MenuCommandsTests {
             MenuEntry(path: ["File", "Export…"], action: "dispatch:"),
             MenuEntry(path: ["Edit", "Find"], action: "dispatch:"),
             MenuEntry(path: ["Places", "Show All"], action: "showAll:"),
-            MenuEntry(path: ["Places", "A page I read"], action: "openEntry:"),
+            MenuEntry(path: ["Places", "A page I read"], key: "cmd+1", action: "openEntry:"),
             MenuEntry(path: ["Places", "Another page"], action: "openEntry:"),
             MenuEntry(path: ["Windows", "My letter"]),
         ]

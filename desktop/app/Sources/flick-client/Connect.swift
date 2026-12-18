@@ -58,6 +58,10 @@ enum Connect {
         let t0 = Date()
         func log(_ m: String) { print(String(format: "[%6.2f] ", Date().timeIntervalSince(t0)) + m); fflush(stdout) }
         var frames = 0
+        // One conversation: "task || next task" says the next one as each ends.
+        var texts = (args.options["text"] ?? "").components(separatedBy: " || ").filter { !$0.isEmpty }
+        var ended: Set<String> = []
+        var sayNext: () -> Void = {}
         s.events.log = log
         if cfg.captureEnabled {
             log(capture == .screen
@@ -72,10 +76,13 @@ enum Connect {
                 // the previous one, then ended like the app's detector does.
                 Utterances.play(script: script, session: s, log: log)
             }
-            if let text = args.options["text"] {
+            sayNext = {
+                guard !texts.isEmpty else { return }
+                let text = texts.removeFirst()
                 // Give capture a moment so the brain has a frame to plan on.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { log("input.text.append \"\(text)\""); s.sendText(text) }
             }
+            sayNext()
             if args.flags.contains("live") || args.options["live-provider"] != nil {
                 log("live.start \(args.options["live-provider"] ?? "(brain default)")")
                 log("live: this client sends no microphone audio, so Live sees the screen but does not hear you")
@@ -108,7 +115,13 @@ enum Connect {
                 }
             }
         }
-        s.events.task = { t in log("task \(t.task_id) \(t.state) \"\(t.title)\"") }
+        s.events.task = { t in
+            log("task \(t.task_id) \(t.state) \"\(t.title)\"")
+            if ["done", "stopped", "failed", "cancelled"].contains(t.state), ended.insert("\(t.task_id)").inserted {
+                log("ended \(t.task_id); \(texts.count) to go")
+                sayNext()
+            }
+        }
         s.events.error = { e in log("error \(e.code): \(e.message)") }
         s.events.clock = { c in
             log("clock \(c.cmd_id) obs=\(fmt(c.obs)) net=\(fmt(c.net)) inf=\(fmt(c.inf)) disp=\(fmt(c.disp)) app=\(fmt(c.app)) fb=\(fmt(c.fb))")

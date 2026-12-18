@@ -172,6 +172,19 @@ enum Probe {
         }
     }
 
+    static func menus(app: String, rows: Bool) {
+        let t0 = Date()
+        let found = MenuProbe.read(Self.app(app))
+        let own = found.filter { $0.data == true }.count
+        print(String(format: "%d entries, %d commands, %d the user's own, read in %.0f ms", found.count, found.count - own, own,
+                     Date().timeIntervalSince(t0) * 1000))
+        guard rows else { return }
+        for e in found where e.data != true {
+            print(e.path.joined(separator: " > ") + (e.enabled == false ? " (off)" : "") + (e.checked == true ? " (on)" : "")
+                + (e.key.map { " [\($0)]" } ?? ""))
+        }
+    }
+
     static func fmt(_ p: CGPoint) -> String { String(format: "%.1f,%.1f", p.x, p.y) }
 }
 

@@ -5,7 +5,7 @@ import FlickCore
 // flick-client: headless Flick client. Same stack as the app, no menu-bar UI.
 //
 //   flick-client connect [--brain URL] [--mode drive|dry-run|guide] [--target-app NAME] [--capture screen|app]
-//               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--once SECONDS]
+//               [--confirmations on|off] [--fps 4] [--text "task [|| next task ...]"] [--overlay] [--once SECONDS]
 //               [--screen-elements on|off]
 //               [--tts system|openai|off]
 //               [--live [--live-provider gemini-live:gemini-4-live] [--speak]]
@@ -15,6 +15,7 @@ import FlickCore
 //   flick-client read --app NAME --id IDENT                        element value or title
 //   flick-client elements --app NAME [--mode ...] [LINE...]        the element table; run `press #N` lines on it
 //   flick-client elements --screen [--rows]                       the whole-screen table (app in front, menu bar, Dock) and its read time
+//   flick-client menus --app NAME [--rows]                         the app's menu commands, as the brain gets them
 //   flick-client overlay-demo [--seconds N] [--state all|...]      show the overlay states
 //   flick-client draw-shots --fixture PNG [--fixture-dark PNG] --out DIR   render every drawing offscreen
 //   flick-client doctor                                            permissions and displays
@@ -65,6 +66,7 @@ usage: flick-client <command> [options]
   locate        print an element's center in frame pixels
   read          print an element's value
   elements      print the element table the client sends; act on it by id
+  menus         count an app's menu commands; --rows lists them (never the user's own entries)
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
   doctor       check permissions and displays
@@ -128,6 +130,10 @@ case "elements":
     let mode = args.mode()
     if mode == .drive { fail("elements refuses drive mode") }
     Probe.elements(app: app, lines: args.positional, mode: mode)
+case "menus":
+    // flick-client menus --app NAME [--rows]: what `menus.query` answers, and how long reading took.
+    guard let app = args.app else { fail("menus needs --app") }
+    Probe.menus(app: app, rows: args.flags.contains("rows"))
 case "doctor":
     Doctor.run()
 case "connect":

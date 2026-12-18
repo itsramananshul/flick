@@ -37,7 +37,7 @@ public enum MenuCommands {
             let name = e.path.last ?? ""
             // One action, several neighbours, one menu: a list the app filled in. A general
             // dispatcher ("commandDispatch:") shows up in every menu.
-            let listed = count[e.action, default: 0] > 1 && menus[e.action]?.count == 1 && e.key == nil
+            let listed = count[e.action, default: 0] > 1 && menus[e.action]?.count == 1
             let unnamed = named && e.action.isEmpty
             let data = listed || unnamed || looksLikeAFile(name) || titles.contains { $0 == name }
             return MenuEntryInfo(path: e.path, enabled: e.enabled ? nil : false, checked: e.checked ? true : nil,
@@ -64,7 +64,7 @@ public enum MenuCommands {
         if modifiers & 4 != 0 { keys.append("ctrl") }
         if modifiers & 2 != 0 { keys.append("option") }
         if modifiers & 1 != 0 { keys.append("shift") }
-        return keys.isEmpty ? nil : (keys + [c.lowercased()]).joined(separator: "+")
+        return (keys + [c.lowercased()]).joined(separator: "+")
     }
 
     public static let maxPathChars = 400
