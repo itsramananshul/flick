@@ -266,6 +266,7 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
     // The agent page scrolled down: the CLI scan, the endpoint, the model.
     page.page = AGENT;
     let _ = g.render(8, 8, 1., |cv| page.draw(cv, g, w, h));
+    page.d.used = Some("gpt-6.1-terra".into());
     page.scroll_to_end(h);
     out.push(save(g, dir, "settings-agent-scan", w, h, |cv| page.draw(cv, g, w, h))?);
     // Updates, in each state.

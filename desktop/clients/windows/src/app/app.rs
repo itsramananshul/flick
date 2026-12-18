@@ -149,6 +149,8 @@ struct App {
     prefs: Option<Prefs>,
     updates: Updates,
     speech: Speech,
+    /// The model the running brain says it plans with, for Settings.
+    model_used: Option<String>,
     /// The brain runs with on-device speech (`--stt parakeet:v3`).
     brain_stt: bool,
     onboard: Option<Onboard>,
@@ -270,6 +272,7 @@ fn run(args: Args) -> Result<(), String> {
         tray,
         prefs: None,
         speech: Speech::new(),
+        model_used: None,
         brain_stt: false,
         updates: if args.demo.is_none() && args.task.is_none() {
             Updates::start()
@@ -471,6 +474,7 @@ impl App {
 
     fn start_brain(&mut self) {
         self.brain = None;
+        self.model_used(None);
         self.brain_stt = speech::installed();
         match Brain::launch(&self.settings) {
             Ok(b) => {
@@ -479,6 +483,13 @@ impl App {
             }
             Err(e) => self.notice(&e),
         }
+    }
+
+    fn model_used(&mut self, model: Option<String>) {
+        if let Some(p) = &mut self.prefs {
+            p.model_used(model.clone());
+        }
+        self.model_used = model;
     }
 
     /// The text on what Flick sends, in a window of its own: before the
@@ -675,7 +686,8 @@ impl App {
             &self.speech,
             self.args.capturable,
         ) {
-            Ok(p) => {
+            Ok(mut p) => {
+                p.model_used(self.model_used.clone());
                 // Stills: above the plain backdrop, so nothing else shows.
                 if self.args.demo.is_some() {
                     wnd::place(p.hwnd, wnd::window_rect(p.hwnd), true);
@@ -742,6 +754,12 @@ impl App {
     fn on_update(&mut self, u: Update) {
         match u {
             Update::Label(l) => self.view.label(&l),
+            Update::Model(m) => {
+                if self.model_used.as_ref() != Some(&m) {
+                    log(&format!("model in use: {m}"));
+                }
+                self.model_used(Some(m));
+            }
             Update::Say(s, ack) => {
                 log(&format!("say: {s}{}", if ack { " (ack)" } else { "" }));
                 if ack {

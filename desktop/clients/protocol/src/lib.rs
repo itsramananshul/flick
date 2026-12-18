@@ -366,6 +366,9 @@ pub struct LabelUpdated {
     pub label: String,
     #[serde(default)]
     pub detail: Option<String>,
+    /// The model that plans, when the brain chose or learned it itself.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]

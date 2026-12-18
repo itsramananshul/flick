@@ -37,6 +37,8 @@ use windows_sys::Win32::{
 pub enum Update {
     /// The brain's state label (Thinking, Working, Waiting for you).
     Label(String),
+    /// The model that plans, as the brain says it (for Settings).
+    Model(String),
     /// Flick's words, and whether they only acknowledge a task as it
     /// starts (dropped once the task is over).
     Say(String, bool),
@@ -581,7 +583,12 @@ impl Plan {
             }
             match event {
                 Some(BrainEvent::Say(s)) => send(Update::Say(s.text, s.ack)),
-                Some(BrainEvent::Label(l)) => send(Update::Label(l.label)),
+                Some(BrainEvent::Label(l)) => {
+                    if let Some(m) = l.model {
+                        send(Update::Model(m));
+                    }
+                    send(Update::Label(l.label));
+                }
                 Some(BrainEvent::Transcript(t)) if t.role == Speaker::User => {
                     let made = t.is_final.unwrap_or(false).then(|| {
                         words_due = None;

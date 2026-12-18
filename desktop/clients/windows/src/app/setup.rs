@@ -114,7 +114,7 @@ impl Scan {
 /// CLI's own default. Custom takes any other name the CLI accepts.
 pub fn models(p: Provider) -> &'static [(&'static str, &'static str)] {
     match p {
-        Provider::ChatGpt => &[("", "Codex default")],
+        Provider::ChatGpt => &[("", "Default")],
         Provider::Claude => &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")],
         Provider::Compatible => &[],
         Provider::Agent(_) => &[("", "Default")],
@@ -166,6 +166,8 @@ pub struct Draft {
     pub s: Settings,
     pub fields: [Field; 4],
     pub custom: bool,
+    /// The model the running brain says it plans with.
+    pub used: Option<String>,
     pub focus: Option<usize>,
     pub message: Option<String>,
 }
@@ -180,7 +182,7 @@ impl Draft {
         if custom {
             fields[CUSTOM].set(m);
         }
-        Self { s: s.clone(), fields, custom, focus: None, message: None }
+        Self { s: s.clone(), fields, custom, used: None, focus: None, message: None }
     }
 
     /// The settings with the fields' text, checked; the key is protected.
@@ -600,7 +602,7 @@ pub fn model_picker(
     h += 8.;
     // The Mac's words for the agent CLIs (BrainLaunch.swift).
     let note = match d.s.provider {
-        Provider::ChatGpt => "Codex uses its own default model unless you name another one.",
+        Provider::ChatGpt => "On Default, Flick picks a fast model from your plan.",
         Provider::Agent(Agent::OpenCode) => {
             "Uses the model OpenCode is set up with (opencode auth login). Custom takes provider/model, as in your OpenCode config."
         }
@@ -612,6 +614,9 @@ pub fn model_picker(
         }
         _ => "Claude Code's own model names. Custom takes any model name it accepts.",
     };
+    if let Some(used) = &d.used {
+        h += para(cv, g, &format!("Model in use: {used}"), style::NOTE, x, y + h, w, p.text)? + 4.;
+    }
     h += para(cv, g, note, style::NOTE, x, y + h, w, p.dim)?;
     Ok(h)
 }

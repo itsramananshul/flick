@@ -664,6 +664,12 @@ impl Prefs {
         Ok(Self { hwnd, _host: host, panel, scale: wnd::scale_of(hwnd), page, dirty: true })
     }
 
+    /// The model the running brain says it plans with.
+    pub fn model_used(&mut self, model: Option<String>) {
+        self.page.d.used = model;
+        self.dirty = true;
+    }
+
     pub fn layout(&mut self) {
         self.scale = wnd::scale_of(self.hwnd);
         self.dirty = true;
