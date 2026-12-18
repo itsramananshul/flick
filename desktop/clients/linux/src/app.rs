@@ -222,7 +222,10 @@ fn task(
                         && Instant::now() < until
                         && x11::LEFT_PRESS.swap(0, Ordering::AcqRel) == stamp;
                     c.answer_confirmation(&id, yes)?;
-                    c.planning = yes;
+                    if !yes {
+                        return Err("Cancelled".into());
+                    }
+                    c.planning = true;
                     send(out, json!(["working", text]))?;
                 }
                 _ => {}
@@ -230,7 +233,7 @@ fn task(
         }
         if pending.as_ref().is_some_and(|p| Instant::now() >= p.2) {
             c.answer_confirmation(&pending.take().unwrap().0, false)?;
-            send(out, json!(["working", text]))?;
+            return Err("Confirmation timed out".into());
         }
         if !paused && pending.is_none() && last.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(400)) {
             c.capture_once()?;
@@ -266,6 +269,14 @@ fn task(
                 c.planning = false;
                 pending = None;
                 send(out, json!(["paused"]))?;
+            }
+            Some(BrainEvent::Transcript(t))
+                if t.role == flick_client_core::protocol::brain::Speaker::User
+                    && t.is_final == Some(false)
+                    && pending.is_none()
+                    && !paused =>
+            {
+                send(out, json!(["listening", t.text, []]))?;
             }
             Some(BrainEvent::Say(s)) if !s.ack => say = s.text,
             Some(BrainEvent::Error(e)) => return Err(e.message),

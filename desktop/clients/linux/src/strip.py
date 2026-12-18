@@ -16,6 +16,7 @@ CSS = b"""
 window { background: transparent; }
 #strip { background-image: linear-gradient(rgba(42,42,45,.96),rgba(11,11,12,.97));
  border: 1px solid rgba(255,255,255,.14); border-radius: 0 0 20px 20px; padding: 4px 10px 4px 14px; }
+#capsule { background:rgba(11,11,12,.95); border:1px solid rgba(255,255,255,.14); border-radius:22px; padding:4px 10px; }
 #idle { background: black; padding: 0 13px; border-radius: 0 0 12px 12px; }
 * { font: 500 13px Sans; color: #f5f5f7; text-shadow:none; box-shadow:none; }
 button, entry { background: rgba(255,255,255,.09); border:1px solid rgba(255,255,255,.14);
@@ -78,7 +79,7 @@ class Cursor:
         self.win.realize()
         self.win.get_window().set_pass_through(True)
         self.home = (area.x + area.width / 2 - 188, area.y + 22)
-        self.pos = self.home
+        self.pos = self.dest = self.home
         self.timer = None
         if not screen.is_composited():
             # X Shape clips the sprite on desktops without an alpha compositor.
@@ -103,6 +104,7 @@ class Cursor:
         mark(cr, size, True)
 
     def fly(self, dest):
+        self.dest = dest
         if self.timer:
             GLib.source_remove(self.timer)
         x, y = self.pos
@@ -142,6 +144,7 @@ class Strip:
         self.win.connect("button-press-event", self.click)
         self.win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
         self.cursor = Cursor()
+        self.capsule = None
         self.full = False
         self.generation = 0
         self.show("idle")
@@ -195,6 +198,9 @@ class Strip:
             self.logo.set_opacity(.28)
             self.cursor.fly(tuple(n / scale for n in data))
             return
+        if self.capsule:
+            self.capsule.destroy()
+            self.capsule = None
         self.generation += 1
         gen = self.generation
         self.state_before = getattr(self, "state", None)
@@ -220,7 +226,7 @@ class Strip:
             label.set_ellipsize(Pango.EllipsizeMode.END)
             if len(text) > (20 if state == "confirm" else 38):
                 label.set_tooltip_text(text)
-            row.pack_start(label, True, True, 0)
+            self.row.pack_start(label, True, True, 0)
             return label
 
         def stop():
@@ -250,6 +256,21 @@ class Strip:
                 self.access.set_tooltip_text("Full access skips risk confirmations. Both modes keep safety rules.")
             else:
                 stop()
+        elif state == "listening":
+            words, levels = data
+            wave = Gtk.DrawingArea()
+            wave.set_size_request(56, 20)
+            wave.set_valign(Gtk.Align.CENTER)
+            def waveform(_, cr):
+                cr.set_source_rgb(.96, .96, .97)
+                for i, level in enumerate(([0]*14 + levels)[-14:]):
+                    height = 3 + 15 * min(1, max(0, level))
+                    cr.rectangle(4*i, 10-height/2, 2, height)
+                cr.fill()
+            wave.connect("draw", waveform)
+            row.pack_start(wave, False, False, 0)
+            line(words or "Listening").set_ellipsize(Pango.EllipsizeMode.START)
+            stop()
         elif state == "working":
             dot = Gtk.Label(label="●")
             row.pack_start(dot, False, False, 0)
@@ -280,7 +301,23 @@ class Strip:
             row.pack_start(ring, False, False, 0)
             line(question)
             self.button("Cancel", lambda: send("answer", ident, 0), True)
+            if self.cursor.dest != self.cursor.home:
+                self.capsule = popup()
+                self.row = Gtk.Box(spacing=8)
+                self.row.set_name("capsule")
+                self.capsule.add(self.row)
+                x, y = self.cursor.dest
+                width = min(510, area.width)
+                left = x + 32 if x + 32 + width <= area.x + area.width else x - width - 10
+                top = min(area.y + area.height - 44, max(area.y + 48, y + 8))
+                self.capsule.move(round(max(area.x, left)), round(top))
+                self.row.set_size_request(width, 44)
+                line(question)
+                self.button("Cancel", lambda: send("answer", ident, 0), True)
             yes = self.button("Do it", lambda: None)
+            if self.capsule:
+                self.capsule.show_all()
+                self.row = row
             yes.set_sensitive(False)
             def refresh():
                 if gen != self.generation:
@@ -305,9 +342,9 @@ class Strip:
                     self.show("idle")
                 return False
             GLib.timeout_add(2500 if ok else 5000, close)
-        if state in ("done", "error", "paused") and (self.cursor.timer or self.cursor.win.get_visible()):
+        if state in ("done", "error", "paused") and self.cursor.dest != self.cursor.home:
             def home():
-                if gen == self.generation:
+                if gen == self.generation or self.state == "ask":
                     self.cursor.fly(self.cursor.home)
                     GLib.timeout_add(1100, lambda: self.logo.set_opacity(1))
                 return False
