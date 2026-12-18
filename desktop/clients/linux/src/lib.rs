@@ -14,7 +14,7 @@
 //!   the GlobalShortcuts portal binds a stop shortcut that stops everything.
 //! - Accessibility on both ([`atspi`], [`ax`], [`atspi_dbus`]): AT-SPI over
 //!   D-Bus, only the target's own connections (pid plus start time), checked
-//!   again for every bus name met while walking. Background mode acts through
+//!   again for every bus name met while walking. Element lines act through
 //!   Action, EditableText and Component.GrabFocus, never the pointer. Password
 //!   text is never read. Full-screen sessions do not touch AT-SPI at all.
 //!

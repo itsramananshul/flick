@@ -11,16 +11,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use flick_client_core::fakes;
-use flick_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
-use flick_client_core::protocol::{BrainEvent, Mode};
-use flick_client_core::safety::ConfirmPolicy;
+use flick_client_core::protocol::BrainEvent;
 use flick_client_core::transport::WsTransport;
 use flick_client_core::{Client, ClientConfig};
-
-const APP: TargetBinding = TargetBinding {
-    pid: 4242,
-    start_time: 1,
-};
 
 struct FakeBrain {
     child: Child,
@@ -242,49 +235,4 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
     let out = flick_client_core::runner::run_with("flick-test/0.1", &a, fakes::backends(None).0, hooks).unwrap();
     assert!(out.iter().any(|l| l == "stopped: Esc pressed twice"), "{out:?}");
     assert!(!out.iter().any(|l| l.contains("timed out")), "{out:?}");
-}
-
-#[test]
-fn private_background_demo_with_the_real_brain_stays_on_the_target() {
-    let Some(b) = brain() else { return };
-    let (backends, h) = fakes::backends(Some(APP));
-    h.tree.borrow_mut().push(AxNode {
-        role: "button".into(),
-        title: Some("Search".into()),
-        enabled: true,
-        owner: Some(APP),
-        rect: [600, 300, 80, 30],
-        ..Default::default()
-    });
-    // The text field the demo clicks before it types.
-    h.tree.borrow_mut().push(AxNode {
-        role: "field".into(),
-        title: Some("Message".into()),
-        enabled: true,
-        owner: Some(APP),
-        rect: [540, 340, 200, 40],
-        ..Default::default()
-    });
-    let mut cfg = ClientConfig::new("flick-test/0.1");
-    cfg.mode = Mode::Background;
-    cfg.scope = CaptureScope::Private {
-        display: 1,
-        binding: APP,
-        name: "FixtureApp".into(),
-    };
-    // This client reports no keyboard focus and cannot approve (Deny). The
-    // demo clicks the text field under (640, 360) and types a phrase with
-    // spaces: the click names the focus (a "field"), so nothing asks.
-    assert_eq!(cfg.confirm, ConfirmPolicy::Deny);
-    let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
-    let mut c = Client::new(cfg, t, backends);
-    c.start(Duration::from_secs(5)).unwrap();
-    run_demo(&mut c);
-    assert!(!c.log.iter().any(|l| l.starts_with("confirm ")), "{:?}", c.log);
-    assert!(c.results.iter().all(|r| r.ok), "{:?}", c.results);
-    let posted = h.posted.borrow();
-    assert!(!posted.is_empty(), "background input went to the fake target");
-    assert!(posted.iter().all(|(m, _)| *m == Mode::Background));
-    assert!(h.ax_reads.borrow().iter().all(|r| *r == APP));
-    assert!(!c.log.iter().any(|l| l.starts_with("brain error")), "{:?}", c.log);
 }

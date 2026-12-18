@@ -5,9 +5,7 @@
 //!                  [--mode dry-run|guide] [--private NAME] [--seconds N]
 //! ```
 //!
-//! Dry-run is the default. Drive is refused here. Background is left over from
-//! an older brain: today's closes a session that asks for background, and the
-//! Windows client refuses it itself. `--fake` uses the fake backends (fixture frame,
+//! Dry-run is the default. Drive is refused here. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
 //! captured or touched. Without `--fake` the OS backends are used once they
 //! exist. A headless client denies every confirmation.
@@ -46,7 +44,12 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         match flag.as_str() {
             "--brain" => a.brain = value()?,
             "--text" => a.text = Some(value()?),
-            "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
+            "--mode" => {
+                // The brain has no background mode, so the command line has none.
+                a.mode = Mode::parse(&value()?)
+                    .filter(|m| *m != Mode::Background)
+                    .ok_or("mode is dry-run or guide")?
+            }
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
@@ -66,11 +69,6 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     if a.mode == Mode::Drive {
         return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }
-    // Background acts only on a bound app, and only --private binds one: a full
-    // screen session would answer every acting line with no_target_app (#1155).
-    if a.mode == Mode::Background && a.private.is_none() {
-        return Err("background mode acts on one app: add --private APP, for example --private notepad".into());
-    }
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
     }
@@ -78,7 +76,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 pub const USAGE: &str =
-    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
+    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|guide] [--private NAME] [--seconds N]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -389,22 +387,17 @@ mod tests {
         );
         assert!(parse_args(&s(&["--text", "  "])).is_err());
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
-        assert!(
-            parse_args(&s(&["--mode", "background"]))
-                .unwrap_err()
-                .contains("--private"),
-            "full screen binds no app, so background could never act"
-        );
+        for private in [&[][..], &["--private", "FixtureApp"]] {
+            let args = [&["--mode", "background"], private].concat();
+            assert_eq!(parse_args(&s(&args)).unwrap_err(), "mode is dry-run or guide");
+        }
         for mode in ["dry-run", "guide"] {
             assert!(parse_args(&s(&["--mode", mode])).is_ok(), "{mode} needs no --private");
         }
         assert!(parse_args(&s(&["--mode"])).is_err());
         assert!(parse_args(&s(&["--bogus"])).is_err());
         assert_eq!(
-            parse_args(&s(&["--mode", "background", "--private", "FixtureApp"]))
-                .unwrap()
-                .private
-                .as_deref(),
+            parse_args(&s(&["--private", "FixtureApp"])).unwrap().private.as_deref(),
             Some("FixtureApp")
         );
     }

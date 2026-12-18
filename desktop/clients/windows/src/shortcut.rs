@@ -111,6 +111,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Path reads a backslash as a separator only on Windows")]
     fn only_the_installed_app_makes_shortcuts() {
         let lad = Path::new(r"C:\Users\a\AppData\Local");
         let (exe, icon) = installed(

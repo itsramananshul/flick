@@ -436,6 +436,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Path reads a backslash as a separator only on Windows")]
     fn only_a_per_user_folder_updates_itself() {
         let local = PathBuf::from(r"C:\Users\sam\AppData\Local");
         let users = [local.clone(), PathBuf::from(r"C:\Users\sam")];

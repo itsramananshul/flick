@@ -24,7 +24,7 @@ Linux has a command-line client only. It plans and points, but doesn't click or 
 flick-linux [--brain URL] [--text TEXT] [--mode dry-run|guide] [--private NAME|pid:N]
 ```
 
-The code for real input exists, but the command refuses `--mode drive`, because it has no window to ask for your consent in. It still accepts `--mode background`, an older mode, but the brain refuses it and closes the session.
+The code for real input exists, but the command refuses `--mode drive`, because it has no window to ask for your consent in.
 
 `--private NAME` limits it to one app. The name can be the process, the program file, the X11 window class or the accessibility name. If two copies of the app run, use `pid:N`.
 

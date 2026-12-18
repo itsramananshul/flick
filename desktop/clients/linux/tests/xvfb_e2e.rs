@@ -148,7 +148,7 @@ fn xvfb_end_to_end() {
     let dump = serde_json::to_string(&table).unwrap();
     assert!(!dump.contains("hunter2"), "the password text leaked");
 
-    // 5. Background mode acts through AT-SPI without the pointer.
+    // 5. Element lines act through AT-SPI without the pointer.
     let el = |t: &str| table.iter().find(|e| e.title.as_deref() == Some(t)).unwrap().clone();
     assert_eq!(ax.act(target, &el("Press me"), &AxAction::Press), Ok("ax-press"));
     wait_for("the press", || status("FLICK_FIXTURE_STATUS")["pressed"] == 1);

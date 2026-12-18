@@ -45,18 +45,6 @@ pub const CLIENT_NAME: &str = concat!(
     env!("CARGO_PKG_VERSION_MINOR")
 );
 
-/// Flick on Windows acts only in the foreground, as a person does.
-pub const NO_BACKGROUND: &str = "Flick on Windows has no background mode: it acts in the foreground.";
-
-/// The shared command line, without background mode.
-pub fn parse_args(args: &[String]) -> Result<Args, String> {
-    let a = runner::parse_args(args)?;
-    if a.mode == flick_client_core::protocol::Mode::Background {
-        return Err(NO_BACKGROUND.into());
-    }
-    Ok(a)
-}
-
 /// Shown before the first frame: what is shared, with whom, and how to stop.
 pub fn disclosure(a: &Args) -> String {
     let what = match &a.private {
@@ -76,7 +64,7 @@ pub fn disclosure(a: &Args) -> String {
 /// Windows backends (Windows only).
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let a = match parse_args(&args) {
+    let a = match runner::parse_args(&args) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");
@@ -183,14 +171,6 @@ mod tests {
         assert!(explained.contains("--port"), "{explained}");
         let other = "handshake failed: bad response".to_string();
         assert_eq!(explain(other.clone()), other);
-    }
-
-    #[test]
-    fn there_is_no_background_mode() {
-        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let err = parse_args(&s(&["--fake", "--mode", "background", "--private", "notepad"])).unwrap_err();
-        assert_eq!(err, NO_BACKGROUND);
-        assert!(parse_args(&s(&["--fake", "--mode", "guide"])).is_ok());
     }
 
     #[test]
