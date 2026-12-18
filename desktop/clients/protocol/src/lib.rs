@@ -280,6 +280,10 @@ pub struct ClientState {
     pub pointer: Point,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,
+    /// The app keys go to (the target, else the frontmost app) is a web
+    /// browser, by what the system knows. None: unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub front_is_browser: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

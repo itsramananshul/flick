@@ -419,6 +419,7 @@ impl Plan {
                     .ok_or("No visible window of that app.")?,
             };
             cfg.scope = CaptureScope::Private { display, binding, name };
+            cfg.target_browser = Some(win::launch::browser_of(binding.pid).is_some());
         }
         let url = format!("ws://{}/v1/session", self.addr);
         let timeout = Duration::from_secs(5);

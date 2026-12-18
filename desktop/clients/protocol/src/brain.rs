@@ -183,6 +183,10 @@ pub struct ClientState {
     /// The bundle id of the app `frontmost_app` names (macOS), same rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frontmost_bundle: Option<String>,
+    /// The app keys go to (the target, else the frontmost app) is a web
+    /// browser, by what the system knows. Absent: unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front_is_browser: Option<bool>,
     pub pointer: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,

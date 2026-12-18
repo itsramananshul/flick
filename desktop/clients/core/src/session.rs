@@ -44,6 +44,9 @@ pub struct ClientConfig {
     /// The client's microphone can stay on (docs/talk.md): ask for the words
     /// as they are said and the decision on each utterance.
     pub talk: bool,
+    /// Private mode: the system knows the target app as a web browser.
+    /// None: this client cannot tell.
+    pub target_browser: Option<bool>,
 }
 
 impl ClientConfig {
@@ -58,6 +61,7 @@ impl ClientConfig {
             owner: None,
             screen_elements: true,
             talk: false,
+            target_browser: None,
         }
     }
 }
@@ -1146,6 +1150,10 @@ impl<T: Transport> Client<T> {
             frontmost_app: privacy::frontmost_for_wire(front, &self.cfg.scope),
             pointer,
             drive_consent: drive_consent(self.cfg.mode),
+            front_is_browser: match self.cfg.scope {
+                CaptureScope::Private { .. } => self.cfg.target_browser,
+                CaptureScope::FullScreen { .. } => front.and_then(|f| f.browser),
+            },
         };
         self.send(ev::CLIENT_STATE, &state)
     }

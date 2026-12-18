@@ -53,38 +53,37 @@ pub fn exe_stem(path: &str) -> String {
     file.strip_suffix(".exe").unwrap_or(&file).to_string()
 }
 
-/// Browsers by program file, the Windows names of the brain's list
-/// (`flick/instant.py`, `_BROWSER_NAMES`).
-pub fn is_browser(exe: &str) -> bool {
-    const BROWSERS: [&str; 17] = [
-        "chrome",
-        "chromium",
-        "msedge",
-        "firefox",
-        "brave",
-        "opera",
-        "vivaldi",
-        "arc",
-        "zen",
-        "librewolf",
-        "waterfox",
-        "floorp",
-        "dia",
-        "comet",
-        "roo",
-        "thorium",
-        "whale",
-    ];
-    BROWSERS.contains(&exe)
-}
-
-/// A browser Windows has registered (`Clients\StartMenuInternet`).
+/// A browser, as Windows itself knows it: registered for https links
+/// (`RegisteredApplications`) or as a browser (`Clients\StartMenuInternet`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Browser {
     /// As it names itself: "Google Chrome".
     pub name: String,
-    /// Its program file, without `.exe`, lowercased.
-    pub exe: String,
+    /// Its program file; for a Store app the full name of its package.
+    pub program: String,
+}
+
+impl Browser {
+    /// Is the program file `path` this browser? The registered file, any
+    /// file of its package, or a program that calls itself the same
+    /// (`called`: the name in a file) in the registered file's folder: some
+    /// browsers register a launcher that starts the real one.
+    pub fn runs(&self, path: &str, called: impl Fn(&str) -> Option<String>) -> bool {
+        let (path_l, program) = (path.to_lowercase(), self.program.to_lowercase());
+        let Some(end) = program.rfind('\\') else {
+            return !program.is_empty() && path_l.contains(&format!(r"\windowsapps\{program}\"));
+        };
+        path_l == program
+            || path_l.starts_with(&program[..=end])
+                && called(&self.program).is_some_and(|name| called(path).as_ref() == Some(&name))
+    }
+}
+
+/// The full name of the package an app's registered capabilities belong to:
+/// `...\AppModel\Repository\Packages\<full name>\App\Capabilities`.
+pub fn package_of(capabilities: &str) -> Option<&str> {
+    let (_, rest) = capabilities.split_once(r"\AppModel\Repository\Packages\")?;
+    rest.split('\\').next().filter(|p| !p.is_empty())
 }
 
 /// The program a registered browser's open command starts:
@@ -361,12 +360,45 @@ mod tests {
         assert_eq!(similarity("", "x"), 0.0);
     }
 
+    #[test]
+    fn any_browser_windows_knows_is_one() {
+        let b = |program: &str| Browser {
+            name: "Some Browser".into(),
+            program: program.into(),
+        };
+        let called = |path: &str| match path.to_lowercase() {
+            p if p.contains("updater") => Some("Some Updater".to_string()),
+            p if p.contains(r"\some\") => Some("Some Browser".to_string()),
+            _ => None,
+        };
+        let some = b(r"C:\Users\x\AppData\Local\Some\launcher.exe");
+        assert!(some.runs(r"c:\users\X\AppData\local\some\Launcher.exe", |_| None));
+        assert!(some.runs(r"C:\Users\x\AppData\Local\Some\120.1\some.exe", called), "started by it");
+        assert!(!some.runs(r"C:\Users\x\AppData\Local\Some\updater.exe", called));
+        assert!(!some.runs(r"C:\Users\x\AppData\Local\Some\noname.exe", |_| None));
+        assert!(!some.runs(r"C:\Games\launcher.exe", called), "only a file of the same name");
+        let store = b("TheBrowserCompany.Arc_1.2.3.0_x64__ttt1ap7aakyb4");
+        assert!(store.runs(
+            r"C:\Program Files\WindowsApps\TheBrowserCompany.Arc_1.2.3.0_x64__ttt1ap7aakyb4\Arc.exe",
+            |_| None
+        ));
+        assert!(!store.runs(r"C:\Program Files\WindowsApps\Other_1_x64__abc\Arc.exe", |_| None));
+        assert!(!b("").runs(r"C:\Windows\notepad.exe", |_| None));
+        assert_eq!(
+            package_of(
+                r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages\Arc_1_x64__t\App\Capabilities"
+            ),
+            Some("Arc_1_x64__t")
+        );
+        assert_eq!(package_of(r"Software\Clients\StartMenuInternet\Some\Capabilities"), None);
+    }
+
     /// Both ways a speech model heard a browser called Roo.
     #[test]
     fn a_misheard_browser_is_one_of_those_installed() {
         let b = |name: &str, exe: &str| Browser {
             name: name.into(),
-            exe: exe.into(),
+            program: format!(r"C:\Apps\{exe}.exe"),
         };
         let browsers = [
             b("Google Chrome", "chrome"),

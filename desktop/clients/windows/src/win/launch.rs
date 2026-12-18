@@ -19,8 +19,8 @@ use windows::Win32::UI::Shell::{
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW,
 };
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-    RegOpenKeyExW,
+    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey,
+    RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
@@ -151,10 +151,11 @@ fn default_browser() -> Option<String> {
     Some(path.split('\0').next()?.to_string()).filter(|p| !p.is_empty())
 }
 
-const REGISTERED: &str = r"Software\Clients\StartMenuInternet";
+const BROWSERS: &str = r"Software\Clients\StartMenuInternet";
+const REGISTERED: &str = r"Software\RegisteredApplications";
 
-/// A key's default value, when it is text.
-fn text_value(root: HKEY, key: &str) -> Option<String> {
+/// A value of a key when it is text; `value` "": the key's default value.
+fn text_value(root: HKEY, key: &str, value: &str) -> Option<String> {
     let mut buf = [0u16; 1024];
     let mut size = size_of_val(&buf) as u32;
     // SAFETY: buf and size describe a valid out buffer for a string value.
@@ -162,7 +163,7 @@ fn text_value(root: HKEY, key: &str) -> Option<String> {
         RegGetValueW(
             root,
             &HSTRING::from(key),
-            PCWSTR::null(),
+            &HSTRING::from(value),
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr().cast()),
@@ -174,36 +175,67 @@ fn text_value(root: HKEY, key: &str) -> Option<String> {
     Some(s.split('\0').next()?.to_string()).filter(|s| !s.is_empty())
 }
 
-/// The browsers registered on this PC, for this user and for everyone.
-fn browsers() -> Vec<Browser> {
+/// The names of the keys in `path`, or of its values.
+fn names(root: HKEY, path: &str, values: bool) -> Vec<String> {
+    let mut key = HKEY::default();
+    // SAFETY: a read-only open; the handle is closed below.
+    if unsafe { RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut key) }.is_err() {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        let mut key = HKEY::default();
-        // SAFETY: a read-only open; the handle is closed below.
-        if unsafe { RegOpenKeyExW(root, &HSTRING::from(REGISTERED), None, KEY_READ, &mut key) }.is_err() {
-            continue;
-        }
-        for i in 0..64 {
-            let mut name = [0u16; 256];
-            let mut len = name.len() as u32;
-            // SAFETY: name and len describe a valid out buffer.
-            let next =
-                unsafe { RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
-            if next.is_err() {
-                break;
+    for i in 0..2048 {
+        let mut name = [0u16; 512];
+        let mut len = name.len() as u32;
+        let at = Some(PWSTR(name.as_mut_ptr()));
+        // SAFETY: name and len describe a valid out buffer.
+        let next = unsafe {
+            if values {
+                RegEnumValueW(key, i, at, &mut len, None, None, None, None)
+            } else {
+                RegEnumKeyExW(key, i, at, &mut len, None, None, None, None)
             }
-            let id = String::from_utf16_lossy(&name[..len as usize]);
-            let Some(command) = text_value(root, &format!(r"{REGISTERED}\{id}\shell\open\command")) else {
+        };
+        if next.is_err() {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&name[..len as usize]));
+    }
+    // SAFETY: opened above, closed once.
+    unsafe {
+        let _ = RegCloseKey(key);
+    }
+    out
+}
+
+/// The browsers of this PC, for this user and for everyone: the programs
+/// registered as one, and the programs registered to open https links.
+fn browsers() -> Vec<Browser> {
+    let mut out: Vec<Browser> = Vec::new();
+    let mut add = |name: String, program: String| {
+        if !out.iter().any(|b| b.program.eq_ignore_ascii_case(&program)) {
+            out.push(Browser { name, program });
+        }
+    };
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for id in names(root, BROWSERS, false) {
+            if let Some(command) = text_value(root, &format!(r"{BROWSERS}\{id}\shell\open\command"), "") {
+                let name = text_value(root, &format!(r"{BROWSERS}\{id}"), "").unwrap_or(id);
+                add(name, launch::command_program(&command).to_string());
+            }
+        }
+        for id in names(root, REGISTERED, true) {
+            let Some(app) = text_value(root, REGISTERED, &id) else { continue };
+            let Some(link) = text_value(root, &format!(r"{app}\URLAssociations"), "https") else {
                 continue;
             };
-            out.push(Browser {
-                name: text_value(root, &format!(r"{REGISTERED}\{id}")).unwrap_or(id),
-                exe: launch::exe_stem(launch::command_program(&command)),
-            });
-        }
-        // SAFETY: opened above, closed once.
-        unsafe {
-            let _ = RegCloseKey(key);
+            let program = match launch::package_of(&app) {
+                Some(package) => Some(package.to_string()),
+                None => text_value(HKEY_CLASSES_ROOT, &format!(r"{link}\shell\open\command"), "")
+                    .map(|c| launch::command_program(&c).to_string()),
+            };
+            if let Some(program) = program {
+                add(id, program);
+            }
         }
     }
     out
@@ -216,10 +248,9 @@ fn browser_in_front() -> Option<String> {
 }
 
 /// The program file of the process `pid`, if it is a browser.
-fn browser_of(pid: u32) -> Option<String> {
+pub fn browser_of(pid: u32) -> Option<String> {
     let path = probe::image_path(pid)?;
-    let exe = launch::exe_stem(&path);
-    (launch::is_browser(&exe) || browsers().iter().any(|b| b.exe == exe)).then_some(path)
+    browsers().iter().any(|b| b.runs(&path, probe::program_name)).then_some(path)
 }
 
 /// `FLICK_TEST_BROWSER`: a program or shortcut that gets the address in
@@ -392,7 +423,7 @@ mod tests {
         assert!(apps.len() > 5, "{}", apps.len());
         let browsers = browsers();
         eprintln!("{browsers:?}");
-        assert!(browsers.iter().any(|b| b.exe == "msedge"));
+        assert!(browsers.iter().any(|b| b.program.to_lowercase().ends_with(r"\msedge.exe")));
         for name in ["Notepad", "notepad", "Calculator", "edge", "notpad", "edge browser"] {
             let app = launch::pick(&apps, &browsers, name).unwrap_or_else(|| panic!("{name}"));
             eprintln!("{name} -> {} | {}", app.name, app.parsing);

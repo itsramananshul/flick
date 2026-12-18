@@ -455,6 +455,8 @@ pub struct FrontApp {
     pub binding: TargetBinding,
     /// As people know it ("Google Chrome"), never a window title.
     pub name: String,
+    /// The system knows it as a web browser. None: this client cannot tell.
+    pub browser: Option<bool>,
 }
 
 #[cfg(test)]
@@ -732,6 +734,7 @@ mod tests {
         let front = |binding| FrontApp {
             binding,
             name: "Some App".into(),
+            browser: None,
         };
         let screen = CaptureScope::FullScreen { display: 1 };
         assert_eq!(

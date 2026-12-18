@@ -39,7 +39,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::Interface;
 
 use super::probe;
-use crate::launch;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
 use crate::winlist;
 
@@ -557,9 +556,7 @@ impl Accessibility for WinAx {
     fn address_field_ready(&mut self) -> bool {
         // SAFETY: a plain read.
         let front = unsafe { GetForegroundWindow() };
-        let browser =
-            probe::image_path(probe::pid_of(front)).is_some_and(|p| launch::is_browser(&launch::exe_stem(&p)));
-        if !browser {
+        if super::launch::browser_of(probe::pid_of(front)).is_none() {
             return true;
         }
         let deadline = Instant::now() + ADDRESS_WAIT;

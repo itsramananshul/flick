@@ -73,6 +73,7 @@ impl FrontWatch {
             .map(|start_time| FrontApp {
                 binding: TargetBinding { pid, start_time },
                 name: probe::program_name(&path).unwrap_or(exe),
+                browser: Some(super::launch::browser_of(pid).is_some()),
             });
         self.app.clone()
     }

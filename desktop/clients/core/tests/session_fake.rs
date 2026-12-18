@@ -962,8 +962,10 @@ fn ctrl_l_fails_when_the_page_keeps_the_keyboard() {
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };
-    c.report_front(front(other, "Bank"), AT).unwrap();
-    assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
+    c.report_front(front(other, "Bank in Chrome"), AT).unwrap();
+    let state = brain.expect("client.state");
+    assert_eq!(state["frontmost_app"], Value::Null);
+    assert_eq!(state.get("front_is_browser"), None, "nothing about another app");
     c.report_front(front(APP, "fixture"), AT).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
 }
@@ -974,6 +976,7 @@ fn front(binding: TargetBinding, name: &str) -> Option<FrontApp> {
     Some(FrontApp {
         binding,
         name: name.into(),
+        browser: Some(name.contains("Chrome")),
     })
 }
 
@@ -986,6 +989,7 @@ fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
     let state = brain.expect("client.state");
     assert_eq!(state["frontmost_app"], json!("Google Chrome"));
     assert_eq!(state["drive_consent"], json!(true), "Drive goes on");
+    assert_eq!(state["front_is_browser"], json!(true));
     // The same app again is no news.
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert!(brain.idle());
@@ -996,9 +1000,13 @@ fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert!(brain.idle(), "not in front yet");
     c.report_front(front(APP, "calc-host"), AT).unwrap();
-    assert_eq!(brain.expect("client.state")["frontmost_app"], json!("Calculator"));
+    let state = brain.expect("client.state");
+    assert_eq!(state["frontmost_app"], json!("Calculator"));
+    assert_eq!(state["front_is_browser"], json!(false));
     c.report_front(None, AT).unwrap();
-    assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
+    let state = brain.expect("client.state");
+    assert_eq!(state["frontmost_app"], Value::Null);
+    assert_eq!(state.get("front_is_browser"), None, "nothing in front: unknown");
 }
 
 #[test]
