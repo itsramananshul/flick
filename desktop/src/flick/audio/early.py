@@ -91,6 +91,11 @@ class EarlyTranscriber:
     after_min_db: float = SILENCE_DBFS + 3.0  # ... or at most this loud
     noise_db: float = -60.0
     stats: EarlyStats = field(default_factory=EarlyStats)
+    # Called with the early transcript the moment it is ready, while the
+    # recording still runs and only quiet has followed (the brain starts
+    # planning on it: server/session.py, early_ready). Never for a transcript
+    # the speaker has already talked past.
+    on_ready: Callable[[str], None] | None = None
     _heard: bool = False
     _silent: int = 0  # samples of quiet since the last voiced window
     _snap_len: int | None = None  # bytes of the recording the running transcription covers
@@ -151,7 +156,24 @@ class EarlyTranscriber:
         self._snap_len = len(pcm)
         self._valid = True
         self.stats.started += 1
-        self._task = loop.create_task(self.stt.transcribe(pcm, self.rate))
+        self._task = task = loop.create_task(self.stt.transcribe(pcm, self.rate))
+        if self.on_ready is not None:
+            task.add_done_callback(self._ready)
+
+    @property
+    def valid(self) -> bool:
+        """An early run covers everything said so far (only quiet since)."""
+        return self._valid
+
+    def _ready(self, task: asyncio.Task) -> None:
+        if task is not self._task or not self._valid or task.cancelled() or task.exception() is not None:
+            return
+        text = task.result()
+        if self.on_ready is not None and (text or "").strip():
+            try:
+                self.on_ready(text)
+            except Exception:
+                pass  # planning early is extra: the transcript is still used at the end
 
     async def take(self) -> str | None:
         """The early transcript when it covers everything that was said, else None.

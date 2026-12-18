@@ -66,7 +66,28 @@ class TaskStore:
     def _row(self, r) -> Task:
         return Task(r[0], r[1], r[2])
 
-    def add(self, title: str, activate: bool = False) -> Task:
+    def reserve_id(self) -> int:
+        """The id the next added task gets, for add(task_id=...): from the
+        shared counter (which then never gives it out again), else the next
+        AUTOINCREMENT number."""
+        if self.next_id:
+            return self.next_id()
+        row = self.db.execute("SELECT seq FROM sqlite_sequence WHERE name='tasks'").fetchone()
+        return (row[0] if row else 0) + 1
+
+    def preview(self, title: str, task_id: int) -> "TaskStore":
+        """A separate in-memory copy of this store as it will be once `title`
+        is added as the active task `task_id`. Nothing done to the copy
+        shows here (server/session.py plans a request on it before the
+        request is final)."""
+        copy = TaskStore(session=self.session)
+        self.db.commit()
+        self.db.backup(copy.db)
+        copy.add(title, activate=True, task_id=task_id)
+        return copy
+
+    def add(self, title: str, activate: bool = False, task_id: int | None = None) -> Task:
+        """task_id: an id from reserve_id() instead of a new one."""
         now = time.time()
         status = "queued"
         if activate or self.active() is None:
@@ -74,7 +95,8 @@ class TaskStore:
             status = "active"
         cur = self.db.execute(
             "INSERT INTO tasks (id, title, status, created, updated) VALUES (?,?,?,?,?)",
-            (self.next_id() if self.next_id else None, title, status, now, now),  # None: AUTOINCREMENT
+            # None: AUTOINCREMENT
+            (task_id if task_id is not None else self.next_id() if self.next_id else None, title, status, now, now),
         )
         self.db.commit()
         self.log("task_add", title, cur.lastrowid)

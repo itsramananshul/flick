@@ -27,6 +27,7 @@ from ..audio.utterance import (
     HeldSpeech,
     clean_transcript,
     confirm_answer,
+    continues,
     heard_speech,
     is_fragment,
     is_new_instruction,
@@ -272,6 +273,28 @@ HOLD_DONE_S = 60.0
 # An instant command the user's own mouse or key interrupted runs once more
 # after this long (the client nacks a retry the user interrupts again).
 INPUT_STILL_S = 0.4
+
+
+class Speculation:
+    """A request being planned before its recording has ended (plan_early).
+
+    `text` is the early transcript, cleaned like any request. `brain` already
+    runs it (`task`), but its provider holds the model's reply back
+    (providers/held.py), so not one line has reached the safety gate or the
+    client. start() claims it when the finished recording says the same
+    words; anything else drops it."""
+
+    def __init__(self, text, brain, provider, task, source, task_id, listed):
+        self.text, self.brain, self.provider, self.task, self.source = text, brain, provider, task, source
+        self.task_id = task_id  # reserved for the task this becomes: the model was shown the list with it
+        self.listed = listed  # the unfinished tasks as they were then
+        self.started = time.monotonic()
+        self.used = False
+
+    async def drop(self):
+        if not self.task.done():
+            self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
 
 
 class Session:
@@ -687,16 +710,113 @@ class Session:
         if self.early is not None:
             self.early.cancel()
             self.early = None
+        self.drop_spec()
 
     def feed_early(self, payload):
         if self.early is None:
             try:
                 if not early_enabled(self.cfg):
                     return
-                self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000)
+                self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000, on_ready=self.early_ready)
             except Exception:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
+        if self.spec is not None and self.spec.source is self.early and not self.early.valid:
+            self.drop_spec()  # they went on talking: what was planned is not the request
+
+    # ------------------------------------------------------ planning early
+    def as_request(self, heard):
+        """A transcript as the request it is: noise tags and filler sounds
+        out, a misheard app or site name ("open sofari") as the name meant."""
+        text = clean_transcript(heard)
+        if text and not instant.verbatim(text):
+            text = correct_names(text, self.app_names())
+        return text
+
+    def may_plan_early(self, text):
+        """Is `text` (an early transcript) a request to start planning now?
+        Only what would go to the model as it is, with the turn free and the
+        screen flowing: never an instant command (it runs at once anyway), a
+        stop word, half a sentence, a routine, or something for another device."""
+        if getattr(self.cfg, "plan_early", "auto") == "off" or self.mode == "guide":
+            return False
+        if self.turn_busy() or self.sentence or self.asking or self.guard_tripped() or self.live is not None:
+            return False
+        if self.draw_notes or self.fresh_after is not None or self.frame_hold() is not None:
+            return False
+        if self.ring.newest() is None or is_stop(text) or is_fragment(text) or continues(text):
+            return False
+        if link.route(text) is not None or routines.match(self.routines, text):
+            return False
+        front = self.state.get("frontmost_app")
+        app = self.target_app or (front if isinstance(front, str) else None)
+        if instant.match(text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app):
+            return False
+        if self.element_intent(text) is not None:
+            return False
+        if scripted(self.cfg.provider) and not self.scripted_ok(self.mode):
+            return False
+        try:
+            self.require_key(self.cfg.provider)
+        except MissingKey:
+            return False
+        return True
+
+    def early_ready(self, heard):
+        """The early transcript is ready and the recording still runs: start
+        planning it now. The model's reply is held (providers/held.py) until
+        start() gets the same words from the finished recording."""
+        try:
+            if self.spec is not None:
+                return
+            text = self.as_request(heard)
+            if not text or not self.may_plan_early(text):
+                return
+            from ..providers.held import HeldProvider
+
+            provider = HeldProvider(self.planner())
+            b = self.brain(planning=True, model=provider)
+            # A copy of the task list with this request already in it, under
+            # the id it will get: the model is shown what it would be shown
+            # after the recording ends, and no task appears anywhere yet.
+            listed, task_id = self.tasks.summary(), self.tasks.reserve_id()
+            b.tasks = self.tasks.preview(text, task_id)
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(b.run(text))
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            spec = self.spec = Speculation(text, b, provider, task, self.early, task_id, listed)
+            loop.call_later(SPECULATION_MAX_S, lambda: self.spec is spec and self.drop_spec())
+        except Exception as exc:
+            log(f"early planning skipped: {type(exc).__name__}")
+
+    def drop_spec(self):
+        """Throw away what was planned early, unseen."""
+        spec, self.spec = self.spec, None
+        if spec is None:
+            return
+        if self.telemetry:
+            self.telemetry.event("plan_early", used=False, asked=spec.provider.asked)
+        try:
+            job = asyncio.get_running_loop().create_task(spec.drop())
+        except RuntimeError:
+            return
+        self._spec_drops.add(job)
+        job.add_done_callback(self._spec_drops.discard)
+
+    async def claim_spec(self, text, usable):
+        """The early plan for exactly these words, if it is still running and
+        this start may use it; any other is dropped, and the wait here ends
+        only when it has let go of the acting lock."""
+        spec, self.spec = self.spec, None
+        same = spec is not None and spec.text == text and spec.listed == self.tasks.summary()
+        if spec is not None and not (usable and same and not spec.task.done() and self.mode != "guide"):
+            if self.telemetry:
+                self.telemetry.event("plan_early", used=False, asked=spec.provider.asked)
+            await spec.drop()
+            spec = None
+        if self._spec_drops:
+            await asyncio.gather(*self._spec_drops, return_exceptions=True)
+        return spec
 
     def queue_speech(self, work):
         """Run `work()` after the speech already being handled, in order.
@@ -898,12 +1018,10 @@ class Session:
                 # Silence is never transcribed (nor sent to a cloud speech service).
                 text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
-            # those are not a request, so nothing is planned for them.
+            # those are not a request, so nothing is planned for them. A
+            # misheard app or site name ("open sofari") becomes the name meant.
             heard = text
-            text = clean_transcript(text)
-            if text and not instant.verbatim(text):
-                # A misheard app or site name ("open sofari") becomes the name meant.
-                text = correct_names(text, self.app_names())
+            text = self.as_request(text)
             heard_log.write(
                 self.cfg.data_dir,
                 heard=heard,
@@ -1369,8 +1487,29 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0])
 
-    async def start(
-        self, text, mode=None, provider=None, decider=None, key=None, user=False, planned=False, listed=True
+    async def start(self, text, **kw):
+        """Start a task (`_start`). A request already being planned on its
+        early transcript is taken over when this is that same request, said
+        by the user and with nothing else named; otherwise it is dropped
+        first."""
+        spec = await self.claim_spec(text, usable=kw.get("user") is True and set(kw) <= {"user"})
+        try:
+            return await self._start(text, **kw, spec=spec)
+        finally:
+            if spec is not None and not spec.used:
+                await spec.drop()
+
+    async def _start(
+        self,
+        text,
+        mode=None,
+        provider=None,
+        decider=None,
+        key=None,
+        user=False,
+        planned=False,
+        listed=True,
+        spec=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1382,6 +1521,8 @@ class Session:
             raise ValueError("empty task")
         if user and key is None and provider is None and (routed := link.route(text)) is not None:
             if not routed.local:  # "on my Mac, ..." or the default device: runs there (docs/link.md)
+                if spec is not None:
+                    await spec.drop()
                 return link.start_remote(self, routed, mode)
             text = routed.text  # named this device: run here without the device phrase
         self.validate_mode(mode or self.mode)
@@ -1425,6 +1566,8 @@ class Session:
                 # turned out to be no app (planned).
                 intent = self.element_intent(text)
             if intent is not None:
+                if spec is not None:
+                    await spec.drop()  # it lets go of the acting lock before the instant lines need it
                 if user and intent.kind == "open":
                     self.acknowledge(text)
                 return self.start_instant(text, intent, mode, decider, user=user)
@@ -1435,21 +1578,33 @@ class Session:
             raise DryRunOnly()
         previous = self.mode
         self.mode = mode or self.mode
-        try:
-            b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
-        except Exception:
-            self.mode = previous
-            raise
-        t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
+        if spec is not None and (routine is not None or spec.text != text or spec.task.done()):
+            spec = None  # the words changed on the way (a device phrase), or it ended meanwhile
+        if spec is not None:
+            # Planned on the early transcript: that run goes on as this task.
+            b, spec.used = spec.brain, True
+        else:
+            try:
+                b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
+            except Exception:
+                self.mode = previous
+                raise
+        if key:
+            t = self.tasks.activate(key)
+        else:
+            t = self.tasks.add(text, activate=True, task_id=spec.task_id if spec is not None else None)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
+            if spec is not None:
+                ahead = round((time.monotonic() - spec.started) * 1000)
+                self.telemetry.event("plan_early", used=True, task_id=t.id, ahead_ms=ahead)
         if user:
             self.user_tasks.add(t.id)
         self.stopped.discard(t.id)
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.job = asyncio.create_task(self.plan(b, t, routine, spec))
         self.planning_next = (self.job, b)
         if user and not key and not routine:
             self.acknowledge(text)
@@ -1572,7 +1727,10 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
+    async def plan(self, b, t, routine=None, spec=None):
+        """spec: this task's run started on the early transcript (Speculation);
+        its held reply is let through here and the run is awaited instead
+        of started."""
         candidate = None
         try:
             await self.publish_tasks()
@@ -1582,7 +1740,11 @@ class Session:
                 self.planning = b
                 self.planning_next = None
                 try:
-                    if routine is None:
+                    if routine is None and spec is not None:
+                        b.tasks = self.tasks  # the real list, where this task is the active one
+                        spec.provider.commit.set()
+                        result = await spec.task
+                    elif routine is None:
                         result = await b.run(t.title)
                     else:
                         result = await routines.replay(b, routine)
@@ -2111,6 +2273,7 @@ class Session:
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
+            self.drop_spec()
             for job in (self.transcription, self.job, self.sentence_job, self.handoff):
                 if job and not job.done() and job != asyncio.current_task():
                     job.cancel()
@@ -2118,7 +2281,8 @@ class Session:
             # Cancel all before waiting so the planner cannot send another
             # command while the speech recognizer closes, and a Live batch
             # has let go of the turn before the next request is accepted.
-            waits = [asyncio.gather(*cancelled, return_exceptions=True)]
+            # (An early plan being dropped is already cancelled: it is waited for too.)
+            waits = [asyncio.gather(*cancelled, *self._spec_drops, return_exceptions=True)]
             if tools:
                 # A cancelled Live tool lets go of the turn first, then sends
                 # its "stopped by the user" reply. A stalled provider socket can

@@ -270,6 +270,14 @@ class Config:
     # (audio/early.py). "auto": only when speech-to-text stays on this
     # computer; "on": any vendor (a cloud service may be called twice); "off".
     stt_early: str = "auto"
+    # Start planning on that early transcript, while the recording still
+    # runs: the request and the screen go to `provider` a few hundred
+    # milliseconds sooner, and its reply waits until the recording ended
+    # with the same words (providers/held.py). If the user went on talking,
+    # that reply is dropped unseen and the request is planned again in
+    # full, so the model may be asked twice. "auto": whenever stt_early
+    # gives a transcript; "off": plan only once the recording has ended.
+    plan_early: str = "auto"
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-4-live"
@@ -559,6 +567,12 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check FLICK_STT_EARLY or the config file)"
         )
     cfg.stt_early = early
+    plan = str(cfg.plan_early or "auto").strip().lower()
+    if plan not in ("auto", "off"):
+        raise ConfigError(
+            f"plan_early must be auto or off, not {cfg.plan_early!r} (check FLICK_PLAN_EARLY or the config file)"
+        )
+    cfg.plan_early = plan
     # public #1220: a planner on this computer keeps the safety check and
     # speech-to-text on it too, unless the user named a hosted one.
     from .safety.egress import keep_local
