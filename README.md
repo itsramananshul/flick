@@ -43,6 +43,10 @@ Flick works with the agent CLIs already on your machine, including Claude Code, 
 
 **Mac:** download `Flick-mac-<version>.zip` from the [latest release](https://github.com/itsramananshul/flick/releases/latest), unzip it and open Flick. On its first launch Flick moves itself to Applications and starts again from there, so it is in Finder, Spotlight and Launchpad like any other app (in your own `~/Applications` when the main Applications folder can't be written). An older Flick already in Applications is replaced, and new versions arrive through Settings > Updates.
 
+Flick isn't notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to System Settings > Privacy & Security and click **Open Anyway**. If you'd rather not, [build it yourself](#build).
+
+**Windows:** download `Flick-windows-<version>.zip` from the [releases page](https://github.com/itsramananshul/flick/releases); the newest release may have only the Mac build for a while.
+
 ## Build
 
 **Mac**
