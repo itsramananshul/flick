@@ -111,6 +111,11 @@ The chosen provider takes over:
 - the rest of the task, when the fast one wrote no command, or failed after
   it had started to write (the turn ends there; nothing is run twice).
 
+A fast server that is down is not asked again for every task: after two
+failures in a row it is left out for a minute, then tried once more
+(`REST_AFTER`, `REST_S`). Without this a silent server cost every simple
+task the full 2.5 s.
+
 Every line still goes through the same parser and safety gate, whoever
 wrote it. The run log's `turn` event says which lane (`fast` or `strong`)
 and `turn_done` which model.
@@ -326,6 +331,38 @@ strip says "Looking at your screen" at once, before the model's first
 byte. More small talk is answered with no model: "who are you", "what can
 you do", "bye", "never mind".
 
+### The fast planner, live against a stand-in server (Mac, 18 December 2026)
+
+The dev app with settings, Keychain service and brain of its own
+(`FLICK_SETTINGS_SUITE`, `FLICK_KEYCHAIN_SERVICE`, another port), the
+user's planner on the ChatGPT plan, and a stand-in OpenAI-compatible server
+at the Mac's own network address, so that it is not loopback and consent
+names it. The section was driven through the accessibility tree.
+
+| Step | Result |
+|---|---|
+| Switch on, address without `/v1`, a dummy key, **List** | the server's two models listed; the key reached it; nothing else was sent |
+| A model picked | the brain stops, "What Flick sends" opens with "New since you last agreed: the fast model server at …"; no brain and no request until **I understand** |
+| **Test**, no key saved | "… refused the key." |
+| **Test**, key saved | "First reply after 0.32 s" (0.33 s on a second try) |
+| **Test**, server answers 502 | "… had an error of its own (HTTP 502). Try again." |
+| **Test**, server silent | "… did not answer in time." |
+| "clear the calculator", server well | fast lane: first action after 0.39 s, done after 0.57 s; the request carried the element list and no picture |
+| the same, server answers 502 | handed to ChatGPT in the same turn after 8 ms; first action 3.0 s, done 4.2 s |
+| the same, server silent | handed over after 2.5 s; first action 5.4 s, done 6.3 s |
+| Switch off | the brain restarts with `--fast-provider off`; the same task: ChatGPT alone, first action 2.5 s, done 3.8 s, no request to the server |
+
+No task was lost in either failure. Found on the way and fixed: "What
+Flick sends" (and History) opened one point wide since the redesign of 17
+December, so a consent asked for outside onboarding could not be seen
+(`AppWindows.make`, `WindowSizeTests`).
+
+Spoken "what's on my screen" (`FLICK_TEST_AUDIO`, fast model off, two runs):
+"Looking at your screen" 0.04 s and 0.55 s after the recording ended, the
+answer after 5.0 s and 5.9 s. All of that is the model's first byte (4.9
+and 5.1 s on the ChatGPT plan that night; 3.6 s the evening before). The
+recording was 1.3 s long, too short for planning to start early.
+
 ## Not measured
 
 **No real model behind the proxy on the Mac** (for Windows see "ChatGPT
@@ -334,11 +371,12 @@ the app keeps provider keys (the Keychain service has none), there was no
 unlocked varlock session, and asking for one would have put a Touch ID
 prompt on a Mac its owner was away from. So the fast lane, the kept
 connection, the warm-up, the Test button and the model list are tested
-against a local stand-in server and in unit tests only, and which model is
-fastest and still good enough is not known. No default model name is
-suggested here for that reason: the model field in Settings is empty, and a
-name belongs in it only after the comparison below has been run against the
-real server.
+against a stand-in server only (live in the app, above, and in unit
+tests), and which model is fastest and still good enough is not known. No
+default model name is suggested: the one model timed on Windows was not
+reliable, so the model field in Settings stays empty until "Comparing
+models" above has been run against the real server and one model is right
+every time.
 
 ## Windows
 
