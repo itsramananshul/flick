@@ -96,7 +96,8 @@ KEEP_PREAMBLE = (
     "You are running inside Flick through the Codex CLI. You have exactly one tool, "
     f"{TOOL_NAME}. Deliver the next command lines by calling {TOOL_NAME} once with all of them. Its answer is the "
     "screen after they ran (a new picture of it, when there is one, comes as a message beside it); then call it again "
-    "with the next lines, until you have written done. Only the newest screen counts: element numbers and "
+    "with the next lines. Flick closes the task, not you: whenever another screen comes, also after a done, answer it "
+    "with another call, be it only done again. Only the newest screen counts: element numbers and "
     "coordinates from an earlier one are void. Do not write the commands as chat text and do not use any other "
     "tool.\n\n"
 )

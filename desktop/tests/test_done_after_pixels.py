@@ -132,6 +132,16 @@ def test_the_last_click_is_seen_before_done():
     assert "nobody has seen what it did" in provider.calls[1]["messages"][1].content
 
 
+@pytest.mark.parametrize("reply, calls", [("Saved the form\n", 2), ("The form is not saved yet.\n", 3)])
+def test_the_same_sentence_as_chat_text_confirms_the_done(reply, calls):
+    """Live: asked to look, the model wrote its summary again without `done`,
+    and a whole turn went into asking for it as a command."""
+    brain, provider = live(['drag 1 1 9 9\ndone "Saved the form."\n', reply, 'done "ok"\n'], early_done_threshold=None)
+    result = asyncio.run(brain.run("fill it in and save it"))
+    assert (result.status, len(provider.calls)) == ("done", calls)
+    assert result.summary == ("Saved the form." if calls == 2 else "ok")
+
+
 @pytest.mark.parametrize("role", ["AXWebArea", "document", "image", "text", "window", "group", "AXGroup", ""])
 def test_a_surface_is_no_control_on_any_platform(role):
     brain, _ = live(['done "x"\n'])

@@ -575,6 +575,10 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
 
 
+def _same_words(a: str, b: str) -> bool:
+    return (words := re.findall(r"\w+", a.lower())) != [] and words == re.findall(r"\w+", b.lower())
+
+
 def numbers(text: str) -> set[str]:
     """The numbers written in `text`, without grouping: 1,250 is 1250."""
     return {re.sub(r"[,.\u2009\u202f' ](?=\d{3}(?!\d))", "", n) for n in NUMBER.findall(text)}
@@ -870,6 +874,7 @@ class Brain:
         self._acting_turns = 0  # turns of this task that did something
         self._told_not_in_front = False  # said once per `open` that the app did not come forward
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
+        self._looked_for = ""  # the done summary the next turn was asked to check
         self._claim = ""  # what this turn was about to say right before its done
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
@@ -2755,7 +2760,13 @@ class Brain:
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
         )
-        if n_cmds == 0:
+        looked_for, self._looked_for = self._looked_for, ""
+        if n_cmds == 0 and looked_for and _same_words(" ".join(parser.prose), looked_for):
+            # Asked to look before done, it repeats its sentence as chat text.
+            # Word for word the same is that done; anything else is not.
+            self._done_summary = looked_for
+            self._log("done_repeated", turn=turn)
+        elif n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             self._want_picture = True
             if parser.prose:
@@ -3688,6 +3699,7 @@ class Brain:
                     self.print("done not taken yet: nobody has seen what the last step did")
                     self._log("done_look", turn=turn, reason="unseen")
                     self.feedback.append(UNSEEN_LOOK)
+                    self._looked_for = summary
                     if self._after_repeat(changes0, result) or self._done_refused(
                         result, summary, "nobody has seen what its last step did"
                     ):
@@ -3705,6 +3717,7 @@ class Brain:
                     self.print("done not taken yet: the result is compared with the screen before it")
                     self._log("done_look", turn=turn)
                     self.feedback.append(FINAL_LOOK)
+                    self._looked_for = "" if unsure else summary
                     if self._after_repeat(changes0, result):
                         break
                     self._want_picture = True
