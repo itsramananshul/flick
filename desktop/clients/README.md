@@ -18,13 +18,13 @@ The tests use the same fakes (`core/src/fakes.rs`). `make test-clients` also run
 
 ## Linux
 
-Linux has a command-line client only. It plans and points, but has no way to move the mouse or type.
+Linux has a command-line client only. It plans and points, but doesn't click or type.
 
 ```
-flick-linux [--brain URL] [--text TEXT] [--mode dry-run|guide|background] [--private NAME|pid:N]
+flick-linux [--brain URL] [--text TEXT] [--mode dry-run|guide] [--private NAME|pid:N]
 ```
 
-The code for real input exists, but the command refuses `--mode drive`, because it has no window to ask for your consent in. `--mode background --private NAME` does act: it presses controls in that one app through accessibility, and answers no to every question.
+The code for real input exists, but the command refuses `--mode drive`, because it has no window to ask for your consent in. It still accepts `--mode background`, an older mode, but the brain refuses it and closes the session.
 
 `--private NAME` limits it to one app. The name can be the process, the program file, the X11 window class or the accessibility name. If two copies of the app run, use `pid:N`.
 

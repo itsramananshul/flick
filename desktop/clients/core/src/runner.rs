@@ -2,12 +2,12 @@
 //!
 //! ```text
 //! flick-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
+//!                  [--mode dry-run|guide] [--private NAME] [--seconds N]
 //! ```
 //!
-//! Dry-run is the default. Drive is refused here, and background by the Windows
-//! client; `flick-linux` still accepts background with `--private`, and then
-//! presses controls in that one app. `--fake` uses the fake backends (fixture frame,
+//! Dry-run is the default. Drive is refused here. Background is left over from
+//! an older brain: today's closes a session that asks for background, and the
+//! Windows client refuses it itself. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
 //! captured or touched. Without `--fake` the OS backends are used once they
 //! exist. A headless client denies every confirmation.
