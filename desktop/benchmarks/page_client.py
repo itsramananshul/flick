@@ -372,6 +372,9 @@ class Client:
             err, shown = await self.page.js(f"window.setValue({json.dumps((row or {}).get('title') or '')},{value})")
             self.shown = shown
             return err
+        elif verb == "media":  # window.media(play) -> [error, what it found]
+            err, _ = await self.page.js(f"window.media?window.media({json.dumps(rest.startswith('play'))}):['no_player','']")
+            return err
         elif verb == "menu":  # a page that plays an app has its own: window.menu(path) -> null or the error
             return await self.page.js(f"window.menu?window.menu({rest}.split(' > ')):'menu_not_found'")
         elif verb in ("inspect", "say", "done", "note", "copy"):
@@ -379,6 +382,14 @@ class Client:
         else:
             return "bad_command"
         return None
+
+    async def read_video(self, d):
+        """Answer `video.query` with the Mac client's own reader, from the file the page's one stands for."""
+        q = json.dumps({**d, "path": self.a.video})
+        p = await asyncio.create_subprocess_exec(self.a.flick_client, "video", q, stdout=-1, stderr=-1)
+        out, said = await p.communicate()
+        self.say(f"video {d.get('count')} {d.get('start')}..{d.get('end')}{' sound' if d.get('sound') else ''}: {said.decode().strip()}")
+        await self.send("video.result", **json.loads(out))
 
     async def read_screen(self, d):
         """Answer `screen.query` as the Mac client does: native pixels of the
@@ -438,6 +449,8 @@ class Client:
                 await self.send("menus.result", query_id=d["query_id"], app=self.a.front, entries=entries or [])
             elif kind == "context.query":
                 await self.send("context.result", query_id=d["query_id"], app=self.a.front, **(await self.page.js("window.context?window.context():{}") or {}))
+            elif kind == "video.query":
+                asyncio.ensure_future(self.read_video(d))
             elif kind == "screen.query":
                 asyncio.ensure_future(self.read_screen(d))
             elif kind == "confirm.request":
@@ -460,7 +473,7 @@ class Client:
         async with connect(a.brain, max_size=None, proxy=None) as ws:
             self.ws = ws
             receiver = asyncio.create_task(self.receive())
-            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else []) + (["menus", "context", "set"] if a.menus else [])
+            caps = ["ax.query", "ax.elements"] + (["ax.hit"] if a.hits else []) + (["screen.read"] if a.screen_read else []) + (["menus", "context", "set", "media"] if a.menus else []) + (["video"] if a.video else [])
             owner = {}
             if a.token:
                 nonce = secrets.token_hex(32)
@@ -523,6 +536,7 @@ async def main():
     p.add_argument("--approve", action="store_true", help="answer yes to every question")
     p.add_argument("--front", default="Google Chrome", help="the app the brain is told is in front")
     p.add_argument("--menus", action="store_true", help="the page plays an app with menus (window.menus(), window.menu(path), window.context())")
+    p.add_argument("--video", default="", help="the file that stands for the video of the page's window.context() (needs --flick-client)")
     p.add_argument("--memory", action="store_true", help="say that Memory is on (ways that worked are kept in the brain's data folder)")
     p.add_argument("--hits", action="store_true", help="answer what is at a point from the page's window.at(x, y)")
     p.add_argument("--pretend-open", action="store_true", help='`open "App"` says it worked and opens nothing')

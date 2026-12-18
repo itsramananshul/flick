@@ -14,7 +14,7 @@ from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from .. import draw, instant, talk
 from ..app_notes import AppNotes
@@ -117,6 +117,28 @@ HISTORY_END = "<<<END EARLIER TASKS>>>"
 PAUSED_S = 600  # a paused task keeps its line this long; after it only "Flick, go on" continues it
 # A request to play something: "stop" after it means that.
 PLAYS = re.compile(r"\s*(?:(?:and|then|now|please|flick)[\s,]+)*(?:play|resume|unpause)\b", re.I)
+
+
+STOP_PLAYING = "pause what is playing in the app in front"
+MOVES_S, MOVES_SHARE = 0.4, 0.01  # two pictures this far apart differ in this share of the screen
+
+
+def changed_share(a, b) -> float:
+    """The share of the screen that differs between two frames."""
+    if (a.width, a.height) != (b.width, b.height):
+        return 0.0
+    x, y = (Image.open(BytesIO(f.jpeg)).convert("L").resize((160, 100)) for f in (a, b))
+    return sum(ImageChops.difference(x, y).histogram()[12:]) / 16000
+
+
+def play_step(brain):
+    """(app, line) of the last key or click of a task that started something playing."""
+    for app, cmd in reversed(getattr(brain, "_ran", [])):
+        if cmd.verb in ("press", "click"):
+            return app, cmd.raw
+        if cmd.verb not in ("wait", "move"):
+            return None
+    return None
 
 
 def history_hint(history):
@@ -388,6 +410,7 @@ class Session:
         self.sentence = HeldSpeech()
         self.sentence_job = None
         self.video = None  # (when, path) of the last video file a request was about
+        self.play_step = None  # (app, line) that started it, where that was a key or a click
         self.playing_for_user = False  # Flick started what is playing: a bare "stop" means that too
         self.speech_began = 0.0  # when the audio now in `audio` began (monotonic)
         self.sound_at = None  # when the client last said the computer plays sound (monotonic)
@@ -2336,6 +2359,27 @@ class Session:
             return False
         return not sound or talk.addressed(text) or self.playing_for_user
 
+    async def screen_moves(self) -> bool:
+        """Does a good part of the screen change by itself now, as while a video plays? A caret or a spinner is no such part."""
+        first = self.ring.newest()
+        later = first and await self.ring.wait_for(lambda f: f.t >= first.t + MOVES_S, MOVES_S + 0.6)
+        # What Flick did not start itself has to be large: a moving advert is nothing to stop.
+        return bool(later) and changed_share(first, later) >= (MOVES_SHARE if self.playing_for_user else 10 * MOVES_SHARE)
+
+    async def stop_by_play_step(self, decider) -> bool:
+        """Run the step again that started what Flick played, and see that it stands still."""
+        app, line = self.play_step or ("", "")
+        if not self.playing_for_user or not line or app != (self.state.get("frontmost_app") or ""):
+            return False
+        b = self.brain(decider=decider, model=NoModel())
+        b.executor.frame_free = True
+        await b.raw([line])
+        missed = self._missed(b)
+        await asyncio.sleep(0.3)  # the last pictures of it are still on their way
+        done = not missed and not await self.screen_moves()
+        self.play_step, self.playing_for_user = None, False
+        return done
+
     def pause_playing(self, text):
         """Pause what is playing, if anything is: the client looks first. When
         it finds nothing, "stop" meant nothing more."""
@@ -2500,6 +2544,7 @@ class Session:
                 self.remember(t, outcome, b.worked_on())
                 if result.status == "done" and (PLAYS.match(t.title) or any(c.startswith("media play") for c in b.confirmed)):
                     self.playing_for_user = True
+                    self.play_step = play_step(b)
                 with suppress(OSError):  # a full disk is no reason to fail a finished task
                     b.learn(result)
                 self.follow_up_late(b, result)
@@ -2670,6 +2715,13 @@ class Session:
             if intent.kind in ("media", "still") and not failed:
                 self.playing_for_user = intent.text.startswith("media play")
             if intent.kind == "still":
+                if failed and not self._user_interrupted(b) and await self.screen_moves():
+                    # It plays, but no control of it has a name and it makes no
+                    # sound: the key or click that started it, once; else the model.
+                    if not await self.stop_by_play_step(decider):
+                        self._to_model_after(asyncio.current_task(), STOP_PLAYING, t.id in self.user_tasks)
+                        status = "handed"
+                        raise _Handed
                 failed, lines = [], []  # nothing that could be paused: nothing to report
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):

@@ -66,6 +66,7 @@ usage: flick-client <command> [options]
   locate        print an element's center in frame pixels
   read          print an element's value
   elements      print the element table the client sends; act on it by id
+  video         pictures or sound out of a video file, as the brain gets them (JSON in, JSON out)
   menus         count an app's menu commands; --rows lists them (never the user's own entries)
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
@@ -134,6 +135,9 @@ case "menus":
     // flick-client menus --app NAME [--rows]: what `menus.query` answers, and how long reading took.
     guard let app = args.app else { fail("menus needs --app") }
     Probe.menus(app: app, rows: args.flags.contains("rows"))
+case "video":
+    // flick-client video '{"path": "~/a.mov", "count": 48, "distinct": true}': what `video.query` answers, as JSON.
+    Probe.video(args.positional.first ?? "")
 case "doctor":
     Doctor.run()
 case "connect":

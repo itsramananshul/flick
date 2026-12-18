@@ -9,6 +9,11 @@ import UniformTypeIdentifiers
 /// Read only, on this Mac, and only a file this client itself named before as
 /// the one a request is about (`context.result`: the selected file or the
 /// document in front).
+/// `flick-client video`: one answer for a file named on the command line.
+public enum VideoProbe {
+    public static func answer(_ q: VideoQuery) async -> VideoResult { await VideoReader.answer(q, known: [q.path]) }
+}
+
 enum VideoReader {
     static let maxBytes = 5 * 1024 * 1024
     static let grid = 24

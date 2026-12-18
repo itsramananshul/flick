@@ -172,6 +172,23 @@ enum Probe {
         }
     }
 
+    static func video(_ json: String) {
+        guard var fields = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { fail("video needs a query as JSON") }
+        fields["query_id"] = fields["query_id"] ?? "video"
+        guard let data = try? JSONSerialization.data(withJSONObject: fields), let q = try? JSONDecoder().decode(VideoQuery.self, from: data) else {
+            fail("video needs path and count")
+        }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let t0 = Date()
+            let answer = await VideoProbe.answer(q)
+            FileHandle.standardError.write(Data(String(format: "%d pictures in %.0f ms\n", answer.frames.count, Date().timeIntervalSince(t0) * 1000).utf8))
+            FileHandle.standardOutput.write((try? JSONEncoder().encode(answer)) ?? Data())
+            done.signal()
+        }
+        done.wait()
+    }
+
     static func menus(app: String, rows: Bool) {
         let t0 = Date()
         let found = MenuProbe.read(Self.app(app))

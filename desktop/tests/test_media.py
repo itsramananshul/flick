@@ -1,8 +1,10 @@
 """`media play` / `media pause`: the client looks at what is playing first (capability `media`)."""
 
 import asyncio
+from io import BytesIO
 
 import pytest
+from PIL import Image
 from test_instant import NoNetwork, ack, as_brain_host, client, send, until
 
 from flick import instant
@@ -10,7 +12,8 @@ from flick.brain.prompt import system_prompt
 from flick.commands import Command, GUIDE_VERBS, parse_line
 from flick.config import Config
 from flick.server.dispatch import recoverable
-from flick.server.session import PLAYS, Session
+from flick.server.session import PLAYS, Session, changed_share, play_step
+from flick.types import Frame
 
 
 def parse(text):
@@ -101,3 +104,63 @@ def test_a_request_to_play():
         assert PLAYS.match(text)
     for text in ("open the player", "display the notes", "what is playing"):
         assert not PLAYS.match(text)
+
+
+def test_a_silent_player_without_a_named_control_is_stopped_by_what_started_it(monkeypatch):
+    """Live in a drawn editor: nothing says Pause and there is no sound, but the picture moves."""
+    as_brain_host(monkeypatch, "macos")
+    NoNetwork(monkeypatch)
+
+    async def run(moving, step, wanted):
+        async with client("drive", decider="fake") as (ws, s):
+            s.capabilities = {*s.capabilities, "media"}
+            s.playing_for_user, s.play_step, s.confirmations = True, step, False
+            s.state["frontmost_app"] = "Reelbench"
+            s._to_model_after = lambda job, text, user, listed=True: handed.append(text)
+            handed, left = [], list(moving)
+
+            async def moves():
+                return left.pop(0)
+
+            s.screen_moves = moves
+            await s.stop_said("stop", sound=False)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == "media pause"
+            await ack(ws, c, ok=False, error="no_player")
+            if step and step[0] == "Reelbench" and moving[0]:
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == "press space"
+                await ack(ws, c)
+            await asyncio.wait_for(s.job, 5)
+            assert bool(handed) == wanted
+
+    for moving, step, wanted in [
+        ([True, False], ("Reelbench", "press space"), False),  # it moved, and stands still now
+        ([True, True], ("Reelbench", "press space"), True),  # the key did not stop it: the model
+        ([False], ("Reelbench", "press space"), False),  # nothing moved: the key would have started it
+        ([True], ("Notes", "press space"), True),  # started in another app: the model looks
+        ([True], None, True),
+    ]:
+        asyncio.run(asyncio.wait_for(run(moving, step, wanted), 10))
+
+
+def test_the_step_that_started_it():
+    class Ran:
+        _ran = [("Cut", parse("click 5 5")), ("Cut", parse("press space")), ("Cut", parse("wait 500"))]
+
+    assert play_step(Ran) == ("Cut", "press space")
+    Ran._ran = [("Cut", parse("press space")), ("Cut", parse('type "x"'))]
+    assert play_step(Ran) is None
+
+
+def test_how_much_of_the_screen_moves():
+    def frame(box):
+        img = Image.new("RGB", (640, 400), "gray")
+        if box:
+            img.paste("white", box)
+        buf = BytesIO()
+        img.save(buf, "JPEG")
+        return Frame(buf.getvalue(), 640, 400, 0.0)
+
+    assert changed_share(frame(None), frame((0, 0, 320, 200))) == pytest.approx(0.25, abs=0.03)
+    assert changed_share(frame(None), frame((10, 10, 12, 30))) < 0.01  # a caret
