@@ -123,10 +123,12 @@
     },
     "InputAudioEnd": {
       "x-events": ["input.audio.end"], "x-direction": "client-to-brain",
-      "description": "The recording is over. cancel: forget it, nothing is transcribed or run.",
+      "description": "The recording is over. cancel: forget it, nothing is transcribed or run. hands_free: an utterance cut by the client's speech detection while the microphone is on, not one request the user ended (docs/talk.md). echo: the client heard the brain's own voice in it, so only a stop word counts. pointer: where the pointer was when the utterance began, in global points.",
       "type": "object", "additionalProperties": false,
-      "properties": {"cancel": {"type": "boolean"}},
-      "examples": [{}, {"cancel": true}]
+      "properties": {"cancel": {"type": "boolean"}, "hands_free": {"type": "boolean"}, "echo": {"type": "boolean"},
+                     "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
+                                 "properties": {"x": {"type": "number"}, "y": {"type": "number"}}}},
+      "examples": [{}, {"cancel": true}, {"hands_free": true, "pointer": {"x": 600, "y": 400}}]
     },
     "Empty": {
       "x-events": ["live.stop"], "x-direction": "client-to-brain",
@@ -531,9 +533,9 @@
     },
     "LiveTranscript": {
       "x-events": ["live.transcript"], "x-direction": "brain-to-client", "x-swift": "LiveTranscript",
-      "description": "To a client whose session.create capabilities include talk.continuous (one microphone mode, docs/talk.md), a final user transcript also carries decision: start, add, change, later, replace, answer, stop, ignore or wait. It is not listed under properties until every client's decoder takes it.",
+      "description": "To a client whose session.create capabilities include talk.continuous (one microphone mode, docs/talk.md), a final user transcript also carries decision: start, add, change, later, replace, answer, stop, ignore or wait. Unknown values are to be read as ignore.",
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
-      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
+      "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}, "decision": {"type": "string"}},
       "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
     },
     "LiveActivity": {
