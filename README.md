@@ -63,7 +63,7 @@ You need a Mac with Xcode to put it on your phone. Follow the steps in [`ios/REA
 
 ### Updates
 
-Open **Settings > Updates**. Flick looks for a new version about every hour. The Mac app installs it while you're away from the computer, or at once when you press **Restart now**. On Windows, press **Install**.
+Open **Settings > Updates**. Flick looks for a new version about every hour. It installs it while you're away from the computer, or at once when you press **Restart now**. On Windows, version 0.2.9 and older wait for you to press **Install**.
 
 ## First-time setup
 
