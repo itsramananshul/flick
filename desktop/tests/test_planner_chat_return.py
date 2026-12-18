@@ -710,3 +710,16 @@ def test_keys_never_keep_the_app_where_a_key_may_bring_another_forward(mode, pla
     brain = Stub(executor=Stub(s=Stub(mode=mode, platform=platform)))
     assert SessionBrain.keys_keep_app(brain) is keeps
     assert Brain.keys_keep_app(Brain.__new__(Brain)) is False
+
+
+def test_linux_newline_requires_a_fresh_editor_focus(monkeypatch):
+    doc = dict(DOC, _editor_focus=True, title="Body")
+    for line, focus, expected in [
+        ("press return", doc, "allow"),
+        ("press control+return", doc, "confirm"),
+        ("press return", DOC, "confirm"),
+        ("press return", dict(doc, title="Message"), "confirm"),
+        ("press return", dict(doc, dialog="Terminal"), "confirm"),
+        ("press return", [doc, dict(doc, role="field")], "confirm"),
+    ]:
+        assert verdict(monkeypatch, line, focus, platform="linux").action == expected

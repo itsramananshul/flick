@@ -560,6 +560,11 @@ class SessionBrain(Brain):
         if not role:
             return None
         el = {"role": role[:64]}
+        # Linux reserves this focus role for a system-registered document
+        # editor. Never infer the exception from an untrusted element table.
+        session = self.executor.s
+        if role == "document" and session.platform == "linux" and session.owner:
+            el["_editor_focus"] = True
         if title:
             el["title"] = title
         if context:

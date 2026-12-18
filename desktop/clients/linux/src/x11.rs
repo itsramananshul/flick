@@ -583,7 +583,14 @@ impl Capture for X11Capture {
         windows::private_infos(&owned, self.target, |frame| tracked && paint.painted(frame))
     }
 
+    fn focus(&self) -> Option<flick_client_core::protocol::brain::AxFocus> {
+        if self.x.front() != self.mask.front {
+            return None;
+        }
+        self.mask.focus.clone()
+    }
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        self.mask.front = self.x.front().filter(|t| self.target.is_none_or(|target| target == *t));
         let fields = self.mask.passwords(self.target)?;
         let (mut canvas, owner) = self.grab_canvas(display, plan)?;
         for field in fields {

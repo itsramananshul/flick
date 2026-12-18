@@ -167,6 +167,7 @@ fn task(
     cfg.owner = Some(owner);
     cfg.confirmations = cmd[2] != true;
     let mut c = Client::new(cfg, ws, real.backends);
+    c.state_every = Some(Duration::from_millis(350));
     let halt = stop.clone();
     c.set_user_monitor(Box::new(move || {
         let mut events = monitor.drain();
@@ -200,7 +201,7 @@ fn task(
         });
         let (px, py) = x.pointer()?;
         c.report_front(
-            front,
+            front.clone(),
             Point {
                 x: px.into(),
                 y: py.into(),
@@ -244,6 +245,14 @@ fn task(
             if c.stopped() {
                 return Err("Stopped".into());
             }
+            c.send_state(
+                Vec::new(),
+                Point {
+                    x: px.into(),
+                    y: py.into(),
+                },
+                front.as_ref(),
+            )?;
             c.send_text(text)?;
             first = false;
             c.planning = true;

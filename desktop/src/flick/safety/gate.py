@@ -988,8 +988,8 @@ def search_or_address_field(el: dict) -> bool:
 # Notes or an editor. Exact ids, never a prefix: a vendor also ships chat apps.
 # Browsers, mail and chat apps are never here; Return in their text areas may
 # send. Terminal apps are left out: Return runs the line, and the gate's
-# terminal rules see only the part the agent typed. Windows and Linux report
-# no app the gate can trust, so nothing there is exempt.
+# terminal rules see only the part the agent typed. Windows reports no trusted app. Linux uses the
+# authenticated focus report below, never a reported application name.
 #
 # Document apps: any text area or document, unless it or what is around it
 # reads like a chat or a terminal.
@@ -1743,7 +1743,14 @@ class SafetyGate:
                 # an editor app the client named.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
                 editor = app if plain and self.platform == "macos" else None
-                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
+                def newline(el):
+                    return (
+                        plain and self.platform == "linux" and el.get("_editor_focus") is True
+                        and el.get("role") == "document"
+                        and not any(CHAT_LIKE.search(n) or TERMINAL_LIKE.search(n) for n in element_surroundings(el))
+                    )
+
+                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor) and not newline(el)), None)
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"

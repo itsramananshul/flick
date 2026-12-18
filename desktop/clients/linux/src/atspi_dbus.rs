@@ -33,6 +33,9 @@ fn e<E: std::fmt::Display>(err: E) -> String {
 
 pub struct DbusSource {
     conn: Connection,
+    pub focus: Option<flick_client_core::protocol::brain::AxFocus>,
+    pub front: Option<crate::TargetBinding>,
+    editor: Option<(crate::TargetBinding, bool)>,
 }
 
 impl DbusSource {
@@ -67,7 +70,12 @@ impl DbusSource {
             .method_timeout(CALL_TIMEOUT)
             .build()
             .map_err(e)?;
-        Ok(DbusSource { conn })
+        Ok(DbusSource {
+            conn,
+            focus: None,
+            front: None,
+            editor: None,
+        })
     }
 
     fn call<B, R>(&self, dest: &str, path: &str, iface: &str, method: &str, body: &B) -> Result<R, String>
@@ -227,11 +235,13 @@ impl Source for DbusSource {
     }
 }
 
-// Geometry only, including exposed windows behind the active app. Don't read
-// names, values or text to find secrets. An incomplete scan withholds the frame.
+// Read password geometry for all exposed apps and focus only for the active
+// process. Never fetch text or names of protected controls. An incomplete scan withholds the frame.
 impl DbusSource {
     pub fn passwords(&mut self, target: Option<crate::TargetBinding>) -> Result<Vec<[i32; 4]>, String> {
         use crate::atspi::{ROLE_PASSWORD_TEXT, has_state, state};
+        self.focus = None;
+        let mut multiple = false;
         let mut stack = Vec::new();
         for app in self.apps()? {
             if let Some(t) = target
@@ -239,11 +249,12 @@ impl DbusSource {
             {
                 continue;
             }
-            stack.push((app, true));
+            let active = self.front.is_some_and(|f| self.pid(&app.bus) == Some(f.pid));
+            stack.push((app, true, active, false, false));
         }
         let mut seen = std::collections::HashSet::new();
         let mut fields = Vec::new();
-        while let Some((o, root)) = stack.pop() {
+        while let Some((o, root, active, mut document, mut dialog)) = stack.pop() {
             if !seen.insert((o.bus.clone(), o.path.clone())) {
                 continue;
             }
@@ -266,13 +277,103 @@ impl DbusSource {
                     fields.push([x, y, w, h]);
                     continue;
                 }
+                if active {
+                    // AtspiRole DOCUMENT_TEXT, DIALOG, ALERT. A terminal,
+                    // single-line entry or embedded dialog is never an editor.
+                    document |= role == 94;
+                    dialog |= matches!(role, 2 | 16);
+                    if has_state(&states, 12) {
+                        // ATSPI_STATE_FOCUSED
+                        let role_name: String = self.call(b, p, ACCESSIBLE, "GetRoleName", &())?;
+                        if crate::atspi::role(&role_name).1 {
+                            return Err("Unrecognized password role".into());
+                        }
+                        let title = self.prop::<String>(b, p, ACCESSIBLE, "Name").unwrap_or_default();
+                        let mut kind = crate::atspi::role(&role_name).0;
+                        let plain_text = role == 61 && has_state(&states, 17) && has_state(&states, 7);
+                        if !dialog
+                            && (plain_text || (document && matches!(role, 61 | 73 | 94)))
+                            && let Some(t) = self.front
+                        {
+                            if self.editor.is_none_or(|(old, _)| old != t) {
+                                self.editor = Some((t, system_editor(t.pid)));
+                            }
+                            if self.editor == Some((t, true)) {
+                                kind = "document"
+                            }
+                        }
+                        if self.focus.is_some() {
+                            multiple = true
+                        }
+                        if matches!(
+                            kind,
+                            "field" | "document" | "button" | "checkbox" | "combobox" | "radio" | "menuitem"
+                        ) {
+                            self.focus = Some(flick_client_core::protocol::brain::AxFocus {
+                                role: kind.into(),
+                                title: title.chars().take(160).collect(),
+                                context: None,
+                                after_cmd: None,
+                            });
+                        }
+                    }
+                }
             }
             for child in self.children(&o)? {
                 if target.is_none() || child.bus == o.bus {
-                    stack.push((child, false))
+                    let own = child.bus == o.bus;
+                    stack.push((child, false, active && own, document, dialog))
                 }
             }
         }
+        if multiple {
+            self.focus = None;
+        }
         Ok(fields)
     }
+}
+
+// A desktop entry supplied by the system, never one from the user's
+// application directory. Resolve launchers and executables, not titles.
+fn system_editor(pid: u32) -> bool {
+    use std::{fs, path::Path};
+    let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir("/usr/share/applications") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        if !path.extension().is_some_and(|x| x == "desktop") {
+            return false;
+        }
+        let Ok(data) = fs::read_to_string(path) else {
+            return false;
+        };
+        let lines = data
+            .lines()
+            .skip_while(|l| *l != "[Desktop Entry]")
+            .skip(1)
+            .take_while(|l| !l.starts_with('['));
+        let value = |key: &str| lines.clone().find_map(|l| l.strip_prefix(key));
+        let categories = value("Categories=").unwrap_or("");
+        if !categories
+            .split(';')
+            .any(|c| matches!(c, "TextEditor" | "WordProcessor"))
+        {
+            return false;
+        }
+        let Some(cmd) = value("Exec=").and_then(|v| v.split_whitespace().next()) else {
+            return false;
+        };
+        let Ok(bin) = fs::canonicalize(Path::new("/usr/bin").join(cmd)) else {
+            return false;
+        };
+        bin == exe
+            || (categories.split(';').any(|c| c == "WordProcessor")
+                && bin.starts_with("/usr/lib")
+                && bin.parent() == exe.parent()
+                && exe.file_stem() == bin.file_name())
+    })
 }
