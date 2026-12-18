@@ -120,7 +120,10 @@ PLAYS = re.compile(r"\s*(?:(?:and|then|now|please|flick)[\s,]+)*(?:play|resume|u
 
 
 STOP_PLAYING = "pause what is playing in the app in front"
-MOVES_S, MOVES_SHARE = 0.4, 0.01  # two pictures this far apart differ in this share of the screen
+# Two pictures this far apart differ in this share of the screen: a tenth of it
+# for what Flick did not start. For what it did, a calm scene counts too: its
+# time display and playhead are all that moves (a caret is 0.0002).
+MOVES_S, MOVES_SHARE, MOVES_A_LITTLE = 0.4, 0.1, 0.0005
 
 
 def changed_share(a, b) -> float:
@@ -2361,10 +2364,14 @@ class Session:
 
     async def screen_moves(self) -> bool:
         """Does a good part of the screen change by itself now, as while a video plays? A caret or a spinner is no such part."""
-        first = self.ring.newest()
-        later = first and await self.ring.wait_for(lambda f: f.t >= first.t + MOVES_S, MOVES_S + 0.6)
-        # What Flick did not start itself has to be large: a moving advert is nothing to stop.
-        return bool(later) and changed_share(first, later) >= (MOVES_SHARE if self.playing_for_user else 10 * MOVES_SHARE)
+        if (first := self.ring.newest()) is None:
+            return False
+        for i in (1, 2, 3) if self.playing_for_user else (1,):
+            later = await self.ring.wait_for(lambda f, t=first.t + i * MOVES_S: f.t >= t, MOVES_S + 0.6)
+            # What Flick did not start itself has to be large: a moving advert is nothing to stop.
+            if later and changed_share(first, later) >= (MOVES_A_LITTLE if self.playing_for_user else MOVES_SHARE):
+                return True
+        return False
 
     async def stop_by_play_step(self, decider) -> bool:
         """Run the step again that started what Flick played, and see that it stands still."""

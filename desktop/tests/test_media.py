@@ -2,6 +2,7 @@
 
 import asyncio
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -12,7 +13,7 @@ from flick.brain.prompt import system_prompt
 from flick.commands import Command, GUIDE_VERBS, parse_line
 from flick.config import Config
 from flick.server.dispatch import recoverable
-from flick.server.session import PLAYS, Session, changed_share, play_step
+from flick.server.session import MOVES_A_LITTLE, PLAYS, Session, changed_share, play_step
 from flick.types import Frame
 
 
@@ -163,4 +164,30 @@ def test_how_much_of_the_screen_moves():
         return Frame(buf.getvalue(), 640, 400, 0.0)
 
     assert changed_share(frame(None), frame((0, 0, 320, 200))) == pytest.approx(0.25, abs=0.03)
-    assert changed_share(frame(None), frame((10, 10, 12, 30))) < 0.01  # a caret
+    assert changed_share(frame(None), frame((10, 10, 11, 20))) < MOVES_A_LITTLE  # a caret
+    assert changed_share(frame(None), frame((10, 10, 60, 24))) >= MOVES_A_LITTLE  # the digits of a time display
+
+
+def test_a_calm_film_that_flick_started_still_moves():
+    """Live: "stop" was said over a scene where hardly anything moved, and the film went on."""
+    def frame(t, x):
+        img = Image.new("RGB", (640, 400), "gray")
+        img.paste("white", (x, 10, x + 20, 24))
+        buf = BytesIO()
+        img.save(buf, "JPEG")
+        return Frame(buf.getvalue(), 640, 400, t)
+
+    class Ring:
+        def __init__(self, frames):
+            self.frames = frames
+
+        def newest(self):
+            return self.frames[0]
+
+        async def wait_for(self, ok, timeout):
+            return next((f for f in self.frames if ok(f)), None)
+
+    calm = [frame(0.0, 10), frame(0.5, 10), frame(1.0, 10), frame(1.5, 40)]
+    for frames, ours, moves in [(calm, True, True), (calm, False, False), (calm[:3], True, False)]:
+        s = SimpleNamespace(ring=Ring(frames), playing_for_user=ours)
+        assert asyncio.run(Session.screen_moves(s)) is moves
