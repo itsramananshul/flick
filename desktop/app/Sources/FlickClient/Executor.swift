@@ -364,7 +364,15 @@ public final class Executor {
                 guard let stack = windowStack() else {
                     return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
                 }
-                if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
+                // A transparent overlay can appear above the entire shared
+                // window. Require a positive hit on this same live process.
+                let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) { x, y in
+                    guard let target = boundTarget(), frontmostPID() == target.pid else { return false }
+                    let point = CGPoint(x: x, y: y)
+                    let reaches = hitCheck?(target.pid, point) ?? Self.reachesThroughCover(target.pid, at: point)
+                    return reaches && targetAlive(target) && frontmostPID() == target.pid
+                }
+                if let off {
                     let msg = Self.offTarget(app: targetApp ?? "the target app", blocker: off.blocker)
                     var out = ExecOutcome(ok: false, error: msg.error, via: "none", planned: planned, cursor: cursor)
                     out.localNote = msg.localNote

@@ -451,6 +451,31 @@ import Testing
         #expect(poster.log.allSatisfy { $0.1 == .system })
     }
 
+    @Test func privateDragNeedsBothEndpointsToReachTheBoundProcess() {
+        let poster = RecordingPoster()
+        let ex = Executor(mode: .drive, targetApp: "FixtureApp", poster: poster)
+        ex.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
+        ex.targetAlive = { _ in true }
+        ex.frontmostPID = { 42 }
+        ex.windowStack = { [StackedWindow(x: 0, y: 0, w: 600, h: 600, isTarget: false),
+                            StackedWindow(x: 100, y: 100, w: 200, h: 100, isTarget: true)] }
+        let m = Mapping(shotW: 600, shotH: 600, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 600, heightPt: 600, scale: 1))
+        let drag = Command.drag(x1: 120, y1: 120, x2: 220, y2: 120)
+        ex.hitCheck = { _, point in point.x < 200 }
+        #expect(!ex.execute(drag, mapping: m).ok)
+        ex.hitCheck = { pid, _ in pid == 42 }
+        #expect(!ex.execute(.click(x: 350, y: 150, button: .left, count: 1), mapping: m).ok)
+        ex.frontmostPID = { 43 }
+        #expect(!ex.execute(drag, mapping: m).ok)
+        ex.frontmostPID = { 42 }
+        ex.targetAlive = { _ in false }
+        #expect(!ex.execute(drag, mapping: m).ok)
+        #expect(poster.log.isEmpty)
+        ex.targetAlive = { _ in true }
+        #expect(ex.execute(drag, mapping: m).ok)
+        #expect(!poster.log.isEmpty)
+    }
+
     /// Drive mode posts HID events, which land on whatever is under the
     /// point: in Private mode, a press off the target's windows posts nothing
     /// and returns an error line the planner can act on.

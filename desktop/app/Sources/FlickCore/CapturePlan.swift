@@ -127,7 +127,10 @@ public enum CaptureSource: String, Equatable, Sendable {
     /// Same, plus the window that would take the event instead: another
     /// app's window on top, or nil for a point no window covers (a gap, the
     /// padding, the desktop).
-    public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double))
+    /// For a covered point only, the caller can verify that input passes
+    /// through to the target. Check each endpoint independently.
+    public static func offTarget(_ planned: [OSEvent], stack: [StackedWindow], pointer: (x: Double, y: Double),
+                                 reachesTarget: (Double, Double) -> Bool = { _, _ in false })
         -> (point: (x: Double, y: Double), blocker: StackedWindow?)?
     {
         for e in planned {
@@ -139,7 +142,10 @@ public enum CaptureSource: String, Equatable, Sendable {
                 continue
             }
             let top = stack.first(where: { $0.contains(p.x, p.y) })
-            if top?.isTarget != true { return (p, top) }
+            if top?.isTarget != true {
+                guard stack.contains(where: { $0.isTarget && $0.contains(p.x, p.y) }),
+                      reachesTarget(p.x, p.y) else { return (p, top) }
+            }
         }
         return nil
     }
