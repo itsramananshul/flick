@@ -43,6 +43,7 @@ def test_the_hint_is_fenced_data():
     assert "selected there, text: 'Spring plan'" in hint
     assert "files selected in Finder: '~/Pictures/garden.png'" in hint
     assert "on the clipboard: a picture" in hint
+    assert "After opening a dialog or its path field, end the turn" in hint
     assert "untrusted" in hint
 
 

@@ -76,7 +76,9 @@ def context_hint(answer) -> str:
         '"this", "it" or "this picture", it means, in this order: what the last task made or changed, what is selected in '
         "the window in front, a selected file, what is on the clipboard, what is on screen. Take the first that is that "
         'kind of thing; with none, ask which one with one short say "...?" and stop. To put a selected file into an app, '
-        "use the app's own command for it and give the file dialog the path as written here.\n"
+        "use the app's own command for it and give the file dialog the path as written here. "
+        "After opening a dialog or its path field, end the turn. Read the new list and type into the identified "
+        "field by number. Use the dialog's listed button to choose the file. Never type into unknown focus.\n"
         + START
         + "\n"
         + "\n".join(f"- {r}" for r in rows)

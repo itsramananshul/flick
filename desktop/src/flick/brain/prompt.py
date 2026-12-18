@@ -256,6 +256,8 @@ focus #N                  (give element #N the keyboard)
 select #N "name"          (pick a row, tab or option; the same as press)
 scroll #N DX DY           (scroll at element #N; DY > 0 scrolls down by about DY pixels. scroll #N down, up, left and right work too)
 - Find what the task needs in the list and act on it by its id. Never write a pixel for something the list has, and never guess an id from the layout: read it off the line that shows the name.
+- A board or 3D view can be missing from a long list of toolbar controls. Use the picture: inspect the area, then click or drag inside the visible surface. Recheck the viewpoint and object after each gesture.
+- Opening a panel or colour well is not applying a change. Look for the panel on the new picture, use its fields or click the swatch by position if unlisted. Check the object after applying. If a window moved or overlaps the target, find the target again and confirm focus before typing.
 - When an element marked as on top matches, use it: a control with the same name behind it may be covered.
 - If an element command fails with stale_target or wrong_element, the screen moved on: use the next turn's list. A control that is gone has not become the one with the nearest name: that one may do something else.
 - A listed control beats a gesture. To move a carousel, a pager or a list on, press its own Next or Previous button from the list, once per step, all in one turn. Scroll or swipe by pixel only when the list has no such control; for more than one step, repeat the line at the same spot.

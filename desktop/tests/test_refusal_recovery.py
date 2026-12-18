@@ -79,10 +79,11 @@ def test_no_target_app_is_feedback_and_the_planner_recovers(monkeypatch):
     assert "press cmd+l did not run (no_target_app)" in feedback and 'open "App name"' in feedback
 
 
-def test_a_covered_element_is_feedback_and_the_turn_is_not_blamed_on_the_user(monkeypatch):
+@pytest.mark.parametrize("error, hint", [("covered_target", "to the front first"), ("off_target_window", "Confirm focus")])
+def test_a_covered_element_is_feedback_and_the_turn_is_not_blamed_on_the_user(monkeypatch, error, hint):
     as_brain_host(monkeypatch, "macos")
     seen = []
-    planner(monkeypatch, [["click 10 10", "click 20 20"], ['open "Notes"', 'done "opened Notes"']], seen)
+    planner(monkeypatch, [["click 10 10", 'type "wrong window"'], ['open "Notes"', 'done "opened Notes"']], seen)
 
     async def run():
         async with client("drive", platform="macos") as (ws, s):
@@ -91,7 +92,7 @@ def test_a_covered_element_is_feedback_and_the_turn_is_not_blamed_on_the_user(mo
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == "click 10 10"
             # Another window is over the point: the client clicked nothing.
-            await refuse(ws, first, "covered_target")
+            await refuse(ws, first, error)
             second = (await until(ws, "computer.commands"))["cmds"][0]
             assert second["line"] == 'open "Notes"'  # the rest of the refused turn never ran
             await ack(ws, second)
@@ -101,7 +102,7 @@ def test_a_covered_element_is_feedback_and_the_turn_is_not_blamed_on_the_user(mo
 
     asyncio.run(run())
     feedback = seen[1][1]
-    assert "click 10 10 did not run (covered_target)" in feedback and "to the front first" in feedback
+    assert f"click 10 10 did not run ({error})" in feedback and hint in feedback
     # The model is told a command failed, not that the user took over: it
     # must not redo the steps of that turn that had already worked.
     assert "That turn stopped at the failed command" in feedback and "The user interrupted" not in feedback

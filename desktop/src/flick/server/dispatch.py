@@ -407,6 +407,9 @@ RECOVERY_HINTS = {
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
+    "off_target_window": "the point was blocked or outside the shared window. Nothing was clicked. "
+    "Check the new picture and use a listed control or a visible point inside the target. Confirm focus before "
+    "typing. If covered, ask the user to uncover it.",
     "covered_target": "another window covers that element, so nothing was clicked. Bring its app or window to the "
     "front first (press its Dock or taskbar item, or open it by name), then use the next list.",
     "menu_not_found": "the app in front has no such entry now. Lookup what the step does, and write the path as shown.",
