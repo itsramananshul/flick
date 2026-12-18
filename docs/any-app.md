@@ -17,6 +17,12 @@ that work, and what each client has to provide. Nothing here names an app.
   was replaced by accident is undone and done again. What cannot be confirmed
   ends as "not verified", with the reason. Links, game keys and fields that
   read back cost no extra turn.
+- **Nobody looked yet** (`Brain._result_unseen`, `UNSEEN_LOOK`). A `done` in
+  the same step as a click, a listed control, Return or typing no field read
+  back is taken only after the next screen, whatever was clicked; only a
+  request that is that one step is done when the screen changed. A `done`
+  written on its own was written on the result, and what to check went along
+  with that picture (`CHECK_FIRST`), so it costs no extra step.
 - **A result is traced back** (`Brain._new_result`, `RESULT_LOOK`). When the
   task entered numbers and the reply reports one that was neither asked nor
   entered (a sum, a conversion, a total), the model first goes through the

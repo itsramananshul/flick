@@ -323,7 +323,18 @@ UNCONFIRMED = re.compile(r"^\s*unconfirmed\b[\s:.,-]*", re.I)
 
 # Roles that hold content rather than being a control: a click inside one may
 # have hit anything.
-SURFACE_ROLES = frozenset({"AXImage", "AXStaticText", "AXGroup", "AXWebArea", "AXScrollArea", "AXWindow", "AXCanvas"})
+# By kind, as every client names them: macOS "AXWebArea" and "AXImage",
+# Windows and Linux "document", "image", "text", "group" and "window".
+SURFACE_KINDS = frozenset(
+    {"image", "statictext", "text", "heading", "group", "webarea", "document", "scrollarea", "pane", "window", "canvas"}
+    | {"splitgroup", "layoutarea", "unknown", ""}
+)
+
+
+def is_surface(role: object) -> bool:
+    return str(role or "").lower().removeprefix("ax") in SURFACE_KINDS
+
+
 
 # A done that says the task was not possible. The first one of a task is sent
 # back once (`run`): models give up after one way failed.
@@ -371,6 +382,21 @@ RESULT_LOOK = (
     "return, a submit button) left out, a step run twice, or the order wrong? 2. Work the result out yourself from "
     "the task where that is possible: does it agree? If anything is off, clear what is there, do all the steps again "
     "and report what the app shows then. If it is right, reply with the same lines again."
+)
+# Sent when done came together with the step it rests on.
+UNSEEN_LOOK = (
+    "You wrote done together with your last step, so nobody has seen what it did. That something was clicked proves "
+    "nothing: does this screen show what the task asks for (the page that should open is open, the video plays, the "
+    "form says it was saved)? If so, reply with done alone. If it is still loading, wait. If it did not happen, do it "
+    "now."
+)
+# Sent with each new picture after a change, so a done written on it needs no
+# look of its own: the same questions as FINAL_LOOK, one turn earlier.
+CHECK_FIRST = (
+    "If the task is complete now, check this screen before you write done: everything asked for is there, the right "
+    "thing in the right place, count and colour, and nothing the user had before your first change (text, a heading, "
+    "a shape, a layer) is gone or replaced. If something is, undo until it is back and do it again in the right "
+    "place. What the screen does not show did not happen; if you cannot tell, write done \"unconfirmed: \" and what."
 )
 AFTER_REJECTED = "The lines after the rejected one did not run either. Go on from that step."
 # How near an action point a change must be to count as its effect (frame px).
@@ -825,9 +851,13 @@ class Brain:
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
         self._turn_rejected: list[str] = []  # action lines of this turn that could not run as written
         self._looking = False  # this turn is shown what the last one drew
+        self._before_sent = False  # this turn shows the planner `_before`
+        self._before_thread = ""  # the open turn that was shown it, and still has it (PlanTask)
+        self._checks_now = False  # this turn was planned on the result, with what to check (CHECK_FIRST)
         self._before: Frame | None = None  # the screen before the first change (since the last `open`)
         self._edited = False  # a change to what the user has open that no look has checked yet
         self._ever_edited = False
+        self._acting_turns = 0  # turns of this task that did something
         self._told_not_in_front = False  # said once per `open` that the app did not come forward
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
         self._claim = ""  # what this turn was about to say right before its done
@@ -2337,7 +2367,15 @@ class Brain:
             self._settings_at_start = self._settings_in_front()
         table = self.table
         if self._before is None:
-            self._before = frame
+            self._before, self._before_sent, self._before_thread = frame, False, ""
+        # The result of a change is in front of the model with what to check:
+        # a done it writes now has compared. An open turn still has the first
+        # picture; anywhere else it goes along again.
+        self._checks_now = self._edited and not self._show_before and not self.cfg.guide
+        if self._checks_now:
+            self.feedback.append(CHECK_FIRST)
+            self._want_picture = True
+            self._show_before = not (self._before_thread and self._before_thread == self._thread())
         before, self._show_before = (self._before if self._show_before else None), False
         if (why := self._app_check()) and not self._told_not_in_front:
             self._told_not_in_front = self._want_picture = True
@@ -2348,6 +2386,7 @@ class Brain:
             )
         picture = self._picture(table)
         self._want_picture = False
+        self._before_sent = self._before_sent or (picture and self._before is frame) or before is not None
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
@@ -2892,6 +2931,33 @@ class Brain:
         typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
         return clicks > 1 or (clicks == 1 and (typed > self._types_read or self._off_list()))
 
+    def _thread(self) -> str:
+        """The open turn this task is planned on; "" when each step starts anew."""
+        return str(getattr(self.provider, "thread_id", "") or "")
+
+    def _result_unseen(self) -> bool:
+        """The turn that wrote done also took a step whose effect only the
+        next screen shows: a click, a listed control, Return, or typing no
+        field read back. What was clicked says nothing about what came of it.
+        One such step that is all the user asked for ("press Save") is done
+        when the screen changed, which is checked before this."""
+        if self.cfg.dry_run or self.cfg.guide:
+            return False
+        steps = typed = 0
+        for line in self._turn_actions:
+            verb, _, rest = line.partition(" ")
+            if verb in ("click", "double", "drag", "rightclick") or (verb == "press" and rest.startswith("#")):
+                steps += 1
+            elif verb == "press" and (parse_combo(rest.replace(" ", "")) or [""])[-1] in ("return", "enter", "space"):
+                steps += 1
+            elif verb == "type":
+                typed += 1
+                if typed <= self._types_read:
+                    steps = 0  # the field reads it back, so the click before it landed
+        steps += max(0, typed - self._types_read)
+        alone = steps == 1 and self._acting_turns <= 1
+        return steps > 0 and not (alone and simple_request(" ".join([self.task, *self.transcript[-1:]])))
+
     def _changes_content(self) -> bool:
         """This turn may have changed what the user has open (a document, a
         picture, a drawing) in a way only a look can check: pixel work
@@ -2928,7 +2994,7 @@ class Brain:
         return not any(
             el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
             for el in self.table.elements.values()
-            if el.get("role") not in SURFACE_ROLES
+            if not is_surface(el.get("role"))
         )
 
     def _done_refused(self, result: RunResult, summary: str, why: str) -> bool:
@@ -3513,7 +3579,10 @@ class Brain:
                 break
             reread = rebusy = False
             result.commands += n
+            if self._before_sent:
+                self._before_thread, self._before_sent = self._thread(), False
             edited_before = self._edited
+            self._acting_turns += bool(self._turn_actions)
             if self._changes_content():
                 self._edited = self._ever_edited = True
             if self._closed is not None and not self.killswitch.stopped:
@@ -3603,6 +3672,18 @@ class Brain:
                     self._check_result(found, turn)
                     self._done_summary = None
                     continue
+                if self._checks_now and not self._turn_mutated:
+                    self._edited = False  # it wrote done on the screen that shows the result, and had to check it
+                unseen = not self._edited and not unsure and self._result_unseen()
+                if unseen and self._looks < LOOKS_MAX and turn < self.cfg.max_turns:
+                    # Live: a page still empty was clicked, "Opened a video", done.
+                    self._looks += 1
+                    self._looking = self._want_picture = True
+                    self.print("done not taken yet: nobody has seen what the last step did")
+                    self._log("done_look", turn=turn, reason="unseen")
+                    self.feedback.append(UNSEEN_LOOK)
+                    self._done_summary = None
+                    continue
                 if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and (self._edited or (unsure and not self._looks)):
                     # Nobody has compared the result with what was there: the
                     # list does not describe a document or a canvas, a drag
@@ -3617,11 +3698,15 @@ class Brain:
                     self._want_picture = True
                     self._done_summary = None
                     continue
-                if unsure or self._edited:
+                if unsure or self._edited or unseen:
                     # Said plainly rather than claimed: nobody has seen that it worked.
                     said = summary[unsure.end() :].strip() if unsure else ""
                     result.status, result.summary = "unverified", said or summary
-                    result.error = said or "the last change was not compared with what was there before"
+                    result.error = said or (
+                        "nobody has seen what the last step did"
+                        if unseen
+                        else "the last change was not compared with what was there before"
+                    )
                     self._log("done_check", ok=False, reason="not confirmed")
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None

@@ -85,18 +85,62 @@ def test_giving_up_aloud_is_tried_another_way_first():
 
 def test_what_is_not_there_is_tried_another_way():
     unsure = 'done "unconfirmed: the date is not on the page"\n'
-    brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "ok"\n', 'done "there"\n'])
+    brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "there"\n'])
     result = asyncio.run(brain.run("insert the date"))
     assert (result.status, result.summary) == ("done", "there")
 
 
-def test_a_replaced_title_is_put_back_and_looked_at_again():
-    brain, provider = live(
-        ['press cmd+v\n', 'done "added"\n', "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n', 'done "added"\n']
-    )
+def test_a_done_written_on_the_result_needs_no_look_of_its_own():
+    """What to check goes along with the picture of the result."""
+    brain, provider = live(["press cmd+v\n", "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n'])
     result = asyncio.run(brain.run("add it"))
-    assert result.status == "done"
-    assert [c["images"] for c in provider.calls] == [1, 1, 2, 1, 2]
+    assert (result.status, len(provider.calls)) == ("done", 3)
+    assert [c["images"] for c in provider.calls] == [1, 2, 2]
+    assert all("check this screen before you write done" in c["messages"][1].content for c in provider.calls[1:])
+
+
+def test_an_open_turn_is_not_sent_the_first_picture_again():
+    brain, provider = live(["press cmd+v\n", 'done "added"\n'])
+    provider.thread_id = "t1"
+    asyncio.run(brain.run("add it"))
+    assert [c["images"] for c in provider.calls] == [1, 1]
+    brain, provider = live(["press cmd+v\n", "press cmd+v\n", 'done "added"\n'])
+    threads = iter(["t1", "t1", "t2", "t2", "t2", "t2"])
+    brain._thread = lambda: next(threads)  # dropped and started anew: it never saw that picture
+    asyncio.run(brain.run("add it"))
+    assert [c["images"] for c in provider.calls] == [1, 1, 2]
+
+
+def test_a_click_proves_nothing_about_what_came_of_it():
+    """Live: a page still empty was clicked, "Opened a video", done."""
+    table = SimpleNamespace(elements={1: {"role": "button", "x": 0, "y": 0, "w": 900, "h": 900}})
+    task = "open the site, search for rain and play the first video"
+    for line in ("press #1", "press return", "click 5 5"):
+        brain, _ = live(['done "x"\n'])
+        brain.table, brain.task, brain._turn_actions, brain._acting_turns = table, task, [line], 3
+        assert brain._result_unseen(), line
+        brain.task, brain._acting_turns = "press the Save button", 1
+        assert not brain._result_unseen(), "one step was all that was asked"
+    brain._turn_actions = ["press down", "scroll 5 5 0 300"]
+    assert not brain._result_unseen()
+
+
+def test_the_last_click_is_seen_before_done():
+    brain, provider = live(['click 5 5\ndone "Playing it."\n', "wait 10\n", 'done "It plays."\n'], early_done_threshold=None)
+    brain._unseen = lambda: False
+    result = asyncio.run(brain.run("search for rain and play the first video"))
+    assert (result.status, result.summary) == ("done", "It plays.")
+    assert "nobody has seen what it did" in provider.calls[1]["messages"][1].content
+
+
+@pytest.mark.parametrize("role", ["AXWebArea", "document", "image", "text", "window", "group", "AXGroup", ""])
+def test_a_surface_is_no_control_on_any_platform(role):
+    brain, _ = live(['done "x"\n'])
+    brain.table = SimpleNamespace(elements={1: {"role": role, "x": 0, "y": 0, "w": 900, "h": 900}})
+    brain._turn_actions = ["click 100 100"]
+    assert brain._off_list()
+    brain.table.elements[2] = {"role": "button", "x": 90, "y": 90, "w": 20, "h": 20}
+    assert not brain._off_list()
 
 
 @pytest.mark.parametrize(

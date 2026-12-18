@@ -199,13 +199,13 @@ def test_early_step_done_ends_task_before_the_next_turn_acts():
 
 
 def test_early_step_done_below_threshold_lets_the_turn_act():
-    scripts = ["click 10 10\n", 'click 20 20\ndone "x"\n']
+    scripts = ["click 10 10\n", 'click 20 20\n', 'done "x"\n']
     decider = FakeDecider({"risk": 0, "step_done": 0.6}, delay_s=0.05)
     brain, provider, backend, _ = make(scripts, decider=decider, app_response_timeout_s=0.05)
     brain.cfg.dry_run = False
     _screen_moves_after_each_action(brain)  # a click that changes nothing is not done (public #624)
     result = asyncio.run(brain.run("t"))
-    assert result.status == "done" and result.turns == 2 and result.summary == "x"
+    assert result.status == "done" and result.turns == 3 and result.summary == "x"
     assert len(clicks(backend)) == 2
 
 
