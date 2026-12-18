@@ -225,30 +225,72 @@ Reading it:
 - The owner's app was not running when these runs began; it was started
   from /Applications afterwards.
 
+### The fast planner in the app
+
+Settings > Agent > **Fast model** (Mac). Off by default.
+
+- **Server**: the address of an OpenAI-compatible server. `https://` only,
+  except for a server on this Mac; `/v1` is added when the address has no
+  path.
+- **Model**: typed, or picked from **List**, which asks the server's
+  `/v1/models`.
+- **Key**: saved in Flick's own Keychain service as `LITELLM_API_KEY` and
+  handed to the brain the app starts, in its environment, like the other
+  keys. It is never written to a file, a log or the screen.
+- **Test**: one streamed request of a few tokens. Shows the time to the
+  first reply, or a plain error (wrong key, no such model, no answer). The
+  server's own error text is not shown.
+
+The app passes the setting to its brain as `--fast-provider litellm:MODEL
+--fast-base-url URL`, and `--fast-provider off` when the switch is off, so
+the app's setting wins over a `fast_provider` in the config file. Changing
+it restarts the brain. While the address or the model is missing or wrong
+the section says "Not in use yet" and the brain runs without it.
+
+**Consent.** With the switch on and the setting complete, the server's host
+is one of the recipients in "What Flick sends". It was not in what the
+user accepted before, so Flick shows that sentence again and sends nothing,
+to anyone, until it is accepted. A server on this Mac (loopback) is not
+listed.
+
+### Comparing models
+
+```
+cd desktop
+PYTHONPATH=src .venv/bin/python scripts/profile_step.py --runs 5 \
+    --all litellm --match mini --match flash   # every listed model with one of these in its name
+PYTHONPATH=src .venv/bin/python scripts/profile_step.py --runs 5 \
+    --models litellm                               # only print the names
+PYTHONPATH=src .venv/bin/python scripts/profile_step.py --runs 5 \
+    litellm:MODEL_A litellm:MODEL_B chatgpt:       # named ones, same prompt
+```
+
+(`LITELLM_API_KEY` in the environment, `[base_urls] litellm` or
+`FLICK_LITELLM_BASE_URL` set.) Every model gets the same prompt. The run
+ends with a ranking, fastest first line first, and marks a model whose
+first line was not a command the parser takes. Pick the fastest one that
+is right every time.
+
+### An answer that says it has started
+
+"what's on my screen", "what is this", "what am I looking at", "read this
+to me" and the like (12 words at most) still go to the model, but the
+strip says "Looking at your screen" at once, before the model's first
+byte. More small talk is answered with no model: "who are you", "what can
+you do", "bye", "never mind".
+
 ## Not measured
 
 **No real model behind the proxy.** The LiteLLM key is not stored where
 the app keeps provider keys (the Keychain service has none), there was no
 unlocked varlock session, and asking for one would have put a Touch ID
 prompt on a Mac its owner was away from. So the fast lane, the kept
-connection and the warm-up are tested against a local stand-in server
-only, and which of the candidate models is fastest and still good enough
-is not known. To find out, with the key in the environment:
-
-```
-cd desktop
-PYTHONPATH=src .venv/bin/python scripts/profile_step.py --runs 5 \
-    litellm:MODEL_A litellm:MODEL_B litellm:MODEL_C
-```
-
-(`[base_urls] litellm` set as above; the names come from the proxy's
-`/v1/models`.) Take the one with the lowest first-line time whose lines are
-right, and set it as `fast_provider`.
-
-The app has no setting for the fast planner or its key yet: the app passes
-the brain only the keys in its own Keychain service, so today
-`fast_provider` works for a brain started by hand (`flick serve`), not for
-the app. A field in Settings beside the provider keys is the missing piece.
+connection, the warm-up, the Test button and the model list are tested
+against a local stand-in server and in unit tests only, and which model is
+fastest and still good enough is not known. No default model name is
+suggested here for that reason: the model field in Settings is empty, and a
+name belongs in it only after the comparison below has been run against the
+real server.
 
 ## Windows
 
@@ -288,6 +330,16 @@ client change. The Windows client's side:
    address, and the client opens apps by their Start-menu name only
    (`open_not_found`). Not changed here.
 
+6. **The fast model setting.** The brain side is shared: `flick serve
+   --fast-provider litellm:MODEL --fast-base-url URL` (or `--fast-provider
+   off`), with the key in the brain's environment as `LITELLM_API_KEY`.
+   The Windows client needs the same Settings section (switch, server,
+   model, key in the Credential Manager, Test, the `/v1/models` list), to
+   pass those two flags and the key when it starts the brain, and to add
+   the server's host to its "What Flick sends" recipients so consent is
+   asked again before anything goes there. The rules the Mac applies to the
+   address are in `FlickCore/FastModel.swift` (`baseURL`, `validModel`).
+
 ## Where the code is
 
 | What | Where |
@@ -299,4 +351,5 @@ client change. The Windows client's side:
 | Instant paths | `instant.py` (`element_line`, `_SEARCH`, `_MEDIA`), `Session.element_intent` |
 | Planning early | `server/session.py` (`Speculation`, `early_ready`, `claim_spec`), `providers/held.py`, `tasks.TaskStore.preview` |
 | Spoken requests, small talk | `audio/spoken.py`, `instant.small_talk` |
-| Tests | `tests/test_fast_lane.py`, `test_instant_more.py`, `test_plan_early.py`, `test_spoken.py` |
+| Fast model in the app | `app/Sources/FlickCore/FastModel.swift`, `FlickClient/FastModelProbe.swift`, `FlickApp/FastModelSettings.swift`; `cli.apply_fast_planner` |
+| Tests | `app/Tests/FlickCoreTests/FastModelTests.swift`, `tests/test_fast_lane.py`, `test_instant_more.py`, `test_plan_early.py`, `test_spoken.py` |
