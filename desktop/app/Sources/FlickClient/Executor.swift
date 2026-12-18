@@ -695,6 +695,33 @@ public final class Executor {
         return failed ? "open_failed" : nil
     }
 
+    // A bundle URL cannot distinguish two instances of the same browser.
+    // Launch Services may open the link in a background instance and then
+    // raise it, leaving the visible browser on the original page.
+    var browserPIDs: (URL) -> [pid_t] = { browser in
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            app.bundleURL?.standardizedFileURL == browser ? app.processIdentifier : nil
+        }
+    }
+
+    /// The standard Get URL event, addressed to one running process. Never
+    /// request Automation access or retry by bundle path on refusal.
+    var sendWebLink: (URL, pid_t) -> Bool = { url, pid in
+        let target = NSAppleEventDescriptor(processIdentifier: pid)
+        let eventClass = AEEventClass(kInternetEventClass)
+        let eventID = AEEventID(kAEGetURL)
+        guard AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, false) == noErr else {
+            return false
+        }
+        let event = NSAppleEventDescriptor(eventClass: eventClass, eventID: eventID, targetDescriptor: target,
+                                           returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: keyDirectObject)
+        do {
+            _ = try event.sendEvent(options: [.noReply, .neverInteract, .dontRecord], timeout: Executor.openAckWait)
+            return true
+        } catch { return false }
+    }
+
     /// Set by the session. Missing capture identity must never select a default browser.
     public var targetBrowser: () -> URL? = { nil }
 
@@ -784,6 +811,21 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
+        if case .link(let url, let browser?) = target {
+            let instances = browserPIDs(browser)
+            if instances.count > 1 {
+                let pid: pid_t
+                if targetApp != nil {
+                    guard let bound = boundTarget(), targetAlive(bound) else { return fail("off_target_app") }
+                    pid = bound.pid
+                } else {
+                    guard let front = frontmostPID() else { return fail("open_failed") }
+                    pid = front
+                }
+                guard instances.contains(pid), sendWebLink(url, pid) else { return fail("open_failed") }
+                return ExecOutcome(ok: true, via: "apple-event", postedAt: t, observed: ["open": kind])
+            }
+        }
         if let err = performOpen(target, mode == .drive) { return fail(err) }
         var observed = ["open": kind]
         if mode == .drive, case .app(let path) = target, let pid = runningPID(path),

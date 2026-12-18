@@ -24,6 +24,8 @@ import Testing
             opens.calls.append((t, activate))
             return nil
         }
+        e.browserPIDs = { _ in [] }
+        e.sendWebLink = { _, _ in Issue.record("unexpected link"); return false }
         e.activeBrowser = { nil }  // never the browser that happens to be in front where the tests run
         e.runningApp = { _ in nil }  // never raise an app that happens to run where the tests run
         e.runningPID = { _ in nil }
@@ -93,6 +95,59 @@ import Testing
         e.activeBrowser = { nil }
         #expect(e.execute(.open(target: url.absoluteString), mapping: nil).ok)
         #expect(opens.calls.last?.0 == .link(url: url, browser: nil))
+    }
+
+    @Test func aWebLinkDoesNotRaiseAnotherCopyOfTheFrontBrowser() {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        let browser = URL(fileURLWithPath: "/Applications/Fixture Browser.app")
+        e.activeBrowser = { browser }
+        e.browserPIDs = { _ in [17, 42] }
+        e.frontmostPID = { 42 }
+        var sent: [pid_t] = []
+        e.sendWebLink = { url, pid in
+            #expect(url.absoluteString == "https://example.org/search?q=test")
+            sent.append(pid)
+            return true
+        }
+        e.runningApp = { _ in
+            Issue.record("Looking up the first process by bundle path can raise a different browser profile")
+            return nil
+        }
+        #expect(e.execute(.open(target: "https://example.org/search?q=test"), mapping: nil).ok)
+        #expect(sent == [42] && opens.calls.isEmpty)
+    }
+
+    @Test func ambiguousBrowserNeverFallsBackToAnArbitraryProcess() {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        e.activeBrowser = { URL(fileURLWithPath: "/Applications/Fixture Browser.app") }
+        e.browserPIDs = { _ in [17, 42] }
+        let command = Command.open(target: "https://example.org")
+        e.frontmostPID = { 99 }
+        e.sendWebLink = { _, _ in Issue.record("focus left the browser"); return true }
+        #expect(!e.execute(command, mapping: nil).ok)
+        e.frontmostPID = { 42 }
+        e.sendWebLink = { _, _ in false }
+        #expect(!e.execute(command, mapping: nil).ok)
+        #expect(opens.calls.isEmpty)
+    }
+
+    @Test func duplicatePrivateBrowserUsesOnlyTheLiveCaptureBinding() {
+        let opens = Opens()
+        let e = executor(.drive, target: "Fixture Browser", opens: opens)
+        e.targetBrowser = { URL(fileURLWithPath: "/Applications/Fixture Browser.app") }
+        e.browserPIDs = { _ in [17, 42] }
+        e.frontmostPID = { 17 }
+        let link = Command.open(target: "https://example.org")
+        #expect(!e.execute(link, mapping: nil).ok)
+        e.boundTarget = { ProcessIdentity(pid: 42, startSec: 12, startUsec: 34) }
+        e.targetAlive = { _ in false }
+        #expect(!e.execute(link, mapping: nil).ok)
+        e.targetAlive = { _ in true }
+        e.sendWebLink = { _, pid in pid == 42 }
+        #expect(e.execute(link, mapping: nil).ok)
+        #expect(opens.calls.isEmpty)
     }
 
     @Test func privateLinksRequireTheBoundBrowser() throws {
