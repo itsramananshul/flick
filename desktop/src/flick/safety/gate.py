@@ -1782,6 +1782,10 @@ class SafetyGate:
             again = self.rule_check(cmd)
             if again is not None and again.action != "allow":
                 v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
+        if v.action != "deny" and not v.reason.startswith(SYSTEM_PROMPT):
+            # Before the confirmations setting below: Full access names the
+            # prompt to the user, and leaves one for a password alone.
+            v = self.into_prompt(cmd) or v
         line = self.line_check(cmd)
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
@@ -1851,8 +1855,8 @@ class SafetyGate:
     def system_prompt(self, el: dict) -> Verdict | None:
         """Asks before any button of a prompt that belongs to the operating
         system (open a downloaded app, allow access, trust, install), except
-        one that backs out. The client marks it (`system`): the prompt is no
-        app's, so it is in no element table. Live: a click at the Open button
+        one that backs out. The client marks it (`system`), under a point and
+        in the element table. Live: a click at the Open button
         of "is an app downloaded from the Internet" ran without asking.
 
         In Full access (the owner's decision) it runs like every confirm, and
@@ -1860,12 +1864,46 @@ class SafetyGate:
         a passkey is denied there: only the user answers it."""
         if el.get("system") is not True or BACKS_OUT.match(element_name(el)):
             return None
-        dialog = element_dialog(el)
-        what = f"{element_describe(el)}" + (f" in {quote(dialog[:160])}" if dialog else "")
-        secret = el.get("secret") is True or SECRET_PROMPT.search(normalize(f"{element_name(el)} {dialog}"))
-        if secret and not self.confirmations:
+        return self._prompt_verdict(element_describe(el), element_name(el), element_dialog(el), el.get("secret") is True)
+
+    def _prompt_verdict(self, what: str, name: str, dialog: str, secret: bool, types: bool = False) -> Verdict:
+        what += f" in {quote(dialog[:160])}" if dialog else ""
+        secret = secret or bool(SECRET_PROMPT.search(normalize(f"{name} {dialog}")))
+        if secret and (types or not self.confirmations):
             return Verdict("deny", f"{SECRET_ONLY_USER}: {what}")
         return Verdict("confirm", f"{SYSTEM_PROMPT}: {what}")
+
+    def front_prompt(self) -> list[dict]:
+        """The controls of the system's own prompt while it is what is in
+        front, as the client last listed them. The base gate has no client."""
+        return []
+
+    def into_prompt(self, cmd: Command) -> Verdict | None:
+        """The same question for a line that names no button, while a prompt
+        of the system is in front: Return and Space press its button, text
+        goes into its field, a click lands where a button is. Read when the
+        line is about to run, so a prompt that came up after it was written
+        counts. Escape backs out, and a shortcut with cmd is not for it."""
+        if cmd.verb in ("click", "double") and "x" in cmd.args:
+            x, y = cmd.args["x"], cmd.args["y"]
+            at = [e for e in self.front_prompt() if e["x"] <= x < e["x"] + e["w"] and e["y"] <= y < e["y"] + e["h"]]
+            return next((v for e in at if (v := self.system_prompt(e))), None)
+        types = cmd.verb == "type"
+        if cmd.verb == "press" and not is_focus_key(cmd):
+            keys = cmd.args["keys"]
+            types = not set(keys) & CHORD_MODIFIERS and any(len(k) == 1 for k in keys)
+            if not types:
+                return None
+        elif not types and not is_focus_key(cmd):
+            return None
+        rows = self.front_prompt()
+        if not rows:
+            return None
+        says = [element_dialog(e) for e in rows if element_dialog(e)] or [
+            " ".join(n for e in rows if "text" in str(e.get("role")).lower() and (n := element_name(e)))
+        ]
+        what = "typed text" if types else cmd.raw
+        return self._prompt_verdict(what, "", says[0], any(e.get("secret") is True for e in rows), types)
 
     def closing_target(self, cmd: Command, targets: Sequence[dict] = ()) -> Verdict | None:
         """Asks when the line presses a Close, Quit or Exit button or menu item

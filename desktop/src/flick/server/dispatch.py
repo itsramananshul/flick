@@ -187,6 +187,10 @@ class WireGate(SafetyGate):
         found = reply.get("elements") if isinstance(reply, dict) else None
         return next((e for e in found if isinstance(e, dict)), None) if isinstance(found, list) else None
 
+    def front_prompt(self):
+        table = self.s.elements.latest
+        return [e for e in table.elements.values() if e.get("system") is True] if table is not None else []
+
     async def ask(self, cmd, verdict):
         s = self.s
         key = uuid.uuid4().hex

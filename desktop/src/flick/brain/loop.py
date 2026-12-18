@@ -40,6 +40,7 @@ from ..commands import (
     element_is_named,
     element_name,
     element_describe,
+    element_dialog,
     element_is_named,
     element_role,
     parse_line,
@@ -831,6 +832,7 @@ class Brain:
         self._showed = False  # guide: this turn had a line that was not refused
         self._settings_at_start: bool | None = None  # the system's settings were in front when the task began
         self._accepted: list[str] = []  # prompts of the system this task answered, until the model was told to name them
+        self._answered: list[str] = []  # all of them, until a done summary names them
         self._asked_system = False  # told once that the request names no system setting
         self._held_turn = False  # that happened this turn: skip the rest of it
         self._refused_turn = False  # private drive: a system shortcut was refused, skip the rest of the turn
@@ -2912,11 +2914,29 @@ class Brain:
         self._log("system_prompt", pressed=what)
         if not self.gate.confirmations:
             self._accepted.append(what)
-            self.feedback.append(f"You answered a prompt of the system: {what}. Name it in the done summary.")
+            self._answered.append(what)
+            if not what.startswith(("press ", "hold ", "typed text")):
+                self.feedback.append(f"You answered a prompt of the system: {what}. Name it in the done summary.")
+            else:  # a key or text can go to another window than the prompt that shows
+                self.feedback.append(
+                    f"That went to a prompt of the system, if it had the keyboard: {what}. If it is gone now, name it in the done "
+                    "summary. If it is still there, it was not answered."
+                )
 
     def _with_accepted(self, summary: str) -> str:
-        """The done summary, with the prompts the model had no turn to name."""
-        told, self._accepted = self._accepted, []
+        """The done summary, with the prompts it does not name: none of a
+        prompt's own words are in it, apart from its button's and the request's."""
+        telling = lambda text: {w for w in re.findall(r"\w+", text.casefold()) if len(w) > 3 or not w.isascii()}  # noqa: E731
+        said = telling(summary) - telling(self.task)
+        there = [quote(element_dialog(e)[:160]) for e in self.gate.front_prompt() if element_dialog(e)]
+        told = []
+        for what in self._answered:
+            if any(dialog in what for dialog in there):
+                continue  # it is still waiting: nothing was answered
+            button, _, says = what.partition(" in ")
+            if not said & (telling(says) - telling(button)):
+                told.append(what)
+        self._answered, self._accepted = [], []
         return f"{summary} (Answered for you: {'; '.join(told)})" if told else summary
 
     def _asked(self) -> bool:

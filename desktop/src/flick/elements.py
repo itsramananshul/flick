@@ -159,6 +159,8 @@ class ElementTable:
                 line += " (selected)"
             if el.get("enabled") is False:
                 line += " (disabled)"
+            if el.get("system") is True:
+                line += " (a prompt of the system)"
             if layer := el.get("layer"):
                 line += f" ({LAYER_MARKS[layer]})" if layer in LAYER_MARKS else f" (in open {layer})"
             out.append(f"{line} @{cx},{cy} {w}x{h}")
@@ -230,7 +232,7 @@ def parse_table(data: dict) -> ElementTable:
                 el[k] = v
         if e.get("enabled") is False:
             el["enabled"] = False
-        for state in ("focused", "selected"):
+        for state in ("focused", "selected", "system", "secret"):  # the last two: a prompt of the system (safety/gate.py)
             if e.get(state) is True:
                 el[state] = True
         if e.get("layer") in LAYERS:

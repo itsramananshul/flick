@@ -146,7 +146,11 @@ public final class ScreenElementReader: @unchecked Sendable {
         stats.nodes = appResult.nodes
         stats.capped = appResult.capped
         stats.contentCut = appResult.contentCut
-        let entries: [ElementEntry<AXNode>] = found.compactMap { Self.entry($0, mapping: m) }
+        var entries: [ElementEntry<AXNode>] = found.compactMap { Self.entry($0, mapping: m) }
+        // A prompt of the system can be what is in front, and then its buttons are pressed by their number.
+        if let pid, SystemPrompt.owns(pid) {
+            Self.markPrompt(&entries, pid: pid, secret: SystemPrompt.authenticates(pid) || !appResult.secure.isEmpty)
+        }
         let (numbered, cut) = ScreenRanking.numbered(entries, limit: limit)
         stats.listed = numbered.count
         stats.ms = (ProcessInfo.processInfo.systemUptime - t0) * 1000
@@ -243,6 +247,14 @@ public final class ScreenElementReader: @unchecked Sendable {
         chromeCache = (pid: pid ?? 0, at: now, display: displayID, found: found)
         lock.unlock()
         return found
+    }
+
+    /// The controls of the system's own prompt, as `PointQuery` marks the one under a point.
+    static func markPrompt<N>(_ entries: inout [ElementEntry<N>], pid: pid_t, secret: Bool) {
+        for i in entries.indices where entries[i].snapshot.pid == pid {
+            entries[i].info.system = true
+            entries[i].info.secret = secret ? true : nil
+        }
     }
 
     // MARK: - One entry
