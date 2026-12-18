@@ -174,6 +174,11 @@ public final class ClientSession {
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "flick.exec")
     let axWork = DispatchQueue(label: "flick.ax")
+    /// `ax.query` with `at`: a click waits on it, so not behind a table read.
+    let hitWork = DispatchQueue(label: "flick.ax.hit", qos: .userInitiated, attributes: .concurrent)
+    /// What a click at a global point presses, only in the given process when
+    /// there is one. Replaceable in tests.
+    var elementAt: (CGPoint, Mapping, pid_t?) -> AXElementInfo? = { PointQuery.element(at: $0, mapping: $1, only: $2) }
     public private(set) var live: LiveState?
     /// Whether the app's microphone is capturing right now (push to talk
     /// held, or Live on). The app owns the microphone, so it answers; nil
@@ -609,7 +614,38 @@ public final class ClientSession {
         voice.flush()
     }
 
+    /// `ax.query` with `at`: the element a click there would press, for the
+    /// brain's safety gate. A session with a target app answers about that
+    /// app only. No frame yet or a point outside it: no element.
+    func answerAX(_ q: AXQuery, at: [Int]) {
+        let t0 = Date()
+        let answer: (AXElementInfo?, Mapping?) -> Void = { [weak self] found, m in
+            guard let self else { return }
+            let els = found.map { [$0] } ?? []
+            self.send(EventType.axResult, AXResult(queryID: q.query_id, app: nil, elements: els, frame: m.map { [$0.shotW, $0.shotH] }))
+            self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+        }
+        guard let m = latest, at.count == 2, (0..<m.shotW).contains(at[0]), (0..<m.shotH).contains(at[1]) else {
+            return answer(nil, latest)
+        }
+        let target = config.targetApp
+        let bound = config.isPrivate ? capturer?.bound : nil
+        if config.isPrivate && bound == nil { return answer(nil, m) }
+        let read = elementAt
+        let g = m.toGlobal(Double(at[0]), Double(at[1]))
+        hitWork.async {
+            var found: AXElementInfo?
+            if target == nil {
+                found = read(CGPoint(x: g.x, y: g.y), m, nil)
+            } else if let app = AXSearch.app(target: target, bound: bound) {
+                found = read(CGPoint(x: g.x, y: g.y), m, app.processIdentifier)
+            }
+            DispatchQueue.main.async { answer(found, m) }
+        }
+    }
+
     func answerAX(_ q: AXQuery) {
+        if let at = q.at { return answerAX(q, at: at) }
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.

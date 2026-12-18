@@ -209,7 +209,8 @@ class AtPoint(SafetyGate):
     """A gate whose client answers `found` for every point it is asked about."""
 
     def __init__(self, found, **kw):
-        super().__init__(FakeDecider({"risk": 0}), platform="windows", **kw)
+        kw.setdefault("platform", "windows")
+        super().__init__(FakeDecider({"risk": 0}), **kw)
         self.found, self.asked = found, []
 
     async def target_at(self, x, y):
@@ -249,6 +250,25 @@ def test_what_the_client_finds_at_the_point_asks_only_when_it_closes(monkeypatch
         gate = AtPoint(X_BUTTON)
         asyncio.run(gate.assess(parse_line(line)))
         assert not gate.asked, line
+
+
+def test_on_a_mac_the_red_button_under_a_pixel_click_asks_in_auto(monkeypatch):
+    """As the Mac client answers: AX role names, no title on the red button."""
+    as_brain_host(monkeypatch, "macos")
+    line = parse_line("click 14 14")
+    auto = AtPoint(MAC_RED, platform="macos")
+    v = auto.ordered_verdict(line, asyncio.run(auto.assess(line)))
+    assert v.action == "confirm" and v.reason == 'quits or closes: button "close button"', v
+    full = AtPoint(MAC_RED, platform="macos", confirmations=False)
+    v = full.ordered_verdict(line, asyncio.run(full.assess(line)))
+    assert v.action == "allow" and not full.asked, v
+    # A listed button is taken as it is; a browser tab (a radio button) is not.
+    listed = AtPoint(MAC_RED, platform="macos")
+    asyncio.run(listed.assess(line, targets=[el(1, "AXButton", "Send")]))
+    assert not listed.asked
+    tab = AtPoint(dict(role="AXButton", label="Close", x=10, y=10, w=8, h=8), platform="macos")
+    v = asyncio.run(tab.assess(line, targets=[el(1, "AXRadioButton", "Inbox")]))
+    assert tab.asked and v.action == "confirm", v
 
 
 def test_over_the_wire_a_click_on_an_x_the_table_leaves_out_is_asked_about(monkeypatch):

@@ -519,6 +519,20 @@ answer that ends on its closing quote, with the quotes inside in pairs, is
 now taken whole. The Rust line parser does not have this yet, and the
 parity fixture has no case for it.
 
+### A pixel click on a close button
+
+The Mac client now answers `ax.hit` too: the element macOS finds at the
+point, or the nearest button, menu item, tab or link within four levels
+above it, with the dialog it sits in. Never a password field, never
+Flick's own windows, and only the target app's when the session has one.
+Checked on Calculator with `flick-client --screen-elements off` and one
+`click` on its red button sent through the brain's gate:
+
+| | Asked | Calculator |
+|---|---|---|
+| Auto | yes, `quits or closes: button "close button"`; the client answered in 7 ms | stayed open (the question was declined) |
+| Full access | no, and the client was not queried | closed |
+
 ## Open
 
 - **Table reads are paced per read, not per frame.** Page and scroll-area
@@ -534,8 +548,6 @@ parity fixture has no case for it.
   start line once a task is over. The Windows client does not send
   `changed_rect`, so there every change counts when the brain decides
   whether a "play N moves" turn's arrows moved anything.
-- **The Mac client does not answer `ax.hit`**, so a pixel click on a Mac
-  close button the table leaves out is still scored by the click alone.
 
 Fixed since the first live pass: the strip, the confirm pill and drawings
 register the part that takes clicks with `OwnWindows`, and Flick's own

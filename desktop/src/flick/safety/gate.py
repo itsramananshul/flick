@@ -431,7 +431,11 @@ CLOSE_PRESS_VERBS = frozenset({"el_press", "click", "double", "hold", "release",
 # Table roles a pixel click is taken to press as they are: anything else under
 # the point (a tab, a row, nothing at all) has the client asked what the
 # click presses (`SafetyGate.target_at`, ax.query with `at`).
-AT_POINT_LEAVES = frozenset({"button", "menuitem", "link", "checkbox", "radio"})
+# macOS names its roles AX...; a browser tab there is an AXRadioButton, so a
+# radio button is not taken as it is.
+AT_POINT_LEAVES = frozenset(
+    {"button", "menuitem", "link", "checkbox", "radio", "AXButton", "AXMenuItem", "AXLink", "AXCheckBox"}
+)
 
 
 def close_name(name: str) -> bool:
