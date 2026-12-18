@@ -1,5 +1,5 @@
 """Flick Link through a real brain session (docs/link.md): a paired desktop
-runs a task in this brain, and this brain sends the user's "on THEEYE, ..."
+runs a task in this brain, and this brain sends the user's "on Studio PC, ..."
 to that desktop, mirrors its confirmation, speaks its result and stops it.
 
 Instant commands only (no model, no key); servers on 127.0.0.1; secrets in
@@ -82,7 +82,7 @@ async def brain(tmp_path):
 def test_a_paired_desktop_runs_an_instant_task_in_this_brain(tmp_path):
     async def run():
         async with brain(tmp_path) as (ws, s, rt, home):
-            pc = await Node(tmp_path, "THEEYE").start()
+            pc = await Node(tmp_path, "Studio PC").start()
             try:
                 await join(pc.home, "127.0.0.1", invite(home)["code"], port=home.load()["port"],
                            hosts=["127.0.0.1"])
@@ -107,10 +107,10 @@ def test_a_paired_desktop_runs_an_instant_task_in_this_brain(tmp_path):
 def test_the_user_sends_a_task_to_another_desktop_and_hears_the_result(tmp_path):
     async def run():
         async with brain(tmp_path) as (ws, s, rt, home):
-            pc = await Node(tmp_path, "THEEYE").start()
+            pc = await Node(tmp_path, "Studio PC").start()
             try:
                 await join(pc.home, "127.0.0.1", invite(home)["code"], port=home.load()["port"], hosts=["127.0.0.1"])
-                await send(ws, "input.text.append", text="On THEEYE, open Notepad")
+                await send(ws, "input.text.append", text="On Studio PC, open Notepad")
                 for _ in range(100):
                     if pc.runner.current:
                         break
@@ -120,7 +120,7 @@ def test_the_user_sends_a_task_to_another_desktop_and_hears_the_result(tmp_path)
                 pc.runner.tasks[local]["notes"].append("Opening Notepad")
                 pc.runner.asking = [dict(confirm_id="c9", summary="press return (send)")]
                 ask = await until(ws, "confirm.request")
-                assert ask["summary"] == "On THEEYE: press return (send)"
+                assert ask["summary"] == "On Studio PC: press return (send)"
                 await send(ws, "confirm.reply", confirm_id=ask["confirm_id"], approved=True)
                 for _ in range(100):
                     if pc.runner.answers:
@@ -132,10 +132,10 @@ def test_the_user_sends_a_task_to_another_desktop_and_hears_the_result(tmp_path)
                 assert said["text"] == "Notepad is open"
                 await asyncio.wait_for(s.job, 3)
                 notes = s.tasks.notes(s.tasks.list()[-1].id)
-                assert "On THEEYE: Opening Notepad" in notes and notes[-1] == "Notepad is open"
+                assert "On Studio PC: Opening Notepad" in notes and notes[-1] == "Notepad is open"
 
                 # Esc twice here stops the task over there.
-                await send(ws, "input.text.append", text="on theeye open Paint")
+                await send(ws, "input.text.append", text="on studio pc open Paint")
                 for _ in range(100):
                     if pc.runner.current:
                         break

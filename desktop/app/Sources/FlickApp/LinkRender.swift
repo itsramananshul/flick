@@ -11,7 +11,7 @@ import SwiftUI
 @MainActor
 enum LinkRender {
     static let peers: [LinkModel.Peer] = [
-        .init(id: "a1", name: "THEEYE", kind: "windows", role: "desktop"),
+        .init(id: "a1", name: "Studio PC", kind: "windows", role: "desktop"),
         .init(id: "b2", name: "iPhone", kind: "iphone", role: "phone"),
         .init(id: "c3", name: "Pixel", kind: "android", role: "phone"),
     ]

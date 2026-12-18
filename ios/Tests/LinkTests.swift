@@ -36,10 +36,10 @@ final class LinkTests: XCTestCase {
         }
     }
 
-    private let me = LinkRoute.Node(id: String(repeating: "0", count: 32), name: "Anshul's iPhone", kind: "iphone", via: nil)
-    private let mac = LinkRoute.Node(id: String(repeating: "1", count: 32), name: "Anshul's MacBook", kind: "mac",
+    private let me = LinkRoute.Node(id: String(repeating: "0", count: 32), name: "Sam's iPhone", kind: "iphone", via: nil)
+    private let mac = LinkRoute.Node(id: String(repeating: "1", count: 32), name: "Sam's MacBook", kind: "mac",
                                      via: String(repeating: "1", count: 32))
-    private let pc = LinkRoute.Node(id: String(repeating: "2", count: 32), name: "THEEYE", kind: "windows",
+    private let pc = LinkRoute.Node(id: String(repeating: "2", count: 32), name: "Studio PC", kind: "windows",
                                     via: String(repeating: "2", count: 32))
     private let pixel = LinkRoute.Node(id: String(repeating: "3", count: 32), name: "Pixel 9", kind: "android",
                                        via: String(repeating: "1", count: 32))
@@ -51,7 +51,7 @@ final class LinkTests: XCTestCase {
     func testDevicePhrasesPickTheNode() {
         XCTAssertEqual(route("On my Mac, open Chrome"), .remote("open Chrome", mac))
         XCTAssertEqual(route("open Notepad on Windows."), .remote("open Notepad", pc))
-        XCTAssertEqual(route("on THEEYE: open Notepad"), .remote("open Notepad", pc))
+        XCTAssertEqual(route("on Studio PC: open Notepad"), .remote("open Notepad", pc))
         XCTAssertEqual(route("on my Android, open Maps"), .remote("open Maps", pixel))
         XCTAssertEqual(route("on my phone, open Maps"), .here("open Maps"))
         XCTAssertEqual(route("On my iPhone open Notes"), .here("open Notes"))

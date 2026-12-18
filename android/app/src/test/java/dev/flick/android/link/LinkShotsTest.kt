@@ -57,7 +57,7 @@ class LinkShotsTest {
     /** Pairs sample desktops by writing the store's own preferences (the real save() needs the Keystore). */
     private fun seed(defaultId: String?) {
         val desktops = listOf(
-            Triple("a1", "THEEYE", "windows"),
+            Triple("a1", "Studio PC", "windows"),
             Triple("b2", "MacBook", "mac"),
             Triple("c3", "Studio", "linux"),
         ).joinToString(",", "[", "]") { (id, name, kind) ->

@@ -6,8 +6,8 @@ import org.junit.Test
 
 class LinkRouteTest {
     private val me = LinkRoute.Node("0".repeat(32), "Pixel 9", "android", null)
-    private val mac = LinkRoute.Node("1".repeat(32), "Anshul's MacBook", "mac", "1".repeat(32))
-    private val pc = LinkRoute.Node("2".repeat(32), "THEEYE", "windows", "2".repeat(32))
+    private val mac = LinkRoute.Node("1".repeat(32), "Sam's MacBook", "mac", "1".repeat(32))
+    private val pc = LinkRoute.Node("2".repeat(32), "Studio PC", "windows", "2".repeat(32))
     private val iphone = LinkRoute.Node("3".repeat(32), "iPhone", "iphone", "1".repeat(32))
 
     private fun route(text: String, default: String? = null) =
@@ -17,7 +17,7 @@ class LinkRouteTest {
     fun devicePhrasesPickTheNode() {
         assertEquals(Decision.Remote("open Chrome", mac), route("On my Mac, open Chrome"))
         assertEquals(Decision.Remote("open Notepad", pc), route("open Notepad on Windows."))
-        assertEquals(Decision.Remote("open Notepad", pc), route("on THEEYE: open Notepad"))
+        assertEquals(Decision.Remote("open Notepad", pc), route("on Studio PC: open Notepad"))
         assertEquals(Decision.Remote("open Notes", iphone), route("on the iPhone, open Notes"))
         assertEquals(Decision.Here("open Maps"), route("on my phone, open Maps"))
         assertEquals(Decision.Here("open Maps"), route("On my Android open Maps"))

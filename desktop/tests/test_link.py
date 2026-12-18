@@ -170,9 +170,9 @@ def test_proofs_bind_the_pin_nonce_and_token():
 
 
 def test_pair_links_round_trip_and_refuse_other_links():
-    url = codes.pair_url("192.168.1.20", 8767, "abcd-efgh-jkmn-pqrs", "f" * 64, "Anshul's Mac")
+    url = codes.pair_url("192.168.1.20", 8767, "abcd-efgh-jkmn-pqrs", "f" * 64, "Sam's Mac")
     assert codes.parse_pair_url(url) == dict(host="192.168.1.20", port=8767, code="ABCDEFGHJKMNPQRS",
-                                             pin="f" * 64, name="Anshul's Mac")
+                                             pin="f" * 64, name="Sam's Mac")
     for bad in ("https://link/pair?h=x", "flick://link/pair?h=x&p=0&c=ABCDEFGHJKMNPQRS&f=" + "f" * 64,
                 "flick://link/pair?h=x&p=1&c=ABCDEFGHJKMNPQRS&f=zz"):
         with pytest.raises(ValueError):
@@ -212,7 +212,7 @@ def test_an_unused_link_writes_nothing(tmp_path):
 # ------------------------------------------------------------------ pairing
 def test_two_desktops_pair_both_ways(tmp_path):
     async def run():
-        a, b = await Node(tmp_path, "Mac").start(), await Node(tmp_path, "THEEYE", "windows").start()
+        a, b = await Node(tmp_path, "Mac").start(), await Node(tmp_path, "Studio PC", "windows").start()
         try:
             record = await pair(a, b)
             assert record["id"] == a.id and record["pin"] == a.home.pin()
@@ -489,9 +489,9 @@ def test_a_desktop_sends_to_its_own_phone_without_the_network(tmp_path):
 
 # ------------------------------------------------------------------ routing
 def _state(kind="mac"):
-    me = dict(id="0" * 32, name="Anshul's MacBook", kind=kind)
+    me = dict(id="0" * 32, name="Sam's MacBook", kind=kind)
     peers = {
-        "1" * 32: dict(name="THEEYE", kind="windows", role="desktop"),
+        "1" * 32: dict(name="Studio PC", kind="windows", role="desktop"),
         "2" * 32: dict(name="Pixel 9", kind="android", role="phone"),
         "3" * 32: dict(name="iPhone", kind="iphone", role="phone"),
     }
@@ -503,7 +503,7 @@ def _state(kind="mac"):
     [
         ("On my Mac, open Chrome", None, "open Chrome"),
         ("on windows open notepad", "1" * 32, "open notepad"),
-        ("On THEEYE: open Notepad", "1" * 32, "open Notepad"),
+        ("On Studio PC: open Notepad", "1" * 32, "open Notepad"),
         ("open Notepad on the PC.", "1" * 32, "open Notepad"),
         ("on the iPhone, open Notes and search for groceries", "3" * 32, "open Notes and search for groceries"),
         ("On my Android, open Maps", "2" * 32, "open Maps"),
@@ -565,14 +565,14 @@ def test_new_notes_follows_a_sliding_window():
 
 # ------------------------------------------------------------------ bonjour
 def test_bonjour_answers_only_for_flick_and_round_trips():
-    node = dict(id="a" * 32, name="Anshul's MacBook", kind="mac")
+    node = dict(id="a" * 32, name="Sam's MacBook", kind="mac")
     advert = mdns.Advert(node, 8767, ["192.168.1.20", "100.101.1.2"])
     assert advert.answer(mdns.build_query("_airplay._tcp.local")) is None
     reply = advert.answer(mdns.build_query())
     msg = mdns.parse(reply)
     assert msg["response"]
     assert mdns.found(msg["records"]) == [
-        dict(id="a" * 32, name="Anshul's MacBook", kind="mac", hosts=["192.168.1.20", "100.101.1.2"], port=8767)
+        dict(id="a" * 32, name="Sam's MacBook", kind="mac", hosts=["192.168.1.20", "100.101.1.2"], port=8767)
     ]
     # Responses never get answered (no loops); goodbye carries TTL 0.
     assert advert.answer(reply) is None

@@ -29,7 +29,7 @@ final class LinkShotsTests: XCTestCase {
     }
 
     private func seed(default id: String?) {
-        let list = [("a1", "THEEYE", "windows", "192.168.1.21"), ("b2", "MacBook", "mac", "192.168.1.24"),
+        let list = [("a1", "Studio PC", "windows", "192.168.1.21"), ("b2", "MacBook", "mac", "192.168.1.24"),
                     ("c3", "Studio", "linux", "192.168.1.30")]
             .map { LinkDesktop(id: $0.0, name: $0.1, kind: $0.2, hosts: [$0.3], port: 8767, pin: pin) }
         UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: "link.desktops")

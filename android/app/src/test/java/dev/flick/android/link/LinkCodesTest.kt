@@ -35,9 +35,9 @@ class LinkCodesTest {
     @Test
     fun pairLinksParseAndRefuseJunk() {
         val link = LinkCodes.parsePairLink(
-            "flick://link/pair?h=192.168.1.20&p=8767&c=ABCDEFGHJKMNPQRS&f=${"f".repeat(64)}&n=Anshul%27s%20Mac",
+            "flick://link/pair?h=192.168.1.20&p=8767&c=ABCDEFGHJKMNPQRS&f=${"f".repeat(64)}&n=Sam%27s%20Mac",
         )
-        assertEquals(LinkCodes.PairLink("192.168.1.20", 8767, "ABCDEFGHJKMNPQRS", "f".repeat(64), "Anshul's Mac"), link)
+        assertEquals(LinkCodes.PairLink("192.168.1.20", 8767, "ABCDEFGHJKMNPQRS", "f".repeat(64), "Sam's Mac"), link)
         assertNull(LinkCodes.parsePairLink("https://link/pair?h=x"))
         assertNull(LinkCodes.parsePairLink("flick://link/pair?h=x&p=0&c=ABCDEFGHJKMNPQRS&f=${"f".repeat(64)}"))
         assertNull(LinkCodes.parsePairLink("flick://link/pair?h=x&p=1&c=ABCDEFGHJKMNPQRS&f=zz"))
