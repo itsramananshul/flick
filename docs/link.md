@@ -1,14 +1,75 @@
 # Flick Link
 
-Flick Link pairs your devices on your local network so you can speak to one and
-have the task done on another: say "on my Mac, open Chrome" to your phone, or "on the iPhone, open
-Notes" to your Mac.
+Flick Link pairs your devices on your own network, so you can speak to one and
+have the task done on another. Say "on my Mac, open Chrome" to your phone, or
+"on the iPhone, open Notes" to your Mac.
 
-This document is the protocol, the threat model and the owner steps. The code is
+The first part of this page is for setting it up. The rest, from
+[How it works](#how-it-works), describes the protocol and what it protects
+against, for developers. The code is
 in `desktop/src/flick/link/` (desktop nodes, shared by macOS and Windows),
 `android/app/src/main/java/dev/flick/android/link/` and `ios/Flick/Link*.swift`.
 
-## Nodes
+## Set it up
+
+### 1. Pair on the same Wi-Fi
+
+Put the devices on the same Wi-Fi, not a guest network. Guest networks often
+keep devices apart.
+
+1. On the Mac: Settings → Link → turn on **Flick Link**, then **Pair new
+   device**. Flick shows a QR code, the pairing code and its addresses. Allow
+   incoming connections if macOS asks (the brain's Python).
+2. On Windows (no Settings page yet; use the brain's command line while Flick
+   runs). In a terminal, from the Flick install folder:
+
+       brain\python\python.exe -m flick.link on
+       brain\python\python.exe -m flick.link nearby
+       brain\python\python.exe -m flick.link join <Mac address> <CODE>
+
+   `on` turns Link on for this PC, so your other devices can reach it.
+   `nearby` lists the Mac's address; or use the Mac's Wi-Fi address from its
+   Link page. Mac and Windows are now paired both ways. Allow Flick on
+   **private** networks if Windows Firewall asks. `invite` opens an invitation
+   on Windows, `status` lists paired devices, `remove <id>` forgets one and
+   `default <id>|local` sets the default target. The same commands work on the
+   Mac (`.venv/bin/python -m flick.link …` in `desktop/`).
+3. On the iPhone: Flick → Settings → Link → **Pair with a computer**. Allow
+   Local Network access when iOS asks. Pick the Mac under Nearby, or scan the QR
+   code with the Camera app, or type the address; then type the code.
+4. On Android: Flick → Settings → Link → **Pair with a computer**, the same way.
+5. Pair each phone with Windows too (a new invitation on Windows) if you want
+   to reach it when the Mac is off.
+6. Choose a **default target** on each device, or leave it on "This device".
+
+Each invitation pairs one device. Open a new one for the next device.
+
+### 2. Use it
+
+- Speak to any device: "On my Mac, open Chrome". "On the iPhone, open Notes and
+  search for groceries". "On Windows, open Notepad". "Open Maps on my phone".
+- Say "stop" on any device to stop it.
+- Phones run tasks only while Flick is on (its listening session on iPhone, the
+  Flick strip on Android). A task sent to a phone that is off is refused as offline.
+
+### 3. Remove a device
+
+Settings → Link → Paired devices → the device → **Remove**. Do it on both
+devices if one is offline.
+
+### Away from home, with Tailscale
+
+Link works on any private address the devices can reach, so Tailscale needs no
+change in Flick. Install Tailscale on each device (Mac App
+Store, tailscale.com/download on Windows, App Store, Google Play), sign in with
+the same account, and turn on MagicDNS in the admin console. Then type a
+device's `100.x.y.z` address or MagicDNS name (`macbook.<tailnet>.ts.net`) when
+pairing, or add it to an already paired device by pairing again. Bonjour does
+not cross Tailscale; the stored address is used instead.
+
+## How it works
+
+### Nodes
 
 Every device is a node. A node takes voice or text and runs tasks.
 
@@ -34,7 +95,7 @@ Every node has:
 - Desktops also have a TLS key pair (ECDSA P-256, self-signed certificate). Its
   **pin** is the lowercase hex SHA-256 of the certificate's DER bytes.
 
-## Transport
+### Transport
 
 - HTTPS on TCP port **8767** (the brain uses 8765, the older iPhone bridge 8766).
   TLS 1.2 or newer. Every request is `POST /v1/link/<op>` with a JSON body of at
@@ -53,7 +114,11 @@ Every node has:
 - The link server runs only while Link is turned on in Settings. It starts with
   the brain and stops with it.
 
-## Discovery on the local network
+Errors: 400 bad request, 401 unknown node or token, 403 address not allowed,
+404 unknown operation or target, 409 busy, offline or conflict, 429 too many
+pairing attempts.
+
+### Discovery on the local network
 
 Same Wi-Fi or LAN is the main path. A desktop with Link on advertises itself
 with Bonjour (mDNS/DNS-SD) as `_flick-link._tcp`:
@@ -80,11 +145,7 @@ still needs the code and every later connection still checks the pinned
 certificate. Typing an IP address or host name works whenever discovery does
 not (guest Wi-Fi with client isolation, VPNs, multicast blocked).
 
-Errors: 400 bad request, 401 unknown node or token, 403 address not allowed,
-404 unknown operation or target, 409 busy, offline or conflict, 429 too many
-pairing attempts.
-
-## Pairing
+### Pairing
 
 A desktop (the *inviter*) shows an invitation: its addresses, its port, and a
 pairing code of 16 characters in Crockford base32 (80 random bits), grouped as
@@ -134,7 +195,7 @@ pins, token hashes, the default target.
 once, and tells the other side (`unpair`) when it is reachable. Revoke on both
 sides if one is offline.
 
-## Operations
+### Operations
 
 | Op | Who calls | Body | Answer |
 |---|---|---|---|
@@ -145,6 +206,7 @@ sides if one is offline.
 | `confirm` | the task's origin | `{id, confirm_id, approved}` | `{ok}` |
 | `inbox` | phones | `{wait}` (≤ 25 s) | `{tasks: [{id, text, origin}], stops: [id or "*"], confirms: [{id, confirm_id, approved}]}` |
 | `report` | phones | `{id, state, notes, confirm, message}` | `{ok}` |
+| `runner/start` | a paired iPhone | `{}` | `{ok}`. Asks the desktop to start this phone's Flick Runner if it isn't running. 409 when more than one iPhone is paired |
 | `unpair` | any | `{}` | `{ok}` |
 
 - `id` is a UUID chosen by the sender. Sending `run` again with the same id
@@ -162,13 +224,13 @@ sides if one is offline.
   The link never changes modes, approves anything by itself, reads screenshots
   or sends raw input.
 
-## Routing
+### Routing
 
 The device you speak to decides where a task runs:
 
 1. A leading or trailing device phrase picks the node: "on my Mac, open
    Chrome", "open Notes on the iPhone", "on Windows, …", "on my phone, …",
-   "on the Android, …", or a node's own name ("on THEEYE, …"). The phrase is
+   "on the Android, …", or a node's own name ("on Studio, …"). The phrase is
    removed from the task.
    - `mac`/`macbook`, `windows`/`pc`, `iphone`, `android`/`pixel`/`galaxy`
      match those kinds.
@@ -192,7 +254,7 @@ on any other device sends `stop {all: true}` to every paired desktop, which
 stops the link tasks it runs and passes the stop to the phones in its inbox (one
 hop, never sent on again).
 
-## Threat model
+### Threat model
 
 Protected:
 
@@ -224,58 +286,3 @@ Not protected:
 Rules the code keeps: no shared global secret, no hardcoded device or account,
 nothing logged that holds a token, code or task text, and refusal rather than a
 fallback when a target is unknown or unreachable.
-
-## Owner steps
-
-### 1. Pair on the same Wi-Fi
-
-Put all four devices on the same Wi-Fi (not a guest network that isolates
-devices).
-
-1. On the Mac: Settings → Link → turn on **Flick Link**, then **Pair new
-   device**. Flick shows a QR code, the pairing code and its addresses. Allow
-   incoming connections if macOS asks (the brain's Python).
-2. On Windows (no Settings page yet; use the brain's command line while Flick
-   runs). In a terminal, from the Flick install folder:
-
-       brain\python\python.exe -m flick.link nearby
-       brain\python\python.exe -m flick.link join <Mac address> <CODE>
-
-   `nearby` lists the Mac's address; or use the Mac's Wi-Fi address from its
-   Link page. Mac and Windows are now paired both ways. Allow Flick on
-   **private** networks if Windows Firewall asks. `invite` opens an invitation
-   on Windows, `status` lists paired devices, `remove <id>` forgets one and
-   `default <id>|local` sets the default target. The same commands work on the
-   Mac (`.venv/bin/python -m flick.link …` in `desktop/`).
-3. On the iPhone: Flick → Settings → Link → **Pair with a computer**. Allow
-   Local Network access when iOS asks. Pick the Mac under Nearby, or scan the QR
-   code with the Camera app, or type the address; then type the code.
-4. On Android: Flick → Settings → Link → **Pair with a computer**, the same way.
-5. Pair each phone with Windows too (a new invitation on Windows) if you want
-   to reach it when the Mac is off.
-6. Choose a **default target** on each device, or leave it on "This device".
-
-Each invitation pairs one device. Open a new one for the next device.
-
-### 2. Use it
-
-- Speak to any device: "On my Mac, open Chrome". "On the iPhone, open Notes and
-  search for groceries". "On Windows, open Notepad". "Open Maps on my phone".
-- Say "stop" on any device to stop it.
-- Phones run tasks only while Flick is on (its listening session on iPhone, the
-  bubble on Android). A task sent to a phone that is off is refused as offline.
-
-### 3. Remove a device
-
-Settings → Link → Paired devices → the device → **Remove**. Do it on both
-devices if one is offline.
-
-### Later: Tailscale (away from home)
-
-Link works on any address the devices can reach, so Tailscale needs no change
-in Flick. When you can sign in: install Tailscale on each device (Mac App
-Store, tailscale.com/download on Windows, App Store, Google Play), sign in with
-the same account, and turn on MagicDNS in the admin console. Then type a
-device's `100.x.y.z` address or MagicDNS name (`macbook.<tailnet>.ts.net`) when
-pairing, or add it to an already paired device by pairing again. Bonjour does
-not cross Tailscale; the stored address is used instead.

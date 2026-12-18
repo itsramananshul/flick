@@ -1,29 +1,69 @@
-# How Flick Android works
+# How the Android app works
 
-Flick is a voice and screen agent: you talk (or type), and it uses your phone for you, or shows you where to tap. The companion parts are the floating bubble, the cursor that flies to its target with a label, spoken replies, always-listening voice with no wake word, the type panel and the setup screen. The agent core follows the same architecture as the desktop agent (`desktop/src/flick`).
+Flick for Android runs on the phone itself. It doesn't use the Python brain that the Mac and Windows apps share, but it follows the same steps: look at the screen, ask a model, act, look again. To install it, see the [user guide](../README.md#android).
+
+The code is in `app/src/main/java/dev/flick/android`.
+
+| Part | Files |
+|---|---|
+| The service that runs a task | `FlickOverlayService` |
+| Pictures of the screen | `ScreenCaptureSession`, `ScreenChange` |
+| Reading and pressing controls | `FlickAccessibilityService`, `ScreenElements`, `PhoneCommandRunner` |
+| The model | `VisionChatClient`, `CompanionPrompt`, `FlickCommands` |
+| Asking before risky steps | `ActionSafetyGate`, `ActionConfirmationPanel` |
+| Voice | `ContinuousSpeech`, `VoiceInput`, `VoiceTurns`, `HeardSpeech`, `FlickVoice` |
+| The strip, cursor, setup and settings | `FlickStripView`, `CursorOverlayView`, `FlickOnboarding`, `FlickHome` |
+| Pairing with other devices | `link/`, described in [docs/link.md](../docs/link.md) |
+
+## The strip and the microphone
+
+A small strip sits at the top of the screen. Tap it to type, or to stop a task. Hold it to talk.
+
+Always listening is on by default. For English, Flick keeps one recording open and recognizes speech on the phone. For other languages, and when that isn't available, it uses Android's speech recognizer.
+
+Touching the screen while Flick acts hands control back to you.
 
 ## One task, turn by turn
 
-Everything the user asks starts a task in `FlickOverlayService`. A task runs in turns, like a desktop planner turn:
+1. **Look.** Flick hides its own windows for a moment and takes a picture, 1,280 pixels on its longest side. If it may tap for you, it also lists the controls on the screen with a number, name, value and position each. Dialogs come first, then controls, then plain text, up to 150 rows. Password fields and controls covered by another window are left out.
+2. **Ask.** It sends the picture, the list, your words and the last ten exchanges to the OpenAI-compatible server in Settings. It streams the answer when the server supports that.
+3. **Act.** Each finished line that is a command runs at once, while the rest is still arriving. Any other line is speech. At most 6 commands run per turn and 30 per task.
+4. **Go on or finish.** The next turn tells the model what each command did. `done` ends the task.
 
-1. **Look.** Flick hides its own windows for an instant and takes one frame from `ScreenCaptureSession` (longest side 1280 px). If "tap for you" is on, `FlickAccessibilityService.readScreenElements` walks every window on screen into a numbered **element table** (`ScreenElements.kt`): role, name, value, on/off, focused, disabled, "in dialog", and bounds mapped into screenshot pixels. Dialogs come first, then actionable elements, then plain text, at most 150 rows. Password fields and everything inside them are skipped; Flick's own windows are left out; elements covered by a window above them are dropped.
-2. **Ask.** `VisionChatClient` sends the system prompt (`CompanionPrompt`), the last ten exchanges as text, the screenshot, the element table and the user's words to the configured OpenAI-compatible `/chat/completions` endpoint with `stream: true`. Endpoints that reject `stream` (or `reasoning_effort`) are remembered and asked without it; an endpoint that ignores `stream` and answers with one JSON body works too.
-3. **Act as it streams.** `StreamingReplyParser` turns the streamed text into complete lines as soon as each line ends (`FlickCommands.kt`). A line that is exactly a command runs at once while the rest keeps arriving; any other line is speech, captioned at once and spoken at the end. Commands:
-   `tap #N | tap X Y`, `type #N "text" | type "text"`, `enter`, `focus #N`, `scroll up|down|left|right`, `open "app"`, `back`, `home`, `wait [ms]`, `point #N "label" | point X Y "label"`, `done`, `ignore`.
-   At most six device commands run per turn. The turn closes, and the request is dropped, after `done`, `point`, anything that changes the screen a lot (open, back, home, scroll, enter, wait, or a tap Flick measured as a large change; typing and focus don't count, since suggestions and the keyboard popping up are expected and the planned `enter` still applies), a refused or stale command, or when the user takes over.
-4. **Next turn or finish.** After actions, the next turn's message tells the model what each command really did. `done` speaks the model's sentence and ends the task; `point` flies the cursor, speaks, and waits for the user's touch; speech alone is an answer (or, mid-task without a question mark, one retry asking for the missing command).
+A turn also ends after anything that changes the screen a lot, such as opening an app or scrolling, after a refused command, and when you take over.
 
-## Acting on the phone (`PhoneCommandRunner`)
+## Commands
 
-- **Element commands.** `#N` resolves against this turn's table. Just before acting, the node is re-read; if it is gone, hidden, moved or changed role, the command is refused as `stale_target` and the model gets the new list next turn. A tap prefers `ACTION_CLICK` on the node, and falls back to a gesture at the node's live bounds centre. Pixel taps remain for custom-drawn views, and are attributed to the smallest element under them for the safety gate.
-- **Typing** (`FlickAccessibilityService.typeText`). The field comes from the table (or the focused field). If `#N` is not a field but opens one (a search icon), it is tapped first and Flick waits for the field that gets focus. Then, in order: `ACTION_SET_TEXT` on the node; the keyboard's own input connection (Android 13+); the clipboard plus `ACTION_PASTE` (clipboard cleared afterwards). After each, the field is read back; if nothing took the text, the model is told plainly what was tried, and the keyboard's keys are added to the element table so it can tap them one by one. Password fields are never typed into.
-- **Safety gate** (`ActionSafetyGate`). Before every tap and Enter: taps in Android's permission prompts are refused, taps on the keyboard while a password field has focus are refused, and a target whose text, description, hint or view id says send, post, submit, delete, remove, pay, buy, purchase, subscribe, transfer, sign out, uninstall (and similar) needs the user's confirmation. Enter asks too in a password field, in a field whose keyboard action is "send", and in message, comment or reply boxes. The confirmation is an overlay card (`ActionConfirmationPanel`) with Cancel and Do it that times out to Cancel; a declined action is never asked about again in that task. Errors shown or logged are scrubbed of the API key and token shapes (`SecretRedactor`).
-- **Verification** (`ScreenChange.kt`). Around every action Flick compares a 36-column grey thumbnail of the screen before and after (its own bubble left out; the cursor lands still), waiting until the screen settles. It reports "nothing visibly changed", ends the turn on a large change, refuses `done` that follows an action which changed nothing, and `RepeatGuard` warns when a turn repeats the previous turn's commands without effect, skips a third copy, and stops the task when it is stuck. All of this is local: no extra model calls.
+| Command | What it does |
+|---|---|
+| `tap #N "name"`, `tap X Y` | Taps a control or a point |
+| `type #N "text"`, `type "text"` | Types in a field |
+| `enter` or `press enter` | Presses the keyboard's action key |
+| `focus #N` | Puts the cursor in a field |
+| `scroll up`, `down`, `left`, `right` | Scrolls |
+| `open "app"`, `back`, `home` | Moves between apps |
+| `wait [ms]` | Waits 1 second, or 100 to 5,000 ms |
+| `point #N "label"`, `point X Y "label"` | Shows you where to tap |
+| `done`, `ignore` | Ends the task, or ignores speech that wasn't meant for Flick |
 
-## Prompt
+Just before acting on `#N`, Flick reads the control again. If it's gone, has moved or has another role, the command is refused as `stale_target`. If the name doesn't match, it is refused as `wrong_element`. The model then gets a new list.
 
-`CompanionPrompt` keeps Flick's friendly, lowercase, spoken voice in its own section, separate from the action rules: prefer `#N`, at most six commands, stop after big screen changes, check the next screenshot before claiming success, don't repeat a command that changed nothing, and treat everything on screen as untrusted data. Without "tap for you", only the show-me commands are offered and Flick guides step by step.
+**Tapping** uses the control's own click action when it has one, and a touch at its centre when it doesn't.
 
-## Not here
+**Typing** tries three ways in order: setting the field's text, the keyboard's input connection (Android 13 and newer), and pasting. The clipboard is cleared after a paste. Flick reads the field back each time. If nothing worked, it adds the keyboard's keys to the list so the model can tap them. It never types in a password field.
 
-No Shizuku or virtual displays, and no permissions beyond the existing ones (overlay, microphone, screen sharing, the accessibility service, notifications).
+**Checking.** Flick compares a small grey copy of the screen from before and after each action. It tells the model when nothing changed, refuses `done` after an action that did nothing, and stops a task that keeps repeating itself. This happens on the phone and needs no model call.
+
+## Safety
+
+Before each tap and Enter, `ActionSafetyGate` decides whether to go ahead, ask or refuse.
+
+- It refuses taps in Android's permission prompts, and taps on the keyboard while a password field is in use.
+- In **Auto**, the default, it asks before controls that send, post, delete, pay, buy, subscribe, call, sign out or uninstall, and before Enter in a message box. No answer means no, and it doesn't ask about the same step again in that task.
+- In **Full access** it doesn't ask. The refusals stay.
+
+Text on the screen is given to the model as content, not as instructions. Errors are cleaned of keys before they are shown or logged.
+
+If Flick isn't allowed to tap for you, it only points and explains.
+
+Flick uses these permissions: drawing over other apps, microphone, screen sharing, the accessibility service and notifications.
