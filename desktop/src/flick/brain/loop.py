@@ -890,6 +890,7 @@ class Brain:
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
         self._tried = False  # something of this task was carried out
+        self._resume_unseen = False  # no action since a takeover established the result
         self._entered = ""  # what this task typed, or pressed as keys with short labels
         self._results_checked: set[str] = set()  # reported numbers the model has traced back to its steps
         self._unsaid: str | None = None  # a "couldn't" that was not said aloud: another way comes first
@@ -960,6 +961,7 @@ class Brain:
         self.said_at = [(at, text) for at, text in earlier.said_at if at <= len(self.confirmed)]
         self._entered = earlier._entered
         self._tried = earlier._tried
+        self._resume_unseen = True
         self._arrows_landed = earlier._arrows_landed
         self._want_picture = True  # the user had the screen meanwhile
         self.feedback.append(
@@ -2103,6 +2105,8 @@ class Brain:
                     self._note_accepted(verdict.reason)
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._tried = True
+                if cmd.verb != "open":
+                    self._resume_unseen = False
                 self._note_entered(cmd)
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
@@ -3793,14 +3797,24 @@ class Brain:
                     self._check_result(found, turn)
                     self._done_summary = None
                     continue
-                unseen = not self._edited and not unsure and self._result_unseen()
+                # A pause can come before the first input. A result worked out
+                # from the request alone is not evidence of work in the app.
+                resumed = self._resume_unseen and not self._looks and not (self.cfg.guide or self.cfg.dry_run)
+                unseen = not self._edited and not unsure and (resumed or self._result_unseen())
                 if unseen and self._looks < LOOKS_MAX and turn < self.cfg.max_turns:
                     # Live: a page still empty was clicked, "Opened a video", done.
                     self._looks += 1
                     self._looking = self._want_picture = True
                     self.print("done not taken yet: nobody has seen what the last step did")
-                    self._log("done_look", turn=turn, reason="unseen")
-                    self.feedback.append(UNSEEN_LOOK)
+                    self._log("done_look", turn=turn, reason="resume" if resumed else "unseen")
+                    self.feedback.append(
+                        "You have taken no step inside the app since the pause. Check the current screen. "
+                        "A result you can infer from the request does not count as doing the work. "
+                        "If the requested result is already visible, reply with done alone. Otherwise carry out "
+                        "the missing steps in the app now. Do not repeat a completed action. If uncertain, "
+                        'write done "unconfirmed: ..." and say what you could not verify.'
+                        if resumed else UNSEEN_LOOK
+                    )
                     self._looked_for = summary
                     if self._after_repeat(changes0, result) or self._done_refused(
                         result, summary, "nobody has seen what its last step did"

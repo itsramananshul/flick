@@ -276,3 +276,35 @@ def test_the_look_names_its_two_pictures():
     provider.stream = watched
     asyncio.run(brain.run("draw a line"))
     assert seen == [[""], ["the screen as it is now", "the screen before your first change"]]
+
+
+def test_resume_checks_the_screen_before_accepting_a_result_without_action():
+    earlier, _ = live([])
+    earlier.confirmed = ['open "Fixture" (ok)']
+    brain, provider = live(['wait 100\n', 'done "The total is 87."\n', 'press x\n', 'done "Entered it."\n'], early_done_threshold=None)
+    brain.carries_on(earlier)
+    result = asyncio.run(brain.run("Work out the total in the app"))
+    assert (result.status, result.summary) == ("done", "Entered it.")
+    assert provider.calls[2]["images"] == 1
+    assert "since the pause" in provider.calls[2]["messages"][1].content
+
+
+def test_resume_can_confirm_work_already_visible_without_repeating_it():
+    earlier, _ = live([])
+    earlier.confirmed = ['press #7 "Save" (ok)']
+    brain, provider = live(['done "Saved."\n', 'done "Already saved."\n'])
+    brain.carries_on(earlier)
+    result = asyncio.run(brain.run("Save the document"))
+    assert (result.status, result.summary) == ("done", "Already saved.")
+    assert len(provider.calls) == 2
+
+
+def test_resume_after_acting_and_an_ordinary_answer_need_no_extra_turn():
+    earlier, _ = live([])
+    brain, provider = live(['press x\ndone "Entered it."\n'])
+    brain.carries_on(earlier)
+    assert asyncio.run(brain.run("Press x")).status == "done"
+    assert len(provider.calls) == 1
+    brain, provider = live(['done "The title is Spring."\n'])
+    assert asyncio.run(brain.run("Read the title")).status == "done"
+    assert len(provider.calls) == 1
