@@ -227,6 +227,13 @@ private func record(_ state: String, run: String) -> TaskRecord {
     TestHome.use(bundle: URL(fileURLWithPath: "/Applications/Flick.app"), environment: ["FLICK_TEST_HOME": "/tmp/none"])
     TestHome.use(bundle: URL(fileURLWithPath: "/x/desktop/app/build.noindex/Flick.app"), environment: [:])
     #expect(HistoryStore.folder == before && AppLog.file.path.hasSuffix(".flick/logs/flick-app.log"))
+    #expect(getenv("FLICK_CONTROL_DIR") == nil, "a refused test home tells the brain nothing")
+}
+
+/// A test copy's brain left control-8791.sock in the user's ~/.flick.
+@Test func aTestCopysBrainKeepsItsControlSocketInTheTestHome() {
+    let env = TestHome.brainEnvironment(home: URL(fileURLWithPath: "/tmp/home"))
+    #expect(env == ["FLICK_CONTROL_DIR": "/tmp/home/brain"])
 }
 
 // MARK: - how often, and what a newer version does to one that waits

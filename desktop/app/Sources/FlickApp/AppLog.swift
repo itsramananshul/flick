@@ -22,8 +22,8 @@ enum AppLog {
 }
 
 /// `FLICK_TEST_HOME=DIR`, only for a copy built in the repository: settings
-/// (the `dev.flick.desktop.test` domain), history, memory and the log are the
-/// test's own. Such a copy has the installed Flick's bundle id, and a task
+/// (the `dev.flick.desktop.test` domain), history, memory, the log and its
+/// brain's control socket are the test's own. Such a copy has the installed Flick's bundle id, and a task
 /// cut off in a test once stayed "running" in the user's history.
 enum TestHome {
     static let suite = "dev.flick.desktop.test"
@@ -37,5 +37,13 @@ enum TestHome {
         AppState.memoryDirectory = home
         HistoryStore.folder = home
         AppLog.file = home.appendingPathComponent("flick-app.log")
+        // The brain this copy starts inherits these (a value already set wins).
+        for (name, value) in brainEnvironment(home: home) { setenv(name, value, 0) }
+    }
+
+    /// What the test copy's brain is told: its control socket is in the test
+    /// home, not in the user's ~/.flick beside the installed Flick's.
+    static func brainEnvironment(home: URL) -> [String: String] {
+        ["FLICK_CONTROL_DIR": home.appendingPathComponent("brain").path]
     }
 }

@@ -1,6 +1,7 @@
 """WebSocket sessions and an owner-only local control channel.
 
-POSIX uses a unix socket in ~/.flick (0700). Windows has no asyncio unix
+POSIX uses a unix socket in ~/.flick (0700), or in FLICK_CONTROL_DIR when
+the brain was started with one (control_dir). Windows has no asyncio unix
 server, so there the control channel is a loopback TCP port; its port and a
 random per-run token go to ~/.flick/control-<port>.json, protected by the
 user profile's ACLs, and every request must carry that token.
@@ -29,11 +30,38 @@ from .dispatch import DryRunOnly, MissingKey
 from .session import WARM_VENDORS, Session
 
 
+# The longest path a unix socket takes is 104 bytes on macOS (sun_path).
+SOCKET_PATH_MAX = 100
+
+
+def control_dir():
+    """Where the control channel's file is: ~/.flick, or the folder named by
+    FLICK_CONTROL_DIR. Whoever starts the brain sets that: a test copy of the
+    app (FLICK_TEST_HOME) does, so that its socket is not in the user's
+    ~/.flick beside the installed Flick's. The same checks apply to it.
+
+    A folder too deep for a unix socket's path is replaced by one in the
+    temporary folder, named after it, so every process told the same
+    FLICK_CONTROL_DIR finds the same socket.
+    """
+    named = os.environ.get("FLICK_CONTROL_DIR", "").strip()
+    if not named:
+        return Path.home() / ".flick"
+    directory = Path(named).expanduser()
+    if not directory.is_absolute():
+        raise ValueError("FLICK_CONTROL_DIR must be an absolute path")
+    if sys.platform != "win32" and len(os.fsencode(str(directory / "control-65535.sock"))) > SOCKET_PATH_MAX:
+        tag = hashlib.sha256(os.fsencode(str(directory))).hexdigest()[:12]
+        directory = Path(tempfile.gettempdir()) / f"flick-control-{tag}"
+    return directory
+
+
 def socket_path(port):
-    directory = Path.home() / ".flick"
+    directory = control_dir()
     if sys.platform == "win32":
         directory.mkdir(parents=True, exist_ok=True)
         return directory / f"control-{port}.json"
+    directory.parent.mkdir(parents=True, exist_ok=True)
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.stat()
     if info.st_uid == os.getuid() and info.st_mode & 0o077 and not info.st_mode & 0o022:
@@ -42,7 +70,7 @@ def socket_path(port):
         directory.chmod(0o700)
         info = directory.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError("~/.flick must be private (0700)")
+        raise PermissionError(f"{'~/.flick' if directory == Path.home() / '.flick' else directory} must be private (0700)")
     return directory / f"control-{port}.sock"
 
 
