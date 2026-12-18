@@ -490,6 +490,40 @@ def test_said_over_a_task_by_rule(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+def test_typed_after_that_joins_the_queue_like_the_spoken_one(monkeypatch):
+    """Found on Windows: typed over a running task, "after that, open Mail"
+    was folded into that task and never queued."""
+
+    async def run(mic_on):
+        session, events, started = talking(monkeypatch)
+        if not mic_on:
+            session.capabilities = set(session.capabilities) - {"talk.continuous"}
+        joined = []
+        task = run_task(session, follow_up=lambda text, kind="latest": joined.append(text))
+        job = session.job
+        try:
+            await session.take_over("After that, open Mail.")
+            queued = [t for t in session.tasks.list() if t.status == "queued"]
+            assert [t.title for t in queued] == ["open Mail"] and session.later == [queued[0].id]
+            assert joined == [] and not session.sentence, "not folded into the running task, not held as a new one"
+            assert not job.done() and session.current == task.id and started == []
+        finally:
+            job.cancel()
+            await session.close()
+
+    async def idle():
+        session, events, started = talking(monkeypatch)
+        try:
+            await session.take_over("After that, open Mail.")
+            assert started == ["open Mail"] and session.later == [], "nothing runs: it is the request itself"
+        finally:
+            await session.close()
+
+    for mic_on in (True, False):
+        asyncio.run(asyncio.wait_for(run(mic_on), 5))
+    asyncio.run(asyncio.wait_for(idle(), 5))
+
+
 class Decider:
     """The model that sorts: answers `reply` after `delay` seconds."""
 

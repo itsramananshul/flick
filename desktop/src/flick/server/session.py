@@ -1373,12 +1373,20 @@ class Session:
         once when the turn is free; over a running task, the same as always
         listening (hear): an answer to a confirmation, a new instruction that
         replaces the task (or ends "keep scrolling"), else an addition folded
-        into it. Live, both were refused with "busy" instead. The user has
-        finished (key released, Return pressed), so nothing waits for more."""
+        into it, and "after that, ..." joins the queue. Live, both were refused
+        with "busy" instead. The user has finished (key released, Return
+        pressed), so nothing waits for more."""
         if self.answer_confirm(text):
             return
+        # "after that, open Mail", typed: queued like the spoken one, and with
+        # nothing running it is the request without those words.
+        later = talk.sort_busy(text)
+        later = later.text if later.kind == "later" else None
         if not self.turn_busy() and not self.sentence:
-            await self.start(text, user=True)
+            await self.start(later or text, user=True)
+            return
+        if later is not None and not self.asking:
+            await self.queue_later(later)
             return
         await self.hear(text, ended=time.monotonic() - HOLD_DONE_S)
 
