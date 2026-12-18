@@ -63,6 +63,40 @@ pub trait Accessibility {
     fn read_back(&mut self, _target: TargetBinding, _typed: &str) -> Option<String> {
         None
     }
+    /// After a whole-screen `type #N`: the value of the field that has the
+    /// keyboard now, whatever app it is in, read back once it holds `typed`
+    /// or a short wait ran out. None as for `read_back`.
+    fn read_back_focused(&mut self, _typed: &str) -> Option<String> {
+        None
+    }
+    /// Before a whole-screen click on an element of `layer` (None: the
+    /// window in front): what is at that global point now. Windows: UI
+    /// Automation's ElementFromPoint and its process, not window rectangles,
+    /// so a see-through window is never taken for a cover. The default
+    /// trusts the point.
+    fn hit(&mut self, _layer: Option<&str>, _point: (f64, f64)) -> Result<Hit, String> {
+        Ok(Hit::Target)
+    }
+    /// A whole-screen element acted on without the pointer, for when
+    /// Flick's own window is over it: the click would land on Flick. Only
+    /// `Press` and `Focus`. Returns the `observed.via` value.
+    fn act_screen(&mut self, _element: &AxElement, _action: &AxAction) -> Result<&'static str, String> {
+        Err("covered_target".into())
+    }
+}
+
+/// What a whole-screen click would land on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hit {
+    /// The element's own app (or the taskbar, for a taskbar element).
+    #[default]
+    Target,
+    /// One of Flick's own windows that takes clicks (the strip's pill, the
+    /// question card). Never a cover, and never clicked: the element is
+    /// acted on another way.
+    Own,
+    /// Another app's window covers the point.
+    Other,
 }
 
 pub trait Input {

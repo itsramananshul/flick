@@ -3,8 +3,8 @@
 //! a cache request scoped to the target's top-level windows) and hands them
 //! here, so the mapping and the privacy rules are tested on any OS.
 
-use flick_client_core::backend::AxAction;
-use flick_client_core::privacy::{AxNode, TargetBinding};
+use flick_client_core::backend::{AxAction, Hit};
+use flick_client_core::privacy::{AxNode, TASKBAR_LAYER, TargetBinding};
 use flick_client_core::protocol::AxElement;
 
 /// UIA_*ControlTypeId values.
@@ -65,7 +65,11 @@ pub mod property {
     pub const IS_PASSWORD: i32 = 30019;
     pub const HAS_KEYBOARD_FOCUS: i32 = 30008;
 
-    pub const CACHED: [i32; 9] = [
+    /// SelectionItemPattern.IsSelected and TogglePattern.ToggleState.
+    pub const IS_SELECTED: i32 = 30079;
+    pub const TOGGLE_STATE: i32 = 30086;
+
+    pub const CACHED: [i32; 11] = [
         BOUNDING_RECTANGLE,
         PROCESS_ID,
         CONTROL_TYPE,
@@ -75,7 +79,23 @@ pub mod property {
         HELP_TEXT,
         IS_PASSWORD,
         HAS_KEYBOARD_FOCUS,
+        IS_SELECTED,
+        TOGGLE_STATE,
     ];
+
+    /// The patterns cached with them: SelectionItem and Toggle.
+    pub const SELECTION_ITEM_PATTERN: i32 = 10010;
+    pub const TOGGLE_PATTERN: i32 = 10015;
+    pub const CACHED_PATTERNS: [i32; 2] = [SELECTION_ITEM_PATTERN, TOGGLE_PATTERN];
+}
+
+/// TogglePattern.ToggleState to on or off; indeterminate is neither.
+pub fn toggle_on(state: i32) -> Option<bool> {
+    match state {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 /// Longest field value put in an element table.
@@ -138,6 +158,10 @@ pub struct UiaElement {
     pub is_password: bool,
     /// UIA_HasKeyboardFocusPropertyId.
     pub has_focus: bool,
+    /// SelectionItemPattern.IsSelected: a selected tab, list item or radio button.
+    pub selected: bool,
+    /// TogglePattern.ToggleState: a checkbox or toggle button on or off.
+    pub on: Option<bool>,
     pub process_id: u32,
     /// BoundingRectangle mapped to frame pixels by the backend.
     pub rect: [i64; 4],
@@ -163,10 +187,8 @@ pub fn to_ax(e: &UiaElement, start_time: &dyn Fn(u32) -> Option<u64>) -> AxNode 
         // Only a text control says it has the keyboard: a focused button or
         // list is not where typing goes.
         focused: e.has_focus && matches!(e.control_type, control::EDIT | control::COMBO_BOX | control::DOCUMENT),
-        // Not read yet: SelectionItemPattern.IsSelected and
-        // TogglePattern.ToggleState (docs/element-first.md).
-        selected: false,
-        on: None,
+        selected: e.selected,
+        on: e.on,
         secure: e.is_password,
         owner: start_time(e.process_id).map(|start_time| TargetBinding {
             pid: e.process_id,
@@ -204,13 +226,33 @@ pub fn locate<'a>(
     start_time: &dyn Fn(u32) -> Option<u64>,
     target: TargetBinding,
 ) -> Option<&'a UiaElement> {
+    locate_where(roots, el, start_time, &|e| {
+        start_time(e.process_id) == Some(target.start_time) && e.process_id == target.pid
+    })
+}
+
+/// `locate` in a whole-screen read, where no one app is bound.
+pub fn locate_any<'a>(
+    roots: &'a [UiaElement],
+    el: &AxElement,
+    start_time: &dyn Fn(u32) -> Option<u64>,
+) -> Option<&'a UiaElement> {
+    locate_where(roots, el, start_time, &|_| true)
+}
+
+fn locate_where<'a>(
+    roots: &'a [UiaElement],
+    el: &AxElement,
+    start_time: &dyn Fn(u32) -> Option<u64>,
+    keep: &dyn Fn(&UiaElement) -> bool,
+) -> Option<&'a UiaElement> {
     fn walk<'a>(
         e: &'a UiaElement,
         el: &AxElement,
         start_time: &dyn Fn(u32) -> Option<u64>,
-        target: TargetBinding,
+        keep: &dyn Fn(&UiaElement) -> bool,
     ) -> Option<&'a UiaElement> {
-        if e.is_password || start_time(e.process_id) != Some(target.start_time) || e.process_id != target.pid {
+        if e.is_password || !keep(e) {
             return None;
         }
         let n = to_ax(
@@ -231,9 +273,46 @@ pub fn locate<'a>(
         {
             return Some(e);
         }
-        e.children.iter().find_map(|c| walk(c, el, start_time, target))
+        e.children.iter().find_map(|c| walk(c, el, start_time, keep))
     }
-    roots.iter().find_map(|r| walk(r, el, start_time, target))
+    roots.iter().find_map(|r| walk(r, el, start_time, keep))
+}
+
+/// Every process in a read subtree (a Store app's frame host and the app,
+/// a browser's processes), each once.
+pub fn processes(e: &UiaElement, out: &mut Vec<u32>) {
+    if !out.contains(&e.process_id) {
+        out.push(e.process_id);
+    }
+    for c in &e.children {
+        processes(c, out);
+    }
+}
+
+/// The processes a whole-screen click on an element of `layer` may land
+/// on: the taskbar's for a taskbar element, else those of the app in front
+/// (its window and the menus it shows above it).
+pub fn hit_processes(parts: &[(Option<&str>, Vec<u32>)], layer: Option<&str>) -> Vec<u32> {
+    let taskbar = layer == Some(TASKBAR_LAYER);
+    parts
+        .iter()
+        .filter(|(l, _)| (*l == Some(TASKBAR_LAYER)) == taskbar)
+        .flat_map(|(_, p)| p.iter().copied())
+        .collect()
+}
+
+/// What a whole-screen click lands on. `flick`: the top-level window under
+/// the point is one of Flick's own that takes clicks (a see-through one is
+/// skipped by the hit test and never found). `pid`: the process of the
+/// element UI Automation finds at the point.
+pub fn classify_hit(flick: bool, pid: Option<u32>, target: &[u32]) -> Hit {
+    if flick {
+        return Hit::Own;
+    }
+    match pid {
+        Some(p) if target.contains(&p) => Hit::Target,
+        _ => Hit::Other,
+    }
 }
 
 /// What the backend does through UI Automation for one action.
@@ -290,6 +369,75 @@ pub fn plan_act(e: &UiaElement, action: &AxAction) -> Result<UiaAct, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_and_on_off_states_reach_the_table_node() {
+        assert_eq!(
+            (toggle_on(0), toggle_on(1), toggle_on(2)),
+            (Some(false), Some(true), None)
+        );
+        let e = UiaElement {
+            control_type: control::CHECK_BOX,
+            on: Some(true),
+            selected: true,
+            ..Default::default()
+        };
+        let n = to_ax(&e, &|_| None);
+        assert_eq!((n.on, n.selected), (Some(true), true));
+        let n = to_ax(&UiaElement::default(), &|_| None);
+        assert_eq!((n.on, n.selected), (None, false));
+    }
+
+    #[test]
+    fn a_whole_screen_click_lands_on_its_app_on_flick_or_on_a_cover() {
+        let parts = [
+            (Some(TASKBAR_LAYER), vec![10]),
+            (Some("menu"), vec![20]),
+            (None, vec![20, 21]),
+        ];
+        let front = hit_processes(&parts, None);
+        assert_eq!(front, [20, 20, 21]);
+        assert_eq!(hit_processes(&parts, Some("menu")), front);
+        assert_eq!(hit_processes(&parts, Some(TASKBAR_LAYER)), [10]);
+        assert_eq!(classify_hit(false, Some(21), &front), Hit::Target);
+        // Explorer under a front-window element: another window covers it.
+        assert_eq!(classify_hit(false, Some(10), &front), Hit::Other);
+        assert_eq!(classify_hit(false, None, &front), Hit::Other);
+        // Flick's pill over the element: its own, never a cover, never clicked.
+        assert_eq!(classify_hit(true, Some(99), &front), Hit::Own);
+        assert_eq!(classify_hit(true, Some(21), &front), Hit::Own);
+    }
+
+    #[test]
+    fn locate_any_finds_an_element_of_any_app_but_never_a_password_field() {
+        let leaf = |pid, name: &str, password| UiaElement {
+            control_type: control::BUTTON,
+            name: name.into(),
+            process_id: pid,
+            is_password: password,
+            is_enabled: true,
+            rect: [10, 10, 20, 20],
+            ..Default::default()
+        };
+        let roots = [UiaElement {
+            process_id: 7,
+            children: vec![leaf(8, "OK", false), leaf(8, "Secret", true)],
+            ..Default::default()
+        }];
+        let start = |_| Some(1);
+        let el = |name: &str| AxElement {
+            n: Some(1),
+            role: "button".into(),
+            title: Some(name.into()),
+            x: 10,
+            y: 10,
+            w: 20,
+            h: 20,
+            ..Default::default()
+        };
+        assert_eq!(locate_any(&roots, &el("OK"), &start).map(|e| e.process_id), Some(8));
+        assert!(locate_any(&roots, &el("Secret"), &start).is_none());
+    }
     use flick_client_core::privacy::element_table;
 
     #[test]

@@ -226,6 +226,8 @@ pub struct Plan {
     /// Open the microphone for the whole session.
     pub voice: bool,
     pub first: Option<String>,
+    /// false: no whole-screen element table (`--screen-elements off`).
+    pub screen_elements: bool,
 }
 
 /// A session ends on its own this long after the last task finished with
@@ -271,6 +273,7 @@ impl Plan {
         let mut cfg = ClientConfig::new(CLIENT_NAME);
         cfg.mode = self.mode;
         cfg.confirmations = !self.settings.full_access;
+        cfg.screen_elements = self.screen_elements;
         cfg.owner = Some(Owner {
             token: self.token.clone(),
             nonce: random_hex(24),

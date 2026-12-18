@@ -1747,7 +1747,7 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
-        if cmd.verb == "type" and res.error is None and res.field_value is not None:
+        if cmd.verb in ("type", "el_type") and res.error is None and res.field_value is not None:
             self.feedback.append(typed_read_back(cmd.args["text"], res.field_value))
         if res.error and cmd.verb == "quit" and res.error.startswith("quit_blocked"):
             # The app asked something before quitting (unsaved changes): it

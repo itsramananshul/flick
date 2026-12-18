@@ -10,6 +10,8 @@
 //! `--mode drive|guide` (Drive, the default: Flick acts in the foreground
 //! with the mouse and keyboard; Guide only points), `--private APP`, `--no-voice`,
 //! `--exit-when-done`, `--capturable` (screenshots can see Flick's windows),
+//! `--screen-elements off` (a whole-screen session sends no element table,
+//! screenshot only, to compare),
 //! `--demo SCENE` (one island state on screen, no brain), `--settings`,
 //! `--setup` (first-run setup again), `--render DIR` (every still as PNG
 //! files, drawn offscreen: no window opens).
@@ -67,6 +69,8 @@ struct Args {
     private: Option<String>,
     no_voice: bool,
     exit_when_done: bool,
+    /// `--screen-elements off`: no whole-screen element table.
+    no_screen_elements: bool,
     settings: bool,
     setup: bool,
     render: Option<String>,
@@ -94,6 +98,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--private" => a.private = Some(value()?),
             "--no-voice" => a.no_voice = true,
             "--exit-when-done" => a.exit_when_done = true,
+            "--screen-elements" => {
+                a.no_screen_elements = match value()?.as_str() {
+                    "on" => false,
+                    "off" => true,
+                    _ => return Err("--screen-elements is on or off".into()),
+                }
+            }
             "--settings" => a.settings = true,
             "--setup" => a.setup = true,
             "--render" => a.render = Some(value()?),
@@ -402,6 +413,7 @@ impl App {
             token: brain.token().to_string(),
             voice,
             first,
+            screen_elements: !self.args.no_screen_elements,
         };
         log(&format!(
             "session: mode {:?}, private {:?}, voice {voice}, full access {}",
@@ -961,6 +973,10 @@ mod tests {
         assert!(parse(&s(&["--mode", "dry-run"])).is_err());
         assert_eq!(a.private.as_deref(), Some("notepad"));
         assert!(a.no_voice);
+        assert!(!a.no_screen_elements);
+        assert!(parse(&s(&["--screen-elements", "off"])).unwrap().no_screen_elements);
+        assert!(!parse(&s(&["--screen-elements", "on"])).unwrap().no_screen_elements);
+        assert!(parse(&s(&["--screen-elements", "maybe"])).is_err());
         assert!(parse(&s(&["--nope"])).is_err());
         assert!(parse(&s(&["--task"])).is_err());
     }

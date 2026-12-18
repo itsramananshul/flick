@@ -15,7 +15,7 @@
 
 use std::time::{Duration, Instant};
 
-use flick_client_core::backend::{Accessibility, AxAction};
+use flick_client_core::backend::{Accessibility, AxAction, Hit};
 use flick_client_core::privacy::{AxNode, ScreenPart, TASKBAR_LAYER, TargetBinding};
 use flick_client_core::protocol::AxElement;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -24,13 +24,17 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern, IUIAutomationSelectionItemPattern,
     IUIAutomationTextPattern, IUIAutomationTogglePattern, IUIAutomationValuePattern, TextPatternRangeEndpoint_End,
     TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId,
-    UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId,
-    UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
-    UIA_TextPatternId, UIA_ValuePatternId,
+    UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
+    UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+    UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PATTERN_ID, UIA_PROPERTY_ID,
+    UIA_ProcessIdPropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId, UIA_TextPatternId,
+    UIA_TogglePatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
 };
 
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW, WS_EX_TRANSPARENT, WindowFromPoint,
+};
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -47,7 +51,14 @@ const _: () = {
     assert!(UIA_HelpTextPropertyId.0 == property::HELP_TEXT);
     assert!(UIA_IsPasswordPropertyId.0 == property::IS_PASSWORD);
     assert!(UIA_HasKeyboardFocusPropertyId.0 == property::HAS_KEYBOARD_FOCUS);
+    assert!(UIA_SelectionItemIsSelectedPropertyId.0 == property::IS_SELECTED);
+    assert!(UIA_ToggleToggleStatePropertyId.0 == property::TOGGLE_STATE);
+    assert!(UIA_SelectionItemPatternId.0 == property::SELECTION_ITEM_PATTERN);
+    assert!(UIA_TogglePatternId.0 == property::TOGGLE_PATTERN);
 };
+
+/// The window class of every window Flick's app makes (app::wnd::CLASS).
+const FLICK_CLASS: &str = "FlickWindow";
 
 /// The taskbar's windows: the main one, and one on every other display.
 const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
@@ -71,6 +82,8 @@ pub struct WinAx {
     /// Live elements of the last read, indexed by `UiaElement::handle`.
     store: Vec<IUIAutomationElement>,
     last: Vec<UiaElement>,
+    /// The processes of each part of the last whole-screen read, by layer.
+    parts: Vec<(Option<&'static str>, Vec<u32>)>,
 }
 
 impl WinAx {
@@ -83,6 +96,9 @@ impl WinAx {
             for id in property::CACHED {
                 cache.AddProperty(UIA_PROPERTY_ID(id)).map_err(err("cache property"))?;
             }
+            for id in property::CACHED_PATTERNS {
+                cache.AddPattern(UIA_PATTERN_ID(id)).map_err(err("cache pattern"))?;
+            }
             cache.SetTreeScope(TreeScope_Subtree).map_err(err("tree scope"))?;
             cache
                 .SetTreeFilter(&uia.ControlViewCondition().map_err(err("control view"))?)
@@ -92,6 +108,7 @@ impl WinAx {
                 cache,
                 store: Vec::new(),
                 last: Vec::new(),
+                parts: Vec::new(),
             })
         }
     }
@@ -120,6 +137,15 @@ impl WinAx {
                     (r.right - r.left) as i64,
                     (r.bottom - r.top) as i64,
                 ],
+                selected: e
+                    .GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                    .and_then(|p| p.CachedIsSelected())
+                    .is_ok_and(|b| b.as_bool()),
+                on: e
+                    .GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                    .and_then(|p| p.CachedToggleState())
+                    .ok()
+                    .and_then(|t| uia::toggle_on(t.0)),
                 ..Default::default()
             };
             self.store.push(e.clone());
@@ -170,13 +196,21 @@ impl WinAx {
             return None;
         }
         let h = super::input::focus_window(target).ok()?;
-        // SAFETY: plain UIA reads of a window of the target (focus_window
-        // checked its owner); never a password field.
+        // SAFETY: a plain UIA read of a window of the target (focus_window
+        // checked its owner).
+        let e = unsafe { self.uia.ElementFromHandle(h).ok()? };
+        // SAFETY: as above.
+        if unsafe { e.CurrentProcessId().ok()? } as u32 != target.pid {
+            return None;
+        }
+        Self::element_text(&e, typed)
+    }
+
+    /// The text of a field, for a document only its end; never a password
+    /// field, None for anything that is not a field.
+    fn element_text(e: &IUIAutomationElement, typed: &str) -> Option<String> {
+        // SAFETY: plain UIA reads of a live element; never a password field.
         unsafe {
-            let e = self.uia.ElementFromHandle(h).ok()?;
-            if e.CurrentProcessId().ok()? as u32 != target.pid {
-                return None;
-            }
             let is_password = e.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true); // unknown: treat as secret
             if !uia::reads_back(e.CurrentControlType().ok()?.0, is_password) {
                 return None;
@@ -192,7 +226,9 @@ impl WinAx {
                     .ok()?;
                 return Some(r.GetText(-1).ok()?.to_string());
             }
-            let p = e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).ok()?;
+            let p = e
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .ok()?;
             Some(p.CurrentValue().ok()?.to_string())
         }
     }
@@ -222,6 +258,32 @@ impl WinAx {
                     .is_ok_and(|a| !a.is_empty()),
             }
         }
+    }
+    /// One pattern action on a live element (never `Type`: the caller types).
+    fn perform(live: &IUIAutomationElement, act: &UiaAct) -> Result<(), String> {
+        // SAFETY: pattern calls on a live element the session picked from a table.
+        unsafe {
+            match act {
+                UiaAct::Invoke => live
+                    .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                    .and_then(|p| p.Invoke()),
+                UiaAct::Toggle => live
+                    .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                    .and_then(|p| p.Toggle()),
+                UiaAct::Select => live
+                    .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                    .and_then(|p| p.Select()),
+                UiaAct::Expand => live
+                    .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+                    .and_then(|p| p.Expand()),
+                UiaAct::DefaultAction => live
+                    .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)
+                    .and_then(|p| p.DoDefaultAction()),
+                UiaAct::Focus => live.SetFocus(),
+                UiaAct::Type(_) => unreachable!("the caller types"),
+            }
+        }
+        .map_err(err("act"))
     }
 }
 
@@ -314,8 +376,77 @@ impl Accessibility for WinAx {
                 roots: vec![uia::to_ax(e, &start)],
             })
             .collect();
+        self.parts = read
+            .iter()
+            .map(|(layer, e)| {
+                let mut pids = Vec::new();
+                uia::processes(e, &mut pids);
+                if layer.is_none() {
+                    // A Store app is read from its CoreWindow; its frame is the frame host's.
+                    pids.push(probe::pid_of(front));
+                }
+                (*layer, pids)
+            })
+            .collect();
         self.last = read.into_iter().map(|(_, e)| e).collect();
         Ok(Some(parts))
+    }
+
+    /// Flick's own windows that take clicks (the strip's pill, the question
+    /// card, Settings) are its own; a see-through one is skipped by the hit
+    /// test, and one that is not is never clicked. Anything else must be the
+    /// element's own app, as UI Automation sees the point.
+    fn hit(&mut self, layer: Option<&str>, point: (f64, f64)) -> Result<Hit, String> {
+        let pt = POINT {
+            x: point.0.floor() as i32,
+            y: point.1.floor() as i32,
+        };
+        // SAFETY: plain window queries; a stale handle answers 0 or an empty class.
+        let flick = unsafe {
+            let root = GetAncestor(WindowFromPoint(pt), GA_ROOT);
+            !root.0.is_null()
+                && probe::class_name(root) == FLICK_CLASS
+                && GetWindowLongPtrW(root, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize == 0
+        };
+        // SAFETY: a plain UIA read at a screen point.
+        let pid = unsafe { self.uia.ElementFromPoint(pt).and_then(|e| e.CurrentProcessId()) }
+            .ok()
+            .map(|p| p as u32);
+        Ok(uia::classify_hit(flick, pid, &uia::hit_processes(&self.parts, layer)))
+    }
+
+    /// Flick's own window is over the element: press or focus it through
+    /// its pattern, as `act` does for a bound target, never by the pointer.
+    fn act_screen(&mut self, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
+        if matches!(action, AxAction::Insert(_)) {
+            return Err("bad_command: whole-screen text goes by keys".into());
+        }
+        let start = probe::memo_start_time();
+        let found = uia::locate_any(&self.last, element, &start)
+            .ok_or("stale_target")?
+            .clone();
+        let live = self.store.get(found.handle).ok_or("stale_target")?.clone();
+        let mut e = found;
+        e.patterns = Self::patterns(&live);
+        let act = uia::plan_act(&e, action)?;
+        Self::perform(&live, &act)?;
+        Ok(act.via())
+    }
+
+    /// After a whole-screen `type #N`: the field that has the keyboard now,
+    /// in whatever app, until it holds the typed text or READ_BACK_WAIT runs
+    /// out. Never a password field.
+    fn read_back_focused(&mut self, typed: &str) -> Option<String> {
+        let deadline = Instant::now() + READ_BACK_WAIT;
+        loop {
+            // SAFETY: a plain UIA read of the focused element.
+            let e = unsafe { self.uia.GetFocusedElement().ok()? };
+            let value = Self::element_text(&e, typed)?;
+            if uia::holds_typed(&value, typed) || Instant::now() >= deadline {
+                return Some(uia::unify_breaks(&value));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
@@ -352,29 +483,7 @@ impl Accessibility for WinAx {
             super::input::type_burst(text, target)?;
             return Ok(act.via());
         }
-        // SAFETY: pattern calls on a live element of the bound target.
-        unsafe {
-            match &act {
-                UiaAct::Invoke => live
-                    .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-                    .and_then(|p| p.Invoke()),
-                UiaAct::Toggle => live
-                    .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-                    .and_then(|p| p.Toggle()),
-                UiaAct::Select => live
-                    .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
-                    .and_then(|p| p.Select()),
-                UiaAct::Expand => live
-                    .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
-                    .and_then(|p| p.Expand()),
-                UiaAct::DefaultAction => live
-                    .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId)
-                    .and_then(|p| p.DoDefaultAction()),
-                UiaAct::Focus => live.SetFocus(),
-                UiaAct::Type(_) => unreachable!("typed above"),
-            }
-        }
-        .map_err(err("act"))?;
+        Self::perform(&live, &act)?;
         Ok(act.via())
     }
 

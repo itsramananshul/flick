@@ -114,7 +114,13 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(&[])
+}
+
+/// `cover` or `cover-flick`: the fixture's cover window instead (see the fixture).
+fn fixture_with(args: &[&str]) -> Fixture {
     let mut child = Command::new(env!("CARGO_BIN_EXE_flick-fixture"))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -387,6 +393,15 @@ fn full_screen_session_types_and_presses_by_element_number() {
         "the taskbar is listed: {elements:?}"
     );
     assert!(!table.to_string().contains(SECRET), "the password field was read");
+    // TogglePattern.ToggleState reaches the table: the checked checkbox is on.
+    let check = elements
+        .iter()
+        .find(|e| e["title"] == "Remember me")
+        .unwrap_or_else(|| panic!("no checkbox in {elements:?}"));
+    assert_eq!(
+        (&check["role"], &check["value"]),
+        (&serde_json::json!("checkbox"), &serde_json::json!("on"))
+    );
     let el = |n: &serde_json::Value| serde_json::json!({"table": table["table"], "n": n});
     say(
         &mut brain,
@@ -401,11 +416,112 @@ fn full_screen_session_types_and_presses_by_element_number() {
     let results = next(&mut brain, "computer.command.results")["results"].clone();
     eprintln!("screen e2e: type and press in {:?}: {results}", acted.elapsed());
     assert!(results.as_array().unwrap().iter().all(|r| r["ok"] == true), "{results}");
+    // The field that has the keyboard is read back after a whole-screen `type #N`.
+    assert_eq!(results[0]["observed"]["field_value"], "hello from flick", "{results}");
     let pressed = fx
         .out
         .recv_timeout(Duration::from_secs(5))
         .expect("the fixture saw no press");
     assert_eq!(pressed, "pressed name=hello from flick");
+}
+
+#[test]
+fn full_screen_click_refuses_a_covered_element_and_never_clicks_flicks_own_window() {
+    // Before a whole-screen click the client asks UI Automation what is at
+    // the point. Another app's window there: covered_target, nothing posted.
+    // A window of Flick's own class there: no cover, and no click on it
+    // either; the button is pressed through its pattern.
+    if !enabled() {
+        return;
+    }
+    win::init().unwrap();
+    let fx = fixture();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let target = loop {
+        match win::find_target("flick-fixture") {
+            Ok(t) if t.pid == fx.pid => break t,
+            Ok(_) | Err(_) if Instant::now() > deadline => panic!("the fixture never showed"),
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    win::front::bring(target).unwrap();
+    let (client_end, mut brain) = mem_pair();
+    let say = |brain: &mut MemTransport, kind: &str, data: serde_json::Value| {
+        let env = serde_json::json!({"type": kind, "id": "evt_b", "session": "s_1", "ts": 1.0, "data": data});
+        brain.send_text(env.to_string()).unwrap();
+    };
+    let next = |brain: &mut MemTransport, kind: &str| loop {
+        match brain
+            .recv(Duration::from_secs(5))
+            .unwrap()
+            .expect("the client sent nothing")
+        {
+            Incoming::Text(t) => {
+                let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                if v["type"] == kind {
+                    break v["data"].clone();
+                }
+            }
+            Incoming::Binary(_) => {}
+            Incoming::Closed => panic!("closed"),
+        }
+    };
+    say(
+        &mut brain,
+        "session.created",
+        serde_json::json!({"session": "s_1", "brain": "flick/0.2"}),
+    );
+    let mut cfg = ClientConfig::new(CLIENT_NAME);
+    cfg.mode = Mode::Drive;
+    let mut c = Client::new(cfg, client_end, win::backends(None).unwrap());
+    c.start(Duration::from_secs(1)).unwrap();
+    assert!(c.capture_once().unwrap(), "first frame: {:?}", c.log);
+    let table = next(&mut brain, "ax.elements");
+    let elements = table["elements"].as_array().expect("a whole-screen table").clone();
+    let button = elements
+        .iter()
+        .find(|e| e["title"] == "Press me")
+        .unwrap_or_else(|| panic!("not in {elements:?}"))["n"]
+        .clone();
+    let press = |brain: &mut MemTransport, c: &mut Client<MemTransport>, id: &str| {
+        say(
+            brain,
+            "computer.commands",
+            serde_json::json!({"cmds": [{"cmd_id": id, "line": format!("press #{button}"), "frame_seq": 1,
+                "mode": "drive", "element": {"table": table["table"], "n": button}}]}),
+        );
+        c.pump(Duration::from_secs(5)).unwrap();
+        next(brain, "computer.command.results")["results"][0].clone()
+    };
+
+    let cover = fixture_with(&["cover"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let r = press(&mut brain, &mut c, "c1");
+    assert_eq!(r["error"], "covered_target", "{r}");
+    assert!(
+        fx.out.recv_timeout(Duration::from_millis(500)).is_err(),
+        "the covered button was pressed"
+    );
+    drop(cover);
+
+    let own = fixture_with(&["cover-flick"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let r = press(&mut brain, &mut c, "c2");
+    assert_eq!(r["ok"], true, "{r}");
+    assert_ne!(
+        r["observed"]["via"], "hid-events",
+        "Flick's own window was clicked: {r}"
+    );
+    let pressed = fx
+        .out
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the button under Flick's window was not pressed");
+    assert!(pressed.starts_with("pressed"), "{pressed}");
+    assert!(
+        own.out.recv_timeout(Duration::from_millis(200)).is_err(),
+        "the cover saw input"
+    );
+    drop(own);
 }
 
 #[test]

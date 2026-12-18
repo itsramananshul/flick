@@ -13,6 +13,8 @@ No TCP, model or OS input: real WebSocket frames against a fake planner.
 import asyncio
 
 from brain_host import as_brain_host
+from test_elements import payload
+from test_gate_bypasses import el
 from test_refusal_recovery import planner
 from test_server import client, frame, send, until
 
@@ -39,17 +41,20 @@ async def ack_with(ws, c, observed):
     await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=0.25, ok=True, observed=observed)])
 
 
-def run_type(monkeypatch, observed):
+def run_type(monkeypatch, observed, line='type "Hello"', elements=()):
     as_brain_host(monkeypatch, "windows")
     seen = []
-    planner(monkeypatch, [['type "Hello"'], ['done "typed"']], seen)
+    planner(monkeypatch, [[line], ['done "typed"']], seen)
 
     async def run():
         async with client("drive", platform="windows") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
+            if elements:
+                await send(ws, "ax.elements", **payload(*elements))
+                await asyncio.sleep(0.05)
             await send(ws, "input.text.append", text="Open Notepad and type Hello from Flick")
             c = (await until(ws, "computer.commands"))["cmds"][0]
-            assert c["line"] == 'type "Hello"'
+            assert c["line"].startswith(line.split('"')[0]), c["line"]
             await ack_with(ws, c, observed)
             await ws.send(frame(18, "red"))  # the screen after typing
             await send(ws, "media.frame.meta", seq=18, display=7)
@@ -72,3 +77,12 @@ def test_no_read_back_or_an_oversized_one_adds_nothing(monkeypatch):
     assert "read back" not in run_type(monkeypatch, {"via": "pid-events"})
     big = {"via": "pid-events", "field_value": "x" * (MAX_FIELD_VALUE + 1)}
     assert "read back" not in run_type(monkeypatch, big)
+
+
+def test_a_whole_screen_type_by_element_is_read_back_too(monkeypatch):
+    # The Windows client reads back the field that has the keyboard after a
+    # whole-screen `type #N` as well.
+    field = el(1, "field", "Search", 2, 2, w=60)
+    feedback = run_type(monkeypatch, {"via": "hid-events", "field_value": "Hello"}, 'type #1 "Hello"', [field])
+    assert "read back, the end of the field is 'Hello'" in feedback
+    assert "do not type it again" in feedback

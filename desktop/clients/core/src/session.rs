@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::backend::{AxAction, Backends};
+use crate::backend::{AxAction, Backends, Hit};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
 use crate::owner;
@@ -37,6 +37,9 @@ pub struct ClientConfig {
     /// Set by the app that started the brain: prove it, and require the
     /// brain to prove it back before anything is sent.
     pub owner: Option<crate::owner::Owner>,
+    /// false: a whole-screen session sends no element table (screenshot
+    /// only), to compare the two.
+    pub screen_elements: bool,
 }
 
 impl ClientConfig {
@@ -49,6 +52,7 @@ impl ClientConfig {
             platform: platform_of(client_name).map(str::to_string),
             confirmations: true,
             owner: None,
+            screen_elements: true,
         }
     }
 }
@@ -165,6 +169,7 @@ pub struct Client<T: Transport> {
 
 impl<T: Transport> Client<T> {
     pub fn new(cfg: ClientConfig, t: T, b: Backends) -> Self {
+        let screen_tables = cfg.screen_elements;
         let guard = FrameGuard::new(&cfg.scope);
         Client {
             cfg,
@@ -183,7 +188,7 @@ impl<T: Transport> Client<T> {
             table_read: None,
             table_behind: false,
             commanded: None,
-            screen_tables: true,
+            screen_tables,
             arbiter: InputArbiter::new(),
             queue: VecDeque::new(),
             wake: None,
@@ -841,14 +846,35 @@ impl<T: Transport> Client<T> {
             let planned: Vec<String> = click.iter().chain(keys.iter()).map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned, "element": read_back }));
         }
-        let mut posted = self.b.input.post(&click, self.cfg.mode, None);
+        // What the click would land on now: another app's window is a cover;
+        // Flick's own window over the element is never clicked.
+        let mut posted = match self.b.ax.hit(current.layer.as_deref(), m.to_global(x, y)?)? {
+            Hit::Other => return Err("covered_target".into()),
+            Hit::Own => {
+                let action = match line {
+                    Line::PressElement { .. } => AxAction::Press,
+                    _ => AxAction::Focus,
+                };
+                self.b.ax.act_screen(&current, &action)
+            }
+            Hit::Target => self.b.input.post(&click, self.cfg.mode, None),
+        };
         if posted.is_ok() && !keys.is_empty() {
             // The click moves the keyboard to the field before the keys go.
             std::thread::sleep(SCREEN_FOCUS_WAIT);
             posted = self.b.input.post(&keys, self.cfg.mode, None);
         }
         match posted {
-            Ok(via) => Ok(json!({ "via": via, "element": read_back })),
+            Ok(via) => {
+                let mut observed = json!({ "via": via, "element": read_back });
+                // As for a bound `type`: what the field holds now, not an older frame.
+                if let Line::TypeElement { text, .. } = line
+                    && let Some(value) = self.b.ax.read_back_focused(text)
+                {
+                    observed["field_value"] = json!(field_tail(&value, text));
+                }
+                Ok(observed)
+            }
             Err(e) => {
                 let released = self.release_input();
                 if !released.is_empty() {

@@ -3,10 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use flick_client_core::backend::AxAction;
+use flick_client_core::backend::{AxAction, Hit};
 use flick_client_core::fakes::{self, FakeHandles};
 use flick_client_core::media;
-use flick_client_core::privacy::{AxNode, CaptureScope, TargetBinding};
+use flick_client_core::privacy::{AxNode, CaptureScope, ScreenPart, TargetBinding};
 use flick_client_core::protocol::*;
 use flick_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
 use flick_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
@@ -1117,4 +1117,173 @@ fn a_command_names_a_frame_from_ten_seconds_of_four_frames_a_second_ago() {
         json!([{"cmd_id": "c1", "line": "click 640 360", "frame_seq": 1, "mode": "dry-run"}]),
     );
     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+}
+
+/// A whole-screen drive session whose fake reads a front window and the
+/// taskbar; returns the first table's id and its elements by title.
+fn screen_session() -> (Client<MemTransport>, Brain, FakeHandles, String, Vec<Value>) {
+    let (c, mut brain, h) = screen_client(true);
+    let table = brain.expect("ax.elements");
+    while !brain.idle() {}
+    let id = table["table"].as_str().unwrap().to_string();
+    let elements = table["elements"].as_array().unwrap().clone();
+    (c, brain, h, id, elements)
+}
+
+/// The whole-screen drive session of `screen_session`, after its first frame.
+fn screen_client(screen_elements: bool) -> (Client<MemTransport>, Brain, FakeHandles) {
+    let (client_end, brain_end) = mem_pair();
+    let (backends, h) = fakes::backends(None);
+    let field = AxNode {
+        role: "field".into(),
+        title: Some("Search".into()),
+        enabled: true,
+        rect: [300, 100, 200, 30],
+        ..Default::default()
+    };
+    let front = AxNode {
+        role: "window".into(),
+        title: Some("Fixture".into()),
+        enabled: true,
+        rect: [0, 0, 1280, 760],
+        children: vec![button("OK", [100, 100, 80, 30], true), field],
+        ..Default::default()
+    };
+    let bar = AxNode {
+        role: "group".into(),
+        enabled: true,
+        rect: [0, 760, 1280, 40],
+        children: vec![button("Start", [0, 760, 48, 40], true)],
+        ..Default::default()
+    };
+    *h.screen.borrow_mut() = Some(vec![
+        ScreenPart {
+            layer: None,
+            roots: vec![front],
+        },
+        ScreenPart {
+            layer: Some("taskbar"),
+            roots: vec![bar],
+        },
+    ]);
+    let mut cfg = ClientConfig::new("flick-test/0.1");
+    cfg.mode = Mode::Drive;
+    cfg.screen_elements = screen_elements;
+    let mut brain = Brain(brain_end);
+    brain.say("session.created", json!({"session": "s_1", "brain": "flick/0.2"}));
+    let mut c = Client::new(cfg, client_end, backends);
+    c.start(Duration::from_secs(1)).unwrap();
+    brain.expect("session.create");
+    assert!(c.capture_once().unwrap());
+    brain.expect("media");
+    brain.expect("media.frame.meta");
+    (c, brain, h)
+}
+
+#[test]
+fn screen_elements_off_sends_no_whole_screen_table() {
+    let (_c, mut brain, _h) = screen_client(false);
+    assert!(brain.idle(), "a table was sent with screen elements off");
+}
+
+fn element(table: &str, elements: &[Value], id: &str, title: &str, line: &str) -> Value {
+    let n = elements
+        .iter()
+        .find(|e| e["title"] == json!(title))
+        .unwrap_or_else(|| panic!("{title} not in {elements:?}"))["n"]
+        .clone();
+    json!({"cmd_id": id, "line": line.replace("#N", &format!("#{n}")), "frame_seq": 1, "mode": "drive",
+           "element": {"table": table, "n": n}})
+}
+
+#[test]
+fn whole_screen_element_lines_click_the_element_and_read_the_field_back() {
+    let (mut c, mut brain, h, t, els) = screen_session();
+    *h.field.borrow_mut() = Some("hello".into());
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            element(&t, &els, "c1", "OK", "press #N"),
+            element(&t, &els, "c2", "Search", "type #N \"hello\""),
+            element(&t, &els, "c3", "Start", "press #N"),
+        ]),
+    );
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    assert_eq!(r[1]["observed"]["field_value"], json!("hello"));
+    assert!(r[0]["observed"].get("field_value").is_none());
+    let posted: Vec<String> = h.posted.borrow().iter().map(|(_, e)| e.to_string()).collect();
+    assert_eq!(
+        posted,
+        [
+            "mouse_move 140.5 115.5",
+            "mouse_down left",
+            "mouse_up left",
+            "mouse_move 400.5 115.5",
+            "mouse_down left",
+            "mouse_up left",
+            "key_down ctrl",
+            "key_down a",
+            "key_up a",
+            "key_up ctrl",
+            "unicode 5 chars",
+            "mouse_move 24.5 780.5",
+            "mouse_down left",
+            "mouse_up left",
+        ]
+    );
+    // Each click asked what is at its point first, with the element's layer.
+    assert_eq!(
+        *h.hits.borrow(),
+        [
+            (None, (140.5, 115.5)),
+            (None, (400.5, 115.5)),
+            (Some("taskbar".to_string()), (24.5, 780.5))
+        ]
+    );
+}
+
+#[test]
+fn a_covered_whole_screen_element_is_refused_and_nothing_is_posted() {
+    let (mut c, mut brain, h, t, els) = screen_session();
+    *h.hit.borrow_mut() = Hit::Other;
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            element(&t, &els, "c1", "OK", "press #N"),
+            element(&t, &els, "c2", "Search", "type #N \"hello\""),
+        ]),
+    );
+    assert_eq!(r[0]["error"], json!("covered_target"), "{r:?}");
+    assert_eq!(r[1]["error"], json!("covered_target"), "{r:?}");
+    assert!(h.posted.borrow().is_empty());
+    assert!(h.acted.borrow().is_empty());
+}
+
+#[test]
+fn flicks_own_window_over_an_element_is_no_cover_and_is_never_clicked() {
+    let (mut c, mut brain, h, t, els) = screen_session();
+    *h.hit.borrow_mut() = Hit::Own;
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            element(&t, &els, "c1", "OK", "press #N"),
+            element(&t, &els, "c2", "Search", "type #N \"hello\""),
+        ]),
+    );
+    assert!(r.iter().all(|r| r["ok"] == json!(true)), "{r:?}");
+    assert_eq!(r[0]["observed"]["via"], json!("ax-press"));
+    assert_eq!(
+        *h.acted.borrow(),
+        [
+            ("OK".to_string(), AxAction::Press),
+            ("Search".to_string(), AxAction::Focus)
+        ]
+    );
+    // No pointer event at all: only the keys, once the field has the keyboard.
+    let posted: Vec<String> = h.posted.borrow().iter().map(|(_, e)| e.to_string()).collect();
+    assert!(posted.iter().all(|e| !e.starts_with("mouse")), "{posted:?}");
+    assert_eq!(posted.last().map(String::as_str), Some("unicode 5 chars"));
 }

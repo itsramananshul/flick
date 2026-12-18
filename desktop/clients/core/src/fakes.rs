@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input, Launcher, Opened};
+use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Hit, Input, Launcher, Opened};
 use crate::plan::{Held, PlannedEvent};
-use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
+use crate::privacy::{AxNode, CapturePlan, ProcessProbe, ScreenPart, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
 
 /// 1280x800 JPEG: white, a blue button-sized block in the middle.
@@ -82,6 +82,12 @@ pub struct FakeAccessibility {
     pub reads: Rc<RefCell<Vec<TargetBinding>>>,
     /// What the focused field holds; `read_back` answers with it.
     pub field: Rc<RefCell<Option<String>>>,
+    /// The whole screen `screen` reports. None: this fake reads only a
+    /// bound target, as before.
+    pub screen: Rc<RefCell<Option<Vec<ScreenPart>>>>,
+    /// What `hit` answers, and every point it was asked about.
+    pub hit: Rc<RefCell<Hit>>,
+    pub hits: Rc<RefCell<Vec<(Option<String>, (f64, f64))>>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -100,6 +106,24 @@ impl Accessibility for FakeAccessibility {
     }
     fn read_back(&mut self, _target: TargetBinding, _typed: &str) -> Option<String> {
         self.field.borrow().clone()
+    }
+    fn screen(&mut self, _region: [f64; 4], _frame: [u32; 2]) -> Result<Option<Vec<ScreenPart>>, String> {
+        Ok(self.screen.borrow().clone())
+    }
+    fn read_back_focused(&mut self, _typed: &str) -> Option<String> {
+        self.field.borrow().clone()
+    }
+    fn hit(&mut self, layer: Option<&str>, point: (f64, f64)) -> Result<Hit, String> {
+        self.hits.borrow_mut().push((layer.map(str::to_string), point));
+        Ok(*self.hit.borrow())
+    }
+    fn act_screen(&mut self, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
+        let name = element.title.clone().or(element.label.clone()).unwrap_or_default();
+        self.acted.borrow_mut().push((name, action.clone()));
+        Ok(match action {
+            AxAction::Press => "ax-press",
+            _ => "ax-focus",
+        })
     }
 }
 
@@ -223,6 +247,9 @@ pub struct FakeHandles {
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
     pub field: Rc<RefCell<Option<String>>>,
+    pub screen: Rc<RefCell<Option<Vec<ScreenPart>>>>,
+    pub hit: Rc<RefCell<Hit>>,
+    pub hits: Rc<RefCell<Vec<(Option<String>, (f64, f64))>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -256,6 +283,9 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),
         field: ax.field.clone(),
+        screen: ax.screen.clone(),
+        hit: ax.hit.clone(),
+        hits: ax.hits.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

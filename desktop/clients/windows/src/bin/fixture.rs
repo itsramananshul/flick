@@ -3,7 +3,12 @@
 //! a Name field, a Password field holding a known secret, and a button.
 //! It prints `ready pid=N` once shown, `pressed name=TEXT` on every press of
 //! the button, and exits by itself after two minutes. The line `menu` on its
-//! input opens a classic popup menu (`menu open`, then `chose ITEM`).
+//! input opens a classic popup menu (`menu open`, then `chose ITEM`). A
+//! checked "Remember me" checkbox shows an on/off state.
+//!
+//! `flick-fixture cover` (or `cover-flick`) is a second window instead: a
+//! topmost one that never takes the keyboard, over the fixture's button, of
+//! another window class (or of Flick's own window class).
 
 #[cfg(not(windows))]
 fn main() {
@@ -13,7 +18,12 @@ fn main() {
 
 #[cfg(windows)]
 fn main() {
-    if let Err(e) = app::run() {
+    let run = match std::env::args().nth(1).as_deref() {
+        Some("cover") => app::cover(false),
+        Some("cover-flick") => app::cover(true),
+        _ => app::run(),
+    };
+    if let Err(e) = run {
         eprintln!("fixture: {e}");
         std::process::exit(1);
     }
@@ -27,11 +37,12 @@ mod app {
     use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, BN_CLICKED, BS_PUSHBUTTON, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DispatchMessageW, ES_AUTOHSCROLL, ES_PASSWORD, GetDlgItem, GetMessageW, GetWindowTextW, HMENU, IDC_ARROW,
-        KillTimer, LoadCursorW, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW,
-        SetForegroundWindow, SetTimer, ShowWindow, TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY, WM_ENTERMENULOOP, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
+        AppendMenuW, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CreatePopupMenu, CreateWindowExW,
+        DefWindowProcW, DestroyMenu, DispatchMessageW, ES_AUTOHSCROLL, ES_PASSWORD, GetDlgItem, GetMessageW,
+        GetWindowTextW, HMENU, IDC_ARROW, KillTimer, LoadCursorW, MF_STRING, MSG, PostMessageW, PostQuitMessage,
+        RegisterClassW, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow,
+        TPM_RETURNCMD, TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND, WM_DESTROY,
+        WM_ENTERMENULOOP, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
         WS_POPUP, WS_TABSTOP, WS_VISIBLE,
     };
     use windows::core::{PCWSTR, w};
@@ -39,6 +50,7 @@ mod app {
     pub const NAME_ID: i32 = 1;
     pub const PASSWORD_ID: i32 = 2;
     pub const BUTTON_ID: i32 = 3;
+    pub const CHECK_ID: i32 = 4;
     /// The fixture's secret: the test checks it never leaves the client.
     pub const SECRET: &str = "fixture-secret-7f3a";
     const LIFETIME_MS: u32 = 120_000;
@@ -197,6 +209,15 @@ mod app {
                 BUTTON_ID,
                 [100, 110, 140, 34],
             )?;
+            let check = child(
+                hwnd,
+                w!("BUTTON"),
+                w!("Remember me"),
+                WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+                CHECK_ID,
+                [260, 114, 160, 26],
+            )?;
+            SendMessageW(check, BM_SETCHECK, Some(WPARAM(1)), None);
             let _ = ShowWindow(hwnd, SW_SHOW);
             SetTimer(Some(hwnd), 1, LIFETIME_MS, None);
             // `menu` on stdin opens the popup menu, on this window's thread.
@@ -211,6 +232,54 @@ mod app {
             say(&format!("ready pid={}", std::process::id()));
             let mut msg = MSG::default();
             // 0 is WM_QUIT and -1 an error: both end the loop (never spin on -1).
+            while flick_windows::hooks::pumped(GetMessageW(&mut msg, None, 0, 0).0)
+                == flick_windows::hooks::Pumped::Message
+            {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        Ok(())
+    }
+
+    /// A topmost window over the fixture's button that never takes the
+    /// keyboard: of Flick's own window class when `flick`.
+    pub fn cover(flick: bool) -> windows::core::Result<()> {
+        // SAFETY: a plain Win32 window on this thread with its message loop.
+        unsafe {
+            let instance = GetModuleHandleW(None)?;
+            let class = if flick {
+                w!("FlickWindow")
+            } else {
+                w!("FlickFixtureCover")
+            };
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as isize as *mut _),
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class,
+                w!("Flick Fixture cover"),
+                WS_POPUP | WS_BORDER,
+                180,
+                210,
+                260,
+                90,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?;
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(Some(hwnd), 1, LIFETIME_MS, None);
+            say(&format!("ready pid={}", std::process::id()));
+            let mut msg = MSG::default();
             while flick_windows::hooks::pumped(GetMessageW(&mut msg, None, 0, 0).0)
                 == flick_windows::hooks::Pumped::Message
             {

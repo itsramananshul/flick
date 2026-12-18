@@ -358,7 +358,7 @@ class WireSink(Executor):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
-        if cmd.verb == "type" and isinstance(observed, dict):
+        if cmd.verb in ("type", "el_type") and isinstance(observed, dict):
             value = observed.get("field_value")
             if isinstance(value, str) and len(value) <= MAX_FIELD_VALUE:
                 result.field_value = value
