@@ -27,6 +27,7 @@ from .. import draw
 from ..commands import (
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
+    MAX_WAIT_MS,
     MAX_STROKE_POINTS,
     MAX_STROKES_PER_TURN,
     POINTER,
@@ -172,9 +173,38 @@ OPEN_QUIET_S = 0.8
 WAIT_QUIET_S = 0.4
 WAIT_MAX_S = 3.0
 TIMED = re.compile(
-    r"\b(?:wait|pause|hold|after|every|for|in)\s+(?:\w+\s+){0,2}?(?:\d+|an?|one|two|three|five|ten|few)\s*-?\s*(?:s|secs?|seconds?)\b",
+    r"\b(?:wait|pause|hold|after|every|for|in)\s+(?:\w+\s+){0,2}?(\d+(?:\.\d+)?|half an?|an?|one|two|three|four|five|six"
+    r"|eight|ten|fifteen|twenty|thirty|forty|sixty|few|couple(?: of)?)\s*-?\s*"
+    r"(s|secs?|seconds?|m|mins?|minutes?|h|hours?)\b",
     re.I,
 )
+NUMBER_WORDS = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "eight": 8, "ten": 10,
+    "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "sixty": 60,
+}  # fmt: skip
+# The longest wait run in full for a time the user named.
+NAMED_WAIT_MAX_S = 3600.0
+WAIT_LINE = re.compile(r"^\s*wait\s+(\d+(?:\.\d+)?)\s*(ms|s|secs?|seconds?)?\s*$", re.I)
+
+
+def named_times(text: str) -> list[float | None]:
+    """The waits the user named, in seconds; None for "a few seconds"."""
+    out: list[float | None] = []
+    for m in TIMED.finditer(text):
+        word, unit = m[1].lower(), {"m": 60.0, "h": 3600.0}.get(m[2][0].lower(), 1.0)
+        n = 0.5 if word.startswith("half") else NUMBER_WORDS.get(word)
+        if n is None and word[0].isdigit():
+            n = float(word)
+        out.append(None if n is None else n * unit)
+    return out
+
+
+def wait_ms(line: str) -> int | None:
+    """The time a `wait` line asks for, whatever its size, also in seconds."""
+    if not (m := WAIT_LINE.match(line)):
+        return None
+    return round(float(m[1]) * (1 if (m[2] or "ms").lower() == "ms" else 1000))
+
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -342,6 +372,7 @@ RESULT_LOOK = (
     "the task where that is possible: does it agree? If anything is off, clear what is there, do all the steps again "
     "and report what the app shows then. If it is right, reply with the same lines again."
 )
+AFTER_REJECTED = "The lines after the rejected one did not run either. Go on from that step."
 # How near an action point a change must be to count as its effect (frame px).
 EFFECT_MARGIN_PX = 40
 
@@ -1995,6 +2026,8 @@ class Brain:
         self.confirmed.append(f"{cmd.as_written} ({status})")
         if res.error is not None or cmd.verb == "inspect":
             self._want_picture = True  # something went wrong, or the model asked to look
+        if res.error is not None and cmd.verb in MUTATING and not self.cfg.dry_run:
+            self._held_turn = True  # the lines after it were planned as if it had worked
         if cmd.verb in POINTER and cmd.verb != "inspect" and "el_at" not in cmd.args:
             self._pixels_used = True  # the model works by pixels here: it needs the picture
         self._report(cmd, res.events, verdict, timing)
@@ -2414,12 +2447,23 @@ class Brain:
             **({"lane": lane} if lane else {}),
         )
 
+        waits: dict[int, int] = {}  # by line: what a `wait` over the grammar's limit asked for
+
+        def own_spelling(line: str) -> str:
+            # Models ask for 15 or 20 s while a page loads. Refused, nothing
+            # was waited for and a turn was lost (8 of 8 runs on Windows).
+            if (ms := wait_ms(line)) is None:
+                return plain_press(line)
+            if ms > MAX_WAIT_MS:
+                waits[parser.count] = ms
+            return f"wait {min(ms, MAX_WAIT_MS)}"
+
         parser = LineParser(
             width=frame.width,
             height=frame.height,
             space=self.space,
             elements=table if table else None,
-            rewrite=plain_press,
+            rewrite=own_spelling,
         )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
@@ -2510,6 +2554,15 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     if p.raw.split() and p.raw.split()[0].lower() not in SAYS_OR_LOOKS:
                         self._turn_rejected.append(p.raw)
+                    continue
+                if p.verb == "wait" and p.index in waits:
+                    p = replace(p, args={**p.args, "ms": waits[p.index]})
+                if self._turn_rejected and p.verb in MUTATING:
+                    # Planned as if the refused line had run. Live: a sum whose
+                    # "+" was refused went on with the next number and "=".
+                    self._log("after_rejected", turn=turn, raw=p.raw)
+                    if AFTER_REJECTED not in self.feedback:
+                        self.feedback.append(AFTER_REJECTED)
                     continue
                 if held_move is not None:
                     move, held_move = held_move, None
@@ -3102,10 +3155,13 @@ class Brain:
     async def _wait_for_screen(self, asked: float) -> None:
         """Run a `wait`: until the screen has changed since the last action
         (or since the picture this turn was planned on) and is still again,
-        at most WAIT_MAX_S."""
+        at most WAIT_MAX_S. A time the user named is waited out in full."""
         start = self.clock.now()
-        timed = TIMED.search(" ".join([self.task, *self.transcript[-1:]])) is not None
-        deadline = start + (asked if timed else min(asked, WAIT_MAX_S))
+        timed = any(
+            asked <= MAX_WAIT_MS / 1000 if named is None else abs(asked - named) <= 0.1 * named or named > asked == MAX_WAIT_MS / 1000
+            for named in named_times(" ".join([self.task, *self.transcript[-1:]]))
+        )
+        deadline = start + (min(asked, NAMED_WAIT_MAX_S) if timed else min(asked, WAIT_MAX_S))
         since = getattr(self.ring, "changes_since", None)
         base, seen, still_since = self._wait_from, 0, start
         while (now := self.clock.now()) < deadline and not self._stopping():

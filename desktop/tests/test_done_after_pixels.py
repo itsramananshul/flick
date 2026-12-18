@@ -193,3 +193,12 @@ def test_other_numbers_cost_no_extra_turn(steps, done):
 )
 def test_numbers_are_compared_without_their_grouping(text, found):
     assert numbers(text) == found
+
+
+def test_nothing_runs_after_a_line_that_was_refused():
+    """Live: the "+" of a sum was refused and the rest was entered without it."""
+    brain, provider = live(["press 1\npress nokey\npress 2\npress return\n", 'done "ok"\n'], early_done_threshold=None)
+    asyncio.run(brain.run("add it"))
+    second = provider.calls[1]["messages"][1].content
+    assert "press 1 (ok)" in second and "press 2" not in second and "press return" not in second
+    assert "lines after the rejected one did not run either" in second

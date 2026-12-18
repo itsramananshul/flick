@@ -33,3 +33,7 @@ def test_other_keys_go_as_written(line):
 def test_a_buttons_label_is_not_read_as_keys():
     for line in ('press #8 "+"', 'press #8 "C++"', 'press #8 "A+"'):
         assert plain_press(line) == line
+
+
+def test_the_plus_key_alone_can_be_pressed():
+    assert plain_press("press +") == "press shift+="
