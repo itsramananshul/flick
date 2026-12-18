@@ -1,6 +1,6 @@
 import Foundation
 
-/// Draw lines (docs/draw.md), mirror of `flick/draw.py`: shapes, ink
+/// Draw lines, mirror of `flick/draw.py`: shapes, ink
 /// and the answer card on the overlay. They never act.
 ///
 ///     box X Y W H ["label"] | box #N          circle X Y R | circle #N

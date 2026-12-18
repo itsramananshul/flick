@@ -78,7 +78,7 @@ enum Connect {
             }
             if args.flags.contains("live") || args.options["live-provider"] != nil {
                 log("live.start \(args.options["live-provider"] ?? "(brain default)")")
-                log("live: this client sends no microphone audio, so Live sees the screen but does not hear you; to talk to Live, use Live in the app's popover")
+                log("live: this client sends no microphone audio, so Live sees the screen but does not hear you")
                 s.startLive(provider: args.options["live-provider"])
             }
         }

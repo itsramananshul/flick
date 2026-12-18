@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import FlickCore
 
-/// Draw lines, their limits and the overlay geometry (docs/draw.md): the
+/// Draw lines, their limits and the overlay geometry: the
 /// mirror of tests/test_draw.py's grammar tests, plus the client's own maths.
 @Suite struct DrawParserTests {
     func spec(_ s: String, w: Int? = 128, h: Int? = 96) -> DrawSpec? {

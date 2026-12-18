@@ -225,7 +225,7 @@ class Config:
     risk_check: str = "mutating"  # "mutating" | "off"
     # First tier of the risk check: `press #N` on, or `type #N` of one plain
     # line into, an ordinary named text field of the accessibility table
-    # skips the decider call; pixel lines never do (docs/safety.md layer 4).
+    # skips the decider call; pixel lines never do (safety/gate.py, fast path).
     # False: every mutating command waits for the decider.
     risk_fast_path: bool = True
     # Ask before irreversible, high-risk actions (send, delete, pay,

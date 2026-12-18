@@ -1,4 +1,4 @@
-"""_settle and the frame that beats the acknowledgement (docs/perf.md, "Two-tier safety check").
+"""_settle and the frame that beats the acknowledgement (the fast path of the safety check, safety/gate.py).
 
 A client's next frame can reach the brain before the acknowledgement of the
 input it shows. That frame differs from the one before, the next one does

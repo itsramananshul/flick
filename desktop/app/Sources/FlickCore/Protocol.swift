@@ -23,7 +23,7 @@ public enum EventType {
     public static let routinesSet = "routines.set"
     /// Type an answer into the focused field (safety gate and mode apply).
     public static let answerInsert = "answer.insert"
-    /// The user cleared, dismissed or paused drawings, or one moved (docs/draw.md).
+    /// The user cleared, dismissed or paused drawings, or one moved (`x-draw` in the protocol).
     public static let drawEvent = "draw.event"
     // brain -> client
     public static let liveState = "live.state"

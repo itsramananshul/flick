@@ -5,7 +5,9 @@
 //!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
 //! ```
 //!
-//! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
+//! Dry-run is the default. Drive is refused here, and background by the Windows
+//! client; `flick-linux` still accepts background with `--private`, and then
+//! presses controls in that one app. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
 //! captured or touched. Without `--fake` the OS backends are used once they
 //! exist. A headless client denies every confirmation.
@@ -59,7 +61,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // Input::release_all, Client's Drop); takeover firing while a batch runs
     // (Client::poll_user before every command); drive points and keys
     // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
+    // All are built and tested with fakes. The Windows app has its own consent
+    // flow and does not come through here.
     if a.mode == Mode::Drive {
         return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
     }

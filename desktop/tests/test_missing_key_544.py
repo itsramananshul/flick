@@ -57,7 +57,7 @@ def test_spoken_request_without_key_says_no_key_not_speech_failure(monkeypatch):
             err = await _next_error(ws)
             assert err == {
                 "code": "missing_key",
-                "message": "No key for Anthropic. Add it in Settings > Models, or set ANTHROPIC_API_KEY.",
+                "message": "No key for Anthropic. Add it in Settings > Agent, or set ANTHROPIC_API_KEY.",
             }
             assert s.job is None
 

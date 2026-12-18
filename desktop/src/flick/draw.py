@@ -1,6 +1,6 @@
 """Draw lines: shapes, ink and the answer card on the client's overlay.
 
-One line per drawing, in the same stream as click and type (docs/draw.md):
+One line per drawing, in the same stream as click and type:
 
     box X Y W H ["label"]        box #N ["label"]          (highlight = box)
     circle X Y R ["label"]       circle #N ["label"]

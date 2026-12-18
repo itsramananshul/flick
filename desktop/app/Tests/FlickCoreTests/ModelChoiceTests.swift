@@ -44,7 +44,7 @@ import Testing
         let offer = ModelChoice.offer(provider: "OpenAI", chatgpt: .signedOut, keySaved: noKeys)
         #expect(offer != nil)
         #expect(offer?.provider == nil)
-        #expect(offer?.note.contains("Settings > Models") == true)
+        #expect(offer?.note.contains("Settings > Agent") == true)
     }
 
     @Test func aWorkingModelGetsNoOffer() {

@@ -1137,8 +1137,8 @@ def _tab_then_press(text: str) -> bool:
 # the session's tasks and direct commands, clicks and focus changes (the gate
 # cannot see what a click did to it); any Return ends it, also one in another
 # field. A lone Delete drops its last character. Not seen: other erase and
-# reorder keys, shell continuation lines, history recall, pasted text
-# (docs/safety.md). A line longer than the cap keeps its tail and its Return
+# reorder keys, shell continuation lines, history recall, pasted text.
+# A line longer than the cap keeps its tail and its Return
 # asks.
 TYPED_LINE_CAP = 4000
 TYPED_LINE_NOTE = " (the whole typed line)"

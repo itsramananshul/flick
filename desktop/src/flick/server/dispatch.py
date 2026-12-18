@@ -240,7 +240,7 @@ class DryRunOnly(ValueError):
         super().__init__(message)
 
 
-# How the apps name each keyed vendor (Settings > Models).
+# How the apps name each keyed vendor (Settings > Agent).
 VENDOR_NAMES = {
     "openrouter": "OpenRouter",
     "openai": "OpenAI",
@@ -261,7 +261,7 @@ class MissingKey(ValueError):
     def __init__(self, vendor: str, env: str):
         self.vendor, self.env = vendor, env
         name = VENDOR_NAMES.get(vendor, vendor)
-        super().__init__(f"No key for {name}. Add it in Settings > Models, or set {env}.")
+        super().__init__(f"No key for {name}. Add it in Settings > Agent, or set {env}.")
 
 
 SCRIPTED_VENDORS = {"fake"}

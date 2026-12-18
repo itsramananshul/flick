@@ -11,7 +11,7 @@ public enum ModelChoice {
 
     /// What the popover offers when the selected model cannot do real work.
     public struct Offer: Equatable, Sendable {
-        /// The provider to switch to, nil when there is none ready: open Settings > Models.
+        /// The provider to switch to, nil when there is none ready: open Settings > Agent.
         public var provider: String?
         /// The button.
         public var title: String
@@ -50,7 +50,7 @@ public enum ModelChoice {
                          note: why + " Your \(ready.name) key is already saved.")
         }
         return Offer(provider: nil, title: "Pick a real model",
-                     note: why + (p.scripted ? "" : " Paste it in Settings > Models, or pick another model."))
+                     note: why + (p.scripted ? "" : " Paste it in Settings > Agent, or pick another model."))
     }
 
     /// Saving a key while the Demo model is selected selects that key's

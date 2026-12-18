@@ -33,7 +33,7 @@ extension AppState {
     }
 
     /// The offer's button. Returns false when there is nothing to switch to
-    /// (the caller opens Settings > Models). A new company gets the
+    /// (the caller opens Settings > Agent). A new company gets the
     /// disclosure again before any frame goes to it (connect() waits for it).
     @discardableResult
     func acceptModelOffer() -> Bool {

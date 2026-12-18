@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Draw the bubble and the cursor over other apps. -->
+    <!-- Draw the strip and the cursor over other apps. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Voice input: always listening while Flick is on, or hold-to-talk. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

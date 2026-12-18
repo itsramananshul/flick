@@ -1,5 +1,5 @@
 """Drawing on screen: the draw grammar, its limits, the capability gate, soft
-failures, draw.event feedback and the answer card (docs/draw.md).
+failures, draw.event feedback and the answer card.
 
 No model calls, no OS input: the server runs on a unix socket (loopback TCP on
 Windows, ws_test_server.py), the planner is the scripted fake provider and the

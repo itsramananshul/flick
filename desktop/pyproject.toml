@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "flick"
 dynamic = ["version"]
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+description = "The Flick brain: a voice and screen agent that uses your computer for you, on macOS and Windows, with any model"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

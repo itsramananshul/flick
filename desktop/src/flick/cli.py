@@ -361,7 +361,7 @@ def selected_key_report(cfg: Config, app_provider: str | None, app_key_saved: bo
         elif app_key_saved is False:
             lines.append(
                 f"FAIL: Flick.app uses {app_provider}, but no {account} is saved in the app yet, so every "
-                "request in the app fails. Paste it in Flick > Settings > Models."
+                "request in the app fails. Paste it in Flick > Settings > Agent."
             )
         else:
             lines.append(f"Flick.app uses {app_provider}; could not check the Keychain for {account}.")
@@ -439,7 +439,7 @@ def doctor_fixes(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
             "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
             "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
-            "Using the app instead? Paste the key in Flick.app > Settings > Models; the app hands it "
+            "Using the app instead? Paste the key in Flick.app > Settings > Agent; the app hands it "
             "only to the brain it starts, not to this terminal. To try it with no model at all: "
             "flick run --provider fake:demo --text hi"
         )
@@ -475,7 +475,7 @@ def doctor_fixes(
     if app_name and app_account and app_key_saved is False:
         fixes.append(
             f"Flick.app uses {app_name}, which needs {app_account}, but none is saved in the app, so "
-            f"every request in the app fails. Paste the key in Flick > Settings > Models, or pick "
+            f"every request in the app fails. Paste the key in Flick > Settings > Agent, or pick "
             "Local there to use Ollama on this Mac with no key."
         )
     return fixes
@@ -1542,7 +1542,7 @@ def serve_notes(cfg: Config) -> list[str]:
         if from_app is not None:
             notes.append(
                 f"model {cfg.provider} needs {env}, which is not saved in Flick.app: tasks will fail "
-                "until you paste it in Settings > Models or pick another model"
+                "until you paste it in Settings > Agent or pick another model"
             )
         else:
             notes.append(

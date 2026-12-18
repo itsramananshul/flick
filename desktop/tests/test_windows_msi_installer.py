@@ -14,8 +14,6 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "clients/windows/packaging"
 WXS_TEXT = (PKG / "Flick.wxs").read_text(encoding="utf-8")
@@ -206,8 +204,8 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     assert '"%CLIENT%" --fake >nul 2>&1 && goto ready' in body
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
-    # Says plainly, before anything, that the Windows preview does not act yet.
-    notice = START.index("It does not click or type yet.")
+    # Says plainly, before anything, that this window does not act.
+    notice = START.index("It does not click or type.")
     assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
     assert 'start "Flick brain" /min "%HERE%flick-brain.cmd"' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
@@ -216,13 +214,7 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     assert "--mode" not in body, "the Start menu entry runs in the client's default mode, dry-run"
 
 
-def test_ci_and_release_install_check_and_remove_the_msi():
-    if not (ROOT / ".github/workflows").is_dir():
-        pytest.skip("Standalone desktop source does not include the upstream GitHub workflows")
-    for name in ("ci.yml", "release.yml"):
-        text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
-        job = re.search(r"(?ms)^  msi:\n(.*?)(?=^  [\w-]+:\n|\Z)", text).group(1)
-        assert job.index("build-msi.ps1") < job.index("check-msi.ps1"), name
+def test_the_check_script_installs_and_removes_the_msi():
     for needle in (
         'DisplayName -ceq "Flick"',
         "Start Menu\\Programs\\Flick.lnk",

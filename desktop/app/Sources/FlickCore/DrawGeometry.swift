@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-// Pure geometry and state for drawings (docs/draw.md). Global coordinates are
+// Pure geometry and state for drawings. Global coordinates are
 // Quartz points: origin at the main display's top-left, Y down, secondary
 // displays at their bounds origin (may be negative). Unit tested.
 

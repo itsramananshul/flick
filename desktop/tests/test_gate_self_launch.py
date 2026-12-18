@@ -66,7 +66,7 @@ CONFIRM = [
     "To try it, type flick run --live --yes-live in a terminal",
     "The model typed `flick run --live --yes-live` into a terminal",
     "(see flick run --live --yes-live)",
-    # Wrapped forms ask rather than being refused (docs/safety.md).
+    # Wrapped forms ask rather than being refused.
     "nohup flick run --live --yes-live",
     "env X=1 flick run --live --yes-live",
     "pipx run --spec flick flick run --live --yes-live",

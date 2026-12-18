@@ -4,7 +4,7 @@ import Testing
 @testable import FlickClient
 @testable import FlickCore
 
-/// Drawing on screen, client side (docs/draw.md). Offline: no capture, no
+/// Drawing on screen, client side. Offline: no capture, no
 /// shown windows, no real screen reads (the window and password-field lookup
 /// is a fake), nothing posted.
 @MainActor @Suite struct DrawClientTests {

@@ -9,8 +9,8 @@ title Flick
 set "HERE=%~dp0"
 set "CLIENT=%HERE%bin\flick-windows.exe"
 
-echo Windows preview: Flick plans each task and shows what it would do.
-echo It does not click or type yet.
+echo This window plans each task and shows what it would do.
+echo It does not click or type. The Flick app does.
 echo.
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
