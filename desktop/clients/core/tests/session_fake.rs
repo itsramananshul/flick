@@ -847,6 +847,30 @@ fn the_user_takes_over_while_the_brain_plans_or_waits() {
 }
 
 #[test]
+fn takeover_hides_late_questions_and_accepts_an_instant_retry_after_listening() {
+    let (mut c, mut brain, h) = drive_session();
+    c.enable_interactive_confirmations();
+    label(&mut brain, &mut c, "Thinking");
+    assert_eq!(c.on_user_event(CLICK).unwrap(), Decision::Interrupt);
+    brain.expect("computer.input.nack");
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id":"late","summary":"Close tab","countdown_s":60}),
+    );
+    assert!(c.pump(T).unwrap().is_none());
+    assert!(c.answer_confirmation("late", true).is_err());
+    let batch = json!({"cmds":[cmd("retry", "press a")]});
+    brain.say("computer.commands", batch.clone());
+    assert!(c.pump(T).unwrap().is_none());
+    assert!(h.posted.borrow().is_empty());
+    assert!(brain.idle());
+    label(&mut brain, &mut c, "Listening");
+    brain.say("computer.commands", batch);
+    c.pump(T).unwrap();
+    assert!(!h.posted.borrow().is_empty());
+}
+
+#[test]
 fn small_bumps_and_flicks_own_input_never_pause_a_planning_task() {
     let (mut c, mut brain, _h) = drive_session();
     label(&mut brain, &mut c, "Thinking");

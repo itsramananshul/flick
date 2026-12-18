@@ -586,6 +586,11 @@ impl<T: Transport> Client<T> {
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
+        // The strip also consumes pump's return value. A late question
+        // must never appear there after the user has taken over.
+        if self.taken_over && matches!(event, BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_)) {
+            return Ok(None);
+        }
         self.handle(&event)?;
         Ok(Some(event))
     }
@@ -607,8 +612,6 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
-            // Sent before the brain heard that the user took over.
-            BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_) if self.taken_over => {}
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
