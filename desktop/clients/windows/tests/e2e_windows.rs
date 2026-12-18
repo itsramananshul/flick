@@ -666,11 +666,11 @@ fn prompts_of_windows_are_marked_by_their_program_and_folder() {
         let frame = [region[2] as u32, region[3] as u32];
         let parts = b.ax.screen(region, frame).unwrap().expect("the whole screen");
         let (table, _) = flick_client_core::privacy::screen_table(&parts, frame);
-        let button = table.iter().find(|e| e.title.as_deref() == Some("Press me")).expect("the button");
         let marks = |e: &AxElement| (e.system == Some(true), e.secret == Some(true));
-        assert_eq!(marks(button), (system, secret), "{case}: in the table");
-        let bar = table.iter().find(|e| e.layer.as_deref() == Some("taskbar")).expect("the taskbar");
-        assert_eq!(marks(bar), (false, false), "{case}: the taskbar is no prompt");
+        let (bar, rows): (Vec<_>, Vec<_>) = table.iter().partition(|e| e.layer.as_deref() == Some("taskbar"));
+        assert!(bar.iter().all(|e| marks(e) == (false, false)), "{case}: the taskbar is no prompt");
+        assert!(rows.iter().all(|e| marks(e) == (system, secret)), "{case}: every row: {rows:?}");
+        let button = rows.iter().find(|e| e.title.as_deref() == Some("Press me")).expect("the button");
         let at = (
             region[0] + (button.x + button.w / 2) as f64,
             region[1] + (button.y + button.h / 2) as f64,

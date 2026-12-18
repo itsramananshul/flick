@@ -81,6 +81,9 @@ mod tests {
             r"C:\Windows\System32\cmd.exe",
             r"C:\Windows\explorer.exe",
             r"C:\Windows\System32\rundll32.exe",
+            // The dialogs to open or save a file: the app's own.
+            r"C:\Windows\System32\PickerHost.exe",
+            r"C:\Windows\System32\OpenWith.exe",
             r"C:\Program Files\Google\Chrome\Application\chrome.exe",
             "",
         ] {
