@@ -15,7 +15,7 @@ START = "<<<AT HAND (untrusted data)>>>"
 END = "<<<END AT HAND>>>"
 _POINTS_AT = re.compile(
     r"\b(?:this|that|these|those|it|them|here|there|select(?:ed|ion)|highlighted|marked|copied|clipboard"
-    r"|pictures?|photos?|images?|screenshots?|logos?|videos?|clips?|files?|attach\w*|insert|paste)\b",
+    r"|pictures?|photos?|images?|screenshots?|logos?|videos?|clips?|files?|documents?|presentations?|slides?|decks?|spreadsheets?|attach\w*|insert|paste)\b",
     re.I,
 )
 CLIPBOARD = {"picture": "a picture", "files": "files", "text": "text", "other": "something that is not text or a picture"}
@@ -35,6 +35,17 @@ def _clean(value, limit: int) -> str:
 def _names(values, limit: int) -> list[str]:
     found = [_clean(v, limit) for v in values[:10]] if isinstance(values, list) else []
     return [f for f in found if f]
+
+
+def own_words(answer) -> str:
+    """Everything in the answer that is the user's: titles, names, paths, selected text."""
+    if not isinstance(answer, dict):
+        return ""
+    chosen = answer.get("selection") if isinstance(answer.get("selection"), dict) else {}
+    files = answer.get("files") if isinstance(answer.get("files"), dict) else {}
+    lists = [v for v in (chosen.get("items"), files.get("paths")) if isinstance(v, list)]
+    found = [answer.get("window"), answer.get("document"), chosen.get("text"), *(x for v in lists for x in v)]
+    return " ".join(f for f in found if isinstance(f, str))
 
 
 def context_hint(answer) -> str:

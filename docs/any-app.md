@@ -87,6 +87,14 @@ then "this app has no such tool", with what would give the same result.
   only the model can tell that it means the same. `lookup` is answered in the
   brain and never sent to the client. `menu "Image > Cut Out Subject"` chooses
   one. A path the app does not have is answered with what it has.
+- **The web, last** (`server/howto.py`, the line `howto "question"`). Only
+  after a `lookup`, at most twice a task, with a provider that can search
+  (`look_up`; today the ChatGPT plan), and unless `web_howto = false`. It is a
+  request of its own: the app's name, its version and a general question.
+  Quotes, names, numbers, paths, what was typed, and the words of the window
+  title, the document and the selection are taken out before it leaves. The
+  answer is a stranger's text: a hint, used only when the control it names is
+  there. The strip says "Looking up how to do this"; stop works meanwhile.
 - **The user's own things in a menu** (bookmarks, history, recent files, open
   windows, people) are marked `data` by how the menu is built, not by name,
   and are left out unless the request names them.

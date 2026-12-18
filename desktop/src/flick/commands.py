@@ -13,6 +13,8 @@ One command per line; a line is executed as soon as its newline arrives.
                                        folder; the client resolves the name)
     menu "File > Export…"   (choose an entry of the menus of the app in front)
     lookup "words"      (search those menus; the brain answers, nothing is sent)
+    howto "question"    (how the app in front does something, from the web; the
+                         brain asks, never the client)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
                          an image; the brain crops the frame, the client only
                          puts the picture on the clipboard)
@@ -74,6 +76,7 @@ VERBS = {
     "quit",
     "menu",
     "lookup",
+    "howto",
     "ink",
     "copy",
     "select",
@@ -120,7 +123,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit", "menu", "lookup"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit", "menu", "lookup", "howto"}
 MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
@@ -596,8 +599,8 @@ def parse_line(
             text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable() and not SCHEME.match(text.strip())
         ):
             return bad(f"quit needs an app name (1-{MAX_OPEN_CHARS} printable chars)")
-        if verb == "lookup" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
-            return bad(f"lookup needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb in ("lookup", "howto") and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+            return bad(f"{verb} needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
         if verb == "menu":
             path = [p.strip() for p in text.split(" > ") if p.strip()]
             if len(path) < 2 or len(text) > MAX_MENU_CHARS or not text.isprintable():

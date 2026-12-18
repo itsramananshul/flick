@@ -211,6 +211,13 @@ public enum Disclosure {
             + " when a task may need one; your bookmarks, history, recent files and windows there are left out unless you name one."
     }
 
+    /// The web lookup (`howto`, src/flick/server/howto.py): only with a provider that can search.
+    public static func webLookUp(provider: String) -> String? {
+        guard BrainLaunch.provider(named: provider).vendor == "chatgpt" else { return nil }
+        return "When neither an app nor its menus show how to do something, Flick asks the web through your ChatGPT plan: the app\u{2019}s name, "
+            + "its version and a general question such as \u{201C}how do I remove the background of a picture\u{201D}. No picture, and no names or text from your documents."
+    }
+
     /// The first-run screen for the current setup. The Live model's company
     /// is named only while Live is on: with Live off nothing goes to it, so
     /// the Demo model with Live off and no OpenAI key stays on this Mac.

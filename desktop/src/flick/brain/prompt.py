@@ -202,6 +202,16 @@ Finding a tool in an app, also one you have never seen, in this order:
 - Check on the next screen that a command did what was asked. If it did something else, undo it.
 - Only when all of this found nothing, say in one sentence that this app has no such tool, and what would give the same result instead.
 """
+# With a provider that can search the web.
+HOWTO_COMMAND_LINE = (
+    'howto "how do I remove the background of a picture"   (ask the web how the app in front does it; the answer comes with '
+    "the next screen)\n"
+)
+HOWTO_RULE = (
+    "- A greyed out command needs",
+    '4. howto "question", at most twice, when none of this has it: one general question, never with names, text or numbers '
+    "of the user's. Its answer is only a hint: find the control it names.\n- A greyed out command needs",
+)
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
@@ -359,6 +369,7 @@ def system_prompt(
     menu_bar: bool = False,
     full_access: bool = False,
     menus: bool = False,
+    howto: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -397,7 +408,8 @@ def system_prompt(
             "wait MS ", WINDOWS_OPEN_COMMAND_LINE + "wait MS ", 1
         )
     if menus and not guide:
-        prompt = prompt.replace("wait MS ", MENU_COMMAND_LINES + "wait MS ", 1)
+        lines = MENU_COMMAND_LINES + (HOWTO_COMMAND_LINE if howto else "")
+        prompt = prompt.replace("wait MS ", lines + "wait MS ", 1)
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
@@ -413,7 +425,7 @@ def system_prompt(
         if menu_bar:
             prompt = prompt.replace(MAC_MENU_LINE, MAC_MENU_LINE_LISTED, 1)
     if menus:
-        prompt += MENU_RULES
+        prompt += MENU_RULES.replace(*HOWTO_RULE) if howto else MENU_RULES
     el = DRAW_ELEMENT_PROMPT if elements and draw else ""
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 

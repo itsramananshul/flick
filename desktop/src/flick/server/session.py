@@ -2106,6 +2106,10 @@ class Session:
         b.waiting_tasks = lambda: tuple(self.later)
         b.menus = self.menus if planning and model is None and b.cfg.menus and not guide else None
         b.ways = Ways.in_data_dir(cfg.data_dir) if planning and model is None and not guide and self.remembers_ways() else None
+        if planning and model is None and not guide and not self.local and getattr(cfg, "web_howto", True):
+            planner = getattr(b.provider, "strong", b.provider)  # of two planners, the one the user picked
+            b.look_up = getattr(planner, "look_up", None)
+            b.cfg.howto = b.look_up is not None
         b.at_hand = self.at_hand if planning and model is None and not guide else None
         return b
 
@@ -2851,7 +2855,10 @@ class Session:
         if "context" not in self.capabilities or not points_at(request):
             return ""
         key = "ctx_" + uuid.uuid4().hex
-        return context_hint(await self.request(key, "context.query", CONTEXT_TIMEOUT_S, query_id=key))
+        answer = await self.request(key, "context.query", CONTEXT_TIMEOUT_S, query_id=key)
+        if self.planning is not None:
+            self.planning.hand = answer  # what is the user's there never goes into a web question
+        return context_hint(answer)
 
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard

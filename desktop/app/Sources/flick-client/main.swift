@@ -27,7 +27,7 @@ struct Args {
 
     init(_ argv: [String]) {
         var i = 0
-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "screen", "rows"]
+        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "sheet", "in-app-frame", "full-display", "live", "speak", "rect", "screen", "rows", "memory"]
         while i < argv.count {
             let a = argv[i]
             if a.hasPrefix("--") {

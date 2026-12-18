@@ -19,6 +19,7 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import CLOSE_REASON, MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
+from . import context, howto
 
 
 def target(cmd, frame):
@@ -298,8 +299,8 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
-        if cmd.verb == "lookup":
-            return ExecResult(cmd)  # answered here (SessionBrain._lookup); no client knows the line
+        if cmd.verb in ("lookup", "howto"):
+            return ExecResult(cmd)  # answered here (SessionBrain); no client knows the line
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
@@ -458,6 +459,8 @@ class SessionBrain(Brain):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._menus_shown: set[str] = set()
+        self._searched_menus = False
+        self._howtos = 0
         self._ran: list[tuple[str, Command]] = []  # (app in front, line) of every acting line that ran
         self._ways_shown: dict[str, list[dict]] = {}  # per app: the remembered ways this task was told
         if isinstance(self.executor, WireSink):
@@ -759,7 +762,45 @@ class SessionBrain(Brain):
     async def _lookup(self, text):
         if self.menus is None:
             return await super()._lookup(text)
+        self._searched_menus = True
         return await self.menus.lookup(self.notes_app() or "", text, self.task)
+
+    look_up = None  # async (question, instructions) -> str: the provider's web search, when it has one
+    hand = None  # the client's context.result for this task, when it was asked
+
+    async def _howto(self, text):
+        """The web, last: after the menus, with a question that holds nothing of the user's."""
+        if self.look_up is None:
+            return await super()._howto(text)
+        if self.menus is not None and not self._searched_menus:
+            return 'Look in the app first: lookup "words". howto is for when its menus do not have it.'
+        if self._howtos >= howto.MAX_PER_TASK:
+            return "howto was used enough for this task: go on with what is known, or say that this app has no such tool."
+        app = self.notes_app() or ""
+        menus = self.menus.vocabulary(app) if self.menus is not None else ""
+        version = self.menus.version(app) if self.menus is not None else ""
+        typed = " ".join(str(c.args["text"]) for _, c in self._ran if c.verb in ("type", "el_type"))
+        system = {"macos": "Mac", "windows": "Windows"}.get(self.cfg.platform, self.cfg.platform)
+        asked = howto.question(app, version, system, text, f"{context.own_words(self.hand)} {typed}", menus) if app else None
+        if asked is None:
+            return "howto needs a general question in plain words, without names, quotes or anything of the user's."
+        self._howtos += 1
+        await self.executor.s.emit("say", text="Looking up how to do this", ack=True)
+        self._log("howto", question=asked)
+        job = asyncio.ensure_future(self.look_up(asked, howto.INSTRUCTIONS))
+        until = self.clock.now() + howto.TIMEOUT_S
+        try:
+            while not job.done() and self.clock.now() < until and not self._stopping():
+                await asyncio.wait({job}, timeout=0.1)
+            answer = job.result() if job.done() else ""
+        except Exception as exc:  # a search that fails is no reason to fail the task
+            self._log("howto_failed", error=type(exc).__name__)
+            answer = ""
+        finally:
+            job.cancel()
+        if not answer:
+            return "The web search gave no answer. Go on without it, or say what was tried."
+        return howto.answer_hint(asked, answer)
 
     async def _fitting_commands(self):
         """Once for each app the task gets to: its menu commands that share words with the request."""

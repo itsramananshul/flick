@@ -59,6 +59,7 @@ enum Connect {
         func log(_ m: String) { print(String(format: "[%6.2f] ", Date().timeIntervalSince(t0)) + m); fflush(stdout) }
         var frames = 0
         // One conversation: "task || next task" says the next one as each ends.
+        // A part that names a .wav file is spoken from that recording.
         var texts = (args.options["text"] ?? "").components(separatedBy: " || ").filter { !$0.isEmpty }
         var ended: Set<String> = []
         var sayNext: () -> Void = {}
@@ -76,11 +77,16 @@ enum Connect {
                 // the previous one, then ended like the app's detector does.
                 Utterances.play(script: script, session: s, log: log)
             }
+            if args.flags.contains("memory") { s.setMemory("", on: true) }
             sayNext = {
                 guard !texts.isEmpty else { return }
                 let text = texts.removeFirst()
                 // Give capture a moment so the brain has a frame to plan on.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { log("input.text.append \"\(text)\""); s.sendText(text) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    if text.hasSuffix(".wav") { return Utterances.say(text, session: s, log: log) }
+                    log("input.text.append \"\(text)\"")
+                    s.sendText(text)
+                }
             }
             sayNext()
             if args.flags.contains("live") || args.options["live-provider"] != nil {
@@ -183,26 +189,29 @@ enum Utterances {
         return nil
     }
 
+    nonisolated(unsafe) static var seq: UInt32 = 0
+
+    static func say(_ path: String, session s: ClientSession, log: (String) -> Void) {
+        guard let audio = pcm(path) else { log("utterance: no audio in \(path)"); return }
+        log("utterance \(URL(fileURLWithPath: path).lastPathComponent) (\(audio.count / 48000) s)")
+        let chunk = 1920  // 40 ms at 24 kHz, 16-bit
+        var o = 0
+        while o < audio.count {
+            seq += 1
+            s.sendAudio(audio.subdata(in: o..<min(audio.count, o + chunk)), seq: seq)
+            o += chunk
+        }
+        s.endAudio(handsFree: true)
+    }
+
     static func play(script: String, session s: ClientSession, log: @escaping (String) -> Void) {
         guard let text = try? String(contentsOfFile: script, encoding: .utf8) else { fail("cannot read \(script)") }
         let lines = text.split(separator: "\n").map { $0.split(separator: " ", maxSplits: 1).map(String.init) }.filter { $0.count == 2 }
         var at = 0.0
-        var seq: UInt32 = 0
         for parts in lines {
             at += Double(parts[0]) ?? 0
             let path = parts[1]
-            DispatchQueue.main.asyncAfter(deadline: .now() + at) {
-                guard let audio = pcm(path) else { log("utterance: no audio in \(path)"); return }
-                log("utterance \(URL(fileURLWithPath: path).lastPathComponent) (\(audio.count / 48000) s)")
-                let chunk = 1920  // 40 ms at 24 kHz, 16-bit
-                var o = 0
-                while o < audio.count {
-                    seq += 1
-                    s.sendAudio(audio.subdata(in: o..<min(audio.count, o + chunk)), seq: seq)
-                    o += chunk
-                }
-                s.endAudio(handsFree: true)
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { say(path, session: s, log: log) }
         }
     }
 }

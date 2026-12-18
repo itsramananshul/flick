@@ -154,6 +154,11 @@ class Menus:
     def version(self, app: str) -> str:
         return known.version if (known := self._lists.get(app)) else ""
 
+    def vocabulary(self, app: str) -> str:
+        """The app's own words: its command names, never the user's entries."""
+        known = self._lists.get(app)
+        return " ".join(" ".join(e["path"]) for e in known.entries if not e["data"]) if known else ""
+
     def is_data(self, app: str, path: list[str]) -> bool:
         """The path is one of the user's own entries there, as far as is known."""
         known = self._lists.get(app)

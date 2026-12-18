@@ -340,7 +340,7 @@ STALL_STOP = 5
 UNVERIFIED_DONE_MAX = 3
 # A line of these that could not be read changes nothing in the app: a done
 # written after it may still be true.
-SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "lookup", "point", "wait", "done"})
+SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "lookup", "howto", "point", "wait", "done"})
 # Times a task may be shown its result before a done is believed, when the
 # turn that said done drew, dragged or clicked its way by pixel (`_unseen`).
 LOOKS_MAX = 3
@@ -484,6 +484,7 @@ class BrainConfig:
     # The model sees its own drawings in the screenshots (the client lets
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
+    howto: bool = False  # the provider can search the web for how an app does something (server/howto.py)
     menus: bool = False  # the client reads and chooses menu commands (capability `menus`)
     # The Flick app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
@@ -1948,7 +1949,7 @@ class Brain:
             self._finish_timing(timing)
             return
         self._showed = True
-        if cmd.verb in ("inspect", "lookup"):
+        if cmd.verb in ("inspect", "lookup", "howto"):
             self._inspected = True
         cmd = self._snap(cmd)
         if cmd.verb == "point":
@@ -1978,6 +1979,8 @@ class Brain:
             self._inspect(cmd, frame)
         elif cmd.verb == "lookup":
             self.feedback.append(await self._lookup(cmd.args["text"]))
+        elif cmd.verb == "howto":
+            self.feedback.append(await self._howto(cmd.args["text"]))
         elif cmd.verb == "done":
             self._done_summary = cmd.args["text"] or "done"
 
@@ -2306,6 +2309,10 @@ class Brain:
         """The answer to `lookup "words"`: the menu commands that fit (server/menus.py)."""
         return f'lookup "{text}": not available here; look for the control on screen.'
 
+    async def _howto(self, text: str) -> str:
+        """The answer to `howto "question"` (server/howto.py)."""
+        return "howto is not available here: say what was tried and that this app seems to have no such tool."
+
     def _inspect(self, cmd: Command, frame: Frame) -> None:
         """Crop the region from the newest frame for the next turn, plus AX info."""
         from io import BytesIO
@@ -2547,6 +2554,7 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
             menus=self.cfg.menus,
+            howto=self.cfg.howto,
             full_access=not self.gate.confirmations,
             menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),
         )
