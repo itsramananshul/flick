@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{AxAction, Backends, Hit};
 use crate::lines::{self, Line};
+use crate::link;
 use crate::media::{self, MediaKind};
 use crate::owner;
 use crate::plan::{self, Mapping};
@@ -113,6 +114,14 @@ fn digest(bytes: &[u8]) -> u64 {
 /// How much of a read-back field value goes on the wire besides the text
 /// just typed: its end, where that text is (at most 2000 characters).
 pub const FIELD_TAIL: usize = 200;
+
+/// The Mac client's answer too (`Executor.addressBarMissed`).
+const ADDRESS_BAR_MISSED: &str = "address_bar_missed: the browser's address field did not take the keyboard";
+
+/// ctrl+l, by any name the key table takes for ctrl (the brain says "control").
+fn is_address_chord(keys: &[String]) -> bool {
+    matches!(keys, [ctrl, l] if matches!(ctrl.as_str(), "control" | "ctrl" | "ctl" | "\u{2303}") && l == "l")
+}
 
 fn field_tail(value: &str, typed: &str) -> String {
     let keep = (typed.chars().count() + FIELD_TAIL).min(2000);
@@ -727,6 +736,12 @@ impl<T: Transport> Client<T> {
         }
         match self.b.input.post(&events, self.cfg.mode, target) {
             Ok(via) => {
+                if matches!(&line, Line::Press { keys } if is_address_chord(keys))
+                    && !self.b.ax.address_field_ready()
+                {
+                    // Refused, so a `type` and Return after it never reach the page.
+                    return Err(ADDRESS_BAR_MISSED.into());
+                }
                 let mut observed = json!({ "via": via });
                 // Typed text is posted, not waited for: read the field back so
                 // the brain sees what it holds now, not an older frame.
@@ -804,7 +819,34 @@ impl<T: Transport> Client<T> {
     /// target is already running. Dry-run plans it. Acting goes through the
     /// client's launcher (`Backends::launcher`), which starts the app by its
     /// name and waits for its window; a client without one refuses.
+    ///
+    /// A web address ([`link`]) opens in the default browser, in a session
+    /// with a target app too: on Windows every Drive session is bound to the
+    /// app in front, and "open wikipedia.org" must work from any of them.
+    /// Nothing in that browser is shared or acted on. A bare host is an
+    /// address only when no app has that name ("Paint.NET").
     fn open(&mut self, name: &str) -> Result<Value, String> {
+        if self.cfg.mode == Mode::Background {
+            return self.open_app(name);
+        }
+        if let Some(url) = link::explicit(name)? {
+            return self.open_link(&url);
+        }
+        match (self.open_app(name), link::bare(name)) {
+            (Err(e), Some(url)) if e == "off_target_app" || e.starts_with("open_not_found") => self.open_link(&url),
+            (opened, _) => opened,
+        }
+    }
+
+    fn open_link(&mut self, url: &str) -> Result<Value, String> {
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
+        }
+        self.b.launcher.open_link(url)?;
+        Ok(json!({ "via": "launch", "open": "url" }))
+    }
+
+    fn open_app(&mut self, name: &str) -> Result<Value, String> {
         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
         let target = self.binding();
         if let (CaptureScope::Private { name: target_name, .. }, Some(binding)) = (&self.cfg.scope, target)

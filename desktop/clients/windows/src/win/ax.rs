@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::Interface;
 
 use super::probe;
+use crate::launch;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
 use crate::winlist;
 
@@ -69,10 +70,14 @@ const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 const READ_BACK_WAIT: Duration = Duration::from_millis(1500);
 /// Characters read from the end of a document besides the typed text.
 const READ_BACK_EXTRA: i32 = 400;
+/// How long ctrl+l in a browser waits for the address field.
+const ADDRESS_WAIT: Duration = Duration::from_millis(1500);
 
 /// Bounds of one read, so a huge app cannot stall the session.
 const MAX_NODES: usize = 3000;
 const MAX_DEPTH: usize = 40;
+/// Parents read above a focused field; a page's may have more.
+const MAX_ABOVE: usize = 60;
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("uia: {what}: {e}")
@@ -210,6 +215,29 @@ impl WinAx {
 
     /// The text of a field, for a document only its end; never a password
     /// field, None for anything that is not a field.
+    /// The keyboard is in a field of the browser itself, not of its page.
+    fn address_field_focused(&self) -> Option<bool> {
+        // SAFETY: plain UIA reads of live elements.
+        unsafe {
+            let e = self.uia.GetFocusedElement().ok()?;
+            let walker = self.uia.RawViewWalker().ok()?;
+            let root = self.uia.GetRootElement().ok()?;
+            let mut above = Vec::new();
+            let mut at = e.clone();
+            loop {
+                at = walker.GetParentElement(&at).ok()?;
+                if self.uia.CompareElements(&at, &root).ok()?.as_bool() {
+                    break;
+                }
+                above.push(at.CurrentControlType().ok()?.0);
+                if above.len() > MAX_ABOVE {
+                    return None; // too deep to be a toolbar's field
+                }
+            }
+            Some(uia::is_address_field(e.CurrentControlType().ok()?.0, above))
+        }
+    }
+
     fn element_text(e: &IUIAutomationElement, typed: &str) -> Option<String> {
         // SAFETY: plain UIA reads of a live element; never a password field.
         unsafe {
@@ -523,6 +551,26 @@ impl Accessibility for WinAx {
                 }
             }
             uia::at_point(&chain, dialog, region, frame)
+        }
+    }
+
+    fn address_field_ready(&mut self) -> bool {
+        // SAFETY: a plain read.
+        let front = unsafe { GetForegroundWindow() };
+        let browser =
+            probe::image_path(probe::pid_of(front)).is_some_and(|p| launch::is_browser(&launch::exe_stem(&p)));
+        if !browser {
+            return true;
+        }
+        let deadline = Instant::now() + ADDRESS_WAIT;
+        loop {
+            if self.address_field_focused().unwrap_or(false) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 

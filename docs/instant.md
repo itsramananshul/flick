@@ -123,7 +123,7 @@ the model's, as before.
 | Said | Does | Only when |
 |---|---|---|
 | "click Sign in", "press the Send button", "open Downloads" (no such app) | `press #N "name"` | exactly one enabled control in the element list has exactly that name (the one on top, if a sheet is open). Auto still asks where it would have asked. If the press is refused (moved, covered, gone) the model takes the request. |
-| "search for X", "google X", "look up X" | address bar, the words, forward delete (drops the autocomplete), return | a browser is in front; not "search X for Y", "search in this page". On the Mac the words are typed only once the address bar has the keyboard: a busy page can keep it after cmd+L. After 1.5 s without it nothing is typed (`address_bar_missed`) and the model takes the request. |
+| "search for X", "google X", "look up X" | address bar, the words, forward delete (drops the autocomplete), return | a browser is in front; not "search X for Y", "search in this page". On the Mac and Windows the words are typed only once the address bar has the keyboard: a busy page can keep it after cmd+L or ctrl+L. After 1.5 s without it nothing is typed (`address_bar_missed`) and the model takes the request. |
 | "close tab" | cmd+W / ctrl+W | a browser is in front. Auto asks first, Full access does not. |
 | "copy", "paste", "cut", "select all", "redo" | the chord | said alone ("copy that" yes, "copy the first paragraph" no) |
 | "pause", "play", "resume", "pause the video" | the play/pause media key | the Mac and Windows (Linux has no such key yet). "play some jazz" is a task. |
@@ -314,9 +314,12 @@ client change. The Windows client's side:
    it only in a session bound to an app, which the hotkey starts. A
    whole-screen session (`--task` without `--private`) never names it, so
    there these requests go to the model.
-   Still to do: the Mac client waits after cmd+L until the address bar has
-   the keyboard and answers `address_bar_missed` if it never does
-   (`Executor.addressFieldReady`); the Windows client does not check yet.
+   After ctrl+L in a browser the client waits, up to 1.5 s, until UI
+   Automation says the focus is a field outside the page, as the Mac does,
+   else it answers `address_bar_missed` (`WinAx::address_field_ready`).
+   Live in Chrome, typed at the hotkey: 2.2 s on a plain page; on a page
+   that swallows ctrl+L nothing reached the page's field and the model took
+   the request.
 3. **Planning early needs the early transcript**, which exists only for
    speech-to-text that stays on the computer (`stt_early = auto`). With a
    cloud speech service on Windows nothing changes unless `stt_early = on`.
@@ -325,10 +328,18 @@ client change. The Windows client's side:
    `scripts/profile_step.py chatgpt:` runs on Windows as it is and shows
    whether the time is in the app-server's start, the first byte or the
    model.
-
-5. **"open wikipedia.org"** does not work on Windows: the brain sends the
-   address, and the client opens apps by their Start-menu name only
-   (`open_not_found`). Not changed here.
+5. **"open wikipedia.org"**: done. The client opens http and https
+   addresses in the default browser and brings its window forward
+   (`WinLauncher::open_link`). `clients/core/src/link.rs` checks the
+   address again on the client: every other scheme, spaces, quotes, bad
+   escapes and user names are refused; a bare host gets https://, unless an
+   app has that name. Live in Chrome, with no model: 0.9 s typed at the
+   hotkey, 0.8 s spoken. For a live test, `FLICK_TEST_BROWSER` (a program
+   or shortcut) and `FLICK_TEST_BROWSER_EXE` (its file name) stand in for
+   the default browser.
+6. **A hotkey session is bound to the app in front**, so "open calculator"
+   from a browser is refused as `off_target_app`. `--task` without
+   `--private` shares the whole screen and does not show this.
 
 6. **The fast model setting.** The brain side is shared: `flick serve
    --fast-provider litellm:MODEL --fast-base-url URL` (or `--fast-provider

@@ -91,6 +91,8 @@ pub struct FakeAccessibility {
     /// What `element_at` answers, and every point and app it was asked about.
     pub at: Rc<RefCell<Option<AxElement>>>,
     pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
+    /// The page keeps the keyboard after ctrl+l.
+    pub address_missed: Rc<RefCell<bool>>,
 }
 
 impl Accessibility for FakeAccessibility {
@@ -115,6 +117,9 @@ impl Accessibility for FakeAccessibility {
     }
     fn read_back_focused(&mut self, _typed: &str) -> Option<String> {
         self.field.borrow().clone()
+    }
+    fn address_field_ready(&mut self) -> bool {
+        !*self.address_missed.borrow()
     }
     fn hit(&mut self, layer: Option<&str>, point: (f64, f64)) -> Result<Hit, String> {
         self.hits.borrow_mut().push((layer.map(str::to_string), point));
@@ -228,6 +233,7 @@ pub struct FakeLauncher {
     pub apps: Rc<RefCell<HashMap<String, String>>>,
     pub opened: Opens,
     pub aliases: Rc<RefCell<Vec<String>>>,
+    pub links: Rc<RefCell<Vec<String>>>,
 }
 
 impl Launcher for FakeLauncher {
@@ -249,6 +255,11 @@ impl Launcher for FakeLauncher {
         }
     }
 
+    fn open_link(&mut self, url: &str) -> Result<(), String> {
+        self.links.borrow_mut().push(url.to_string());
+        Ok(())
+    }
+
     fn is_target(&mut self, name: &str, _target: TargetBinding) -> bool {
         self.aliases.borrow().iter().any(|a| a.eq_ignore_ascii_case(name))
     }
@@ -265,6 +276,7 @@ pub struct FakeHandles {
     pub hits: Rc<RefCell<Vec<(Option<String>, (f64, f64))>>>,
     pub at: Rc<RefCell<Option<AxElement>>>,
     pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
+    pub address_missed: Rc<RefCell<bool>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -273,6 +285,7 @@ pub struct FakeHandles {
     pub apps: Rc<RefCell<HashMap<String, String>>>,
     pub opened: Opens,
     pub aliases: Rc<RefCell<Vec<String>>>,
+    pub links: Rc<RefCell<Vec<String>>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -303,6 +316,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         hits: ax.hits.clone(),
         at: ax.at.clone(),
         asked_at: ax.asked_at.clone(),
+        address_missed: ax.address_missed.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),
@@ -311,6 +325,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         apps: launcher.apps.clone(),
         opened: launcher.opened.clone(),
         aliases: launcher.aliases.clone(),
+        links: launcher.links.clone(),
     };
     (
         Backends {

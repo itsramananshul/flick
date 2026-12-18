@@ -69,6 +69,14 @@ pub trait Accessibility {
     fn read_back_focused(&mut self, _typed: &str) -> Option<String> {
         None
     }
+    /// After ctrl+l: false when a browser is in front and its address field
+    /// did not get the keyboard within a short wait. A browser offers ctrl+l
+    /// to the page first, so on a busy page what is typed next would land in
+    /// the page (a form, a message). True at once in any app but a browser,
+    /// and for a client that cannot tell.
+    fn address_field_ready(&mut self) -> bool {
+        true
+    }
     /// Before a whole-screen click on an element of `layer` (None: the
     /// window in front): what is at that global point now. Windows: UI
     /// Automation's ElementFromPoint and its process, not window rectangles,
@@ -160,7 +168,8 @@ pub struct Opened {
 pub const NO_LAUNCHER: &str = "bad_command: this client cannot open apps or folders yet";
 
 /// `open "Name"`: start an installed app by its name and wait for its window.
-/// Names only: never a path, a URL, a folder or arguments.
+/// Names only: never a path, a folder or arguments; a web address goes to
+/// [`Launcher::open_link`].
 pub trait Launcher {
     /// Start the app called `name`, or find it open, and wait until it shows
     /// a window. With `target` (Private mode) the app must be that process:
@@ -168,6 +177,13 @@ pub trait Launcher {
     /// Errors: `open_not_found` (no app has that name), `open_failed`.
     fn open(&mut self, name: &str, target: Option<TargetBinding>) -> Result<Opened, String> {
         let _ = (name, target);
+        Err(NO_LAUNCHER.into())
+    }
+
+    /// Open a web address in the default browser. `url` passed
+    /// [`crate::link`]: http or https, one word, no options.
+    fn open_link(&mut self, url: &str) -> Result<(), String> {
+        let _ = url;
         Err(NO_LAUNCHER.into())
     }
 

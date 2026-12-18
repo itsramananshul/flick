@@ -890,6 +890,68 @@ fn open_starts_an_app_by_name_through_the_launcher() {
 }
 
 #[test]
+fn open_sends_a_web_address_to_the_default_browser() {
+    // "open wikipedia.org" failed on Windows: the launcher took names only.
+    let open = |name: &str, mode: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": mode}]);
+    // With and without a target app: the hotkey binds a session to the app
+    // in front, whatever it is.
+    for private in [false, true] {
+        let (mut c, mut brain, h) = session(Mode::Drive, private);
+        for name in ["https://wikipedia.org", "wikipedia.org"] {
+            let r = command(&mut brain, &mut c, open(name, "drive"));
+            assert_eq!(r[0]["observed"], json!({"via": "launch", "open": "url"}), "{r:?}");
+        }
+        assert_eq!(*h.links.borrow(), vec!["https://wikipedia.org"; 2]);
+        for (name, error) in [
+            ("file:///C:/Windows/System32/calc.exe", "open_scheme_refused"),
+            ("ms-settings:privacy", "open_scheme_refused"),
+            ("javascript:alert(1)", "open_scheme_refused"),
+            ("https://example.org --app=x", "open_invalid_url"),
+        ] {
+            let r = command(&mut brain, &mut c, open(name, "drive"));
+            assert!(r[0]["error"].as_str().unwrap().starts_with(error), "{r:?}");
+        }
+        assert_eq!(h.links.borrow().len(), 2, "a refused address opens nothing");
+        assert!(h.posted.borrow().is_empty());
+    }
+    // An installed app whose name reads like a host is the app.
+    let (mut c, mut brain, h) = session(Mode::Drive, false);
+    h.apps.borrow_mut().insert("paint.net".into(), "Paint.NET".into());
+    let r = command(&mut brain, &mut c, open("paint.net", "drive"));
+    assert_eq!(r[0]["observed"]["opened_app"], json!("Paint.NET"));
+    assert!(h.links.borrow().is_empty());
+    // Dry-run only plans it, and an app's name stays an app's name.
+    let (mut c, mut brain, h) = session(Mode::DryRun, true);
+    let r = command(&mut brain, &mut c, open("https://wikipedia.org", "dry-run"));
+    assert_eq!(r[0]["observed"], json!({"via": "dry-run", "planned": ["open"]}));
+    let r = command(&mut brain, &mut c, open("Notepad", "dry-run"));
+    assert_eq!(r[0]["error"], json!("off_target_app"));
+    assert!(h.links.borrow().is_empty());
+}
+
+#[test]
+fn ctrl_l_fails_when_the_page_keeps_the_keyboard() {
+    let press =
+        |keys: &str| json!([{"cmd_id": "c1", "line": format!("press {keys}"), "frame_seq": 1, "mode": "drive"}]);
+    for private in [false, true] {
+        let (mut c, mut brain, h) = session(Mode::Drive, private);
+        assert!(c.capture_once().unwrap());
+        while !brain.idle() {} // the frame's messages
+        let r = command(&mut brain, &mut c, press("ctrl+l"));
+        assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+        *h.address_missed.borrow_mut() = true;
+        for keys in ["control+l", "ctrl+l", "Ctrl+L"] {
+            let r = command(&mut brain, &mut c, press(keys));
+            let error = r[0]["error"].as_str().unwrap_or_default();
+            assert!(error.starts_with("address_bar_missed"), "{keys}: {r:?}");
+        }
+        // Only that chord asks.
+        let r = command(&mut brain, &mut c, press("ctrl+t"));
+        assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    }
+}
+
+#[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };

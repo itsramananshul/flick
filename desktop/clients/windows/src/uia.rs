@@ -29,6 +29,14 @@ pub mod control {
     pub const WINDOW: i32 = 50032;
 }
 
+/// The focused element is a browser's own one-line field, not one of the
+/// page: no document above it. By place, not by name: the name is in the
+/// browser's language. `above`: its parents' control types, nearest first.
+pub fn is_address_field(control_type: i32, above: impl IntoIterator<Item = i32>) -> bool {
+    matches!(control_type, control::EDIT | control::COMBO_BOX)
+        && !above.into_iter().any(|parent| parent == control::DOCUMENT)
+}
+
 pub fn role(control_type: i32) -> &'static str {
     use control::*;
     match control_type {
@@ -406,6 +414,24 @@ pub fn plan_act(e: &UiaElement, action: &AxAction) -> Result<UiaAct, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_field_is_outside_the_page() {
+        use control::*;
+        const PANE: i32 = 50033;
+        const TOOL_BAR: i32 = 50021;
+        assert!(
+            is_address_field(EDIT, [PANE, TOOL_BAR, PANE, WINDOW]),
+            "Chrome and Edge"
+        );
+        assert!(is_address_field(EDIT, [COMBO_BOX, TOOL_BAR, WINDOW]), "Firefox");
+        assert!(
+            !is_address_field(EDIT, [50026, DOCUMENT, PANE, WINDOW]),
+            "a field of the page"
+        );
+        assert!(!is_address_field(DOCUMENT, [PANE, WINDOW]), "the page itself");
+        assert!(!is_address_field(BUTTON, [TOOL_BAR, WINDOW]), "the browser's button");
+    }
 
     #[test]
     fn selected_and_on_off_states_reach_the_table_node() {

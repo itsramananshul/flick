@@ -952,8 +952,10 @@ impl App {
                     if msg.message == WM_QUIT {
                         return;
                     }
+                    // Before on_message, which keeps the key downs of Flick's
+                    // fields: the characters they type come from this call.
+                    let _ = TranslateMessage(&msg);
                     if !self.on_message(&msg) {
-                        let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
                 }

@@ -151,8 +151,10 @@ OPEN_COMMAND_LINE = (
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
 
-# The Windows app client opens an app by its Start-menu name (no URLs or
-# folders: its launcher takes app names only).
+# The Windows app client opens an app by its Start-menu name, never a folder.
+# It opens http(s) addresses too, in the default browser, which a session
+# bound to another app cannot see: that is for a spoken "open wikipedia.org"
+# (instant.py), so the model is not told of it.
 _WINDOWS_START_LINE = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
 _WINDOWS_OPEN_LINES = """- To open an app or switch to it, write open "Name" with the name the Start menu shows (open "Notepad", open "Calculator"). Never use Start (win) or alt+tab for that.
 - Inside an app, ctrl+l focuses a browser address bar, ctrl+t opens a new tab, ctrl+n a new window or document."""

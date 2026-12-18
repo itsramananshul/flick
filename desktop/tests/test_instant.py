@@ -547,8 +547,9 @@ def test_open_refusals_stay_instant_and_never_call_planner(
 @pytest.mark.parametrize(
     "request_text, instant_line",
     [
-        ("open wikipedia", None),
-        ("open example.com", None),
+        # The Windows client opens a web address in the default browser.
+        ("open wikipedia.org", 'open "https://wikipedia.org"'),
+        ("open wikipedia", 'open "https://www.wikipedia.org"'),
         ("open Notepad", None),
         ("open chrome", 'open "chrome"'),
         ("open Chrome.exe", 'open "Chrome.exe"'),
@@ -556,9 +557,8 @@ def test_open_refusals_stay_instant_and_never_call_planner(
 )
 def test_a_session_bound_to_one_app_plans_opening_anything_else(monkeypatch, request_text, instant_line):
     """With a target app (Private mode, e.g. a shared browser), `open` of
-    another name or a link can only be refused by the client: it goes to the
-    planner instead, which opens a site in the browser (ctrl+l, the address,
-    return). Opening the target app itself stays instant."""
+    another app can only be refused by the client: it goes to the planner
+    instead. Opening the target app itself, or a web address, stays instant."""
     as_brain_host(monkeypatch, "windows")
     built = []
 

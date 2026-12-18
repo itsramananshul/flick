@@ -3,7 +3,9 @@
 //!
 //! An app is opened by its name only, as the Start menu lists it (the shell's
 //! Apps folder: Start-menu shortcuts, App Paths programs and Store apps such
-//! as Notepad and Calculator). Never a path, a URL, a folder or arguments:
+//! as Notepad and Calculator). Never a path, a folder or arguments (a web
+//! address is checked in `flick_client_core::link` and goes to the default
+//! browser, never through here):
 //! the name must be an Apps folder entry's (case aside), the file name of a
 //! program the Start menu points to (`notepad` for
 //! C:\Windows\System32\notepad.exe), the end of an entry's name ("edge"), or
@@ -45,6 +47,39 @@ pub fn valid_name(name: &str) -> Result<&str, String> {
 pub fn exe_stem(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase();
     file.strip_suffix(".exe").unwrap_or(&file).to_string()
+}
+
+/// Browsers by program file, the Windows names of the brain's list
+/// (`flick/instant.py`, `_BROWSER_NAMES`).
+pub fn is_browser(exe: &str) -> bool {
+    const BROWSERS: [&str; 16] = [
+        "chrome",
+        "chromium",
+        "msedge",
+        "firefox",
+        "brave",
+        "opera",
+        "vivaldi",
+        "arc",
+        "zen",
+        "librewolf",
+        "waterfox",
+        "floorp",
+        "dia",
+        "comet",
+        "thorium",
+        "whale",
+    ];
+    BROWSERS.contains(&exe)
+}
+
+/// The browser window an opened address landed in: `before` and `now` are
+/// the browser's windows as (handle, title), topmost first. A new window,
+/// else the one whose title changed (a new tab is a new title).
+pub fn landed(before: &[(isize, String)], now: &[(isize, String)]) -> Option<isize> {
+    let new = now.iter().find(|(h, _)| !before.iter().any(|(b, _)| b == h));
+    new.or_else(|| now.iter().find(|w| !before.contains(w)))
+        .map(|(h, _)| *h)
 }
 
 /// The app `name` means, among the entries that are programs (never web
@@ -215,6 +250,20 @@ mod tests {
             );
         }
         assert!(valid_name(&"a".repeat(MAX_NAME + 1)).is_err());
+    }
+
+    #[test]
+    fn an_address_landed_in_the_new_or_the_changed_window() {
+        let w = |h: isize, t: &str| (h, t.to_string());
+        let before = [w(1, "Inbox"), w(2, "News")];
+        assert_eq!(landed(&before, &before), None, "nothing happened yet");
+        assert_eq!(landed(&before, &[w(1, "Inbox"), w(2, "Wikipedia")]), Some(2));
+        assert_eq!(
+            landed(&before, &[w(1, "Inbox (1)"), w(3, "Wikipedia"), w(2, "News")]),
+            Some(3)
+        );
+        assert_eq!(landed(&[], &[w(4, "Wikipedia")]), Some(4));
+        assert_eq!(landed(&before, &[w(1, "Inbox")]), None, "a closed window is not it");
     }
 
     #[test]

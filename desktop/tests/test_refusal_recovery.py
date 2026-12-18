@@ -149,6 +149,55 @@ def test_a_line_refused_by_a_frame_hold_is_planned_again_on_the_next_screen(monk
     assert "The user interrupted" not in seen[1]
 
 
+def test_a_point_on_a_frame_the_client_dropped_is_planned_again_on_the_newest_one(monkeypatch):
+    """A 23.7 s first line in a live Windows run: by then the client had
+    dropped the frame the click was planned on, posted nothing and answered
+    no_frame_mapping, and the whole task stopped."""
+    as_brain_host(monkeypatch, "windows")
+    seen = []
+    planner(monkeypatch, [["click 10 10", "click 20 20"], ["click 10 10"], ['done "clicked"']], seen)
+
+    async def run():
+        async with client("drive", platform="windows") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="click the button")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == "click 10 10"
+            await ws.send(frame(seq=18))
+            await send(ws, "media.frame.meta", seq=18, display=7)
+            await refuse(ws, first, "no_frame_mapping")
+            # The rest of the old turn never runs, and the same line again is
+            # a new point on the new frame.
+            second = (await until(ws, "computer.commands"))["cmds"][0]
+            assert second["line"] == "click 10 10"
+            assert second["frame_seq"] == 18 and first["frame_seq"] != 18
+            await ack(ws, second)
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", state="done")
+            assert not s.stopped
+
+    asyncio.run(run())
+    assert "the screen it was planned on is too old" in seen[1][1] and "The user interrupted" not in seen[1][1]
+
+
+def test_points_on_dropped_frames_are_capped(monkeypatch):
+    as_brain_host(monkeypatch, "windows")
+    seen = []
+    planner(monkeypatch, [[f"click {x} 10"] for x in (10, 20, 30, 40)], seen)
+
+    async def run():
+        async with client("drive", platform="windows") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            s.cfg.max_turns = 10
+            await send(ws, "input.text.append", text="click the button")
+            for _ in range(MAX_RECOVERIES + 1):
+                await refuse(ws, (await until(ws, "computer.commands"))["cmds"][0], "no_frame_mapping")
+            await until(ws, "task.updated", state="stopped")
+
+    asyncio.run(run())
+    assert len(seen) == MAX_RECOVERIES + 1
+
+
 @pytest.mark.parametrize(
     ("first", "sent"),
     [

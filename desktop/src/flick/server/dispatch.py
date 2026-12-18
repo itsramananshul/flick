@@ -646,6 +646,17 @@ class SessionBrain(Brain):
                     f"{cmd.raw} did not run: the app could not show the screen for a moment (it was checking a field "
                     "for a password). Read this turn's screen and act again."
                 )
+            elif error == "no_frame_mapping" and self._recoveries < MAX_RECOVERIES:
+                # The answer took so long that the client no longer knows the
+                # frame it was planned on (it keeps the last 64), so the point
+                # has no meaning there and nothing was posted. Not the task
+                # failing: the next turn plans on the newest frame, and a point
+                # it writes belongs to that one. This one is never resent.
+                self._recoveries += 1
+                self.feedback.append(
+                    f"{cmd.raw} did not run: the screen it was planned on is too old by now. "
+                    "Read this turn's screen and act on that."
+                )
             elif (
                 (hint := recoverable(error, s.mode))
                 and self._recoveries < MAX_RECOVERIES

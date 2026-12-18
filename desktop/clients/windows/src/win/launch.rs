@@ -2,7 +2,8 @@
 //! its window. The choices are in [`crate::launch`]; this reads the shell's
 //! Apps folder (Start-menu shortcuts, App Paths programs and Store apps),
 //! starts the entry through `shell:AppsFolder` (no arguments, no path from
-//! the model) and watches the window list.
+//! the model) and watches the window list. A web address goes to the default
+//! browser the same way, as one word the core has checked.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -13,18 +14,22 @@ use flick_client_core::privacy::TargetBinding;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
-    ShellExecuteExW,
+    ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems,
+    IShellItem, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN,
+    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SW_SHOWNORMAL};
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::probe;
 use crate::launch::{self, App};
 
 /// How long a started app may take to show its window.
 pub const WINDOW_WAIT: Duration = Duration::from_secs(20);
+
+/// How long to look for the browser window an address landed in. The shell
+/// has taken the address by then, so a slow browser is not a failure.
+const LINK_WAIT: Duration = Duration::from_secs(5);
 
 pub struct WinLauncher;
 
@@ -122,19 +127,64 @@ fn open_window(name: &str, exe: Option<&str>) -> Option<isize> {
     })
 }
 
+/// The program that opens https links, from the user's default-apps choice.
+fn default_browser() -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: buf and len describe a valid out buffer.
+    let found = unsafe {
+        AssocQueryStringW(
+            ASSOCF_NONE,
+            ASSOCSTR_EXECUTABLE,
+            w!("https"),
+            w!("open"),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    found.ok().ok()?;
+    let path = String::from_utf16_lossy(&buf);
+    Some(path.split('\0').next()?.to_string()).filter(|p| !p.is_empty())
+}
+
+/// `FLICK_TEST_BROWSER`: a program or shortcut that gets the address in
+/// place of the default browser, so a live test opens nothing in the
+/// user's own browser; `FLICK_TEST_BROWSER_EXE` is its program's file name
+/// without `.exe`. Never set for a user.
+fn test_browser() -> Option<String> {
+    std::env::var("FLICK_TEST_BROWSER").ok().filter(|b| !b.is_empty())
+}
+
+/// The windows of the program `exe` (a file stem), topmost first.
+fn windows_of(exe: &str) -> Vec<(isize, String)> {
+    windows_now()
+        .into_iter()
+        .filter(|(_, owner)| probe::image_path(owner.pid).is_some_and(|p| launch::exe_stem(&p) == exe))
+        .map(|(h, _)| (h, title(h)))
+        .collect()
+}
+
 fn start(app: &App) -> Result<(), String> {
-    let file = HSTRING::from(format!("shell:AppsFolder\\{}", app.parsing));
+    shell_open(&format!("shell:AppsFolder\\{}", app.parsing), None)
+        .map_err(|e| format!("open_failed: {} did not start ({e})", app.name))
+}
+
+/// What a double click on `file` does, with at most one argument.
+fn shell_open(file: &str, argument: Option<&str>) -> windows::core::Result<()> {
+    let file = HSTRING::from(file);
+    let argument = argument.map(HSTRING::from);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         hwnd: HWND::default(),
         lpVerb: w!("open"),
         lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: argument.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
     // SAFETY: info and the strings it points to outlive the call.
-    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| format!("open_failed: {} did not start ({e})", app.name))
+    unsafe { ShellExecuteExW(&mut info) }
 }
 
 impl Launcher for WinLauncher {
@@ -187,6 +237,36 @@ impl Launcher for WinLauncher {
         Err(format!("open_failed: {} started but showed no window", app.name))
     }
 
+    /// The shell hands `url` to the default browser, which shows it in a tab
+    /// of its window or in a new one; that window comes to the front.
+    fn open_link(&mut self, url: &str) -> Result<(), String> {
+        let test = test_browser();
+        let exe = match &test {
+            Some(_) => std::env::var("FLICK_TEST_BROWSER_EXE").ok(),
+            None => default_browser().map(|path| launch::exe_stem(&path)),
+        };
+        let shown = || exe.as_deref().map(windows_of).unwrap_or_default();
+        let before = shown();
+        match &test {
+            Some(browser) => shell_open(browser, Some(url)),
+            None => shell_open(url, None),
+        }
+        .map_err(|e| format!("open_failed: the browser did not open the address ({e})"))?;
+        let deadline = Instant::now() + LINK_WAIT;
+        while exe.is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(h) = launch::landed(&before, &shown()) {
+                super::front::activate(h);
+                return Ok(());
+            }
+        }
+        // Nothing visibly changed (the page was the one already in front).
+        if let Some((h, _)) = shown().first() {
+            super::front::activate(*h);
+        }
+        Ok(())
+    }
+
     fn is_target(&mut self, name: &str, target: TargetBinding) -> bool {
         let Ok(name) = launch::valid_name(name) else {
             return false;
@@ -200,6 +280,15 @@ impl Launcher for WinLauncher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reads this PC's choice of browser (nothing starts).
+    #[test]
+    #[ignore = "reads the real default browser"]
+    fn finds_the_default_browser() {
+        let path = default_browser().expect("a default browser");
+        eprintln!("{path}");
+        assert!(std::path::Path::new(&path).is_file(), "{path}");
+    }
 
     /// Reads this PC's Apps folder (nothing starts). `cargo test -- --ignored`.
     #[test]
