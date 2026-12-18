@@ -378,6 +378,7 @@ class Session:
         self.later_job = None
         self.deciding = set()  # utterances a model is sorting, beside the task
         self.undecided = None  # (job, Sorted) of the newest of them: a correction is of it
+        self.last_later = None  # (task id, request, when) last queued for afterwards: "no, Notes" corrects it
         self.last_said = None  # (request, when) last held to start: "no, Chrome" just after corrects it
         self.decider_model = None  # the provider that sorts them (tests set one)
         self._words = set()  # partial transcripts being acted on
@@ -1007,6 +1008,10 @@ class Session:
             if talk.said(request):
                 await self.sort_over_task(talk.sort_busy(request), request, ended)
             return
+        if fix is not None and await self.requeue(fix):
+            self.sorted_event("later", "rule", ended)
+            await self.show_heard(text, True, "later")
+            return
         await self.sort_over_task(s, text, ended)
 
     async def sort_over_task(self, s, text, ended):
@@ -1081,9 +1086,27 @@ class Session:
         t = self.tasks.add(text, activate=False)
         self.user_tasks.add(t.id)
         self.later.append(t.id)
+        self.last_later = (t.id, text, time.monotonic())
         if self.telemetry:
             self.telemetry.event("task_queued", task_id=t.id)
         await self.publish_tasks()
+
+    async def requeue(self, fix):
+        """ "After that, open Mail." "No, Notes.": the name corrects what was
+        just queued, not the task that runs. True when it did. Only a bare
+        name: "no, make it twenty" is for the running task."""
+        if not fix or self.last_later is None:
+            return False
+        key, was, when = self.last_later
+        request = talk.corrected(was, fix)
+        if time.monotonic() - when > CORRECT_S or key not in self.later or request == fix:
+            return False
+        self.later.remove(key)
+        self.stopped.add(key)
+        self.tasks.done(key)
+        self.tasks.note_for(key, f"User corrected: {fix}")
+        await self.queue_later(request)
+        return True
 
     def watch_job(self):
         """When the task that starts now ends, the next queued one starts."""
@@ -1944,6 +1967,7 @@ class Session:
                 "Earlier in this conversation (oldest first):\n"
                 + "\n".join(f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:])
             )
+        b.waiting_tasks = lambda: tuple(self.later)
         return b
 
     @property

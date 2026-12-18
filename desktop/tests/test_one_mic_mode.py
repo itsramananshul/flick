@@ -746,6 +746,56 @@ def test_a_correction_keeps_what_was_queued_for_afterwards(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+def test_a_name_just_after_queueing_corrects_what_was_queued(monkeypatch):
+    """Live: "Open Dictionary." was queued by the model a moment before "No,
+    Chess." arrived, and the correction went to the running task instead."""
+
+    async def run():
+        session, events, started = talking(monkeypatch)
+        joined = []
+        run_task(session, follow_up=lambda text, kind: joined.append((text, kind)))
+        job = session.job
+        try:
+            await session.heard("after that, open Dictionary")
+            first = session.later[0]
+            await session.heard("No, Chess.")
+            assert joined == [], "the running task is left alone"
+            assert [session.tasks.get(k).title for k in session.later] == ["open Chess"]
+            assert first in session.stopped and finals(events)[-1] == ("No, Chess.", "later")
+            # A correction that is a command of its own is for the running task.
+            await session.heard("no, make the first number twenty")
+            assert joined == [("no, make the first number twenty", "change")]
+            assert [session.tasks.get(k).title for k in session.later] == ["open Chess"]
+        finally:
+            job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
+def test_the_planner_neither_sees_nor_takes_up_what_waits_for_afterwards(monkeypatch):
+    """Live: the planner activated the queued task itself and opened the app
+    twice. A task said for afterwards starts by itself (run_later)."""
+
+    async def run():
+        session, _, _ = talking(monkeypatch)
+        run_task(session, follow_up=lambda text, kind: None)
+        job = session.job
+        try:
+            await session.heard("after that, open Chess")
+            queued = session.later[0]
+            b = session.brain(planning=False)
+            assert "open Chess" not in b.tasks.summary(without=b.waiting_tasks())
+            assert "open Chess" in b.tasks.summary()
+            b._task_cmd(SimpleNamespace(args={"op": "activate", "id": queued}))
+            assert session.tasks.get(queued).status == "queued" and "starts by itself" in b.feedback[-1]
+        finally:
+            job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 def test_stop_drops_what_was_queued_for_afterwards(monkeypatch):
     async def run():
         session, _, started = talking(monkeypatch)

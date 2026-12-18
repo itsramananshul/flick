@@ -598,6 +598,10 @@ class Brain:
         self.telemetry = telemetry
         self.tasks = tasks or TaskStore()
         self.note_task_id: int | None = None  # the CLI shares its database with other processes
+        # Ids of tasks said for afterwards ("after that, ..."): they start by
+        # themselves when this one has ended, so the planner neither sees
+        # them nor takes them up (server/session.py run_later).
+        self.waiting_tasks = lambda: ()
         self.killswitch = killswitch or executor.killswitch
         self.cfg = config or BrainConfig()
         self.print = printer or Printer(clock)
@@ -1916,6 +1920,9 @@ class Brain:
 
     def _task_cmd(self, cmd: Command) -> None:
         op = cmd.args["op"]
+        if op != "add" and cmd.args.get("id") in self.waiting_tasks():
+            self.feedback.append(f"task #{cmd.args['id']} starts by itself when this one is done: leave it")
+            return
         if op == "add":
             t = self.tasks.add(cmd.args["text"])
             if self.note_task_id is not None and t.status == "active":
@@ -2094,7 +2101,7 @@ class Brain:
             held=self.executor.held.describe(),
             confirmed=self.confirmed,
             feedback=self.feedback,
-            tasks_summary=self.tasks.summary(),
+            tasks_summary=self.tasks.summary(without=self.waiting_tasks()),
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
             transcript=self.transcript,
             cursor_px=cursor_px,

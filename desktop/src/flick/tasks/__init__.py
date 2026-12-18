@@ -191,6 +191,10 @@ class TaskStore:
         )
         self.db.commit()
 
-    def summary(self) -> str:
+    def summary(self, without=()) -> str:
+        """`without`: ids left out (tasks that wait for the running one to end)."""
         rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status!='done' ORDER BY id")
-        return "\n".join(f"#{task_id} [{status}] {title}" for task_id, title, status in rows) or "none"
+        return (
+            "\n".join(f"#{task_id} [{status}] {title}" for task_id, title, status in rows if task_id not in without)
+            or "none"
+        )
