@@ -187,6 +187,10 @@ pub struct ClientState {
     /// browser, by what the system knows. Absent: unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub front_is_browser: Option<bool>,
+    /// Another app plays sound on this computer, or did in the last 3 s
+    /// (never the client's own voice). Absent: unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound_playing: Option<bool>,
     pub pointer: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_consent: Option<bool>,

@@ -163,6 +163,7 @@ fn client_payloads_fit_the_spec() {
             pointer: Point { x: 1.0, y: 2.0 },
             drive_consent: Some(false),
             front_is_browser: Some(true),
+            sound_playing: Some(true),
         },
     );
     let me = TargetBinding { pid: 1, start_time: 2 };

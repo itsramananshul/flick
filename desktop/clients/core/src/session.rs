@@ -180,8 +180,11 @@ pub struct Client<T: Transport> {
     pointer: Option<Box<dyn FnMut(i32, i32, String)>>,
     /// Microphone chunks sent (their own sequence, as on macOS).
     audio_seq: u32,
-    /// The app in front and the held keys, as last reported (`report_front`).
-    reported: Option<(Option<String>, Vec<String>)>,
+    /// The app in front, the held keys and `sound_playing`, as last
+    /// reported (`report_front`).
+    reported: Option<(Option<String>, Vec<String>, Option<bool>)>,
+    /// Another app plays sound, or just did. None: the client cannot tell.
+    pub sound_playing: Option<bool>,
     front: Option<TargetBinding>,
     /// An app `open` started, until it is seen in front: its name, whether
     /// it was open already, and when.
@@ -228,6 +231,7 @@ impl<T: Transport> Client<T> {
             pointer: None,
             audio_seq: 0,
             reported: None,
+            sound_playing: None,
             front: None,
             opening: None,
             opened: None,
@@ -1133,6 +1137,7 @@ impl<T: Transport> Client<T> {
         let now = (
             privacy::frontmost_for_wire(front.as_ref(), &self.cfg.scope),
             self.b.input.held(),
+            self.sound_playing,
         );
         if self.reported.as_ref() == Some(&now) {
             return Ok(());
@@ -1154,6 +1159,7 @@ impl<T: Transport> Client<T> {
                 CaptureScope::Private { .. } => self.cfg.target_browser,
                 CaptureScope::FullScreen { .. } => front.and_then(|f| f.browser),
             },
+            sound_playing: self.sound_playing,
         };
         self.send(ev::CLIENT_STATE, &state)
     }

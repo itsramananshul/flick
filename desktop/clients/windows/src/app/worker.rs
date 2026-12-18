@@ -452,6 +452,7 @@ impl Plan {
         ear.turn(self.voice);
         let mut vad = Vad::default();
         let mut front = win::front::FrontWatch::default();
+        let sound = win::sound::SoundWatch::start();
         // Why the last step of this request failed, and what the brain said
         // about it: shown if the request ends badly, not while it recovers.
         let mut failed: Option<String> = None;
@@ -479,6 +480,7 @@ impl Plan {
             if c.stopped() {
                 return Ok(());
             }
+            c.sound_playing = sound.playing();
             c.report_front(front.now(), pointer_now())?;
             // The user: typed text, the microphone, answers, stop.
             for cmd in cmds.try_iter() {

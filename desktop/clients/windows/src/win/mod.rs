@@ -11,6 +11,7 @@ pub mod launch;
 pub mod monitor;
 pub mod probe;
 pub mod shortcut;
+pub mod sound;
 pub mod update;
 
 use flick_client_core::backend::Backends;

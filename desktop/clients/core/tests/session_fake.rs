@@ -990,7 +990,13 @@ fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
     assert_eq!(state["frontmost_app"], json!("Google Chrome"));
     assert_eq!(state["drive_consent"], json!(true), "Drive goes on");
     assert_eq!(state["front_is_browser"], json!(true));
-    // The same app again is no news.
+    assert_eq!(state.get("sound_playing"), None, "unknown");
+    // The same app again is no news; sound starting is.
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert!(brain.idle());
+    c.sound_playing = Some(true);
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert_eq!(brain.expect("client.state")["sound_playing"], json!(true));
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert!(brain.idle());
     // `open` from any app; what it brings forward keeps the name it was opened by.
