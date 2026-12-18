@@ -317,7 +317,7 @@ never listed, and `type #N` and `press #N` land with real input.
 
 ## Live results (Windows, 17 December 2026)
 
-The same task list on THEEYE, one run per cell. The app itself
+The same task list on the Windows test PC, one run per cell. The app itself
 (`flick-windows-app --task ... --no-voice --exit-when-done`, with
 `--screen-elements off` for the left column), whole screen, Drive, Full
 access unless the row says Auto, the default ChatGPT planner. Each browser

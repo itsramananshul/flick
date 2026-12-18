@@ -1671,7 +1671,7 @@ class Session:
                     f"No {exc.vendor_label} speech key. See Settings.",
                     "No speech key. See Settings.",
                 ),
-                f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models, or pick "
+                f"No key for {exc.vendor_label} speech to text. Add it in Settings > Agent, or pick "
                 "a speech model on this Mac in Settings > Voice. You can still type.",
             )
         except SpeechOff:
