@@ -11,7 +11,7 @@ clients/                   Rust workspace
   protocol/                the same messages as Rust types
   core/                    sessions, safety, privacy and test fakes, shared by Windows and Linux
   windows/                 the Windows app, its updater and the flick-windows command
-  linux/                   the flick-linux command
+  linux/                   the X11 app and the flick-linux command
   brain/                   parts of the brain ported to Rust: gate, lines, pycompat
   scripts/fake_brain.py    the real brain with a scripted model, for client tests
 Makefile                   one target per part
