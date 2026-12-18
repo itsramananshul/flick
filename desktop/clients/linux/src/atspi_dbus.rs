@@ -2,8 +2,6 @@
 //! pid behind each connection, and per-object Accessible, Component, Text,
 //! Action and EditableText calls. The walk rules live in `atspi`.
 //!
-//! Never run on real Linux by its author: cross-checked from macOS; the Xvfb
-//! end-to-end test exercises it against at-spi2-core and a GTK app.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -120,6 +118,8 @@ impl Source for DbusSource {
         let kids: Vec<(String, OwnedObjectPath)> = self.call(REGISTRY, ROOT, ACCESSIBLE, "GetChildren", &())?;
         Ok(kids
             .into_iter()
+            // Qt can return ATSPI_DBUS_PATH_NULL for an empty slot.
+            .filter(|(_, path)| path.as_str() != "/org/a11y/atspi/null")
             .map(|(bus, path)| ObjRef {
                 bus,
                 path: path.as_str().to_string(),
@@ -174,6 +174,8 @@ impl Source for DbusSource {
         let kids: Vec<(String, OwnedObjectPath)> = self.call(&o.bus, &o.path, ACCESSIBLE, "GetChildren", &())?;
         Ok(kids
             .into_iter()
+            // Qt can return ATSPI_DBUS_PATH_NULL for an empty slot.
+            .filter(|(_, path)| path.as_str() != "/org/a11y/atspi/null")
             .map(|(bus, path)| ObjRef {
                 bus,
                 path: path.as_str().to_string(),
