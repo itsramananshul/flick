@@ -677,6 +677,30 @@ def test_what_was_said_for_afterwards_starts_when_the_task_ends(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+@pytest.mark.parametrize("words", ["stop", "never mind", "forget that", "Forget it."])
+def test_the_words_that_stop_and_drop_the_queue(words):
+    assert talk.sort_busy(words).kind == "stop" and talk.sort_idle(words).kind == "stop"
+
+
+def test_a_correction_keeps_what_was_queued_for_afterwards(monkeypatch):
+    async def run():
+        session, _, started = talking(monkeypatch)
+        joined = []
+        run_task(session, follow_up=lambda text, kind: joined.append((text, kind)))
+        job = session.job
+        try:
+            await session.heard("after that, open Mail")
+            queued = list(session.later)
+            await session.heard("no, open wikipedia instead")
+            assert joined == [("no, open wikipedia instead", "change")]
+            assert session.later == queued and session.tasks.get(queued[0]).status == "queued"
+        finally:
+            job.cancel()
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 def test_stop_drops_what_was_queued_for_afterwards(monkeypatch):
     async def run():
         session, _, started = talking(monkeypatch)

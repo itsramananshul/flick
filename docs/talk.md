@@ -167,6 +167,12 @@ room also says sentences that begin with a verb:
 - a question is answered only when it is about the screen, or said to
   "Flick".
 
+What was queued with "after that" outlives a correction: "no, open
+wikipedia instead" changes the running task and the queue stays. "Stop",
+"never mind", "forget that" and "forget it" stop the task and drop the
+queue too: nothing queued starts after a stop (the tasks stay in the list,
+as queued, for the user to start). The client shows what is still queued.
+
 A queued task ("after that, scroll down") is tried as an instant command
 when its turn comes, like a request said to an idle Flick.
 

@@ -79,6 +79,8 @@ _STOP_WORDS = {
     "abort",
     "halt",
     "never mind",
+    "forget that",
+    "forget it",
     "nevermind",
     "freeze",
     # Always listening: said over a task to end it
