@@ -135,7 +135,9 @@ final class AppState: ObservableObject {
     static var store = UserDefaults.standard
     /// Where task memory lives; `--self-test` points it at its own folder.
     static var memoryDirectory = MemoryStore.defaultDirectory
-    static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
+    /// `FLICK_TEST_AUDIO` (tests only) hears a recording in place of the microphone.
+    static let shared = AppState(memory: MemoryStore(directory: memoryDirectory),
+                                 mic: TestAudio.microphone() ?? MicStreamer())
 
     @Published var mode: InputMode {
         didSet {
@@ -838,6 +840,7 @@ final class AppState: ObservableObject {
             self.brainReportsVoiceLocal = created.voice_local
             self.rememberedTaskIDs.removeAll()
             self.sendMemory()  // before any queued request, so its plan gets it
+            self.startRecordedSpeech()
             let queued = self.pendingText
             self.pendingText.removeAll()
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
@@ -1172,6 +1175,21 @@ final class AppState: ObservableObject {
         session?.userSpeaking(false)
         session?.endAudio()
         overlay.model.set(state: .thinking)
+    }
+
+    /// Recorded speech (`FLICK_TEST_AUDIO`) started already: once per launch.
+    var recordedSpeechStarted = false
+
+    /// With a recorded microphone, the first connection listens to it in the
+    /// chosen listening mode, as after the shortcut. Push to talk lets go
+    /// when the recording ends; always listening finds the end itself.
+    func startRecordedSpeech() {
+        guard let recording = mic as? RecordedMicrophone, !recordedSpeechStarted else { return }
+        recordedSpeechStarted = true
+        recording.onFinished = { [weak self] in
+            DispatchQueue.main.async { self?.stopListening() }
+        }
+        if companion.listening == .always { startHandsFree() } else { startListening() }
     }
 
     // MARK: - Always listening

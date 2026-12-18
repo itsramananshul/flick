@@ -19,6 +19,9 @@ import SwiftUI
 //   Flick --install-update URL     install the release the JSON at URL offers (GitHub's
 //                                     releases/latest format) at once, headless: the updater's
 //                                     end-to-end test on a throwaway copy (Updater.swift)
+//   FLICK_TEST_AUDIO=FILE Flick    tests only: FILE (WAV or AIFF, any rate) is heard in place
+//                                     of the microphone, at its pace, once the brain connects,
+//                                     in the chosen listening mode (RecordedMicrophone.swift)
 //   FlickApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
