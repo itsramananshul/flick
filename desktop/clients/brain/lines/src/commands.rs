@@ -545,11 +545,13 @@ fn element_line(
             let echo = echo_name(tail);
             let q = echo.as_deref().unwrap_or(tail);
             if quoted(q) && !unterminated_quote(q) {
+                // An empty name ("") is the model copying an element the
+                // table lists without one: no name to check, not an option.
                 let name = text::squash(&unquote(q));
                 if !name.is_empty() {
                     named = Some(name);
-                    tail = "";
                 }
+                tail = "";
             }
         }
         if right || !tail.is_empty() {

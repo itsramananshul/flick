@@ -141,6 +141,16 @@ def test_a_press_may_carry_the_name_it_read(line):
     assert isinstance(p, Command) and p.verb == "el_press" and p.args["el"] == 2 and p.raw == "press #2"
 
 
+def test_an_empty_name_is_the_unnamed_element_itself():
+    # A live run: the table listed the 2048 site's close button with no name,
+    # the model wrote `press #13 ""`, and the line was refused as an option.
+    unnamed = table(el(1, "AXButton", 0, 0, title="Send"), el(13, "AXButton", 50, 0))
+    for line in ('press #13 ""', "press #13 ''", 'select #13 ""', 'click #13 ""'):
+        p = cmd(line, unnamed)
+        assert isinstance(p, Command) and p.verb == "el_press" and p.args["el"] == 13 and p.raw == "press #13"
+    assert isinstance(cmd('rightclick #13 ""', unnamed), Rejected)  # a right click still needs coordinates
+
+
 def test_a_slipped_id_is_corrected_by_its_name_or_refused():
     # The name is exact and one element has it: that element is the one meant.
     p = cmd('press #3 "Send"')

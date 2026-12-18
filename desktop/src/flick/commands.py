@@ -398,8 +398,10 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
             echo = _echo_name(tail)
             quoted = tail if echo is None else echo
             if len(quoted) >= 2 and quoted[0] in "\"'" and quoted[-1] == quoted[0] and not _unterminated_quote(quoted):
+                # An empty name ("") is the model copying an element the
+                # table lists without one: no name to check, not an option.
                 named = " ".join(_unquote(quoted).split())
-                tail = "" if named else tail
+                tail = ""
         if verb_raw in {"rightclick", "right_click"} or tail:
             return bad("press #N takes no options; use coordinates for right or multiple clicks")
         kind = "el_press"
