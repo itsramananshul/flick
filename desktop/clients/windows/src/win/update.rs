@@ -69,16 +69,26 @@ fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// Ask GitHub for the latest release. No release at all (404) is up to date.
+/// Ask GitHub for the latest release. No release at all (404) is up to date,
+/// and so is a newer one whose checksums do not list the Windows zip yet
+/// (or cannot be read): the next check looks again.
 pub fn check(running: Version) -> Result<Found, String> {
-    match curl(
+    let found = match curl(
         &["--max-time", "20", "--header", "Accept: application/vnd.github+json"],
         update::LATEST_URL,
     ) {
-        Ok(body) => update::decide(running, &String::from_utf8_lossy(&body)),
-        Err(e) if e.contains("error: 404") => Ok(Found::UpToDate),
-        Err(e) => Err(e),
-    }
+        Ok(body) => update::decide(running, &String::from_utf8_lossy(&body))?,
+        Err(e) if e.contains("error: 404") => return Ok(Found::UpToDate),
+        Err(e) => return Err(e),
+    };
+    let Found::Available { sums, .. } = &found else {
+        return Ok(found);
+    };
+    let text = curl(&["--max-time", "20"], &sums.url).ok();
+    Ok(update::offered(
+        found,
+        text.as_deref().map(String::from_utf8_lossy).as_deref(),
+    ))
 }
 
 /// SHA-256 of a file, lower-case hex.

@@ -76,9 +76,10 @@ pub enum Found {
 }
 
 /// Read GitHub's answer for the latest release. A draft, a prerelease or a
-/// tag that is not `vMAJOR.MINOR.PATCH` is never offered; a newer release
-/// without the Windows zip or the checksums is an error (it cannot be
-/// checked, so it is not installed).
+/// tag that is not `vMAJOR.MINOR.PATCH` is never offered. Neither is a newer
+/// release without the Windows zip or the checksums: the Mac side may
+/// publish the release first, and the Windows files follow a few minutes
+/// later, so until then Flick is up to date, not failing.
 pub fn decide(running: Version, json: &str) -> Result<Found, String> {
     let r: serde_json::Value = serde_json::from_str(json).map_err(|_| "GitHub sent an answer Flick cannot read")?;
     if r["draft"].as_bool() != Some(false) || r["prerelease"].as_bool() != Some(false) {
@@ -100,11 +101,20 @@ pub fn decide(running: Version, json: &str) -> Result<Found, String> {
         })
     };
     let https = |a: Option<Asset>| a.filter(|a| a.url.starts_with("https://"));
-    let zip = https(asset(&zip_name(version))).ok_or(format!("Version {version} has no Windows download yet"))?;
-    let sums = https(asset(SUMS)).ok_or(format!(
-        "Version {version} has no checksums, so Flick will not install it"
-    ))?;
+    let (Some(zip), Some(sums)) = (https(asset(&zip_name(version))), https(asset(SUMS))) else {
+        return Ok(Found::UpToDate);
+    };
     Ok(Found::Available { version, zip, sums })
+}
+
+/// An available release is offered only once its checksums list its zip
+/// (`sums` is the file's text, `None` when it could not be read): the sums
+/// may still be the Mac side's alone while the Windows line is added.
+pub fn offered(found: Found, sums: Option<&str>) -> Found {
+    match &found {
+        Found::Available { zip, .. } if sums.and_then(|s| listed_sum(s, &zip.name)).is_none() => Found::UpToDate,
+        _ => found,
+    }
 }
 
 /// The SHA-256 the sums file lists for `name` (`<hex>  <name>` or
@@ -271,19 +281,33 @@ mod tests {
     }
 
     #[test]
-    fn a_release_without_the_windows_zip_or_checksums_is_not_installed() {
+    fn a_release_without_the_windows_zip_or_checksums_yet_is_up_to_date() {
         let mac_only = release("v0.2.1", false, false, &["Flick-mac-0.2.1.zip", SUMS]);
-        assert!(
-            decide(Version(0, 2, 0), &mac_only)
-                .unwrap_err()
-                .contains("no Windows download")
-        );
         let no_sums = release("v0.2.1", false, false, &["Flick-windows-0.2.1.zip"]);
-        assert!(decide(Version(0, 2, 0), &no_sums).unwrap_err().contains("no checksums"));
         // The zip of another version does not count.
         let other = release("v0.2.1", false, false, &["Flick-windows-0.2.0.zip", SUMS]);
-        assert!(decide(Version(0, 2, 0), &other).is_err());
+        let empty = release("v0.2.1", false, false, &[]);
+        for json in [mac_only, no_sums, other, empty] {
+            assert_eq!(decide(Version(0, 2, 0), &json).unwrap(), Found::UpToDate, "{json}");
+        }
         assert!(decide(Version(0, 2, 0), "not json").is_err());
+    }
+
+    #[test]
+    fn a_release_is_offered_only_once_its_checksums_list_the_windows_zip() {
+        let json = release(
+            "v0.2.1",
+            false,
+            false,
+            &["Flick-mac-0.2.1.zip", "Flick-windows-0.2.1.zip", SUMS],
+        );
+        let found = decide(Version(0, 2, 0), &json).unwrap();
+        let mac_line = format!("{}  Flick-mac-0.2.1.zip\n", "a".repeat(64));
+        let both = format!("{mac_line}{}  Flick-windows-0.2.1.zip\n", "b".repeat(64));
+        assert_eq!(offered(found.clone(), Some(&mac_line)), Found::UpToDate);
+        assert_eq!(offered(found.clone(), None), Found::UpToDate);
+        assert_eq!(offered(found.clone(), Some(&both)), found);
+        assert_eq!(offered(Found::UpToDate, Some(&both)), Found::UpToDate);
     }
 
     #[test]
