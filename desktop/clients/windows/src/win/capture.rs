@@ -9,6 +9,9 @@
 //! system's own live indicator, next to the client's disclosure line. While
 //! only the microphone is on, nothing is shared: they close (`rest`), and
 //! with them the border.
+//!
+//! Password fields are painted over before a picture is encoded, and it is
+//! held back while that cannot be done (`secure`, `crate::mask`).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -36,11 +39,20 @@ use windows::core::{BOOL, Interface};
 
 use super::jpeg::Jpeg;
 use super::probe;
+use super::secure::{self, Fields, Movable, Shot};
 use crate::frame::{self, Bgra, Layer};
+use crate::mask::{self, Masker, Verdict};
 use crate::winlist;
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
+/// Frames Windows keeps for us between two calls.
+const QUEUE: i32 = 2;
+/// Two frames of a 60 Hz screen, and a little.
+const FRESH_WAIT: Duration = Duration::from_millis(40);
+/// Pictures looked at for one that may go, and the time between them.
+const LOOKS: u32 = 3;
+const NEXT_LOOK: Duration = Duration::from_millis(45);
 
 fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("capture: {what}: {e}")
@@ -139,7 +151,7 @@ impl Stream {
     fn open(d3d: &D3d, item: GraphicsCaptureItem) -> Result<Stream, String> {
         let size = item.Size().map_err(err("item size"))?;
         let pool =
-            Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, 2, size).map_err(err("frame pool"))?;
+            Direct3D11CaptureFramePool::CreateFreeThreaded(&d3d.winrt, FORMAT, QUEUE, size).map_err(err("frame pool"))?;
         let session = pool.CreateCaptureSession(&item).map_err(err("session"))?;
         session.StartCapture().map_err(err("start"))?;
         Ok(Stream {
@@ -152,22 +164,30 @@ impl Stream {
 
     /// The newest frame: drain what Windows queued, keep the last, read it
     /// back. Waits for the first frame; later, an unchanged screen reuses the
-    /// previous one.
+    /// previous one. A full queue holds the first frames since the last
+    /// call, not the newest (Windows drops what does not fit), so then the
+    /// next one is waited for.
     fn latest(&mut self, d3d: &D3d) -> Result<&Bgra, String> {
-        let deadline = Instant::now()
+        let start = Instant::now();
+        let deadline = start
             + if self.last.is_none() {
                 FIRST_FRAME_WAIT
             } else {
                 Duration::ZERO
             };
+        let (mut newest, mut queued) = (None, 0);
         loop {
-            let mut newest = None;
             while let Ok(f) = self.pool.TryGetNextFrame() {
+                queued += 1;
                 if let Some(old) = newest.replace(f) {
                     let _ = old.Close();
                 }
             }
-            if let Some(f) = newest {
+            if queued == QUEUE && start.elapsed() < FRESH_WAIT {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            }
+            if let Some(f) = newest.take() {
                 let content = f.ContentSize().map_err(err("content size"))?;
                 if !frame::has_pixels(content.Width, content.Height) {
                     // A minimized or mid-resize window sends an empty frame:
@@ -184,7 +204,7 @@ impl Stream {
                     if content.Width != self.size.Width || content.Height != self.size.Height {
                         // The window or monitor changed size: new buffers for the next frames.
                         self.pool
-                            .Recreate(&d3d.winrt, FORMAT, 2, content)
+                            .Recreate(&d3d.winrt, FORMAT, QUEUE, content)
                             .map_err(err("recreate"))?;
                         self.size = content;
                     }
@@ -253,6 +273,9 @@ pub struct WinCapture {
     streams: HashMap<isize, Stream>,
     /// Private mode: the bound app instance. None: full screen only.
     target: Option<TargetBinding>,
+    fields: Fields,
+    masker: Masker,
+    held: Option<&'static str>,
 }
 
 impl WinCapture {
@@ -270,6 +293,9 @@ impl WinCapture {
             monitors,
             streams: HashMap::new(),
             target,
+            fields: Fields::new()?,
+            masker: Masker::default(),
+            held: None,
         })
     }
 
@@ -324,15 +350,16 @@ impl WinCapture {
         self.streams.get_mut(&hwnd).unwrap().latest(d3d)
     }
 
-    fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
-        let img = frame::downscale(img, frame::MAX_WIDTH);
-        Ok(Frame {
-            jpeg: self.jpeg.encode(&img)?,
-            width: img.width,
-            height: img.height,
-            owner,
-        })
-    }
+}
+
+fn encode(jpeg: &Jpeg, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
+    let img = frame::downscale(img, frame::MAX_WIDTH);
+    Ok(Frame {
+        jpeg: jpeg.encode(&img)?,
+        width: img.width,
+        height: img.height,
+        owner,
+    })
 }
 
 fn intersect(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
@@ -383,12 +410,57 @@ impl Capture for WinCapture {
         probe::windows().into_iter().map(|(_, w)| w).collect()
     }
 
+    fn held(&self) -> Option<&'static str> {
+        self.held
+    }
+
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
+        let mut look = 1;
+        loop {
+            self.held = None;
+            let before = probe::raw_windows();
+            let (mut img, shown) = self.picture(display, plan)?;
+            let at = Instant::now();
+            let origin = [plan.region[0].floor() as i32, plan.region[1].floor() as i32];
+            let shot = Shot { image: &img, origin, taken: at };
+            let (windows, hold) = self.fields.read(Some(shot), &before, shown.as_deref());
+            match (self.masker.judge(at, &windows, &img, origin), hold) {
+                (Verdict::Paint(rects), None) => {
+                    mask::paint(&mut img, origin, &rects);
+                    // Asked again while the picture is encoded: a field that
+                    // came up just before it was taken is told a little late.
+                    let again = Movable(&mut self.fields);
+                    let (jpeg, target) = (&self.jpeg, shown.as_ref().and(self.target));
+                    let (frame, late) = std::thread::scope(|s| {
+                        let late = s.spawn(|| again.read_changed(&windows, at));
+                        (encode(jpeg, img, target), late.join())
+                    });
+                    match late {
+                        Ok((now, None)) if !mask::more_fields(&windows, &now) => return frame,
+                        Ok((_, Some(why))) => self.held = Some(why),
+                        _ => self.held = Some(secure::MOVING),
+                    }
+                }
+                (_, why) => self.held = Some(why.unwrap_or(secure::MOVING)),
+            }
+            if look == LOOKS {
+                return Err(self.held.unwrap_or(secure::MOVING).into());
+            }
+            look += 1;
+            std::thread::sleep(NEXT_LOOK);
+        }
+    }
+}
+
+impl WinCapture {
+    /// What `plan` allows, as it is on screen: password fields still show.
+    /// In Private mode with the windows in it.
+    fn picture(&mut self, display: u32, plan: &CapturePlan) -> Result<(Bgra, Option<Vec<isize>>), String> {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
             let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
-            return self.encode(img, None);
+            return Ok((img, None));
         };
         // Private mode: only the bound instance's own windows, each from its
         // own capture item. Anything missing fails closed.
@@ -438,7 +510,6 @@ impl Capture for WinCapture {
                 keep: *part,
             })
             .collect();
-        let img = frame::composite(plan.region, &layers);
-        self.encode(img, Some(target))
+        Ok((frame::composite(plan.region, &layers), Some(live)))
     }
 }

@@ -999,6 +999,14 @@ fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
     assert_eq!(brain.expect("client.state")["sound_playing"], json!(true));
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert!(brain.idle());
+    // While the microphone is on, the same news again and again.
+    c.state_every = Some(Duration::from_millis(30));
+    std::thread::sleep(Duration::from_millis(40));
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert_eq!(brain.expect("client.state")["sound_playing"], json!(true));
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert!(brain.idle());
+    c.state_every = None;
     // `open` from any app; what it brings forward keeps the name it was opened by.
     let open = json!([{"cmd_id": "c1", "line": "open \"Calculator\"", "mode": "drive"}]);
     let r = command(&mut brain, &mut c, open);
@@ -1528,4 +1536,29 @@ fn a_key_line_still_runs_after_its_frame_aged_out_but_a_point_does_not() {
     assert_eq!(r[2]["error"], json!("no_frame_mapping"), "{}", r[2]);
     assert_eq!(r[3]["error"], json!("no_frame_mapping"), "{}", r[3]);
     assert_eq!(r[4]["ok"], json!(true), "{}", r[4]);
+}
+
+#[test]
+fn a_held_picture_is_not_sent_and_reported_once_it_lasts() {
+    let (mut c, mut brain, h) = session(Mode::Drive, false);
+    const WHY: &str = "frame held: focused password field has no bounds";
+    *h.picture_held.borrow_mut() = Some(WHY);
+    assert_eq!(c.capture_once(), Ok(false), "no error: the session goes on");
+    assert!(brain.idle(), "nothing went out");
+    assert_eq!(c.frames_held().map(|(why, _)| why), Some(WHY));
+    let chrome = TargetBinding { pid: 7, start_time: 7 };
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert_eq!(brain.expect("client.state").get("frames_held"), None, "not yet");
+    std::thread::sleep(Duration::from_millis(2050));
+    assert_eq!(c.capture_once(), Ok(false));
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    let state = brain.expect("client.state");
+    assert_eq!(state["frames_held"], json!(WHY));
+    assert!(state["frames_held_since"].as_f64().unwrap() < 1.0, "since the first one");
+    *h.picture_held.borrow_mut() = None;
+    assert_eq!(c.capture_once(), Ok(true));
+    assert_eq!(brain.next().0, "media");
+    while !brain.idle() {}
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert_eq!(brain.expect("client.state").get("frames_held"), None, "they flow again");
 }

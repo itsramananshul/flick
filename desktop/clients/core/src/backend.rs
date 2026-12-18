@@ -31,6 +31,12 @@ pub trait Capture {
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// Why the last `grab` gave no picture although nothing failed: a
+    /// password field in it could not be hidden yet. The session asks again
+    /// with the next one.
+    fn held(&self) -> Option<&'static str> {
+        None
+    }
     /// No picture is wanted for now (only the microphone is on): let go of
     /// what stays open between grabs. The next grab opens it again.
     fn rest(&mut self) {}

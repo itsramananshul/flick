@@ -932,11 +932,12 @@ impl App {
                 log(&format!("queue: {}", line.as_deref().unwrap_or("empty")));
                 self.view.queue = line;
             }
-            Update::Words(text, decision) => {
+            Update::Words(text, decision, hint) => {
                 if let Some(d) = decision {
-                    log(&format!("heard: {text} ({d:?})"));
+                    let hint = hint.as_ref().map_or(String::new(), |h| format!(", hint: {h}"));
+                    log(&format!("heard: {text} ({d:?}{hint})"));
                 }
-                if let Some(stay) = self.view.words(&text, decision) {
+                if let Some(stay) = self.view.words(&text, decision, hint.as_deref()) {
                     self.heard_until = Some(Instant::now() + Duration::from_secs_f32(stay));
                 }
             }
@@ -1371,7 +1372,7 @@ impl App {
             "listen" => {
                 v.mic = Mic::On;
                 v.hear(true);
-                v.words("open notepad and type hello", None);
+                v.words("open notepad and type hello", None, None);
             }
             "work" => {
                 v.begin_task(Some("open notepad and type hello"));

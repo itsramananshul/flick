@@ -26,6 +26,7 @@ pub mod frame;
 pub mod hooks;
 pub mod keys;
 pub mod launch;
+pub mod mask;
 pub mod shortcut;
 pub mod typing;
 pub mod uia;

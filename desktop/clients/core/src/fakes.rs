@@ -21,6 +21,8 @@ pub struct FakeCapture {
     /// The owner the next frames report (Private mode). None = full screen.
     pub owner: Option<TargetBinding>,
     pub grabs: Rc<RefCell<u32>>,
+    /// Set: no picture goes, for this reason (`Capture::held`).
+    pub held: Rc<RefCell<Option<&'static str>>>,
 }
 
 impl FakeCapture {
@@ -36,6 +38,7 @@ impl FakeCapture {
             windows: Vec::new(),
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
+            held: Rc::default(),
         }
     }
 }
@@ -61,8 +64,14 @@ impl Capture for FakeCapture {
     fn windows(&self) -> Vec<WindowInfo> {
         self.windows.clone()
     }
+    fn held(&self) -> Option<&'static str> {
+        *self.held.borrow()
+    }
     fn grab(&mut self, _display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         *self.grabs.borrow_mut() += 1;
+        if let Some(why) = *self.held.borrow() {
+            return Err(why.into());
+        }
         // The fixture stands in for whatever the plan allows; Private-mode
         // frames report the owner the test set.
         let owner = if plan.keep.is_some() { self.owner } else { None };
@@ -272,6 +281,7 @@ impl Launcher for FakeLauncher {
 
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
+    pub picture_held: Rc<RefCell<Option<&'static str>>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
@@ -313,6 +323,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let launcher = FakeLauncher::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
+        picture_held: capture.held.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),

@@ -629,7 +629,7 @@ pub fn model_picker(
 /// What Flick sends: the same words in setup, in the window that asks
 /// once, and in Settings > Privacy.
 pub const SHARED_WORDS: &str = "While a task runs, Flick takes pictures of your whole screen, with every window on it, and reads the names and text of its buttons and fields.";
-pub const PASSWORD_WORDS: &str = "Flick never reads what is typed in a password field. A password you have made visible on screen is in the picture, so hide it first.";
+pub const PASSWORD_WORDS: &str = "Flick never reads what is typed in a password field, and blacks the field out in every picture. A button that shows the password can turn it into an ordinary field, so hide it first.";
 pub const SCREEN_WORDS: &str = "Flick works in any app: it opens apps, switches windows and browses for you.";
 pub const PRIVATE_WORDS: &str = "Flick sees and uses only the app in front when you ask. It cannot open or use other apps.";
 

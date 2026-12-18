@@ -222,7 +222,7 @@ On iPhone, tap the mark and talk. [`ios/README.md`](ios/README.md) covers pairin
 
 - **Your voice** becomes text on your own computer once the speech model is downloaded.
 - **Your screen** is sent to the AI you chose while a task runs, along with the names of the buttons and fields on it. The common commands [above](#things-to-say) don't need that.
-- **Password fields** are never read. If you've made a password visible on screen, it's in the picture, so hide it first.
+- **Password fields** are never read, and they're blacked out in every picture. A button that shows the password can turn it into an ordinary field, so hide it first.
 - **Only want to share one app?** Turn on Private mode in **Settings > Privacy**.
 - **API keys** are kept in the Mac's Keychain, or encrypted by Windows.
 

@@ -66,18 +66,18 @@ const _: () = {
 };
 
 /// The window class of every window Flick's app makes (app::wnd::CLASS).
-const FLICK_CLASS: &str = "FlickWindow";
+pub(super) const FLICK_CLASS: &str = "FlickWindow";
 
 /// The taskbar's windows: the main one, and one on every other display.
-const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
+pub(super) const TASKBAR_CLASSES: [&str; 2] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
 
 /// The desktop and its icons: Explorer's windows, but no window of the app
 /// "File Explorer".
-const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+pub(super) const DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
 
 /// The child window every Chromium draws a page in, in a browser and in any
 /// app that shows one.
-const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
+pub(super) const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
 /// How long a page's elements may take after they were first asked for.
 const PAGE_WAIT: Duration = Duration::from_millis(40);
 const PAGE_TRIES: usize = 5;

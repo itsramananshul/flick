@@ -78,6 +78,8 @@ pub struct Heard {
     pub quiet: bool,
     /// Flick's own words: read from their start.
     pub flick: bool,
+    /// What to say instead, beside them.
+    pub hint: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +158,9 @@ impl Default for View {
 pub const WORDS_STAY: f32 = 2.5;
 /// Words nothing will come of.
 const QUIET_STAY: f32 = 1.5;
+/// The words with a hint beside them.
+const HINT_STAY: f32 = 5.;
+const SAY_FLICK: &str = "Say \u{201C}Flick\u{201D} first";
 /// While their transcript, or the rest of the sentence, is still to come.
 pub const WORDS_WAIT: f32 = 8.;
 /// An answer is there to be read.
@@ -200,7 +205,7 @@ impl View {
 
     /// The user's words: as they are said (None), or with what the brain made
     /// of them. Returns how long they stay, in seconds (None: nothing new).
-    pub fn words(&mut self, text: &str, decision: Option<Decision>) -> Option<f32> {
+    pub fn words(&mut self, text: &str, decision: Option<Decision>, hint: Option<&str>) -> Option<f32> {
         let text = text.trim();
         if text.is_empty() {
             return None; // sound, no words in it so far
@@ -217,8 +222,10 @@ impl View {
                 (text.to_string(), false, WORDS_STAY)
             }
         };
-        self.heard = Some(Heard { text, quiet, flick: false });
-        Some(stay)
+        // A request left alone only because the PC plays sound (docs/talk.md).
+        let hint = (decision == Some(Decision::Ignore) && hint == Some("name")).then_some(SAY_FLICK);
+        self.heard = Some(Heard { text, quiet, flick: false, hint });
+        Some(if hint.is_some() { HINT_STAY } else { stay })
     }
 
     /// Flick's words as the answer to a question just asked, if they are one.
@@ -226,7 +233,7 @@ impl View {
         if !std::mem::take(&mut self.answering) || text.trim().is_empty() {
             return false;
         }
-        self.heard = Some(Heard { text: text.trim().to_string(), quiet: false, flick: true });
+        self.heard = Some(Heard { text: text.trim().to_string(), quiet: false, flick: true, hint: None });
         true
     }
 
@@ -529,9 +536,9 @@ mod tests {
         assert_eq!((v.word(), v.listening()), ("Mic on", false), "on, and nothing heard");
         v.hear(true);
         assert!(v.listening(), "hearing");
-        assert_eq!(v.words("", None), None, "sound without words so far");
-        v.words("open saf", None);
-        v.words("open safari", None);
+        assert_eq!(v.words("", None, None), None, "sound without words so far");
+        v.words("open saf", None, None);
+        v.words("open safari", None, None);
         assert_eq!(v.heard.as_ref().unwrap().text, "open safari");
         // A first clause starts while the user still speaks: both show.
         v.begin_task(Some("open safari"));
@@ -543,7 +550,7 @@ mod tests {
         v.finish(Ok(()));
         v.hear(true);
         assert!(!v.listening());
-        v.words("thanks", None);
+        v.words("thanks", None, None);
         assert!(v.listening());
         v.rest();
         assert_eq!((v.phase, v.mic, v.hearing), (Phase::Ready, Mic::On, true), "a task's end leaves the microphone");
@@ -554,7 +561,7 @@ mod tests {
         let shown = |d: &str| {
             let mut v = View { mic: Mic::On, ..View::default() };
             v.begin_task(Some("add 47 and 38"));
-            let stay = v.words("open mail", Some(Decision::of(d))).unwrap();
+            let stay = v.words("open mail", Some(Decision::of(d)), None).unwrap();
             assert_eq!(v.line(), "Add 47 and 38", "{d}: the task goes on");
             let h = v.heard.unwrap();
             (h.text, h.quiet, stay)
@@ -570,17 +577,31 @@ mod tests {
     }
 
     #[test]
+    fn a_request_left_alone_for_the_sound_says_what_to_say_first() {
+        let mut v = View { mic: Mic::On, ..View::default() };
+        assert_eq!(v.words("open mail", Some(Decision::Ignore), Some("name")), Some(5.));
+        let h = v.heard.clone().unwrap();
+        assert_eq!((h.text.as_str(), h.quiet, h.hint), ("open mail", true, Some("Say \u{201C}Flick\u{201D} first")));
+        assert!(v.listening(), "the strip opens for it");
+        // Only with a request that was ignored, and only the hint it knows.
+        assert_eq!(v.words("open mail", Some(Decision::Ignore), Some("louder")), Some(QUIET_STAY));
+        assert_eq!(v.heard.clone().unwrap().hint, None);
+        v.words("open mail", Some(Decision::Start), Some("name"));
+        assert_eq!(v.heard.unwrap().hint, None);
+    }
+
+    #[test]
     fn an_answer_takes_the_place_of_the_question_and_the_task_goes_on() {
         let mut v = View::default();
         v.begin_task(Some("add 47 and 38"));
         assert!(!v.answer("Opening Calculator"), "nobody asked");
-        v.words("what are you doing", Some(Decision::Answer));
+        v.words("what are you doing", Some(Decision::Answer), None);
         assert!(v.answer("Adding the numbers."));
         assert_eq!(v.heard.as_ref().unwrap().text, "Adding the numbers.");
         assert!(!v.answer("And this is the task's."), "one answer");
         assert_eq!(v.phase, Phase::Working);
         // "Yes." to a question gets no answer in words: Done takes its place.
-        v.words("Yes.", Some(Decision::Answer));
+        v.words("Yes.", Some(Decision::Answer), None);
         v.finish(Ok(()));
         assert_eq!((v.phase, v.heard), (Phase::Done, None));
     }

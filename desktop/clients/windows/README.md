@@ -49,12 +49,15 @@ It exits with 0 when the task is done or you stopped it, 1 when it failed or ran
 | Finding windows | `EnumWindows`, with the process id and start time so a reused id isn't mistaken for the same app | `winlist.rs` |
 | Pictures | Windows.Graphics.Capture, scaled to at most 1,920 pixels wide. With one app shared, only its windows, on black | `frame.rs` |
 | Controls | UI Automation. Values of password fields are never requested | `uia.rs` |
+| Password fields in pictures | Painted over before a picture is encoded, where UI Automation finds them and the picture confirms it | `mask.rs`, `win/secure.rs` |
+| Sound from other apps | Each app's peak level, read only while the microphone is on, never recorded | `win/sound.rs` |
 | Pressing and typing | UI Automation patterns where the control has them, `SendInput` otherwise | `keys.rs`, `typing.rs` |
 | Esc twice, and noticing your input | Low-level keyboard and mouse hooks on their own thread. They never swallow a key | `hooks.rs` |
 | The app's windows | `island.rs`, `pointer.rs`, `capsule.rs`, `prefs.rs`, `onboard.rs` | `app/` |
 
 A few things that aren't obvious from the code:
 
+- A picture is held back for a moment while a password field can't be placed in it: the first time it shows (about 0.6 s), or while it scrolls. If that goes on for 1.5 s, its whole window is painted over instead. A field that a site turns into an ordinary one to show the password can't be recognised.
 - Flick marks its own input (`EVENT_TAG`), so the hooks can tell it from yours.
 - With one app shared, text goes in 40 characters at a time and is read back. Some apps, such as Notepad on Windows 11, lose characters from one long burst. A bad piece is deleted and typed again, at most twice.
 - Flick won't act while you hold Shift, Ctrl, Alt or Win.

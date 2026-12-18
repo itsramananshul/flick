@@ -196,7 +196,12 @@ pub fn run_with_output(
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
     output(format!("session {} with {}", created.session, created.brain));
-    let sent = c.capture_once()?;
+    let mut sent = c.capture_once()?;
+    // A password field on screen: its place is confirmed first.
+    while !sent && c.frames_held().is_some_and(|(_, seconds)| seconds < 3.0) {
+        std::thread::sleep(Duration::from_millis(60));
+        sent = c.capture_once()?;
+    }
     for line in log_lines("capture", c.log.drain(..)) {
         output(line);
     }
@@ -299,8 +304,9 @@ fn wait_for_task<T: Transport>(
             break;
         }
         if now.saturating_sub(last_frame) >= Duration::from_secs(1) {
-            c.capture_once()?;
-            last_frame = elapsed();
+            if c.capture_once()? || c.frames_held().is_none() {
+                last_frame = elapsed();
+            }
         }
     }
     Err(TASK_TIMEOUT.into())

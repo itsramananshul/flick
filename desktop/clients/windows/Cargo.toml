@@ -81,6 +81,8 @@ features = [
     "Win32_System_WinRT_Composition",
     "Win32_UI_Controls",
     "Win32_UI_Shell",
+    # What kind of output it is (win/sound.rs).
+    "Win32_UI_Shell_PropertiesSystem",
 ]
 
 [[bin]]

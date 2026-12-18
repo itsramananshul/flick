@@ -223,12 +223,17 @@ unchanged. The cost: with music on, a request needs "Flick, ..." in
 front, and the strip says so when it hears one (`hint`, above). An app
 that keeps its output open while silent still counts as playing when the
 output can be heard: the client cannot tell silence from sound without
-reading the sound.
+reading the sound. On Windows it can: the system gives each app's peak
+level (the bar in the volume mixer) without any recording, so there an app
+that is open and silent does not count. The level is read only while the
+microphone is on and stays on the PC.
 
 Known problems. With Bluetooth or USB headphones the guard stays on,
 because such an output does not say that it is headphones: a request then
 needs "Flick, ..." while anything plays, and the strip says so. An app that
-holds a heard output open in silence does the same.
+holds a heard output open in silence does the same on the Mac. On Windows
+an app that takes an output for itself alone (exclusive mode) has no level
+the system can read, and so does not count.
 
 What this cannot do: tell his voice from another voice. A short command
 said by a video after a few seconds of quiet ("open the door") still
@@ -273,12 +278,13 @@ A task the user did not start here, and Guide mode, are not continued.
 
 - Declare `talk.continuous` only once `LiveTranscript` in
   `clients/protocol/src/brain.rs` takes the optional `decision` string (it
-  denies unknown fields today).
+  denies unknown fields). Done.
 - `sound_playing` by the rule under "While the computer itself plays
   sound": only outputs that can be heard, the hold as long as the sound
   lasted (1 to 3 s), `client.state` twice a second while the mic is on.
+  Done, with the peak level of each app in place of "has its output open".
 - Declare `talk.hint` once `LiveTranscript` takes the optional `hint`
-  string, and show `Say “Flick” first` for `hint: "name"`.
+  string, and show `Say “Flick” first` for `hint: "name"`. Done.
 - One mic control: on or off. No push to talk, no one-request button, no
   separate Live choice.
 - Speech detection on the client, an utterance ends after about 0.7 s of
