@@ -164,6 +164,51 @@ def test_a_turn_that_writes_nothing_is_abandoned_early_as_busy():
     assert any(m.get("method") == "turn/interrupt" for m in t.sent)
 
 
+def test_the_turn_after_a_silent_one_waits_for_the_turn_deadline():
+    """Live (Windows, 2048): ChatGPT's first line came 9 to 16 s and more
+    after the turn started at times; the retry's 8 s ran out like the first
+    and the task failed. Now the retry after a silent turn (the brain's last
+    try) waits for the turn deadline, then the window is short again once a
+    turn wrote."""
+    from test_chatgpt_provider import note
+    from test_stream_repeats import _call
+
+    turns = []
+
+    async def turn(t):
+        turns.append(asyncio.get_running_loop().time())
+        if len(turns) == 1:
+            return  # writes nothing
+        await asyncio.sleep(0.5)  # longer than the 0.2 s window
+        await t.from_codex.put(_call(7, "c1", ['done "ok"']))
+        await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def later(t):
+        asyncio.get_running_loop().create_task(turn(t))
+
+    from test_chatgpt_provider import MSGS, run_memory
+
+    async def consume(p):
+        p.first_line_s = 0.2
+        results = []
+        for _ in range(3):
+            out = []
+            try:
+                async for c in p.stream(MSGS):
+                    out.append(str(c))
+                results.append(("ok", "".join(out)))
+            except ProviderError as exc:
+                results.append(("busy", str(exc)))
+            await asyncio.sleep(0.05)
+        return results
+
+    results, _ = run_memory(later, consume)
+    assert results[0] == ("busy", "ChatGPT wrote nothing within 0 s"), results
+    assert results[1] == ("ok", 'done "ok"\n'), results
+    # It wrote: the third turn has the short window again and 0.5 s is too long.
+    assert results[2][0] == "busy", results
+
+
 def test_the_first_line_deadline_ends_once_a_line_arrived():
     from test_chatgpt_provider import note
     from test_stream_repeats import _call

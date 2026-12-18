@@ -1352,3 +1352,30 @@ fn every_session_says_it_answers_queries_at_a_point() {
     let caps = brain.expect("session.create")["capabilities"].clone();
     assert_eq!(caps, json!(["ax.query", "ax.hit"]));
 }
+
+#[test]
+fn a_key_line_still_runs_after_its_frame_aged_out_but_a_point_does_not() {
+    // Live (Windows, 2048): a cold Codex start made turn 1 take 25 s; its
+    // frame was gone and even `press left` failed as no_frame_mapping.
+    let (mut c, mut brain, _h) = session(Mode::DryRun, false);
+    for _ in 0..70 {
+        assert!(c.capture_once().unwrap());
+        while !brain.idle() {}
+    }
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id": "c1", "line": "press left", "frame_seq": 1, "mode": "dry-run"},
+            {"cmd_id": "c2", "line": "type \"2048\"", "frame_seq": 1, "mode": "dry-run"},
+            {"cmd_id": "c3", "line": "click 10 10", "frame_seq": 1, "mode": "dry-run"},
+            {"cmd_id": "c4", "line": "scroll 10 10 0 3", "frame_seq": 1, "mode": "dry-run"},
+            {"cmd_id": "c5", "line": "click 10 10", "frame_seq": 70, "mode": "dry-run"},
+        ]),
+    );
+    assert_eq!(r[0]["ok"], json!(true), "{}", r[0]);
+    assert_eq!(r[1]["ok"], json!(true), "{}", r[1]);
+    assert_eq!(r[2]["error"], json!("no_frame_mapping"), "{}", r[2]);
+    assert_eq!(r[3]["error"], json!("no_frame_mapping"), "{}", r[3]);
+    assert_eq!(r[4]["ok"], json!(true), "{}", r[4]);
+}

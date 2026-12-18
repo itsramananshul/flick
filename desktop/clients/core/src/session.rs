@@ -707,12 +707,19 @@ impl<T: Transport> Client<T> {
             return self.open(target);
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
-        let mapping = self
-            .frames
-            .iter()
-            .find(|(s, _)| *s == seq)
-            .map(|(_, m)| *m)
-            .ok_or("no_frame_mapping")?;
+        let named = self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m);
+        // Only a point needs the frame the model saw. Keys, text, holds and
+        // waits use no mapping: a turn slower than KEEP_FRAMES (a cold Codex
+        // start took 25 s) still presses its keys, as on the Mac.
+        let points = matches!(
+            line,
+            Line::Move { .. } | Line::Click { .. } | Line::Double { .. } | Line::Drag { .. } | Line::Scroll { .. }
+        );
+        let mapping = match named {
+            Some(m) => m,
+            None if !points => self.frames.back().map(|(_, m)| *m).ok_or("no_frame_mapping")?,
+            None => return Err("no_frame_mapping".into()),
+        };
         let events = plan::plan(&line, &mapping)?;
         if self.cfg.mode == Mode::DryRun {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();

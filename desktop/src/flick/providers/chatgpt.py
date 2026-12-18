@@ -805,6 +805,13 @@ class ChatGPTProvider:
         # this long (2 to 4 s is usual) is abandoned before any effect and
         # planned once more (ProviderBusy), instead of a silent wait.
         self.first_line_s = first_line_s
+        # Set when a turn was abandoned for writing nothing: the next turn
+        # (the brain plans the same one once more, its last try) waits up to
+        # turn_timeout_s instead. Live (Windows, 2048): ChatGPT's first line
+        # came 9 to 16 s and more after the turn started at times, with or
+        # without the element list, and the second short window failed the
+        # task like the first.
+        self._silent_last = False
         self.idle_gap_s = idle_gap_s
         self.timing = StreamTiming()
 
@@ -906,7 +913,9 @@ class ChatGPTProvider:
             # turn it cancelled (an early done during the Codex turn).
             now = asyncio.get_running_loop().time()
             deadline = now + self.turn_timeout_s
-            first_by = now + self.first_line_s if self.first_line_s else deadline
+            first_s = 0.0 if self._silent_last else self.first_line_s
+            self._silent_last = False  # one long wait, for the very next turn only
+            first_by = now + first_s if first_s else deadline
             while True:
                 silent = not sent_lines and not "".join(text).strip()
                 until = min(deadline, first_by) if silent else deadline
@@ -918,8 +927,9 @@ class ChatGPTProvider:
                     gap_by = asyncio.get_running_loop().time() + self.idle_gap_s
                     until = min(until, gap_by)
                 if until - asyncio.get_running_loop().time() <= 0:
-                    if silent and until == first_by:
-                        raise ProviderBusy(f"ChatGPT wrote nothing within {self.first_line_s:.0f} s")
+                    if silent and first_s and until == first_by:
+                        self._silent_last = True
+                        raise ProviderBusy(f"ChatGPT wrote nothing within {first_s:.0f} s")
                     raise TimeoutError
                 try:
                     async with asyncio.timeout_at(until):
@@ -928,7 +938,8 @@ class ChatGPTProvider:
                     if gap_by is not None and until == gap_by and until < deadline:
                         break
                     if silent and until == first_by and until < deadline:
-                        raise ProviderBusy(f"ChatGPT wrote nothing within {self.first_line_s:.0f} s") from None
+                        self._silent_last = True
+                        raise ProviderBusy(f"ChatGPT wrote nothing within {first_s:.0f} s") from None
                     raise
                 if msg is None:
                     raise ProviderError(
