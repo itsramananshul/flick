@@ -11,7 +11,7 @@ Environment:
   CODEX_STUB_LINES  JSON list of turns, each a list of command lines (the last repeats)
   CODEX_STUB_START_MS  milliseconds app-server waits before it answers (a cold start)
   CODEX_STUB_MODE   lines (default) | text | shell | hang | signed-out | api-key | no-shell-feature |
-                    mcp-list-fails | mcp-list-garbage | mcp-still-on | mcp-status-unsupported
+                    old-model-list | model-refused | tier-refused | mcp-list-fails | mcp-list-garbage | mcp-still-on | mcp-status-unsupported
 """
 
 import json
@@ -136,6 +136,7 @@ def locked_down(p):
 
 def serve():
     threads, turn_no, next_req = 0, 0, 1000
+    asked: dict[str, str | None] = {}  # thread -> the model it was started with
     while True:
         msg = read()
         method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
@@ -157,6 +158,14 @@ def serve():
                 )
             )
             out({"id": rid, "result": {"account": account, "requiresOpenaiAuth": True}})
+        elif method == "model/list" and MODE != "no-model-list":
+            names = ["stub-old"] if MODE == "old-model-list" else ["stub-big", "gpt-6.1-terra"]
+            tiers = [{"id": "priority", "name": "Fast", "description": "1.5x speed"}]
+            models = [
+                {"id": n, "isDefault": i == 0, "inputModalities": ["text", "image"], "serviceTiers": tiers}
+                for i, n in enumerate(names)
+            ]
+            out({"id": rid, "result": {"data": models, "nextCursor": None}})
         elif method == "mcpServerStatus/list":
             if MODE == "mcp-status-unsupported":
                 out({"id": rid, "error": {"code": -32601, "message": "unknown method"}})
@@ -184,9 +193,14 @@ def serve():
             if not locked_down(params):
                 out({"id": rid, "error": {"code": -32600, "message": "stub: thread is not locked down"}})
                 continue
+            if MODE == "tier-refused" and params.get("serviceTier"):
+                out({"id": rid, "error": {"code": -32600, "message": "stub: no such tier"}})
+                continue
             threads += 1
             tid = f"thr_{threads}"
-            out({"id": rid, "result": {"thread": {"id": tid}, "model": "stub-model", "sandbox": {"type": "readOnly"}}})
+            asked[tid] = params.get("model")
+            answer = {"thread": {"id": tid}, "model": params.get("model") or "stub-big", "sandbox": {"type": "readOnly"}}
+            out({"id": rid, "result": {**answer, "serviceTier": params.get("serviceTier")}})
             out({"method": "thread/started", "params": {"thread": {"id": tid}}})
         elif method == "turn/start":
             tid, turn_no = params["threadId"], turn_no + 1
@@ -206,6 +220,12 @@ def serve():
                 }
             )
             if MODE == "hang":
+                continue
+            if MODE == "model-refused" and asked.get(tid):
+                error = {"message": f"The '{asked[tid]}' model is not supported.", "codexErrorInfo": "modelNotFound"}
+                out({"method": "error", "params": {**base, "error": error, "willRetry": False}})
+                failed = {"id": turn, "status": "failed", "items": [], "error": error}
+                out({"method": "turn/completed", "params": {"threadId": tid, "turn": failed}})
                 continue
             if MODE == "shell":
                 out(

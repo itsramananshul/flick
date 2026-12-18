@@ -1384,6 +1384,11 @@ def build_parser() -> argparse.ArgumentParser:
         "environment says (Flick.app always passes one or the other, so only its own setting counts)",
     )
     serve.add_argument("--fast-base-url", metavar="URL", help="the server of --fast-provider's vendor")
+    serve.add_argument(
+        "--codex-fast-tier",
+        choices=["on", "off"],
+        help="ChatGPT plan: ask for the plan's faster tier when the model has one (default on)",
+    )
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
     serve.set_defaults(func=cmd_serve)
@@ -1662,6 +1667,8 @@ def cmd_serve(args):
         apply_fast_planner(cfg, getattr(args, "fast_provider", None), getattr(args, "fast_base_url", None))
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
+    if getattr(args, "codex_fast_tier", None):
+        cfg.codex_fast_tier = args.codex_fast_tier == "on"
     print(interpreter_line(), flush=True)
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)

@@ -290,6 +290,9 @@ class Config:
     # installed or downloaded by Flick, and never set by ./flick.toml.
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
+    # Ask for the plan's faster service tier when the model lists one. Some
+    # models use up the plan sooner on it.
+    codex_fast_tier: bool = True
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for

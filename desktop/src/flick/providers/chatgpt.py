@@ -49,6 +49,13 @@ from typing import Any, AsyncIterator, Callable, Sequence
 from .. import __version__
 from .base import Delta, Frame, Message, ProviderBusy, ProviderError, StreamTiming, ToolSpec
 
+# The planner when the user left the model on "default": the fastest of the
+# plan's models that plans as well (docs/chatgpt-plan.md has the runs). Used
+# only when the plan's own model list offers it, else the plan's default.
+PREFERRED_MODEL = "gpt-6.1-terra"
+# The plan's faster service tier, asked for when the model lists it.
+FAST_TIER = "priority"
+
 TOOL_NAME = "flick_commands"
 MAX_LINES_PER_CALL = 24
 MAX_LINE_CHARS = 2000
@@ -595,6 +602,11 @@ class CodexClient:
         self._reader: asyncio.Task | None = None
         self.closed = False
         self.account: dict | None = None
+        self._models: list[dict] | None = None
+        # (the user's model, fast tier wanted) -> the (model, tier) to ask
+        # for: every task has its own provider, so what Codex refused once is
+        # remembered here.
+        self.settled: dict[tuple[str, bool], tuple[str, str]] = {}
         self.loop = asyncio.get_running_loop()
 
     async def start(self) -> None:
@@ -610,6 +622,27 @@ class CodexClient:
         await self.t.send({"method": "initialized"})
         acct = await self.request("account/read", {}, timeout=30)
         self.account = acct.get("account") if isinstance(acct, dict) else None
+
+    async def models(self) -> list[dict]:
+        """The plan's models with their service tiers (`model/list`), asked
+        once per app-server. Empty when this Codex cannot say: then nothing
+        but the plan's own default is asked for."""
+        if self._models is None:
+            found: list[dict] = []
+            cursor = None
+            try:
+                for _ in range(5):  # pages
+                    page = await self.request("model/list", {"cursor": cursor} if cursor else {}, timeout=3)
+                    data = page.get("data") if isinstance(page, dict) else None
+                    found += [m for m in data or [] if isinstance(m, dict)]
+                    cursor = page.get("nextCursor") if isinstance(page, dict) else None
+                    if not cursor:
+                        break
+            except ProviderError:
+                if self.closed:
+                    raise
+            self._models = found
+        return self._models
 
     async def _read_loop(self) -> None:
         try:
@@ -768,6 +801,27 @@ def build_input(messages: Sequence[Message], images: Sequence[Frame]) -> tuple[s
 _BUSY_KINDS = {"serverOverloaded"}
 
 
+# and the ones that mean Codex will not run the model or tier it was asked for.
+_REFUSED_KINDS = {"modelNotFound", "badRequest", "flexUnavailable", "policyCapacityUnavailable"}
+
+
+class _Refused(ProviderError):
+    """Codex would not run this model or tier, before any line of the reply."""
+
+    def __init__(self, message: str, kind: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _failure(prefix: str, err: dict, sent: bool) -> ProviderError:
+    """The error to raise for a turn Codex failed."""
+    text = f"{prefix}: {str(err.get('message') or 'unknown')[:200]}"
+    kind = err.get("codexErrorInfo")
+    if not sent and isinstance(kind, str) and kind in _REFUSED_KINDS:
+        return _Refused(text, kind)
+    return ProviderError(text)
+
+
 def _busy(err: dict) -> bool:
     info = err.get("codexErrorInfo")
     return isinstance(info, str) and info in _BUSY_KINDS
@@ -793,6 +847,7 @@ class ChatGPTProvider:
         first_line_s: float = 8.0,
         idle_gap_s: float = 15.0,
         end_after_call: bool = False,
+        fast_tier: bool = True,
     ):
         # The tool call is the turn: its lines are all the model was asked
         # for ("call it once with all of them, then end your turn"). On: the
@@ -804,6 +859,15 @@ class ChatGPTProvider:
         self.end_after_call = end_after_call
         self.model = "" if model in ("", "default") else model
         self.name = f"chatgpt:{self.model or 'default'}"
+        # What to ask Codex for, settled from the plan's model list (`_settle`)
+        # and stepped down when Codex refuses it (`_step_down`).
+        self.fast_tier = fast_tier
+        self._ask_model = self.model
+        self._ask_tier = ""
+        # The model and tier Codex says it runs (thread/start's answer), for
+        # Settings and the run log; "" until known.
+        self.model_used = ""
+        self.tier_used = ""
         self.codex_bin = codex_bin
         self.workdir = workdir
         self.effort = effort
@@ -862,7 +926,63 @@ class ChatGPTProvider:
         """Start the shared app-server now (no thread, no turn, nothing sent
         about the screen), so the first request does not wait for it. A
         failure here changes nothing: the first request reports it as before."""
-        await self._client()
+        await self._settle(await self._client())
+
+    async def _settle(self, client: CodexClient) -> None:
+        """Pick the model and tier once, from the plan's own list."""
+        key = (self.model, self.fast_tier)
+        if key not in client.settled:
+            models = {str(m.get("id") or m.get("model") or ""): m for m in await client.models()}
+            ask = self.model
+            if not ask and "image" in (models.get(PREFERRED_MODEL, {}).get("inputModalities") or ()):
+                ask = PREFERRED_MODEL
+            tiers = models.get(ask or self._plan_default(models), {}).get("serviceTiers") or ()
+            fast = self.fast_tier and any(isinstance(t, dict) and t.get("id") == FAST_TIER for t in tiers)
+            client.settled[key] = (ask, FAST_TIER if fast else "")
+        self._ask_model, self._ask_tier = client.settled[key]
+        if not self.model_used:
+            self.model_used = self._ask_model or self._plan_default(
+                {str(m.get("id") or ""): m for m in await client.models()}
+            )
+            self.tier_used = self._ask_tier
+
+    @staticmethod
+    def _plan_default(models: dict[str, dict]) -> str:
+        return next((name for name, m in models.items() if m.get("isDefault") is True), "")
+
+    def _step_down(self, client: CodexClient, kind: str = "") -> bool:
+        """Codex refused what was asked for. Ask for less from now on: first
+        without the tier, then (only when Flick chose the model, never when
+        the user did) the plan's own default. False when nothing is left to
+        drop."""
+        model, tier = self._ask_model, self._ask_tier
+        chosen = bool(model) and not self.model
+        if tier and not (chosen and kind == "modelNotFound"):
+            tier = ""
+        elif chosen:
+            model = tier = ""
+        else:
+            return False
+        client.settled[(self.model, self.fast_tier)] = (model, tier)
+        return True
+
+    async def _start_thread(self, client: CodexClient, instructions: str) -> str:
+        """A thread for one turn; its id. A refused tier or model is dropped
+        and asked again without it."""
+        while True:
+            await self._settle(client)
+            try:
+                started = await client.request("thread/start", self._thread_params(instructions)) or {}
+                break
+            except ProviderError:
+                if client.closed or not self._step_down(client):
+                    raise
+        thread_id = str((started.get("thread") or {}).get("id") or "")
+        if not thread_id:
+            raise ProviderError("Codex thread/start returned no thread id")
+        self.model_used = str(started.get("model") or self._ask_model or self.model_used)
+        self.tier_used = str(started.get("serviceTier") or "") if "serviceTier" in started else self._ask_tier
+        return thread_id
 
     def _thread_params(self, instructions: str) -> dict:
         p: dict[str, Any] = {
@@ -876,8 +996,10 @@ class ChatGPTProvider:
         }
         if self.workdir:
             p["cwd"] = self.workdir
-        if self.model:
-            p["model"] = self.model
+        if self._ask_model:
+            p["model"] = self._ask_model
+        if self._ask_tier:
+            p["serviceTier"] = self._ask_tier
         return p
 
     async def stream(
@@ -889,12 +1011,25 @@ class ChatGPTProvider:
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         self.timing = StreamTiming()
-        client = await self._client()
+        while True:
+            client = await self._client()
+            turn = self._turn(client, messages, images)
+            try:
+                async for delta in turn:
+                    yield delta
+                return
+            except _Refused as exc:
+                if not self._step_down(client, exc.kind):
+                    raise
+            finally:
+                await turn.aclose()
+
+    async def _turn(
+        self, client: CodexClient, messages: list[Message], images: Sequence[Frame]
+    ) -> AsyncIterator[str]:
+        """One thread with one turn, on the model and tier asked for now."""
         instructions, items = build_input(messages, images)
-        started = await client.request("thread/start", self._thread_params(instructions))
-        thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
-        if not thread_id:
-            raise ProviderError("Codex thread/start returned no thread id")
+        thread_id = await self._start_thread(client, instructions)
         queue = client.subscribe(thread_id)
         turn_id = ""
         finished = False
@@ -1005,7 +1140,7 @@ class ChatGPTProvider:
                     self.timing.output_tokens = last.get("outputTokens", self.timing.output_tokens)
                 elif method == "error" and not params.get("willRetry"):
                     err = params.get("error") or {}
-                    raise ProviderError(f"Codex error: {str(err.get('message') or 'unknown')[:200]}")
+                    raise _failure("Codex error", err, bool(sent_lines))
                 elif method == "error" and not sent_lines and _busy(params.get("error") or {}):
                     # The ChatGPT service is overloaded and Codex would retry
                     # after the wait it was told, minutes at times (373 s seen
@@ -1031,7 +1166,7 @@ class ChatGPTProvider:
                     t = params.get("turn") or {}
                     if t.get("status") == "failed":
                         err = t.get("error") or {}
-                        raise ProviderError(f"Codex turn failed: {str(err.get('message') or 'unknown')[:200]}")
+                        raise _failure("Codex turn failed", err, bool(sent_lines))
                     break
             if not sent_lines and "".join(text).strip():
                 # The model wrote its lines as chat text: the parser and the
@@ -1072,5 +1207,6 @@ def create(model: str, config: Any) -> ChatGPTProvider:
         codex_bin=find_codex(config),
         workdir=str(data_dir / "chatgpt-workdir"),
         effort=getattr(config, "codex_effort", "low"),
+        fast_tier=getattr(config, "codex_fast_tier", True),
         end_after_call=True,
     )

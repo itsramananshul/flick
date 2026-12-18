@@ -403,9 +403,10 @@
       "type": "object", "required": ["label"], "additionalProperties": false,
       "properties": {
         "label": {"type": "string", "description": "\"Listening\" is the resting label: the brain sends it between tasks whether or not the client's microphone is open, and a client drops its pending commands and releases held input on it (as on \"Paused\"). A client shows it as listening only while its microphone is capturing, and as idle otherwise.", "examples": ["Listening", "Thinking", "Working", "Paused", "Waiting for you", "Idle"]},
-        "detail": {"type": "string"}
+        "detail": {"type": "string"},
+        "model": {"type": "string", "maxLength": 128, "description": "The model that plans, when the brain chose or learned it itself (the ChatGPT plan with the model left on default). Sent once it is known, with the label unchanged; for Settings. Absent: nothing new to say."}
       },
-      "examples": [{"label": "Listening"}]
+      "examples": [{"label": "Listening"}, {"label": "Listening", "model": "gpt-6.1-terra"}]
     },
     "Commands": {
       "x-events": ["computer.commands"], "x-direction": "brain-to-client", "x-swift": "CommandsEvent",

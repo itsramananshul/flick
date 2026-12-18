@@ -522,9 +522,12 @@ public enum AgentLabel: String, Codable, CaseIterable, Sendable {
 public struct LabelUpdated: Codable, Equatable, Sendable {
     public var label: String
     public var detail: String?
-    public init(label: String, detail: String? = nil) {
+    /// The model that plans, when the brain chose or learned it itself.
+    public var model: String?
+    public init(label: String, detail: String? = nil, model: String? = nil) {
         self.label = label
         self.detail = detail
+        self.model = model
     }
     public var known: AgentLabel { AgentLabel(rawValue: label) ?? .working }
 }

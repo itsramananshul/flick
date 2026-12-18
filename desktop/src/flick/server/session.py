@@ -617,9 +617,12 @@ class Session:
         that connection starts; nothing about the screen is sent. Any failure
         is left for the first request to report, as before."""
         try:
-            warm = getattr(self.planner(), "warm", None)
+            planner = self.planner()
+            warm = getattr(planner, "warm", None)
             if callable(warm):
                 await warm()
+                if model := getattr(planner, "model_used", ""):
+                    await self.emit("computer.label.updated", label=self.status, model=model[:128])
         except asyncio.CancelledError:
             raise
         except Exception as exc:

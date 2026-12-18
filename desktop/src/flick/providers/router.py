@@ -86,6 +86,11 @@ class RoutedProvider:
     def timing(self) -> StreamTiming | None:
         return getattr(self.fast if self.used == "fast" else self.strong, "timing", None)
 
+    @property
+    def model_used(self) -> str:
+        """The user's own planner's real model, when it says (chatgpt.py)."""
+        return "" if self.used == "fast" else getattr(self.strong, "model_used", "")
+
     def route(self, fast: bool) -> str:
         """Pick the planner for the next turn; returns its lane name."""
         self.lane = self.used = "fast" if fast and not self.rest.resting() else "strong"

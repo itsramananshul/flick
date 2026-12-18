@@ -2345,6 +2345,7 @@ class Brain:
             turn=turn,
             commands=n_cmds,
             **({"model": self.provider.name} if lane else {}),
+            **({"planner": used} if (used := getattr(self.provider, "model_used", "")) else {}),
             text="".join(text_parts),
             prose=parser.prose[-5:],
             ttft_ms=ttft,

@@ -526,7 +526,7 @@ final class AppState: ObservableObject {
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
     var brainArguments: [String] {
         BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
-            + fastModel.serveArguments
+            + fastModel.serveArguments + ChatGPTPlanModel.serveArguments(provider: provider, defaults: defaults)
     }
 
     /// Settings > Agent > Fast model (off by default). Saved as typed; the
@@ -966,6 +966,7 @@ final class AppState: ObservableObject {
             guard let self else { return }
             self.label = FlickState(label: l.label)
             self.labelSince = self.audioClock()
+            if let model = l.model { ChatGPTPlanModel.shared.used = model }
         }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.

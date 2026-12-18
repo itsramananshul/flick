@@ -707,7 +707,7 @@ def test_stub_process_round_trip_is_locked_down_on_the_wire(codex):
     sent = [e["in"] for e in entries if "in" in e]
     methods = [m.get("method") for m in sent]
     assert methods[:5] == ["initialize", "initialized", "account/read", "mcpServerStatus/list", "mcpServerStatus/list"]
-    assert methods[5] == "thread/start"  # the MCP check (two pages) passes before any thread starts
+    assert methods[5:7] == ["model/list", "thread/start"]  # the MCP check (two pages) passes before any thread starts
     start = sent[methods.index("thread/start")]["params"]
     assert Path(start["cwd"]) == codex.home / "data" / "chatgpt-workdir"  # an empty folder, not the user's project
     assert oct(Path(start["cwd"]).stat().st_mode & 0o777) == "0o700"
