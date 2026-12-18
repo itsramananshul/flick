@@ -424,26 +424,56 @@ shown:
    without pressing a key. Not a bug, but it voided two runs: the task now
    starts from another sum.
 
+## Real app check (Mac, 18 December 2026)
+
+The dev build of the app itself (not the headless client), the owner's copy
+stopped for the runs, a throwaway Chrome profile, the ChatGPT planner, Full
+access, another project's build running alongside. Tasks were typed into the
+strip under the notch; each run's log is in `~/.flick/runs`.
+
+| Task | Result |
+|---|---|
+| Open wikipedia.org and search for mechanical keyboards | done, 1 turn, 5.7 s, 57 elements; the strip showed "Opening wikipedia.org" |
+| Calculator: 8+7+6+4+3+2+1 | 31, 4 turns, 17.8 s; the 14 keys by id in one turn |
+| Click Chrome's New Tab button, under the open strip | done, 1 turn, 5.8 s, `press #4 "New Tab"`; the tab count went from 3 to 4, so the click went to Chrome, not the strip |
+| Open play2048.co and play 30 moves | done, 6 turns, 32.0 s; closed the welcome popup, then 30 arrows (score 176) |
+
+What these runs found, now fixed:
+
+1. After a task ended, the strip kept showing its start line ("Opening
+   Calculator") instead of the result. The start line is now marked as an
+   acknowledgement (`say` with `ack`) and is dropped once its task is over.
+2. `press #13 ""` (an unnamed button, quoted empty) was refused as a bad
+   line. An empty quoted name now means the element itself.
+3. In the app a "play N moves" skip stopped the task ("command failed or
+   denied") before the turn's arrow keys: the session took the skip for a
+   refusal. It is now a skip, as in the CLI.
+4. 2048's welcome popup took the first 12 arrows and nothing moved, yet they
+   counted as the moves beginning, so the popup's close button was refused.
+   Arrows begin the moves only once they change the screen outside areas
+   that change on their own (an ad beside the board did). Escape is allowed
+   too, and the move count starts again after a click on a control, so
+   swallowed arrows are not counted as moves.
+
+Not checked: a spoken command. The Mac app has no test-audio input
+(`FLICK_TEST_AUDIO` exists only in the Windows client).
+
 ## Open
 
-- **Table reads are not paced.** A read follows every changed frame, one at
-  a time. While a video plays or a page scrolls that is continuous, and on a
-  very long page under load one read took 400 to 800 ms (60 to 200 ms
-  otherwise). Reads should back off while nothing is being planned and run
-  at once when a task starts.
-- **The strip's window is not registered with `OwnWindows`.** Flick's own
-  windows never count as a cover, so an element under the visible pill is
-  clicked through to the pill. The strip should register the part that
-  takes clicks.
-- **Two pixel lines on one spot in one turn**: the second is refused as
-  stale by the client's frame check. The prompt now says so; the check is
-  unchanged.
-- **Live runs used the headless client**, with its own test brain, not the
-  app: the app that was running belonged to another test, and two Flicks
-  cannot share the screen. The strip, speech and takeover were not part of
-  these runs.
+- **Table reads are paced per read, not per frame.** Page and scroll-area
+  content is read for at most 0.25 s (`ElementScan.Limits.contentBudget`),
+  in chunks with the clock checked between them; past that only the app's
+  own controls and anything open on top are read, and the table says it was
+  cut. A read still follows every changed frame: backing off while nothing
+  is being planned is not done.
 - **Windows**: a pixel click on a window's close button is not asked in
   Auto (see the Windows table), and 2048 with the list got no first line
-  from ChatGPT in three runs. On Windows, Flick's own windows that take
-  clicks are never clicked through (the element is pressed by UI
-  Automation); the Mac strip item above still stands for the Mac.
+  from ChatGPT in three runs. The Rust line parser has the empty-name
+  change but was not compiled on the Mac; the Windows client ignores the
+  new `ack` flag, so its strip still shows the start line after a task.
+
+Fixed since the first live pass: the strip, the confirm pill and drawings
+register the part that takes clicks with `OwnWindows`, and Flick's own
+windows let its clicks through (a click waits up to 0.3 s for them, then
+fails with `covered_target` rather than click Flick); a second pixel line
+on the spot of the turn's own first line is no longer refused as stale.
