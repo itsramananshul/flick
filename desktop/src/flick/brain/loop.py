@@ -309,6 +309,7 @@ SYSTEM_SETTINGS = {
     "windows": frozenset({"settings", "control panel"}),
     "linux": frozenset({"settings", "system settings"}),
 }
+SETTINGS_BUNDLES = frozenset({"com.apple.systempreferences", "systemsettings.exe", "control.exe"})
 # Words of a request that is about the computer itself. Without one the
 # planner is asked once whether it means the app the user is in; a request in
 # another language only costs that one turn.
@@ -729,6 +730,7 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
+        self._settings_at_start: bool | None = None  # the system's settings were in front when the task began
         self._asked_system = False  # told once that the request names no system setting
         self._held_turn = False  # that happened this turn: skip the rest of it
         self._refused_turn = False  # private drive: a system shortcut was refused, skip the rest of the turn
@@ -1024,14 +1026,41 @@ class Brain:
         said is about the computer. Live: "change the colour theme to a light
         one", meant for an editor that was still opening, turned the whole
         Mac light. Asked once per task (`_asked_system`)."""
-        if self._asked_system or self.cfg.guide or cmd.verb not in ("open", "el_press"):
+        if self._asked_system or self.cfg.guide:
             return False
-        name = cmd.args.get("text") if cmd.verb == "open" else element_name(cmd.args.get("element") or {})
-        names = SYSTEM_SETTINGS.get(resolve_platform(self.cfg.platform), frozenset())
-        if str(name or "").strip().rstrip(".…").lower() not in names:
+        if cmd.verb == "open":
+            name = cmd.args.get("text")
+        elif cmd.verb == "el_press":
+            name = element_name(cmd.args.get("element") or {})
+        elif cmd.verb in ("click", "double") and "x" in cmd.args:
+            name = element_name(self._listed_at(cmd.args["x"], cmd.args["y"]) or {})  # its Dock icon, by pixel
+        else:
+            name = ""
+        arrived = (
+            self._settings_at_start is False
+            and cmd.verb in ("click", "double", "drag", "el_press", "el_type", "el_select")
+            and self._settings_in_front()
+        )
+        if not arrived and not self._names_settings(name):
             return False
         said = " ".join([self.task, *self.transcript[-3:]])
         return not NAMES_THE_SYSTEM.search(said)
+
+    def _names_settings(self, name: object) -> bool:
+        names = SYSTEM_SETTINGS.get(resolve_platform(self.cfg.platform), frozenset())
+        return str(name or "").strip().rstrip(".…").lower() in names
+
+    def _settings_in_front(self) -> bool:
+        return self._names_settings(self.frontmost_app()) or (self._plan_app or "").lower() in SETTINGS_BUNDLES
+
+    def _listed_at(self, x: float, y: float) -> dict | None:
+        """The smallest element of this turn's list at a point."""
+        hits = [
+            el
+            for el in (self.table.elements.values() if self.table is not None else ())
+            if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
+        ]
+        return min(hits, key=lambda el: el["w"] * el["h"], default=None)
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -2247,6 +2276,8 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        if self._settings_at_start is None:
+            self._settings_at_start = self._settings_in_front()
         table = self.table
         if self._before is None:
             self._before = frame
@@ -2371,11 +2402,29 @@ class Brain:
         watchers: list[asyncio.Task] = []
 
         async def dispatcher() -> None:
+            claim = None  # a `say` held until it is known whether `done` follows it
             while True:
                 item = await queue.get()
+                if claim is not None:
+                    held, claim = claim, None
+                    if item is not None and item[0].verb == "done":
+                        # "I added the table", done: said before anyone has
+                        # looked. The final look comes first (`run`).
+                        if held[2] is not None:
+                            held[2].cancel()
+                        self._log("claim_held", turn=turn, line=held[0].raw)
+                    else:
+                        await self._dispatch(held[0], held[1], frame, held[2], held[3])
                 if item is None:
                     return
                 cmd, timing, assessment, plan = item
+                if (
+                    cmd.verb == "say"
+                    and not cmd.args["text"].rstrip().endswith("?")
+                    and (self._edited or self._changes_content())
+                ):
+                    claim = item
+                    continue
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
                 await self._dispatch(cmd, timing, frame, assessment, plan)
@@ -2682,7 +2731,7 @@ class Brain:
         if self.cfg.dry_run or self.cfg.guide:
             return False
         verbs = [line.split()[0] for line in self._turn_actions if line.split()]
-        if any(v in ("drag", "hold", "release") for v in verbs):
+        if any(line.split()[:2] in (["hold", "mouse"], ["release", "mouse"]) or line.startswith("drag ") for line in self._turn_actions):
             return True
         clicks = sum(v in ("click", "double") for v in verbs)
         typed = sum(line.startswith("type ") and not line.startswith("type #") for line in self._turn_actions)
@@ -3306,6 +3355,7 @@ class Brain:
                 break
             reread = rebusy = False
             result.commands += n
+            edited_before = self._edited
             if self._changes_content():
                 self._edited = self._ever_edited = True
             if self._closed is not None and not self.killswitch.stopped:
@@ -3361,6 +3411,7 @@ class Brain:
                     # (public #624): that is not done, whatever the summary says.
                     self.print("done refused: the last action changed nothing on screen")
                     self._log("done_check", ok=False, reason="no visible change after the last action")
+                    self._edited = edited_before  # nothing to compare for what did nothing
                     self.feedback.append(
                         "You wrote done, but your last action changed nothing on screen, so it did not take "
                         "effect. If the task was already complete before it, reply with done alone; "

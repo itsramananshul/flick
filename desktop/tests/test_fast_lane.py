@@ -256,7 +256,7 @@ def test_a_longer_request_never_reaches_the_fast_one(monkeypatch):
 
 def test_a_screen_the_list_does_not_describe_goes_to_the_users_provider(monkeypatch):
     fast = FakeProvider("fast", "click 5 5\n")
-    strong = FakeProvider("strong", 'click 20 20\ndone "clicked"\n')
+    strong = FakeProvider("strong", ['click 20 20\ndone "clicked"\n', 'done "clicked"\n'])
     asyncio.run(run_task(monkeypatch, "print this page", fast, strong, elements=KEYS[:2]))
     assert strong.calls and not fast.calls
 

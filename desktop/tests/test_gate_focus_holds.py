@@ -75,7 +75,7 @@ async def replay(
 
         original = FakeDecider.decide
         monkeypatch.setattr(FakeDecider, "decide", broken)
-    planner = FakeProvider(script=[script])
+    planner = FakeProvider(script=[script, 'done "looked"\n'])
     monkeypatch.setattr("flick.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
     state = dict(held=[], frontmost_app="FixtureApp", pointer=dict(x=1, y=1))

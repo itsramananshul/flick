@@ -53,6 +53,15 @@ def test_a_change_nobody_compared_is_not_called_done():
     assert len(provider.calls) == 4, "three looks at most"
 
 
+def test_nothing_is_claimed_aloud_before_the_look():
+    brain, _ = live(['drag 1 1 300 300\nsay "It is there."\ndone "ok"\n', 'say "Now it is there."\ndone "ok"\n'])
+    asyncio.run(brain.run("draw it"))
+    assert brain.said == ["Now it is there."]
+    brain, _ = live(['drag 1 1 300 300\nsay "One moment."\npress a\nsay "Still at it."\n', 'done "ok"\n', 'done "ok"\n'])
+    asyncio.run(brain.run("draw it"))
+    assert brain.said == ["One moment.", "Still at it."], "what comes with more steps is said at once"
+
+
 def test_what_the_model_cannot_confirm_is_said_plainly():
     brain, _ = live(['drag 1 1 300 300\ndone "ok"\n', 'done "unconfirmed: the table may be off the page"\n'])
     result = asyncio.run(brain.run("draw it"))

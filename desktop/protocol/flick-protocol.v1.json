@@ -353,6 +353,7 @@
         "help": {"type": "string", "description": "AX help text (tooltip)."},
         "ancestor": {"type": "string", "description": "For an element with no name: its nearest named ancestor (not a window)."},
         "dialog": {"type": "string", "description": "The title and text of the sheet, dialog or alert the element sits in."},
+        "system": {"type": "boolean", "description": "True for a button of the operating system's own prompt (open a downloaded app, allow access, trust, install), which belongs to no app. Only in the answer to ax.query with `at`; omitted otherwise. The brain asks before it is pressed."},
         "layer": {"type": "string", "enum": ["menu", "popover", "sheet", "dialog", "menubar", "dock", "taskbar"], "description": "menu, popover, sheet, dialog: the open one the element sits in, on top of the app; listed first. menubar, dock, taskbar: system chrome outside the app's windows, listed only with the whole screen shared."},
         "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
       },

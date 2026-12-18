@@ -60,6 +60,23 @@ def test_it_is_asked_once_so_another_language_still_works():
     assert ran[0] == 'open "System Settings"'
 
 
+def test_arriving_there_another_way_is_held_too():
+    from types import SimpleNamespace
+
+    brain, _, _ = live(["done"])
+    brain.task = "change the theme"
+    brain._settings_at_start = False
+    dock = {"role": "AXDockItem", "title": "System Settings", "x": 680, "y": 640, "w": 40, "h": 40}
+    brain.table = SimpleNamespace(elements={7: dock})
+    assert brain._leaves_for_settings(parse_line("click 699 664"))
+    assert not brain._leaves_for_settings(parse_line("click 300 300"))
+    brain.frontmost_app = lambda: "System Settings"
+    assert brain._leaves_for_settings(parse_line("click 300 300")), "opened some other way"
+    assert not brain._leaves_for_settings(parse_line('open "Editor"'))
+    brain._settings_at_start = True
+    assert not brain._leaves_for_settings(parse_line("click 300 300")), "the user was in them"
+
+
 def test_an_app_that_did_not_come_forward_is_said_once():
     brain, provider, _ = live(['open "Editor"\n', "wait 10\n", 'say "macOS asks whether to open it. Is that all right?"\n'], front="Finder")
 

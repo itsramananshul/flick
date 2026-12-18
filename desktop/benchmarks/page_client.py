@@ -362,7 +362,7 @@ class Client:
         elif verb == "open":
             target = json.loads(rest)
             if not target.startswith(("http://", "https://")):
-                return "open_not_found"
+                return None if self.a.pretend_open else "open_not_found"
             await self.page("Page.navigate", url=target)
         elif verb == "wait":  # as the real clients do; newer brains wait themselves
             await asyncio.sleep(min(int(rest or 0), 10000) / 1000)
@@ -453,7 +453,8 @@ class Client:
             )  # fmt: skip
             await asyncio.wait_for(self.created.wait(), 15)
             await self.send(
-                "client.state", held=[], frontmost_app="Google Chrome", frontmost_bundle="com.google.Chrome",
+                "client.state", held=[], frontmost_app=self.a.front,
+                frontmost_bundle="com.google.Chrome" if self.a.front == "Google Chrome" else "test.page",
                 pointer=dict(x=10, y=10), drive_consent=True,
             )  # fmt: skip
             loop = asyncio.create_task(self.frames_loop())
@@ -498,6 +499,8 @@ async def main():
     p.add_argument("--timeout", type=float, default=240)
     p.add_argument("--full-access", action="store_true", help="never ask; otherwise questions are declined")
     p.add_argument("--approve", action="store_true", help="answer yes to every question")
+    p.add_argument("--front", default="Google Chrome", help="the app the brain is told is in front")
+    p.add_argument("--pretend-open", action="store_true", help='`open "App"` says it worked and opens nothing')
     p.add_argument("--screen-read", action="store_true", help="offer screen.read (text and zoom)")
     p.add_argument("--flick-client", default="", help="the Mac flick-client binary, for its text reader")
     p.add_argument("--token", default=os.environ.get("FLICK_PAGE_TOKEN", ""), help="the brain's FLICK_OWNER_TOKEN")

@@ -255,7 +255,8 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisp
         assert c.of("task.updated")[0]["title"] == RECORDED[f"{lang}_open_type"]
         assert c.of("task.updated")[0]["origin"] == "user"
         assert planner.calls[0]["messages"][1].content.startswith(f"Task: {RECORDED[f'{lang}_open_type']}")
-        assert c.lines == [FIRST, 'type "hello"', 'say "I typed hello"', 'done "typed hello"']
+        # Nothing is claimed before the result was looked at.
+        assert c.lines == [FIRST, 'type "hello"', 'done "typed hello"', 'say "I typed hello"', 'done "typed hello"']
         # Said at once while the model plans, then the model's own reply.
         ack = ["Opening the notes fixture"] if lang == "en" else []  # English verbs only
         assert [s["text"] for s in c.of("say")] == ack + ["I typed hello"]

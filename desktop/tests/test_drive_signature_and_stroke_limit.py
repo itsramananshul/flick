@@ -82,13 +82,14 @@ def test_guide_mode_gets_neither_line():
 
 def test_the_seventh_drag_of_a_turn_is_skipped_and_the_run_goes_on():
     brain, provider, backend, _ = _live(
-        [_drags(MAX_STROKES_PER_TURN + 1) + 'done "drew it"\n', 'done "drew it"\n'], max_turns=3
+        [_drags(MAX_STROKES_PER_TURN + 1) + 'done "drew it"\n', 'done "drew it"\n'], max_turns=4
     )
     result = asyncio.run(brain.run("draw a picket fence in the canvas"))
     assert _downs(backend) == _ups(backend) == MAX_STROKES_PER_TURN
     # The `done` after the skipped stroke did not end that turn: the drawing
-    # was not finished. The model was told and finished on the next turn.
-    assert result.status == "done" and result.turns == 2
+    # was not finished. The model was told, finished on the next turn, and
+    # compared the result with the screen before it.
+    assert result.status == "done" and result.turns == 3
     told = provider.calls[1]["messages"][1].content
     assert f"more than {MAX_STROKES_PER_TURN} strokes in one turn" in told
     assert "draw the rest now" in told
@@ -145,7 +146,7 @@ def _path(points, x0=100, y=400):
 
 
 def test_a_stroke_of_forty_points_runs_whole():
-    brain, _, backend, _ = _live([_path(MAX_STROKE_POINTS) + 'done "ok"\n'], max_turns=1)
+    brain, _, backend, _ = _live([_path(MAX_STROKE_POINTS) + 'done "ok"\n', 'done "ok"\n'], max_turns=2)
     result = asyncio.run(brain.run("draw a wave"))
     assert result.status == "done"
     kinds = [e.kind for e in backend.posted]
