@@ -165,10 +165,9 @@ def test_context_without_notes_has_no_notes_block():
 def test_the_model_sees_an_apps_notes_only_while_that_app_is_in_front(store):
     store.add("Mail", MAIL_NOTE)
     store.add("Slack", "Reply in the thread")
-    fronts = ["Mail", "Notes"]
     brain, provider, _, _ = make(["click 5 5\n", 'done "ok"\n'])
     brain.app_notes = store
-    brain.frontmost_app = lambda: fronts.pop(0) if len(fronts) > 1 else fronts[0]
+    brain.frontmost_app = lambda: "Notes" if provider.calls else "Mail"
     assert asyncio.run(brain.run("reply to Anna")).status == "done"
     first, second = (c["messages"][1].content for c in provider.calls)
     assert MAIL_NOTE in first and "Reply in the thread" not in first

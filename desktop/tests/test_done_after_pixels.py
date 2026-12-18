@@ -71,6 +71,17 @@ def test_what_the_model_cannot_confirm_is_said_plainly():
     assert "did not take that step" in provider.calls[2]["messages"][1].content, "asked once to try another way"
 
 
+def test_giving_up_aloud_is_tried_another_way_first():
+    no = 'say "I couldn\'t make it red."\n'
+    brain, provider = live(["click 9 9\n", no, "click 5 5\n", no], early_done_threshold=None)
+    result = asyncio.run(brain.run("make it red"))
+    assert (result.status, brain.said) == ("asked", ["I couldn't make it red."])
+    assert "One way that failed is not the end" in provider.calls[2]["messages"][1].content
+    brain, provider = live([no])
+    assert asyncio.run(brain.run("make it red")).status == "asked", "nothing tried: it is an answer"
+    assert len(provider.calls) == 1
+
+
 def test_what_is_not_there_is_tried_another_way():
     unsure = 'done "unconfirmed: the date is not on the page"\n'
     brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "ok"\n', 'done "there"\n'])

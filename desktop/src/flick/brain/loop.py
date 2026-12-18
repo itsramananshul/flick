@@ -784,6 +784,8 @@ class Brain:
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
+        self._tried = False  # something of this task was carried out
+        self._unsaid: str | None = None  # a "couldn't" that was not said aloud: another way comes first
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -1961,6 +1963,7 @@ class Brain:
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
+                self._tried = True
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
@@ -2413,6 +2416,14 @@ class Brain:
                         if held[2] is not None:
                             held[2].cancel()
                         self._log("claim_held", turn=turn, line=held[0].raw)
+                    elif (
+                        item is None
+                        and self._turn_verbs <= {"say", "note", "task"}
+                        and self._gives_up(held[0].args["text"], turn)
+                    ):
+                        if held[2] is not None:
+                            held[2].cancel()
+                        self._unsaid = held[0].args["text"]  # another way first (`run`)
                     else:
                         await self._dispatch(held[0], held[1], frame, held[2], held[3])
                 if item is None:
@@ -2421,7 +2432,7 @@ class Brain:
                 if (
                     cmd.verb == "say"
                     and not cmd.args["text"].rstrip().endswith("?")
-                    and (self._edited or self._changes_content())
+                    and (self._edited or self._changes_content() or self._gives_up(cmd.args["text"], turn))
                 ):
                     claim = item
                     continue
@@ -2624,6 +2635,38 @@ class Brain:
         # fill in clocks, and the loop waits for the screen to react itself.
         # The dispatcher may have stopped after the provider's last chunk.
         return n_cmds, stopped or self.killswitch.stopped
+
+    def _gives_up(self, text: str, turn: int, tried: bool = True) -> bool:
+        """`text` says the task was not possible, and nobody has asked yet for
+        another way. `tried`: only after something was tried; what the model
+        tells the user before that is an answer, not a failed way."""
+        return (
+            not (self._gave_up or self.cfg.guide)
+            and turn < self.cfg.max_turns
+            and (not tried or self._tried)
+            and GAVE_UP.search(text) is not None
+        )
+
+    def _another_way(self, unsure: bool = False) -> None:
+        """Once per task: one way that failed, or a result that is not there,
+        is not the end. The stronger model goes on where there is one."""
+        self._gave_up = self._looking = self._want_picture = True
+        self._stronger()
+        self.print("gave up: asked once to try another way")
+        self._log("done_check", ok=False, reason="gave up")
+        self.feedback.append(
+            (
+                "You could not confirm it. If it may be out of view, scroll to it and look first. If its place is in "
+                "view and it is not there, the app did not take that step. "
+                if unsure
+                else "You wrote that it could not be done. "
+            )
+            + "One way that failed is not the end. If another may work (the app's menus by name, a keyboard shortcut, "
+            "its own search or Help, closing or moving the app's own panel that is in the way, undoing your own step "
+            "and starting over), do it now. A security or permission prompt of the system is the user's to answer: "
+            "never press its button. If only the user can go on, or nothing is left to try, reply with the same done "
+            "alone."
+        )
 
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
@@ -3376,6 +3419,10 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if self._unsaid is not None:
+                self._unsaid = None
+                self._another_way()
+                continue
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
@@ -3428,29 +3475,10 @@ class Brain:
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
                 unsure = UNCONFIRMED.match(summary)
-                if (
-                    not (self._gave_up or self.cfg.guide)
-                    and turn < self.cfg.max_turns
-                    and (GAVE_UP.search(summary) or (unsure and self._looks))
+                if (unsure and self._looks and not self._gave_up and turn < self.cfg.max_turns) or self._gives_up(
+                    summary, turn, tried=False
                 ):
-                    self._gave_up = self._looking = True
-                    self._stronger()
-                    self.print("gave up: asked once to try another way")
-                    self._log("done_check", ok=False, reason="gave up")
-                    self.feedback.append(
-                        (
-                            "You could not confirm it. If it may be out of view, scroll to it and look first. If its "
-                            "place is in view and it is not there, the app did not take that step. "
-                            if unsure
-                            else "You wrote that it could not be done. "
-                        )
-                        + "One way that failed is not the end. If another may work "
-                        "(the app's menus by name, a keyboard shortcut, its own search or Help, closing or moving the "
-                        "app's own panel that is in the way, undoing your own step and starting over), do it now. A "
-                        "security or permission prompt of the system is the user's to answer: never press its button. "
-                        "If only the user can go on, or nothing is left to try, reply with the same done alone."
-                    )
-                    self._want_picture = True
+                    self._another_way(unsure=bool(unsure))
                     self._done_summary = None
                     continue
                 if self._looks < LOOKS_MAX and turn < self.cfg.max_turns and (self._edited or (unsure and not self._looks)):
