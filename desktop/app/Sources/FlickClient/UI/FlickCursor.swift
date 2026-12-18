@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Flick mark, the "curved sail" (brand/flick-mark.svg), as a shape in
+/// The Flick mark, the "curved sail" (assets/flick-mark.svg), as a shape in
 /// a 100 x 100 view box scaled to the rect. The tip at (24, 14) is the hot spot.
 public struct FlickMarkShape: Shape {
     public init() {}

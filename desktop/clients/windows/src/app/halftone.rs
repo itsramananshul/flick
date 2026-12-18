@@ -1,4 +1,4 @@
-//! The first-run backdrop (brand/DESIGN.md, "Dot waves"): ink dots on a
+//! The first-run backdrop (docs/design.md, "Dot waves"): ink dots on a
 //! fixed 9 DIP grid over paper. For each cell centre p:
 //! uv = p / min(width, height) - (0.025 t, 0);
 //! n = |snoise3(uv * 1.8, t * 0.07)| ^ 1.7;

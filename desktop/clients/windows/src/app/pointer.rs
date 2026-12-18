@@ -1,4 +1,4 @@
-//! Flick's own cursor (brand/DESIGN.md): the logo mark, ink with a white
+//! Flick's own cursor (docs/design.md): the logo mark, ink with a white
 //! keyline. It leaves the island's mark, flies on a gentle curve to what
 //! Flick acts on (swelling a little mid-flight), shows the blue click ring
 //! where it lands, a small glass tag beside the tip (typing text out letter

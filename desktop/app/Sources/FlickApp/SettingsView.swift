@@ -2,7 +2,7 @@ import FlickClient
 import FlickCore
 import SwiftUI
 
-/// Settings: 760 x 560, always black (brand/DESIGN.md): an ink #0B0B0C
+/// Settings: 760 x 560, always black (docs/design.md): an ink #0B0B0C
 /// window, a smoked-glass sidebar with a white pill for the page you are
 /// on, grouped forms and glass cards with white text. No light mode. Agent is its own page: the
 /// two plan cards first, then every other agent CLI on this Mac.

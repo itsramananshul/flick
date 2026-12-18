@@ -1,4 +1,4 @@
-//! The question at the cursor (brand/DESIGN.md): before a risky step in
+//! The question at the cursor (docs/design.md): before a risky step in
 //! Auto mode, the cursor holds on the target and a smoked-glass capsule opens
 //! beside it: the countdown ring, the question, Cancel (the default, and
 //! Esc) and Do it (a click only, refused for the first 0.5 s). Running out

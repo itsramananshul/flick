@@ -1,7 +1,7 @@
 //! Small drawn controls shared by the island, Settings and first-run setup:
 //! a one-line field, pills, buttons, a switch, a segmented control and
 //! keycaps. Colours come in as a `Palette`, so the black glass and the white
-//! setup cards draw the same controls (brand/DESIGN.md).
+//! setup cards draw the same controls (docs/design.md).
 
 use super::{
     field::Field,

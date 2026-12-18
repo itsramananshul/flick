@@ -1,8 +1,8 @@
 <img src="app/Resources/Flick.svg" width="108" alt="">
 
-# Flick for macOS
+# Flick for desktop
 
-Tell Flick what you want to do by voice or text. It reads the screen, points out the next step with a blue cursor, and can act in the app you choose. Press Esc twice to stop.
+Tell Flick what you want to do by voice or text. It reads the screen, points out the next step with its own cursor, and can act in the app you choose. Press Esc twice to stop.
 
 ## Build from source
 

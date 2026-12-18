@@ -98,7 +98,7 @@ pub struct PanelLook {
 }
 
 impl PanelLook {
-    /// Smoked glass (brand/DESIGN.md) at tint `tint`.
+    /// Smoked glass (docs/design.md) at tint `tint`.
     pub fn glass(tint: f32, reach: f32, shadow: super::style::Shadow) -> Self {
         use super::style as s;
         Self {

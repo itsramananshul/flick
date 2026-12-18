@@ -1,4 +1,4 @@
-//! What first-run setup and Settings share (brand/DESIGN.md): the scan for
+//! What first-run setup and Settings share (docs/design.md): the scan for
 //! agent CLIs, the two plan cards, the rows for every other agent found, the
 //! model choice and the mode. Painted with a `Palette`, so the white setup
 //! card and the black Settings draw the same pieces.

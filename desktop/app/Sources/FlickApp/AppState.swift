@@ -158,7 +158,7 @@ final class AppState: ObservableObject {
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Flick never asks. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
-    /// The two modes (brand/DESIGN.md): Auto asks Cancel / Do it before
+    /// The two modes (docs/design.md): Auto asks Cancel / Do it before
     /// deleting, buying or paying, sending or posting, and signing out (the
     /// safety gate's confirmation tier); Full access never asks. Both keep
     /// the gate's deny rules and treat on-screen text as data, never as

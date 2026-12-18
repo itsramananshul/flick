@@ -1,4 +1,4 @@
-//! First-run setup (brand/DESIGN.md): a paper-white window with black
+//! First-run setup (docs/design.md): a paper-white window with black
 //! halftone dot waves rolling across it, and one white card (720 x 700,
 //! radius 20) for the steps: welcome, permissions, the agent (the CLI scan)
 //! and its model, what Flick sends, the mode, done. The card has the mark and

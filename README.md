@@ -1,13 +1,28 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/flick-mark-white.svg">
-    <img src="brand/flick-mark.svg" width="96" alt="Flick">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/flick-mark-white.svg">
+    <img src="assets/flick-mark.svg" width="96" alt="Flick">
   </picture>
 </p>
 
 <h1 align="center">Flick</h1>
 
 <p align="center">Say what you want done. Flick does it on your computer or phone.</p>
+
+<p align="center">
+  <a href="https://github.com/itsramananshul/flick/releases/latest">Download</a> ·
+  <a href="#install">Install</a> ·
+  <a href="https://github.com/itsramananshul/flick/discussions">Discussions</a> ·
+  <a href="https://github.com/itsramananshul/flick/issues">Report a bug</a>
+</p>
+
+<!-- video -->
+<p align="center">
+  <a href="assets/flick-video.mp4"><img src="assets/flick-video-poster.png" width="720" alt="Watch the Flick video (42 seconds, with sound)"></a>
+</p>
+
+<p align="center"><sub>An animated preview, not a screen recording. Starting before you finish the sentence, and changing your mind halfway, are coming in the next version.</sub></p>
+<!-- /video -->
 
 ---
 
@@ -63,6 +78,17 @@ cd app && scripts/bundle.sh        # builds build.noindex/Flick.app
 
 **Tests:** `cd desktop && .venv/bin/python -m pytest -q` for the brain, and `cd desktop/app && scripts/test.sh` for the Mac app.
 
+## What's in this repository
+
+| Folder | What it holds |
+|---|---|
+| [`desktop`](desktop) | The Mac and Windows apps, and the brain they share |
+| [`android`](android) | The Android app |
+| [`ios`](ios) | The iPhone app, in progress |
+| [`docs`](docs) | How Flick works, the [design](docs/design.md), and [screenshots](docs/screenshots) |
+| [`assets`](assets) | The logo and the video |
+| [`scripts`](scripts) | Release scripts |
+
 ## Licence
 
-Flick's licence is in [LICENSE](LICENSE). Parts of Flick include MIT-licensed open-source code; those licences are kept in [`desktop/LICENSE`](desktop/LICENSE) and [`android/LICENSE.clicky`](android/LICENSE.clicky), as their terms require.
+Flick is [MIT licensed](LICENSE). It builds on other open-source projects, and their authors are credited in [LICENSE](LICENSE), [`desktop/LICENSE`](desktop/LICENSE), [`android/LICENSE`](android/LICENSE) and [`ios/NOTICE`](ios/NOTICE).

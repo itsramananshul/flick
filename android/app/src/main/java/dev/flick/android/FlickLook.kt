@@ -29,7 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Black smoked glass, black and white only (brand/DESIGN.md): the app after onboarding. */
+/** Black smoked glass, black and white only (docs/design.md): the app after onboarding. */
 internal object FlickPalette {
     val pageBackground = Color(0xFF0B0B0C)
     val pageGlow = Color(0xFF1A1A1D)

@@ -1,4 +1,4 @@
-//! Settings (brand/DESIGN.md): always black. A 760 x 560 ink window, a 188
+//! Settings (docs/design.md): always black. A 760 x 560 ink window, a 188
 //! wide sidebar (the mark and Flick, the pages, the connection) with a white
 //! pill on the page shown, and dark grouped cards: General, Agent, Voice,
 //! Safety, Privacy, Shortcuts, About. Changes apply at once, as on the Mac.

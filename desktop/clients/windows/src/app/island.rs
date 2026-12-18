@@ -1,4 +1,4 @@
-//! The island (brand/DESIGN.md): the one thing Flick shows on screen. It
+//! The island (docs/design.md): the one thing Flick shows on screen. It
 //! hangs from the top centre of the work area: square top corners flush with
 //! the edge, rounded bottom corners. At rest it is a pure black shape with
 //! the mark and the state word. It opens (grows down and out, into smoked

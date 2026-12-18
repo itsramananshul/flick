@@ -6,7 +6,7 @@ import XCTest
 /// Draws Settings → Link and the Home chip to PNG on the simulator, no tapping.
 /// Skipped unless FLICK_SHOTS_DIR is set (pass it as TEST_RUNNER_FLICK_SHOTS_DIR):
 ///
-///   TEST_RUNNER_FLICK_SHOTS_DIR=$PWD/../shots/link xcodebuild test -project Flick.xcodeproj -scheme Flick \
+///   TEST_RUNNER_FLICK_SHOTS_DIR=$PWD/../docs/screenshots/link xcodebuild test -project Flick.xcodeproj -scheme Flick \
 ///     -destination 'platform=iOS Simulator,name=Flick iPhone' -only-testing:FlickTests/LinkShotsTests -jobs 2
 ///
 /// Sample computers only; the keys it writes are removed again.

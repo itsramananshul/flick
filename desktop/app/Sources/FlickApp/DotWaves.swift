@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Setup's background (brand/DESIGN.md, "Setup and the app"): paper white
+/// Setup's background (docs/design.md, "Setup and the app"): paper white
 /// with a halftone field of ink dots whose size rolls like waves.
 ///
 /// Every dot sits on a fixed grid. Its radius comes from drifting 3D simplex

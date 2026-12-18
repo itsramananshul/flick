@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Flick's floating surface (the Strip, the Card, the cursor's tag): smoked
-/// glass in black and white only (brand/DESIGN.md).
+/// glass in black and white only (docs/design.md).
 ///
 /// Layers, back to front:
 /// 1. a soft shadow, drawn only outside the shape so the glass stays clear;

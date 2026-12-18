@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Flick design tokens (brand/DESIGN.md). Every colour, font, radius,
+/// Flick design tokens (docs/design.md). Every colour, font, radius,
 /// spring and timing used by the Strip, the Card, the cursor and the app
 /// windows comes from here.
 ///
@@ -68,7 +68,7 @@ public enum Theme {
     }
 
     /// The Strip and the Card: ink in light and dark, like a piece of
-    /// hardware under the menu bar. Values in brand/DESIGN.md.
+    /// hardware under the menu bar. Values in docs/design.md.
     public enum Strip {
         /// The idle Strip: pure black, so it merges with the notch.
         public static let notch = fixed(0x000000)
@@ -99,7 +99,7 @@ public enum Theme {
         public static let shadow = fixed(0x000000, 0.30)
     }
 
-    /// Ink opacity over the background blur (brand/DESIGN.md: 72–80 %;
+    /// Ink opacity over the background blur (docs/design.md: 72–80 %;
     /// the tag is smaller and sits on busy content, so a little more).
     public enum Glass {
         public static let stripTint = 0.62
@@ -153,7 +153,7 @@ public enum Theme {
         public static let micro = 0.12, fast = 0.18, base = 0.24, slow = 0.40
     }
 
-    /// Flick's own cursor: the logo (brand/flick-mark.svg).
+    /// Flick's own cursor: the logo (assets/flick-mark.svg).
     public enum Cursor {
         /// Drawn size of the mark (its 100-unit view box).
         public static let size: CGFloat = 26

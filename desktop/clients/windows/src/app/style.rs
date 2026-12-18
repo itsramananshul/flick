@@ -1,6 +1,6 @@
 //! Every visual constant of the Windows app: colours, type, sizes, motion.
 //!
-//! The values are brand/DESIGN.md ("Spec (exact values)"), written for the
+//! The values are docs/design.md ("Spec (exact values)"), written for the
 //! Mac app, which is the master: sizes in pt there are DIPs here. Black,
 //! white and grey only; blue only for the cursor's landing ring, focus rings
 //! and the countdown ring.

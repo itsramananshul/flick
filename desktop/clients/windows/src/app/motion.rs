@@ -49,7 +49,7 @@ pub fn ease_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }
 
-/// The cursor's flight (brand/DESIGN.md), in any one unit: a quadratic
+/// The cursor's flight (docs/design.md), in any one unit: a quadratic
 /// curve from `a` to `b` whose control point is the midpoint pushed
 /// `min(distance * 0.14, max_bow)` perpendicular to the path, to the upward
 /// side (to the right for a straight drop). `t` is the eased progress.

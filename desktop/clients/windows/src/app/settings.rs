@@ -72,7 +72,7 @@ impl Hotkey {
     }
 }
 
-/// How fast Flick's cursor flies (brand/DESIGN.md: Slow 0.65, Normal 1,
+/// How fast Flick's cursor flies (docs/design.md: Slow 0.65, Normal 1,
 /// Fast 1.6).
 #[derive(Default, Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum CursorSpeed {

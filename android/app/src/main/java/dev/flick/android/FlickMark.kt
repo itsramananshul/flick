@@ -5,7 +5,7 @@ import android.graphics.Path
 import androidx.core.graphics.PathParser
 
 /**
- * Flick's mark, the "curved sail" cursor from brand/flick-mark.svg, as an
+ * Flick's mark, the "curved sail" cursor from assets/flick-mark.svg, as an
  * Android Path. Drawn filled plus a round-joined stroke of [STROKE_UNITS]
  * (in the mark's own 100-unit box), the same as the logo.
  */

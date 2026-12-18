@@ -28,7 +28,7 @@ use windows::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-/// The Flick mark, a 100-unit view box (brand/flick-mark.svg).
+/// The Flick mark, a 100-unit view box (assets/flick-mark.svg).
 const MARK: [(f32, f32); 13] = [
     (24., 14.),
     (50., 26.),
@@ -741,7 +741,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Smoked glass (brand/DESIGN.md), back to front: shadows outside the
+    /// Smoked glass (docs/design.md), back to front: shadows outside the
     /// shape, the acrylic veil (stills; on screen the compositor's blur sits
     /// under it), the grey-to-ink tint at `tint`, a 1 DIP white@8% rim, and a
     /// 1 DIP white@14% top highlight fading to clear at `reach` of the height.
@@ -835,7 +835,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Flick's cursor (brand/DESIGN.md): the mark's 100-unit box drawn `size`
+    /// Flick's cursor (docs/design.md): the mark's 100-unit box drawn `size`
     /// DIPs wide with its tip at (`x`, `y`): two soft shadows, a white
     /// keyline (12% of the size) under the ink fill and a 6% ink stroke.
     pub fn cursor(&self, x: f32, y: f32, size: f32) {

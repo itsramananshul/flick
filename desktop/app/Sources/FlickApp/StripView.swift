@@ -3,7 +3,7 @@ import FlickClient
 import FlickCore
 import SwiftUI
 
-/// Measurements of the Strip and the Card (brand/DESIGN.md, "Strip and Card").
+/// Measurements of the Strip and the Card (docs/design.md, "Strip and Card").
 enum StripMetrics {
     static let stripHeight: CGFloat = 34
     static let stripMinWidth: CGFloat = 116

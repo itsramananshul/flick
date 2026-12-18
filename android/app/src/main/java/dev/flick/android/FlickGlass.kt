@@ -8,7 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.View
 import androidx.core.graphics.withTranslation
 
-/** Flick's smoked glass, black and white only (brand/DESIGN.md), for views built from drawables. */
+/** Flick's smoked glass, black and white only (docs/design.md), for views built from drawables. */
 internal object FlickGlass {
     private const val GLASS_ALPHA = 214
 

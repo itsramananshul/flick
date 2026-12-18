@@ -29,7 +29,7 @@ import kotlin.math.sqrt
 
 /**
  * The onboarding page: ink halftone dots on paper, swelling and fading in slow rolling waves
- * (brand/DESIGN.md, "Setup and the app"; reference brand/refs/setup-dot-waves.png).
+ * (docs/design.md, "Setup and the app").
  */
 @Composable
 internal fun DotWaveBackground(modifier: Modifier = Modifier) {
