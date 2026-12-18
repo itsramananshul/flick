@@ -218,10 +218,11 @@ private fun SetupStepCard(
                 Spacer(Modifier.height(18.dp))
                 AllowedBadge()
             }
-            if (step == SetupStep.TapForYou && !stepIsDone) {
+            val restrictedHint = restrictedSettingHint(step)
+            if (restrictedHint != null && !stepIsDone) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    "If Android says it's restricted, open Flick's app info, tap ⋮ and allow restricted settings.",
+                    restrictedHint,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                     color = PaperPalette.quietText,
@@ -285,6 +286,22 @@ private fun SetupStepCard(
             PaperQuietButton(if (isFixing) "Back to home" else "Not now", onClick = onSkip)
         }
     }
+}
+
+/**
+ * Android keeps some permissions from apps that didn't come from a store until the user allows
+ * them in app info: the accessibility service since Android 13, drawing over apps since Android 15.
+ * The menu entry appears once the switch was tried.
+ */
+internal fun restrictedSettingHint(step: SetupStep, sdk: Int = Build.VERSION.SDK_INT): String? {
+    val restrictedSince = when (step) {
+        SetupStep.FloatOverApps -> Build.VERSION_CODES.VANILLA_ICE_CREAM
+        SetupStep.TapForYou -> Build.VERSION_CODES.TIRAMISU
+        else -> return null
+    }
+    if (sdk < restrictedSince) return null
+    return "If Android won't let you, tap the switch once anyway. Then open Flick's app info, tap ⋮ and " +
+        "“Allow restricted settings”, and come back."
 }
 
 private fun titleFor(step: SetupStep, status: SetupStatus): String = when (step) {

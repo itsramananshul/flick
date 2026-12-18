@@ -26,8 +26,6 @@ import android.view.View
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -603,7 +601,7 @@ class FlickOverlayService : Service() {
         if (!aiEndpointSettings.isComplete) {
             endTask()
             buddyVoiceState = BuddyVoiceState.Idle
-            showCaptionForAWhile("i don't have an ai to think with yet. open the flick app and add one under \"your ai\".")
+            showCaptionForAWhile("i don't have a model to think with yet. open flick's settings and fill in \"model\".")
             return null
         }
 
@@ -935,14 +933,6 @@ class FlickOverlayService : Service() {
             applyStripVisibility()
             cursorOverlayView?.visibility = View.VISIBLE
         }
-    }
-
-    private fun friendlyErrorCaption(stepException: Exception, apiKey: String): String = when (stepException) {
-        is UnknownHostException -> "i couldn't reach your ai. is the phone online, and is the endpoint address right?"
-        is SocketTimeoutException -> "your ai took too long to answer. try again, or pick a faster model."
-        is VisionChatException ->
-            "that didn't work: " + SecretRedactor.redact(stepException.message.orEmpty(), listOf(apiKey)).take(160)
-        else -> "something went wrong while i was thinking. try again?"
     }
 
     private fun endTask() {
