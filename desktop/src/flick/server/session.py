@@ -1136,9 +1136,17 @@ class Session:
         request = talk.corrected(self.last_said[0], fix)
         return request if talk.is_request(request) else None
 
+    def task_pause(self, text):
+        """Only a whole request over a running task. With no task,
+        "pause" still controls playback."""
+        return self.turn_busy() and talk.said(talk.bare(text)) in {"pause", "pause please"}
+
     async def heard_busy(self, text, ended):
         """Said while a task runs. The task is not held up: a rule answers at
         once, and what no rule settles goes to a model call beside it."""
+        if self.task_pause(text):
+            await self.stop_said(text)
+            return
         s = talk.sort_busy(text)
         fix = talk.correction(s.text) if s.kind == "change" else None
         if fix is not None and self.undecided is not None and not self.undecided[0].done():
@@ -1499,6 +1507,9 @@ class Session:
             return
         if self.answer_confirm(text):
             return
+        if self.task_pause(text):
+            await self.stop_said(text)
+            return
         if not self.sentence and self.turn_busy() and is_stray_word(text):
             # A lone word over a running task: noise, not an instruction.
             if self.telemetry:
@@ -1535,6 +1546,11 @@ class Session:
         into it, and "after that, ..." joins the queue. Live, both were refused
         with "busy" instead. The user has finished (key released, Return
         pressed), so nothing waits for more."""
+        # History replays never reach take_over. An explicit control must
+        # interrupt the job before its words can be folded into the plan.
+        if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))) or self.task_pause(text):
+            await self.stop_said(text)
+            return
         if self.answer_confirm(text):
             return
         # "after that, open Mail", typed: queued like the spoken one, and with
