@@ -1,20 +1,28 @@
+import AudioToolbox
 import CoreAudio
 import Foundation
 
-/// Is another app playing sound through this Mac? The microphone is on all
-/// the time and also hears a video or music, and Flick cannot tell that voice
-/// from the user's. While this says yes, and for `holdFor` seconds after, the
-/// brain starts something only for words said to Flick by name
+/// Is another app playing sound that the microphone can hear? The microphone
+/// is on all the time and also hears a video or music, and Flick cannot tell
+/// that voice from the user's. While this says yes, and for a moment after,
+/// the brain starts something only for words said to Flick by name
 /// (client.state `sound_playing`, docs/talk.md).
 ///
-/// The system says which processes have sound going out; no sound is read.
-/// Flick's own process does not count, nor anything while Flick's voice
-/// speaks (the system speaks for it from another process) and a moment after.
+/// The system says which processes have sound going out and to which output;
+/// no sound is read. Flick's own process does not count, nor anything while
+/// Flick's voice speaks (the system speaks for it from another process) and a
+/// moment after. An output that cannot be heard in the room does not count
+/// either: muted, turned down to nothing, or the headphone jack.
 public final class SoundWatch: @unchecked Sendable {
     public static let shared = SoundWatch()
 
-    /// "Right after": a pause in a video, the gap between two songs.
+    /// "Right after": a pause in a video, the gap between two songs. Sound
+    /// that was shorter than this is held only for as long as it lasted (an
+    /// alert, a page that opens its output for a moment), and never for less
+    /// than `shortestHold`. The brain also counts sound at any time while the
+    /// words were said, so a short hold lets no line of a video through.
     static let holdFor: TimeInterval = 3
+    static let shortestHold: TimeInterval = 1
     /// How long after Flick's own voice a reading is still that voice.
     static let ownVoiceTail: TimeInterval = 1
     /// The system is asked at most this often.
@@ -25,6 +33,8 @@ public final class SoundWatch: @unchecked Sendable {
     private let lock = NSLock()
     private var readAt = -Double.infinity
     private var heardAt: TimeInterval?
+    /// When the sound that `heardAt` belongs to began.
+    private var since: TimeInterval = 0
     private var ownVoiceAt = -Double.infinity
     private var known = false
 
@@ -44,28 +54,99 @@ public final class SoundWatch: @unchecked Sendable {
             readAt = t
             let reading = others()
             known = reading != nil
-            if reading == true, t - ownVoiceAt >= Self.ownVoiceTail { heardAt = t }
+            if reading == true, t - ownVoiceAt >= Self.ownVoiceTail {
+                // Sound again inside the hold is the same sound going on: a
+                // video that opens its output anew for every clip.
+                if !held(at: t) { since = t }
+                heardAt = t
+            }
         }
         guard known else { return nil }
-        return heardAt.map { t - $0 < Self.holdFor } ?? false
+        return held(at: t)
     }
 
-    /// Any process but this one with sound going out, by the system's list of
-    /// audio processes. nil when the list cannot be read.
+    private func held(at t: TimeInterval) -> Bool {
+        guard let heardAt else { return false }
+        return t - heardAt < Self.hold(after: heardAt - since)
+    }
+
+    /// How long sound that lasted `lasted` seconds still counts as playing.
+    static func hold(after lasted: TimeInterval) -> TimeInterval {
+        min(holdFor, max(shortestHold, lasted))
+    }
+
+    /// Any process but this one with sound going out to an output that can
+    /// be heard, by the system's list of audio processes. nil when the list
+    /// cannot be read.
     static func othersPlaying() -> Bool? {
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var list = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr else { return nil }
-        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &ids) == noErr else { return nil }
+        guard let ids: [AudioObjectID] = list(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) else { return nil }
         let own = getpid()
-        for id in ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size) {
+        var outputs: [AudioObjectID: Bool] = [:]
+        for id in ids {
             guard number(id, kAudioProcessPropertyIsRunningOutput) != 0 else { continue }
-            if pid_t(truncatingIfNeeded: number(id, kAudioProcessPropertyPID)) != own { return true }
+            guard pid_t(truncatingIfNeeded: number(id, kAudioProcessPropertyPID)) != own else { continue }
+            // The outputs this process really plays to, which need not be the
+            // one chosen in System Settings. Not told: it may be heard.
+            guard let devices: [AudioObjectID] = list(id, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput),
+                  !devices.isEmpty else { return true }
+            for device in devices {
+                if outputs[device] == nil { outputs[device] = heard(device) }
+                if outputs[device] == true { return true }
+            }
         }
         return false
+    }
+
+    /// Can the room, and so the microphone, hear this output? Read anew every
+    /// time, so plugging headphones in or out and the volume keys count at
+    /// the next reading.
+    static func heard(_ device: AudioObjectID) -> Bool {
+        if everyOutputHeard { return true }
+        let out = kAudioObjectPropertyScopeOutput
+        let muted: UInt32? = value(device, kAudioDevicePropertyMute, out)
+        let volume: Float32? = value(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, out)
+        let transport: UInt32? = value(device, kAudioDevicePropertyTransportType)
+        let source: UInt32? = value(device, kAudioDevicePropertyDataSource, out)
+        return heard(muted: muted.map { $0 != 0 }, volume: volume.map(Double.init),
+                     builtIn: transport == kAudioDeviceTransportTypeBuiltIn, source: source)
+    }
+
+    /// Tests only (FLICK_TEST_SOUND=heard on a copy with settings of its own):
+    /// every output counts as heard, so the guard can be tried on a muted Mac
+    /// without unmuting it.
+    nonisolated(unsafe) public static var everyOutputHeard = false
+
+    /// The headphone jack of the Mac itself ('hdpn'). Bluetooth and USB
+    /// outputs do not say whether they are headphones or a loudspeaker, so
+    /// they count as heard.
+    static let headphoneJack: UInt32 = 0x6864_706E
+
+    /// nil: the output does not say. What is not said counts as heard.
+    static func heard(muted: Bool?, volume: Double?, builtIn: Bool, source: UInt32?) -> Bool {
+        if muted == true { return false }
+        if let volume, volume <= 0 { return false }
+        if builtIn, source == headphoneJack { return false }
+        return true
+    }
+
+    private static func list(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                             _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID]? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr else { return nil }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard !ids.isEmpty else { return [] }
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &ids) == noErr else { return nil }
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    private static func value<T>(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                 _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> T? where T: Numeric {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectHasProperty(id, &address) else { return nil }
+        var value: T = 0
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
     }
 
     private static func number(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32 {

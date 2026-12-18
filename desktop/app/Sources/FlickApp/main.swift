@@ -25,6 +25,8 @@ import SwiftUI
 //   FLICK_TEST_LOCK=PREFIX Flick   with FLICK_TEST_HOME: lock and sleep are heard as the notices
 //                                     PREFIX.locked, .unlocked, .sleep and .wake, which no other
 //                                     app listens for, and not from the system (LockWatch.swift)
+//   FLICK_TEST_SOUND=heard Flick   with FLICK_TEST_HOME: a muted output counts as heard, to try
+//                                     the guard against a video's voice on a muted Mac (SoundWatch.swift)
 //   FLICK_UPDATE_FEED=URL Flick    the same builds: a test's release JSON for Settings > Updates
 //   FLICK_TEST_AUDIO=FILE Flick    tests only: FILE (WAV or AIFF, any rate) is heard in place
 //                                     of the microphone, at its pace, once the brain connects,
@@ -82,6 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lockWatch: LockWatch?
 
     func watchLockAndSleep() {
+        if AppState.store !== UserDefaults.standard, ProcessInfo.processInfo.environment["FLICK_TEST_SOUND"] == "heard" {
+            SoundWatch.everyOutputHeard = true  // tests only, with settings of their own
+        }
         var source = LockWatch.Source()
         // Tests only, with settings of their own: notices of their own, which no other app hears.
         if AppState.store !== UserDefaults.standard, let prefix = ProcessInfo.processInfo.environment["FLICK_TEST_LOCK"],
