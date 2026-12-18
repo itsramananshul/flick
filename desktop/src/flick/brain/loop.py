@@ -162,6 +162,17 @@ OPEN_SETTLE_MAX_S = 2.5
 # and a loading page pauses between its network round trips: still means
 # still this long.
 OPEN_QUIET_S = 0.8
+# A `wait MS` line is for something to happen on screen, and models write far
+# more than it takes (10 s while a page loads). It ends once the screen has
+# changed and been still this long, and after WAIT_MAX_S whatever was written:
+# the model then sees the screen and may wait again. Only a time the user
+# named is waited out in full (`TIMED`).
+WAIT_QUIET_S = 0.4
+WAIT_MAX_S = 3.0
+TIMED = re.compile(
+    r"\b(?:wait|pause|hold|after|every|for|in)\s+(?:\w+\s+){0,2}?(?:\d+|an?|one|two|three|five|ten|few)\s*-?\s*(?:s|secs?|seconds?)\b",
+    re.I,
+)
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -689,6 +700,7 @@ class Brain:
         # turn that acted, and how many turns in a row repeated them.
         self._turn_actions: list[str] = []
         self._types_read = 0  # of them, typed text the field read back
+        self._wait_from: int | None = None  # ring changes when the last action went out, or the turn began
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
         # Turns in a row whose actions had the same shape (stall_shape) and
@@ -1726,6 +1738,9 @@ class Brain:
         seq0 = getattr(self.ring, "seq", None)
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
+        elif cmd.verb == "wait" and not self.cfg.dry_run:
+            await self._wait_for_screen(cmd.args["ms"] / 1000)
+            res = ExecResult(cmd, posted_t=self.clock.now())
         else:
             res = await self.executor.execute(
                 replace(cmd, args={**cmd.args, "ax_only": True}) if verdict.fast else cmd, frame
@@ -1779,6 +1794,7 @@ class Brain:
         elif cmd.verb == "release" and cmd.args.get("key") == "all" and res.error is None:
             self._held_at = None
         if cmd.verb in MUTATING:
+            self._wait_from = changes0
             # The settle wait is for the last line sent, failed or not; the
             # no-change check is for the last line that succeeded (#263): its
             # post time, seq and change count always describe that one line.
@@ -2748,6 +2764,33 @@ class Brain:
                 return
             await asyncio.sleep(SHORTCUT_POLL_S)
 
+    async def _wait_for_screen(self, asked: float) -> None:
+        """Run a `wait`: until the screen has changed since the last action
+        (or since the picture this turn was planned on) and is still again,
+        at most WAIT_MAX_S."""
+        start = self.clock.now()
+        timed = TIMED.search(" ".join([self.task, *self.transcript[-1:]])) is not None
+        deadline = start + (asked if timed else min(asked, WAIT_MAX_S))
+        since = getattr(self.ring, "changes_since", None)
+        base, seen, still_since = self._wait_from, 0, start
+        while (now := self.clock.now()) < deadline and not self._stopping():
+            if not timed and since is not None and base is not None:
+                big = sum(self._big_change(m) for m in since(base))
+                if big != seen:
+                    seen, still_since = big, now
+                elif big and now - still_since >= WAIT_QUIET_S:
+                    return
+            await asyncio.sleep(min(SHORTCUT_POLL_S, max(0.0, deadline - now)))
+
+    def _big_change(self, meta: dict | None) -> bool:
+        """More than a caret, a spinner or a progress bar; a change the
+        client did not place counts."""
+        rect = (meta or {}).get("changed_rect")
+        newest = self.ring.newest()
+        if not isinstance(rect, list) or newest is None or len(rect) not in (0, 4):
+            return True
+        return bool(rect) and rect[2] * rect[3] >= self.cfg.replan_min_area * newest.width * newest.height
+
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
         Counted, not timed: a coarse clock (Windows) can stamp the frame that
@@ -2991,7 +3034,7 @@ class Brain:
             self._types_read = 0
             self._turn_rejected = []
             self._looking = False
-            changes0 = getattr(self.ring, "changes", None)
+            changes0 = self._wait_from = getattr(self.ring, "changes", None)
             newest = self.ring.newest()
             self._windows_at_turn = newest.meta.get("windows") if newest is not None else None
             self._model_failed = False
