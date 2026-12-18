@@ -65,10 +65,18 @@ function Invoke-Gh {
 $VersionFile = Join-Path $Root "VERSION"
 if (Test-Path -LiteralPath $VersionFile) {
   $FileVersion = (Get-Content -Raw -LiteralPath $VersionFile).Trim()
-  if ($FileVersion -ne $Version) { Write-Host "note: VERSION says $FileVersion; this build is stamped $Version" }
+  if ($FileVersion -ne $Version) { throw "VERSION says $FileVersion, not ${Version}: build the commit of the release" }
 }
 
 if (-not (Test-Native { gh auth status })) { throw "gh is not signed in (gh auth login)" }
+
+# The tag, when it is there, must be the source of this version: its VERSION
+# file says so. (0.2.7's tag was made on the commit before the release.)
+if (Test-Native { gh api "repos/$Repo/git/ref/tags/$Tag" }) {
+  $TagVersion = ((Invoke-Gh api "repos/$Repo/contents/VERSION?ref=$Tag" -H "Accept: application/vnd.github.raw") -join "").Trim()
+  if ($TagVersion -ne $Version) { throw "tag $Tag holds VERSION $TagVersion, not ${Version}: the tag is on the wrong commit" }
+}
+$Head = (& git -C $Root rev-parse HEAD).Trim()
 
 Write-Host "1/4 build Flick $Version (stage only)"
 & (Join-Path $Packaging "build-msi.ps1") -Version $Version -HostPython $HostPython -StageOnly
@@ -91,7 +99,7 @@ New-Item -ItemType Directory -Path $Work | Out-Null
 try {
   if (-not (Test-Native { gh release view $Tag --repo $Repo })) {
     Write-Host "creating release $Tag"
-    Invoke-Gh release create $Tag --repo $Repo --title "Flick $Version" --notes "Flick $Version." --latest | Write-Host
+    Invoke-Gh release create $Tag --repo $Repo --title "Flick $Version" --notes "Flick $Version." --latest --target $Head | Write-Host
   }
 
   # Add this zip's line to the release's sums, keeping every other line.

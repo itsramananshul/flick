@@ -11,6 +11,8 @@
 # 3. Signed again, inside out, with the same local identity, and checked for
 #    this machine's paths.
 # 4. Flick-mac-<ver>.zip (ditto -c -k --keepParent).
+# Refuses to start unless the working tree is clean, HEAD is origin/main and
+# VERSION at HEAD is <ver>; the tag is made on exactly that commit and checked.
 # 5. SHA256SUMS.txt: the release's file (the Windows line stays), with this
 #    zip's line added or replaced; gh release upload --clobber, creating
 #    release v<ver> first when the Windows side has not. Not a draft, not a
@@ -45,6 +47,18 @@ FILEVER="$(tr -d ' \n\r' < "$ROOT/VERSION")"
 # The brain reports flick.__version__, which follows VERSION: release only that version.
 [ "$FILEVER" = "$VER" ] || fail "VERSION says $FILEVER; bump it (and flick/__init__.py) before releasing $VER"
 gh auth status >/dev/null 2>&1 || fail "gh is not signed in (gh auth login)"
+# The release is exactly one commit that is on origin/main: nothing local, no
+# push that was rejected, and the tag on that commit and no other. (0.2.7's
+# tag was made by GitHub on the commit before the release, after a rejected push.)
+[ -z "$(git -C "$ROOT" status --porcelain)" ] || fail "the working tree has changes: commit them (and push) first"
+git -C "$ROOT" fetch -q origin main || fail "could not fetch origin/main"
+SHA="$(git -C "$ROOT" rev-parse HEAD)"
+[ "$SHA" = "$(git -C "$ROOT" rev-parse origin/main)" ] || fail "HEAD is not origin/main: push first, and do not release when the push was rejected"
+HEADVER="$(git -C "$ROOT" show HEAD:VERSION | tr -d ' \n\r')"
+[ "$HEADVER" = "$VER" ] || fail "VERSION at HEAD says $HEADVER, not $VER"
+tag_sha() { git -C "$ROOT" ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}" | tail -1 | awk '{print $1}'; }
+TAGSHA="$(tag_sha)"
+[ -z "$TAGSHA" ] || [ "$TAGSHA" = "$SHA" ] || fail "tag $TAG is on $TAGSHA, not on HEAD ($SHA)"
 HOST_PY="$DESKTOP/.venv/bin/python"
 [ -x "$HOST_PY" ] || HOST_PY="$(command -v python3)"
 
@@ -83,7 +97,9 @@ if [ -n "$LATEST" ] && [ "$(printf '%s\n%s\n' "${LATEST#v}" "$VER" | sort -V | t
 fi
 gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 ||
   gh release create "$TAG" --repo "$REPO" --title "Flick $VER" \
-    --notes "Flick $VER. Mac: unzip $ZIPNAME and open Flick; it moves itself to Applications." "$MARK"
+    --notes "Flick $VER. Mac: unzip $ZIPNAME and open Flick; it moves itself to Applications." "$MARK" --target "$SHA"
+TAGSHA="$(tag_sha)"
+[ "$TAGSHA" = "$SHA" ] || fail "tag $TAG is on ${TAGSHA:-nothing}, not on $SHA: nothing was uploaded"
 write_sums() {
   rm -f "$WORK/$SUMS"
   if gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | grep -qx "$SUMS"; then
