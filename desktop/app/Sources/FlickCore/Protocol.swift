@@ -371,13 +371,14 @@ public struct VideoResult: Codable, Equatable, Sendable {
     public var error: String?
     public var duration: Double?
     public var fps: Double?
-    public var frames: [VideoFrame] = []
+    public var frames: [VideoFrame]
     /// PCM16 mono at 16 kHz, base64; "" for a video without sound.
     public var sound: String?
 
     public init(query_id: String, error: String? = nil) {
         self.query_id = query_id
         self.error = error
+        self.frames = []
     }
 }
 
