@@ -2,6 +2,8 @@
 
 This page is for building, testing and packaging the Windows app. To install and use it, read the [user guide](../../../README.md#windows).
 
+**On this page:** [Build](#build) · [The command-line client](#the-command-line-client) · [How it works](#how-it-works) · [Tests](#tests) · [Updates](#updates) · [Shortcuts in Windows](#shortcuts-in-windows) · [Make a release](#make-a-release) · [The MSI](#the-msi)
+
 The folder builds these programs:
 
 | Program | What it is |

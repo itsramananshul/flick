@@ -15,9 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="#start-in-three-steps">Start in three steps</a> ·
-  <a href="#how-to-use-it">How to use it</a> ·
-  <a href="#things-to-say">Things to say</a> ·
+  <a href="#start-in-three-steps">Start&nbsp;in&nbsp;three&nbsp;steps</a> ·
+  <a href="#how-to-use-it">How&nbsp;to&nbsp;use&nbsp;it</a> ·
+  <a href="#things-to-say">Things&nbsp;to&nbsp;say</a> ·
   <a href="https://github.com/itsramananshul/flick/discussions">Discussions</a>
 </p>
 

@@ -2,6 +2,8 @@
 
 Flick for Android runs on the phone itself. It doesn't use the Python brain that the Mac and Windows apps share, but it follows the same steps: look at the screen, ask a model, act, look again. To install it, see the [Android guide](README.md).
 
+**On this page:** [The strip and the microphone](#the-strip-and-the-microphone) · [One task, turn by turn](#one-task-turn-by-turn) · [Commands](#commands) · [Safety](#safety)
+
 The code is in `app/src/main/java/dev/flick/android`.
 
 | Part | Files |

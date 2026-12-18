@@ -4,6 +4,8 @@ This is the specification for how the Mac and Windows apps look and move: black 
 
 In the Mac app the values are in `desktop/app/Sources/FlickClient/UI/Theme.swift`, and on Windows in `desktop/clients/windows/src/app/style.rs`. Change them and this page together.
 
+The front page's pictures and buttons use the same values. They are drawn by  and .
+
 ## Where Flick lives
 
 There is **one thing on screen**: the island at the top. While Flick acts there is also **its own cursor** (the logo mark) on the work, and, only when needed, a small glass capsule next to the cursor. No panel opens during a task, there is no step list on screen by default, and nothing ever sits next to the user's pointer.
