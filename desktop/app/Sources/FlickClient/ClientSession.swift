@@ -142,6 +142,8 @@ public final class ClientSession {
     var capturer: ScreenCapturer?
     var tap: UserInputTap?
     var history: FrameHistory
+    /// Where this turn's pixel lines already acted (the stale check).
+    var spots = TurnSpots()
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
     /// Runs dry-run commands. Internal so tests can read what it recorded.
@@ -230,6 +232,7 @@ public final class ClientSession {
         simulation.screenElements = screenActs
         connection = BrainConnection(url: config.brainURL)
         history = FrameHistory(staleMs: config.staleMs)
+        spots = TurnSpots()
         let browser: () -> URL? = { [weak self] in
             guard let self, let target = self.config.targetApp else { return nil }
             let bound = self.capturer?.bound
@@ -1251,7 +1254,11 @@ public final class ClientSession {
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        // A second line on the spot of an earlier one of this turn (scroll
+        // twice, Next twice) expects what the first changed there: only a
+        // change before the turn first acted on the spot makes it stale.
+        if !readsItsFrame, let pt = command.point,
+           history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt, before: spots.firstActed(seq: cmd.frame_seq, near: pt)) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }
@@ -1286,6 +1293,9 @@ public final class ClientSession {
             let out = backend.execute(command, mapping: mapping)
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
+                if out.ok, command.isMutating, let pt = command.point, let seq = cmd.frame_seq {
+                    self.spots.record(seq: seq, point: pt, at: out.postedAt ?? self.clock.now())
+                }
                 self.finish(cmd, out)
             }
         }

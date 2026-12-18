@@ -187,7 +187,7 @@ scroll #N DX DY           (scroll at element #N; DY > 0 scrolls down by about DY
 - Find what the task needs in the list and act on it by its id. Never write a pixel for something the list has, and never guess an id from the layout: read it off the line that shows the name.
 - When an element marked as on top matches, use it: a control with the same name behind it may be covered.
 - If an element command fails with stale_target or wrong_element, the screen moved on: use the next turn's list.
-- A listed control beats a gesture. To move a carousel, a pager or a list on, press its own Next or Previous button from the list, once per step, all in one turn. Scroll or swipe by pixel only when the list has no such control, and then once per turn: a second pixel command where the screen just changed is refused (stale_target).
+- A listed control beats a gesture. To move a carousel, a pager or a list on, press its own Next or Previous button from the list, once per step, all in one turn. Scroll or swipe by pixel only when the list has no such control; for more than one step, repeat the line at the same spot.
 - A command marked (ok) under Confirmed commands has run. Never repeat a step that ran, and never do again with an element what another command already did. Count what the task asked for against what has run; when it is all there and the list shows the result, write done.
 """
 # The pixel commands' heading, without and with a table this turn.

@@ -221,8 +221,9 @@ def test_with_a_table_the_prompt_is_element_first(platform, space):
     assert ("0-1000 grid" in prompt) == (space == "norm1000")
     # A step that ran is never done again (a live run swiped a carousel five times for "twice").
     assert "Never repeat a step that ran" in prompt and "Never repeat a step that ran" not in plain
-    # A listed Next button is pressed by id; a second pixel swipe in one turn would be refused as stale.
+    # A listed Next button is pressed by id; a pixel swipe only without one, repeated at the same spot.
     assert "A listed control beats a gesture" in prompt
+    assert "repeat the line at the same spot" in prompt and "is refused (stale_target)" not in prompt
 
 
 def test_element_first_fails_loudly_when_the_prompt_changes_under_it():

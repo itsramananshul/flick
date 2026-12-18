@@ -243,6 +243,36 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
     public func effective(for mode: InputMode) -> PointerTolerance { self }
 }
 
+/// Where one turn's pixel lines already acted. A turn writes all its lines
+/// against one frame; a second line on the spot of an earlier one (scroll
+/// twice, swipe a carousel twice, click "Next" twice) expects the change
+/// the first one made. Only a change there before the turn first acted on
+/// the spot makes it stale (`FrameHistory.isStale(before:)`).
+public struct TurnSpots: Sendable {
+    public struct Spot: Equatable, Sendable {
+        public var seq: UInt32
+        public var x: Int, y: Int
+        public var at: Double
+    }
+
+    public var capacity: Int
+    public private(set) var spots: [Spot] = []
+
+    public init(capacity: Int = 64) { self.capacity = capacity }
+
+    /// A line written against frame `seq` acted at `point` (frame pixels) at `at`.
+    public mutating func record(seq: UInt32, point: (x: Int, y: Int), at: Double) {
+        spots.append(Spot(seq: seq, x: point.x, y: point.y, at: at))
+        if spots.count > capacity { spots.removeFirst(spots.count - capacity) }
+    }
+
+    /// When a line of the same turn (`seq`) first acted within `radius` of `point`; nil if none did.
+    public func firstActed(seq: UInt32?, near point: (x: Int, y: Int), radius: Int = 48) -> Double? {
+        guard let seq else { return nil }
+        return spots.filter { $0.seq == seq && abs($0.x - point.x) <= radius && abs($0.y - point.y) <= radius }.map(\.at).min()
+    }
+}
+
 /// Stale-target check (PROTOCOL.md "Ordering and freshness"): drop a command
 /// whose frame is older than `staleMs` when the screen changed since.
 public struct FrameHistory: Sendable {
@@ -288,11 +318,13 @@ public struct FrameHistory: Sendable {
 
     /// True when the command written against `seq` should be dropped. `point`
     /// is the command's target in frame pixels; when given, only changes that
-    /// touch a small box around it count.
-    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
+    /// touch a small box around it count. `before`: only frames taken before
+    /// this time count (the turn's own earlier line at the same spot ran
+    /// then, and what it changed there is not a reason to drop the next).
+    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48, before: Double? = nil) -> Bool {
         guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
         guard (now - base.ts) * 1000 > staleMs else { return false }
-        let later = entries.filter { $0.seq > seq }
+        let later = entries.filter { e in e.seq > seq && (before.map { e.ts < $0 } ?? true) }
         guard !later.isEmpty else { return false }
         guard let p = point else { return true }
         if let share = changedShare(from: base, to: later.last!, around: p, radius: radius) {

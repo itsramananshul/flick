@@ -161,6 +161,49 @@ import Testing
         #expect(!h.isStale(seq: nil, now: 9.0))
     }
 
+    /// A turn scrolls twice at one spot: the first scroll changed the spot,
+    /// and that is what the second expects. A change there before the turn
+    /// first acted on it still makes the second line stale, and a line at
+    /// another spot gets no pass from the first.
+    @Test func aSecondLineOnTheSpotOfTheTurnsOwnFirstLineIsNotStale() {
+        var h = FrameHistory(staleMs: 1500)
+        var spots = TurnSpots()
+        h.record(seq: 1, ts: 0.0, changedRect: [0, 0, 1280, 800], grid: grid(), width: 1280, height: 800)
+        h.record(seq: 2, ts: 0.5, changedRect: [], width: 1280, height: 800)  // nothing changed while the model thought
+        // The turn's first line (written against frame 1) scrolls at 680,660 at t = 3.0 ...
+        #expect(!h.isStale(seq: 1, now: 3.0, point: (680, 660)))
+        spots.record(seq: 1, point: (680, 660), at: 3.0)
+        // ... and the page under it moves.
+        h.record(seq: 3, ts: 3.1, changedRect: [0, 0, 1280, 800], grid: grid([(0, 0, 1280, 800)]), width: 1280, height: 800)
+        let at = spots.firstActed(seq: 1, near: (680, 660))
+        #expect(at == 3.0)
+        // Without the pass the second scroll was refused; with it, it runs.
+        #expect(h.isStale(seq: 1, now: 3.4, point: (680, 660)))
+        #expect(!h.isStale(seq: 1, now: 3.4, point: (680, 660), before: at))
+        // Close by counts as the same spot; elsewhere, or another turn, does not.
+        #expect(spots.firstActed(seq: 1, near: (700, 640)) == 3.0)
+        #expect(spots.firstActed(seq: 1, near: (200, 200)) == nil)
+        #expect(spots.firstActed(seq: 2, near: (680, 660)) == nil)
+        #expect(spots.firstActed(seq: nil, near: (680, 660)) == nil)
+
+        // The spot changed before the turn acted there (a dialog moved in):
+        // still stale, even after the turn's own line.
+        var g = FrameHistory(staleMs: 1500)
+        g.record(seq: 1, ts: 0.0, changedRect: [0, 0, 1280, 800], grid: grid(), width: 1280, height: 800)
+        g.record(seq: 2, ts: 1.0, changedRect: [0, 0, 1280, 800], grid: grid([(500, 500, 400, 300)]), width: 1280, height: 800)
+        g.record(seq: 3, ts: 3.1, changedRect: [0, 0, 1280, 800], grid: grid([(0, 0, 1280, 800)]), width: 1280, height: 800)
+        #expect(g.isStale(seq: 1, now: 3.4, point: (680, 660), before: 3.0))
+    }
+
+    @Test func turnSpotsKeepTheNewest() {
+        var spots = TurnSpots(capacity: 2)
+        spots.record(seq: 1, point: (10, 10), at: 1)
+        spots.record(seq: 2, point: (10, 10), at: 2)
+        spots.record(seq: 3, point: (10, 10), at: 3)
+        #expect(spots.spots.map(\.seq) == [2, 3])
+        #expect(spots.firstActed(seq: 1, near: (10, 10)) == nil)
+    }
+
     @Test func heartbeatsNeverMakeACommandStale() {
         var h = FrameHistory(staleMs: 1500)
         h.record(seq: 1, ts: 0.0, changedRect: [0, 0, 872, 576])
