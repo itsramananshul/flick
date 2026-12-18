@@ -88,8 +88,8 @@ enum Connect {
         s.events.axElements = { id, n, ms in log(String(format: "ax.elements %@: %d elements in %.0f ms", id, n, ms)) }
         s.events.disconnected = { why in log("disconnected: \(why)"); exit(why.contains("1000") ? 0 : 3) }
         s.events.label = { l in log("label \(l.label)\(l.detail.map { " (\($0))" } ?? "")") }
-        s.events.say = { text in
-            log("say \"\(text)\"")
+        s.events.say = { text, ack in
+            log("say \"\(text)\"\(ack ? " (ack)" : "")")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { log("speaking=\(s.speaker?.isSpeaking ?? false)") }
         }
         s.events.guide = { m in

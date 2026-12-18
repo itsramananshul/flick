@@ -614,7 +614,13 @@ public struct InkDraw: Codable, Equatable, Sendable {
     }
 }
 
-public struct SayEvent: Codable, Equatable, Sendable { public var text: String }
+public struct SayEvent: Codable, Equatable, Sendable {
+    public var text: String
+    /// What a task is starting ("Opening Calculator"), said before the
+    /// model's first line: not the task's result, so it is not shown once
+    /// that task is over.
+    public var ack: Bool?
+}
 
 public struct RoutineStep: Codable, Equatable, Sendable {
     public var action: String

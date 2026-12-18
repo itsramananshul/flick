@@ -205,6 +205,42 @@ private final class Rig {
     #expect(r.mic.stops == 1)
 }
 
+/// The real app, live: after "8+7+6+4+3+2+1" the island showed "Opening
+/// Calculator", the line said as the task started, in place of the result.
+/// A start acknowledgement ends with its task; a reply said mid-task does not.
+@MainActor @Test func aStartAcknowledgementIsGoneOnceItsTaskIsOver() {
+    let r = Rig()
+    var now: TimeInterval = 100
+    r.state.replyClock = { now }
+    r.state.showReply("Opening Calculator", ack: true)
+    r.state.overlay.model.set(state: .working)
+    now += 1
+    r.state.checkReply()
+    #expect(r.state.reply == "Opening Calculator", "kept while its task runs (the island shows the step)")
+    r.state.overlay.model.set(state: .done)
+    r.state.checkReply()
+    #expect(r.state.reply == nil, "gone once the task is over: it was not the result")
+    // The brain marks it; an older brain's say has no mark.
+    let marked = try? JSONDecoder().decode(SayEvent.self, from: Data(#"{"text":"Opening Calculator","ack":true}"#.utf8))
+    let plain = try? JSONDecoder().decode(SayEvent.self, from: Data(#"{"text":"31"}"#.utf8))
+    #expect(marked?.ack == true && plain?.text == "31" && plain?.ack == nil)
+
+    // Before its task is seen running it is timed like any reply.
+    r.state.overlay.model.set(state: .idle)
+    r.state.showReply("Opening Safari", ack: true)
+    r.state.checkReply()
+    #expect(r.state.reply == "Opening Safari")
+
+    // The pure rule.
+    var saw = false
+    #expect(AppState.replyStep(isAck: true, sawTask: &saw, busy: false) == nil && !saw)
+    #expect(AppState.replyStep(isAck: true, sawTask: &saw, busy: true) == .hold && saw)
+    #expect(AppState.replyStep(isAck: true, sawTask: &saw, busy: false) == .drop)
+    var mid = false
+    #expect(AppState.replyStep(isAck: false, sawTask: &mid, busy: true) == .hold)
+    #expect(AppState.replyStep(isAck: false, sawTask: &mid, busy: false) == nil, "a model reply said mid-task still shows after")
+}
+
 /// Live on the Mac: "Hi flick" got say "Hi! How can I help?" and the island
 /// went straight back to Listening, so the reply was never seen. A reply now
 /// stays while it is spoken and 3 s after, and the user speaking ends it.

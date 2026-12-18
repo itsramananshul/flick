@@ -258,6 +258,8 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisp
         # Said at once while the model plans, then the model's own reply.
         ack = ["Opening the notes fixture"] if lang == "en" else []  # English verbs only
         assert [s["text"] for s in c.of("say")] == ack + ["I typed hello"]
+        # The acknowledgement is marked, so the app never shows it as the result.
+        assert [bool(s.get("ack")) for s in c.of("say")] == [True] * len(ack) + [False]
         assert c.of("error") == []
 
     wire(local(lang), body, monkeypatch)

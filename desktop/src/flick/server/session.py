@@ -1391,10 +1391,12 @@ class Session:
     def acknowledge(self, text):
         """Say at once what is being done ("Opening Safari", "Searching for
         23 wallets") while the work runs: the model's first line takes a few
-        seconds. Nothing for a greeting or a question (instant.acknowledgement)."""
+        seconds. Nothing for a greeting or a question (instant.acknowledgement).
+        Marked `ack`: it says what is starting, not how it ended, so a client
+        drops it once that task is over instead of showing it as the result."""
         line = instant.acknowledgement(text)
         if line and self.mode != "guide":
-            job = asyncio.get_running_loop().create_task(self.emit("say", text=line))
+            job = asyncio.get_running_loop().create_task(self.emit("say", text=line, ack=True))
             self._acks.add(job)
             job.add_done_callback(self._acks.discard)
 

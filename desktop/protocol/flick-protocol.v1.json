@@ -473,8 +473,11 @@
     "Say": {
       "x-events": ["say"], "x-direction": "brain-to-client", "x-swift": "SayEvent",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string"}},
-      "examples": [{"text": "This is a dry run."}]
+      "properties": {
+        "text": {"type": "string"},
+        "ack": {"type": "boolean", "description": "True for the line that acknowledges a task as it starts (\"Opening Calculator\"): the client drops it from view once that task is over. Absent or false: an answer that stays."}
+      },
+      "examples": [{"text": "This is a dry run."}, {"text": "Opening Calculator", "ack": true}]
     },
     "TaskUpdated": {
       "x-events": ["task.updated"], "x-direction": "brain-to-client", "x-swift": "TaskUpdated",

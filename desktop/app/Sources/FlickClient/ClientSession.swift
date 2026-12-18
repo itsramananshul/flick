@@ -99,7 +99,8 @@ public struct SessionEvents {
     public var label: (LabelUpdated) -> Void = { _ in }
     public var task: (TaskUpdated) -> Void = { _ in }
     public var clock: (ClockReport) -> Void = { _ in }
-    public var say: (String) -> Void = { _ in }
+    /// A `say` line, and whether it is a task's start acknowledgement.
+    public var say: (String, Bool) -> Void = { _, _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
@@ -958,7 +959,7 @@ public final class ClientSession {
         case EventType.inkDraw:
             if let i = try? env.payload(InkDraw.self) { ink(i) }
         case EventType.say:
-            if let s = try? env.payload(SayEvent.self) { say(s.text) }
+            if let s = try? env.payload(SayEvent.self) { say(s.text, ack: s.ack ?? false) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
@@ -1050,10 +1051,11 @@ public final class ClientSession {
     }
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
-    func say(_ text: String) {
+    /// `ack`: the brain's "Opening Calculator" as a task starts.
+    func say(_ text: String, ack: Bool = false) {
         overlay?.model.say(text)
         if live == nil, !stopped, speakAll || lastRequestSpoken { speaker?.speak(text) }
-        events.say(text)
+        events.say(text, ack)
     }
 
     /// Where ink may land: the target app's windows (the process the capture

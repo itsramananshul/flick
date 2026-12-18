@@ -329,6 +329,9 @@ final class AppState: ObservableObject {
     var replyClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private var replySince: TimeInterval = 0
     private var replyLastSpoke: TimeInterval = 0
+    /// The reply is a task's start acknowledgement, and that task has been seen running.
+    private var replyIsAck = false
+    private var replySawTask = false
     private var replyTimer: Timer?
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
@@ -866,10 +869,11 @@ final class AppState: ObservableObject {
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
             if !l.on && self.live { self.endLive(notify: false) }
         }
-        s.events.say = { [weak self] text in
+        s.events.say = { [weak self] text, ack in
             self?.demoSaid = text
-            self?.showAnswer(text)
-            self?.showReply(text)
+            // "Opening Calculator" says what starts, not how it ended: never the answer.
+            if !ack { self?.showAnswer(text) }
+            self?.showReply(text, ack: ack)
         }
         s.events.label = { [weak self] l in self?.label = FlickState(label: l.label) }
         // The companion shows the brain's resting Listening only while the
@@ -1334,10 +1338,15 @@ final class AppState: ObservableObject {
         return MicrophoneChoice.resolve(uid: companion.microphoneUID, in: microphones.inputDevices())?.id
     }
 
-    func showReply(_ text: String) {
+    /// `ack`: a task's start acknowledgement ("Opening Calculator"). It is
+    /// over with its task: once the task it announced has run, it is not
+    /// shown after it in place of the result.
+    func showReply(_ text: String, ack: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }
         reply = t
+        replyIsAck = ack
+        replySawTask = false
         replySince = replyClock()
         replyLastSpoke = replySince
         replyTimer?.invalidate()
@@ -1355,11 +1364,16 @@ final class AppState: ObservableObject {
         guard let r = reply else { return endReply() }
         let now = replyClock()
         let st = overlay.model.state
-        if st.busy && st != .listening {
-            // Said mid-task: the island shows the step until the task ends,
-            // so the reply's time starts once it is in sight.
-            replySince = now
-            return
+        if let end = Self.replyStep(isAck: replyIsAck, sawTask: &replySawTask, busy: st.busy && st != .listening) {
+            switch end {
+            case .hold:
+                // Said mid-task: the island shows the step until the task ends,
+                // so the reply's time starts once it is in sight.
+                replySince = now
+                return
+            case .drop:
+                return endReply()
+            }
         }
         if session?.speaker?.isSpeaking == true {
             replyLastSpoke = now
@@ -1368,6 +1382,20 @@ final class AppState: ObservableObject {
         let shownUntil = max(max(replyLastSpoke, replySince + Self.replyReadTime(r)) + Self.replyLinger,
                              replySince + Self.replyMinimum)
         if now >= shownUntil { endReply() }
+    }
+
+    enum ReplyStep: Equatable { case hold, drop }
+
+    /// One look at a reply while a task may run: `hold` while the task runs
+    /// (the island shows its step); `drop` for a start acknowledgement whose
+    /// task has run and ended (it said what started, not how it ended); nil
+    /// to time it as usual.
+    static func replyStep(isAck: Bool, sawTask: inout Bool, busy: Bool) -> ReplyStep? {
+        if busy {
+            sawTask = true
+            return .hold
+        }
+        return isAck && sawTask ? .drop : nil
     }
 
     func endReply() {
