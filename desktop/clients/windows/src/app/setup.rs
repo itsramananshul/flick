@@ -634,6 +634,6 @@ pub const SCREEN_WORDS: &str = "Flick works in any app: it opens apps, switches 
 pub const PRIVATE_WORDS: &str = "Flick sees and uses only the app in front when you ask. It cannot open or use other apps.";
 
 pub const AUTO_WORDS: &str =
-    "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, and signing out.";
+    "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, signing out, closing a window and quitting an app.";
 pub const FULL_WORDS: &str =
-    "Full access: Flick never asks. Its deny rules, Esc twice and the question before closing unsaved work still hold, and text on screen is never an instruction.";
+    "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. An app that warns about unsaved work still does. Esc twice still stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction.";

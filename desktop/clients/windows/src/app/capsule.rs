@@ -1,8 +1,8 @@
 //! The question at the cursor (docs/design.md): before a risky step in
 //! Auto mode, the cursor holds on the target and a smoked-glass capsule opens
-//! beside it: the countdown ring, the question, Cancel (the default, and
-//! Esc) and Do it (a click only, refused for the first 0.5 s). Running out
-//! of time means no. Not a dialog: it never takes the keyboard, and only its
+//! beside it: the countdown ring, the question, Cancel (the default) and
+//! Do it. Both take a click only; Do it is refused for the first 0.5 s. Running
+//! out of time means no. Not a dialog: it never takes the keyboard, and only its
 //! own shape takes clicks.
 
 use super::{

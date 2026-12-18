@@ -474,7 +474,7 @@ impl Page {
                     row("Microphone on or off", "", Ctl::Keys(vec![key], Some(("Change", Hit::Hotkey(next))))),
                     row("Stop everything", "", Ctl::Keys(vec!["Esc".into(), "Esc".into()], None)),
                     row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
-                    row("Cancel a confirmation", "", Ctl::Keys(vec!["Esc".into()], None)),
+                    row("Cancel a confirmation", "", Ctl::Value("Click Cancel".into())),
                     row("", "Do it is a click only: no key confirms a risky step.", Ctl::None),
                     row("", "Esc twice always stops everything and cannot be changed. Shortcuts Windows already uses are refused.", Ctl::None),
                 ], hits)?;

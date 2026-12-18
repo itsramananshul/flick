@@ -200,8 +200,8 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(state.fullAccess
-                     ? "Full access: Flick never asks and does anything you ask. It still stops when you press Esc twice, still asks before quitting an app or closing a window (unsaved work), and still treats text on screen as information, never as instructions."
-                     : "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, and signing out.")
+                     ? "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. An app that warns about unsaved work still does. Esc twice still stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction."
+                     : "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, signing out, closing a window and quitting an app.")
                     .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Stepper(value: $state.countdown, in: 1...10) {
@@ -426,7 +426,7 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Microphone on and off, in Flick") { Keycap(text: "⌘D") }
-                LabeledContent("Cancel a confirmation") { Keycap(text: "Esc") }
+                LabeledContent("Cancel a confirmation") { Text("Click Cancel, or click the strip and press Esc").foregroundStyle(P.ink2) }
                 Text("Do it is a click only: no key confirms a risky step.").font(T.callout).foregroundStyle(P.ink2)
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
@@ -511,7 +511,7 @@ struct SettingsView: View {
                      ? "Spoken on this Mac: no key, nothing leaves your computer. Speaking or Esc stops it at once."
                      : (KeychainStore.has(account: "OPENAI_API_KEY")
                         ? "Each reply's text goes to OpenAI with your OpenAI key and plays as it streams. Speaking or Esc stops it at once."
-                        : "Needs an OpenAI key (Settings > Models). Until then replies are spoken on this Mac."))
+                        : "Needs an OpenAI key (Settings > Agent). Until then replies are spoken on this Mac."))
                     .font(T.callout).foregroundStyle(P.ink2)
             }
         }

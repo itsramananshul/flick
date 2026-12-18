@@ -174,8 +174,9 @@ final class AppState: ObservableObject {
     /// on). Off: Flick never asks. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     /// The two modes (docs/design.md): Auto asks Cancel / Do it before
-    /// deleting, buying or paying, sending or posting, and signing out (the
-    /// safety gate's confirmation tier); Full access never asks. Both keep
+    /// deleting, buying or paying, sending or posting, signing out, closing a
+    /// window and quitting an app (the safety gate's confirmation tier); Full
+    /// access never asks. Both keep
     /// the gate's deny rules and treat on-screen text as data, never as
     /// instructions. It is the brain's `confirmations` flag.
     var fullAccess: Bool {
@@ -692,7 +693,7 @@ final class AppState: ObservableObject {
     var missingKey: String? {
         let p = BrainLaunch.provider(named: provider)
         guard let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
-        return "\(p.name) needs a key. Paste it in Settings > Models."
+        return "\(p.name) needs a key. Paste it in Settings > Agent."
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }

@@ -146,7 +146,7 @@ Flick isn't limited to a list of apps. It reads the buttons and text on your scr
 | Microphone, while the text field is open | ⌘D | Ctrl+D |
 | Open Flick to type | Option + Shift + Space (⌥⇧Space) | Click the strip |
 | Stop everything | Esc twice | Esc twice |
-| Cancel a question | Click Cancel | Esc |
+| Cancel a question | Click Cancel | Click Cancel |
 
 In **Settings > Shortcuts** you can change the microphone key and, on a Mac, the one that opens Flick. The others are fixed.
 
@@ -154,7 +154,7 @@ In **Settings > Shortcuts** you can change the microphone key and, on a Mac, the
 
 | Mode | What it does |
 |---|---|
-| **Auto** (the default) | Works on its own, and asks before anything that's hard to undo: deleting, buying, sending, posting or signing out. |
+| **Auto** (the default) | Works on its own, and asks before anything that's hard to undo: deleting, buying, sending, posting, signing out, closing a window or quitting an app. |
 | **Full access** | Doesn't ask. |
 
 When Auto asks, you see a countdown with **Cancel** and **Do it**. If you don't answer, nothing happens.
