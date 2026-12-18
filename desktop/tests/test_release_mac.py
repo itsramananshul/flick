@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT.parent / "scripts" / "release-mac.sh"
+WINDOWS = ROOT.parent / "scripts" / "release-windows.ps1"
 
 
 @pytest.fixture
@@ -47,3 +49,45 @@ def test_a_bad_version_is_refused_before_anything_runs():
     for bad in ("", "0.2", "latest"):
         r = subprocess.run(["/bin/sh", str(SCRIPT), bad], capture_output=True, text=True)
         assert r.returncode == 2 and "usage" in r.stderr
+
+
+def test_the_same_zip_is_also_uploaded_under_a_name_that_never_changes():
+    """The front page links to releases/latest/download/<fixed name>."""
+    mac = SCRIPT.read_text(encoding="utf-8")
+    assert 'FIXEDNAME="Flick-mac.zip"' in mac
+    assert 'ln -f "$ZIP" "$FIXED"' in mac
+    assert 'gh release upload "$TAG" "$ZIP" "$FIXED" "$WORK/$SUMS"' in mac
+    windows = WINDOWS.read_text(encoding="utf-8")
+    assert '$FixedName = "Flick-windows.zip"' in windows
+    assert "Copy-Item -LiteralPath $Zip -Destination $Fixed -Force" in windows
+    assert "release upload $Tag $Zip $Fixed $Sums" in windows
+    assert '$Lines += "$Hash  $ZipName"' in windows and '$Lines += "$Hash  $FixedName"' in windows
+
+
+def test_the_sums_list_both_names_and_keep_the_other_lines(tmp_path):
+    """The script's own write_sums, with a gh that hands out a release's file."""
+    body = re.search(r"^write_sums\(\) \{.*?^\}$", SCRIPT.read_text(encoding="utf-8"), re.M | re.S)
+    assert body
+    old, new = "a" * 64, "b" * 64
+    (tmp_path / "published").write_text(
+        f"{old}  Flick-mac-0.2.10.zip\n{old} *Flick-mac.zip\n\n"
+        f"{old}  Flick-windows-0.2.10.zip\n{old}  Flick-windows.zip\n{old}  Flick-android.apk\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    script = f"""set -eu
+REPO=r TAG=v0.2.10 SUMS=SHA256SUMS.txt ZIPNAME=Flick-mac-0.2.10.zip FIXEDNAME=Flick-mac.zip HASH={new}
+WORK='{work}'
+gh() {{ case "$2" in view) echo SHA256SUMS.txt;; download) cp '{tmp_path}/published' "$WORK/$SUMS";; esac; }}
+{body.group(0)}
+write_sums
+write_sums
+"""
+    subprocess.run(["/bin/sh", "-c", script], check=True, capture_output=True, text=True)
+    assert (work / "SHA256SUMS.txt").read_text().splitlines() == [
+        f"{old}  Flick-windows-0.2.10.zip",
+        f"{old}  Flick-windows.zip",
+        f"{old}  Flick-android.apk",
+        f"{new}  Flick-mac-0.2.10.zip",
+        f"{new}  Flick-mac.zip",
+    ]

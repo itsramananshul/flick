@@ -56,6 +56,23 @@ import Testing
         #expect(try Updates.check(current: "0.2.0", release: noSums) == .noMacBuild("0.2.1"))
     }
 
+    /// A release also holds copies whose names never change, for the download
+    /// links on the front page, and the phone app. They come first here, with
+    /// other checksums, so picking one by accident would show.
+    @Test func filesWithFixedNamesAreNotTakenForTheUpdate() throws {
+        let extra = ["Flick-mac.zip", "Flick-windows.zip", "Flick-android.apk", "Flick-android-0.2.1.apk"].map(asset)
+        let release = GitHubRelease(tag: "v0.2.1", assets: extra + fullRelease.assets)
+        #expect(try Updates.check(current: "0.2.0", release: release)
+            == .available(version: "0.2.1", app: asset("Flick-mac-0.2.1.zip"), sums: asset("SHA256SUMS.txt")))
+        let (copy, own) = (String(repeating: "a", count: 64), String(repeating: "b", count: 64))
+        let sums = "\(copy)  Flick-mac.zip\n\(copy)  Flick-android.apk\n\(own)  Flick-mac-0.2.1.zip\n"
+        #expect(Updates.checksum(for: "Flick-mac-0.2.1.zip", in: sums) == own)
+        // Alone they are no Mac build and no checksum for one.
+        let only = GitHubRelease(tag: "v0.2.1", assets: extra + [asset("SHA256SUMS.txt")])
+        #expect(try Updates.check(current: "0.2.0", release: only) == .noMacBuild("0.2.1"))
+        #expect(Updates.checksum(for: "Flick-mac-0.2.1.zip", in: "\(copy)  Flick-mac.zip\n") == nil)
+    }
+
     @Test func gitHubsJSONDecodes() throws {
         let json = #"{"tag_name":"v0.2.1","draft":false,"prerelease":false,"assets":[{"name":"SHA256SUMS.txt","size":180,"browser_download_url":"https://example.com/SHA256SUMS.txt"}]}"#
         let r = try JSONDecoder().decode(GitHubRelease.self, from: Data(json.utf8))

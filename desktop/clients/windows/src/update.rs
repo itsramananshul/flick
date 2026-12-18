@@ -418,6 +418,36 @@ mod tests {
         assert_eq!(offered(Found::UpToDate, Some(&both)), Found::UpToDate);
     }
 
+    /// A release also holds copies whose names never change, for the download
+    /// links on the front page, and the phone app. They come first here, with
+    /// other checksums, so picking one by accident would show.
+    #[test]
+    fn files_with_fixed_names_are_not_taken_for_the_update() {
+        let extra = [
+            "Flick-mac.zip",
+            "Flick-windows.zip",
+            "Flick-android.apk",
+            "Flick-android-0.2.1.apk",
+        ];
+        let mut names = extra.to_vec();
+        names.extend(["Flick-mac-0.2.1.zip", "Flick-windows-0.2.1.zip", SUMS]);
+        let found = decide(Version(0, 2, 0), &release("v0.2.1", false, false, &names)).unwrap();
+        let Found::Available { zip, .. } = &found else {
+            panic!("not offered")
+        };
+        assert_eq!(zip.name, "Flick-windows-0.2.1.zip");
+        let copies = format!("{0}  Flick-windows.zip\n{0}  Flick-android.apk\n", "a".repeat(64));
+        let all = format!("{copies}{}  Flick-windows-0.2.1.zip\n", "b".repeat(64));
+        assert_eq!(listed_sum(&all, "Flick-windows-0.2.1.zip"), Some("b".repeat(64)));
+        assert_eq!(offered(found.clone(), Some(&all)), found);
+        // Alone they are no Windows build and no checksum for one.
+        assert_eq!(offered(found, Some(&copies)), Found::UpToDate);
+        let mut only = extra.to_vec();
+        only.push(SUMS);
+        let json = release("v0.2.1", false, false, &only);
+        assert_eq!(decide(Version(0, 2, 0), &json).unwrap(), Found::UpToDate);
+    }
+
     #[test]
     fn the_checksum_must_be_listed_and_match() {
         let a = "a".repeat(64);

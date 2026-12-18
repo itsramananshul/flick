@@ -10,11 +10,14 @@
 #    wheels (scripts/dmg_brain.py stage), so the downloaded app runs on its own.
 # 3. Signed again, inside out, with the same local identity, and checked for
 #    this machine's paths.
-# 4. Flick-mac-<ver>.zip (ditto -c -k --keepParent).
+# 4. Flick-mac-<ver>.zip (ditto -c -k --keepParent), and the same file as
+#    Flick-mac.zip: the download links on the front page point to
+#    releases/latest/download/Flick-mac.zip, which never changes. The updaters
+#    only look for the name with the version.
 # Refuses to start unless the working tree is clean, HEAD is origin/main and
 # VERSION at HEAD is <ver>; the tag is made on exactly that commit and checked.
 # 5. SHA256SUMS.txt: the release's file (the Windows line stays), with this
-#    zip's line added or replaced; gh release upload --clobber, creating
+#    zip's two lines added or replaced; gh release upload --clobber, creating
 #    release v<ver> first when the Windows side has not. Not a draft, not a
 #    prerelease: the in-app updater offers it at once.
 #
@@ -36,6 +39,8 @@ WORK="$OUT/work"
 APP="$OUT/Flick.app"
 ZIPNAME="Flick-mac-$VER.zip"
 ZIP="$OUT/$ZIPNAME"
+FIXEDNAME="Flick-mac.zip"
+FIXED="$OUT/$FIXEDNAME"
 SUMS="SHA256SUMS.txt"
 KC="$HOME/Library/Keychains/flick-signing.keychain-db"
 
@@ -87,6 +92,7 @@ step "4/5 $ZIPNAME"
 ( cd "$OUT" && ditto -c -k --keepParent Flick.app "$ZIPNAME" )
 HASH="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
 echo "sha256 $HASH"
+ln -f "$ZIP" "$FIXED"
 
 step "5/5 release $TAG"
 # Only the newest version is marked Latest: the updaters read releases/latest.
@@ -106,19 +112,19 @@ write_sums() {
     gh release download "$TAG" --repo "$REPO" --pattern "$SUMS" --dir "$WORK" --clobber
   fi
   touch "$WORK/$SUMS"
-  { grep -v -E "[[:space:]]\*?$(printf '%s' "$ZIPNAME" | sed 's/[.]/[.]/g')\$" "$WORK/$SUMS" | grep -v '^[[:space:]]*$' || true
-    printf '%s  %s\n' "$HASH" "$ZIPNAME"; } > "$WORK/$SUMS.new"
+  { grep -v -E "[[:space:]]\*?($(printf '%s|%s' "$ZIPNAME" "$FIXEDNAME" | sed 's/[.]/[.]/g'))\$" "$WORK/$SUMS" | grep -v '^[[:space:]]*$' || true
+    printf '%s  %s\n' "$HASH" "$ZIPNAME" "$HASH" "$FIXEDNAME"; } > "$WORK/$SUMS.new"
   mv "$WORK/$SUMS.new" "$WORK/$SUMS"
 }
 write_sums
-gh release upload "$TAG" "$ZIP" "$WORK/$SUMS" --repo "$REPO" --clobber
+gh release upload "$TAG" "$ZIP" "$FIXED" "$WORK/$SUMS" --repo "$REPO" --clobber
 # The Windows side may have replaced the sums at the same moment: check ours
 # is there, and add it once more if not.
 mkdir -p "$WORK/check"
 gh release download "$TAG" --repo "$REPO" --pattern "$SUMS" --dir "$WORK/check" --clobber
-if ! grep -qx "$HASH  $ZIPNAME" "$WORK/check/$SUMS"; then
-  echo "$SUMS changed during the upload; adding this zip's line again"
+if ! grep -qx "$HASH  $ZIPNAME" "$WORK/check/$SUMS" || ! grep -qx "$HASH  $FIXEDNAME" "$WORK/check/$SUMS"; then
+  echo "$SUMS changed during the upload; adding this zip's lines again"
   write_sums
   gh release upload "$TAG" "$WORK/$SUMS" --repo "$REPO" --clobber
 fi
-echo "released $ZIPNAME on $REPO $TAG"
+echo "released $ZIPNAME and $FIXEDNAME on $REPO $TAG"

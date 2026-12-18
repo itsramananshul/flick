@@ -103,7 +103,7 @@ From the repository root, with the GitHub CLI signed in:
 powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1 0.2.9 -HostPython python
 ```
 
-This publishes. It builds the app and its brain, zips them, adds the checksum to the release's `SHA256SUMS.txt` and uploads both to release `v0.2.9`. It creates the release if there isn't one. Every running copy of Flick is then offered the update.
+This publishes. It builds the app and its brain, zips them, adds the checksum to the release's `SHA256SUMS.txt` and uploads both to release `v0.2.9`. The zip is uploaded a second time as `Flick-windows.zip`, so the download link on the front page stays the same for every version. It creates the release if there isn't one. Every running copy of Flick is then offered the update.
 
 ## The MSI
 

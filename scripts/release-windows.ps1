@@ -7,9 +7,12 @@
      the updater and the bundled brain in packaging\out\stage, stamped with
      <ver>.
   2. Zips the stage to Flick-windows-<ver>.zip: everything the app needs,
-     so a downloaded zip runs on its own.
+     so a downloaded zip runs on its own. The same file is uploaded as
+     Flick-windows.zip too: the download links on the front page point to
+     releases/latest/download/Flick-windows.zip, which never changes. The
+     updaters only look for the name with the version.
   3. SHA256SUMS.txt: the release's existing file (the Mac line stays), with
-     this zip's line added or replaced.
+     this zip's two lines added or replaced.
   4. gh release upload --clobber, creating release v<ver> first when the Mac
      side has not. Not a draft, not a prerelease: the in-app updater offers
      it at once.
@@ -38,6 +41,8 @@ $Out = Join-Path $Packaging "out"
 $Stage = Join-Path $Out "stage"
 $ZipName = "Flick-windows-$Version.zip"
 $Zip = Join-Path $Out $ZipName
+$FixedName = "Flick-windows.zip"
+$Fixed = Join-Path $Out $FixedName
 $SumsName = "SHA256SUMS.txt"
 $Tar = Join-Path $env:SystemRoot "System32\tar.exe"
 
@@ -92,6 +97,7 @@ $Entries = @(Get-ChildItem -LiteralPath $Stage -Force | ForEach-Object { $_.Name
 if ($LASTEXITCODE -ne 0) { throw "tar could not make $ZipName" }
 $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Zip).Hash.ToLowerInvariant()
 Write-Host "sha256 $Hash"
+Copy-Item -LiteralPath $Zip -Destination $Fixed -Force
 
 Write-Host "3/4 release $Tag and $SumsName"
 $Work = Join-Path ([IO.Path]::GetTempPath()) ("flick-release-" + [Guid]::NewGuid().ToString("N"))
@@ -102,7 +108,7 @@ try {
     Invoke-Gh release create $Tag --repo $Repo --title "Flick $Version" --notes "Flick $Version." --latest --target $Head | Write-Host
   }
 
-  # Add this zip's line to the release's sums, keeping every other line.
+  # Add this zip's two lines to the release's sums, keeping every other line.
   function Write-Sums {
     $Sums = Join-Path $Work $SumsName
     if (Test-Path -LiteralPath $Sums) { Remove-Item -LiteralPath $Sums -Force }
@@ -112,9 +118,10 @@ try {
     }
     $Lines = @()
     if (Test-Path -LiteralPath $Sums) {
-      $Lines = @(Get-Content -LiteralPath $Sums | Where-Object { $_.Trim() -and ($_ -notmatch ("\s\*?" + [Regex]::Escape($ZipName) + "$")) })
+      $Lines = @(Get-Content -LiteralPath $Sums | Where-Object { $_.Trim() -and ($_ -notmatch ("\s\*?(" + [Regex]::Escape($ZipName) + "|" + [Regex]::Escape($FixedName) + ")$")) })
     }
     $Lines += "$Hash  $ZipName"
+    $Lines += "$Hash  $FixedName"
     # LF line endings, no BOM, like sha256sum.
     [IO.File]::WriteAllText($Sums, (($Lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
     return $Sums
@@ -122,7 +129,7 @@ try {
 
   Write-Host "4/4 upload"
   $Sums = Write-Sums
-  Invoke-Gh release upload $Tag $Zip $Sums --repo $Repo --clobber | Write-Host
+  Invoke-Gh release upload $Tag $Zip $Fixed $Sums --repo $Repo --clobber | Write-Host
 
   # The Mac side may have replaced the sums at the same moment: check ours
   # is there, and add it once more if not.
@@ -130,8 +137,8 @@ try {
   New-Item -ItemType Directory -Path $Check | Out-Null
   Invoke-Gh release download $Tag --repo $Repo --pattern $SumsName --dir $Check --clobber | Out-Null
   $Text = Get-Content -Raw -LiteralPath (Join-Path $Check $SumsName)
-  if ($Text -notmatch ([Regex]::Escape("$Hash  $ZipName"))) {
-    Write-Host "$SumsName changed during the upload; adding this zip's line again"
+  if (($Text -notmatch [Regex]::Escape("$Hash  $ZipName")) -or ($Text -notmatch [Regex]::Escape("$Hash  $FixedName"))) {
+    Write-Host "$SumsName changed during the upload; adding this zip's lines again"
     $Sums = Write-Sums
     Invoke-Gh release upload $Tag $Sums --repo $Repo --clobber | Write-Host
   }
@@ -139,4 +146,4 @@ try {
   Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host "released $ZipName on $Repo $Tag"
+Write-Host "released $ZipName and $FixedName on $Repo $Tag"
