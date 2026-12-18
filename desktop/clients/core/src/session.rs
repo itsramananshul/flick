@@ -149,6 +149,10 @@ fn field_tail(value: &str, typed: &str) -> String {
 
 pub struct Client<T: Transport> {
     pub cfg: ClientConfig,
+    /// An interactive client may also yield while the model is thinking.
+    /// Leave off while asking for a click or waiting for the user to resume.
+    pub planning: bool,
+    interrupted: bool,
     t: T,
     b: Backends,
     started: Instant,
@@ -218,6 +222,8 @@ impl<T: Transport> Client<T> {
             cfg,
             t,
             b,
+            planning: false,
+            interrupted: false,
             started: Instant::now(),
             ids: 0,
             session: None,
@@ -579,6 +585,9 @@ impl<T: Transport> Client<T> {
         match event {
             BrainEvent::SessionCreated(c) => self.session = Some(c.session.clone()),
             BrainEvent::Label(l) => {
+                if l.label == "Paused" {
+                    self.interrupted = false;
+                }
                 if matches!(l.label.as_str(), "Paused" | "Listening") {
                     // The task ended. As on macOS, what is left never runs and
                     // nothing stays held; the brain forgets its holds here too.
@@ -590,6 +599,9 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
+            // In flight when the user took over. Wait for the brain to
+            // acknowledge the pause before accepting any further input.
+            BrainEvent::Commands(_) if self.interrupted => {}
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
@@ -1114,11 +1126,17 @@ impl<T: Transport> Client<T> {
     /// in every mode. Both let go of whatever the agent holds.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
-        let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
+        let busy = interrupts && (self.planning || !self.queue.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
             Decision::Ignore => return Ok(d),
-            Decision::Interrupt => NackScope::UserInput,
+            Decision::Interrupt => {
+                if self.planning {
+                    self.planning = false;
+                    self.interrupted = true;
+                }
+                NackScope::UserInput
+            }
             Decision::KillAll => {
                 self.stopped = true;
                 NackScope::Escape

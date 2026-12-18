@@ -1564,3 +1564,14 @@ fn a_held_picture_is_not_sent_and_reported_once_it_lasts() {
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert_eq!(brain.expect("client.state").get("frames_held"), None, "they flow again");
 }
+
+#[test]
+fn planning_takeover_blocks_a_late_batch() {
+    let (mut c, mut brain, h) = drive_session();
+    c.planning = true;
+    c.on_user_event(CLICK).unwrap();
+    assert_eq!(brain.expect("computer.input.nack")["scope"], "user-input");
+    brain.say("computer.commands", json!({"cmds": [cmd("late", "press a")]}));
+    c.pump(T).unwrap();
+    assert!(h.posted.borrow().is_empty());
+}
