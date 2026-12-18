@@ -364,7 +364,9 @@ class Client:
             if not target.startswith(("http://", "https://")):
                 return "open_not_found"
             await self.page("Page.navigate", url=target)
-        elif verb in ("wait", "inspect", "say", "done", "note", "copy"):
+        elif verb == "wait":  # as the real clients do; newer brains wait themselves
+            await asyncio.sleep(min(int(rest or 0), 10000) / 1000)
+        elif verb in ("inspect", "say", "done", "note", "copy"):
             pass
         else:
             return "bad_command"
