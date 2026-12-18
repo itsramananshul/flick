@@ -155,7 +155,7 @@ In **Settings > Shortcuts** you can change the microphone key and, on a Mac, the
 | Mode | What it does |
 |---|---|
 | **Auto** (the default) | Works on its own, and asks before anything that's hard to undo: deleting, buying, sending, posting, signing out, closing a window or quitting an app. |
-| **Full access** | Doesn't ask. |
+| **Full access** | Doesn't ask. Passwords and fingerprints are still left to you. |
 
 When Auto asks, you see a countdown with **Cancel** and **Do it**. If you don't answer, nothing happens.
 

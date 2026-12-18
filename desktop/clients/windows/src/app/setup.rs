@@ -636,4 +636,4 @@ pub const PRIVATE_WORDS: &str = "Flick sees and uses only the app in front when 
 pub const AUTO_WORDS: &str =
     "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, signing out, closing a window and quitting an app.";
 pub const FULL_WORDS: &str =
-    "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. An app that warns about unsaved work still does. Esc twice still stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction.";
+    "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. It also answers the system's prompts, such as Allow, when your request needs it. Passwords and fingerprints are left to you, and an app can still ask about unsaved work. Esc twice stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction.";

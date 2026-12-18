@@ -200,8 +200,8 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(state.fullAccess
-                     ? "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. An app that warns about unsaved work still does. Esc twice still stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction."
-                     : "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, signing out, closing a window and quitting an app.")
+                     ? "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. It also answers the system's prompts, such as Allow, when your request needs it. Passwords and fingerprints are left to you, and an app can still ask about unsaved work. Esc twice stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction."
+                     : "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, signing out, closing a window, quitting an app and answering a prompt from the system.")
                     .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Stepper(value: $state.countdown, in: 1...10) {
