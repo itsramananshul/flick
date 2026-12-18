@@ -54,6 +54,8 @@ from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame, Message
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .context import TIMEOUT_S as CONTEXT_TIMEOUT_S, context_hint, points_at
+from .menus import TIMEOUT_S as MENUS_TIMEOUT_S, Menus
 from . import routines
 from ..link import runtime as link
 
@@ -472,6 +474,7 @@ class Session:
         # (job, Brain) from start() until plan() makes it `planning`: speech in
         # that moment still joins the task.
         self.planning_next = None
+        self.menus = Menus(self.read_menus)  # the menu commands of the apps in use (capability `menus`)
         self.draw_notes = []  # draw.event feedback that arrived between tasks (next task's hints)
         self.guard_refresh = None
         self.guard_stopped = False
@@ -1916,6 +1919,8 @@ class Session:
                 await self.live_stop()
             case "ax.result":
                 self.resolve(d["query_id"], d)
+            case "context.result" | "menus.result":
+                self.resolve(d["query_id"], d)
             case "ax.elements":
                 # From a client bound to one target app (its tables hold that
                 # app's elements and nothing else), or from one that shares
@@ -2070,6 +2075,7 @@ class Session:
                 # draws (capability `draw`) gets shapes, cards and ink.
                 draw="draw" in self.capabilities and not self.local,
                 draw_visible="draw.visible" in self.capabilities and not self.local,
+                menus="menus" in self.capabilities and not self.local,
             ),
         )
         if planning and self.draw_notes:
@@ -2095,6 +2101,8 @@ class Session:
                 + "\n".join(f"- User asked: {q!r}; you answered: {a}" for q, a in self.guide_history[-GUIDE_HISTORY:])
             )
         b.waiting_tasks = lambda: tuple(self.later)
+        b.menus = self.menus if planning and model is None and b.cfg.menus and not guide else None
+        b.at_hand = self.at_hand if planning and model is None and not guide else None
         return b
 
     @property
@@ -2823,6 +2831,18 @@ class Session:
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]
+
+    async def read_menus(self):
+        key = "menus_" + uuid.uuid4().hex
+        return await self.request(key, "menus.query", MENUS_TIMEOUT_S, query_id=key)
+
+    async def at_hand(self, request):
+        """A prompt hint with what is selected and at hand, for a request
+        that points at something (context.py); "" otherwise."""
+        if "context" not in self.capabilities or not points_at(request):
+            return ""
+        key = "ctx_" + uuid.uuid4().hex
+        return context_hint(await self.request(key, "context.query", CONTEXT_TIMEOUT_S, query_id=key))
 
     async def refresh_guard(self):
         """Fetch window rects for the client's newest frame size; the guard

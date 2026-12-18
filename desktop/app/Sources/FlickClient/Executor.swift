@@ -328,6 +328,7 @@ public final class Executor {
         }
         if case .open(let name) = cmd { return open(name) }
         if case .quit(let name) = cmd { return quit(name) }
+        if case .menu(let path) = cmd { return menu(path) }
         if let out = mediaKey(cmd) { return out }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
@@ -896,6 +897,29 @@ public final class Executor {
             try send(.press(keys: ["return"]), needsField: true)
             return true
         } catch { return false }
+    }
+
+    // MARK: - menu "A > B"
+
+    /// Chooses a menu entry. Replaceable in tests.
+    var chooseMenu: ([String], NSRunningApplication) -> MenuReader.Choice = { MenuReader.choose($0, in: $1) }
+
+    /// `menu "Insert > Picture…"`: in the target app, or in the app in front.
+    func menu(_ path: [String]) -> ExecOutcome {
+        func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
+        if mode == .guide { return fail(Self.guideRefusal) }
+        let found = targetApp.map { Apps.find($0) } ?? Apps.frontmost
+        guard let app = found, app.processIdentifier != ownPID else { return fail("no_target_app") }
+        let observed = ["menu": path.joined(separator: " > ")]
+        if mode == .dryRun { return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: observed) }
+        if !held.isEmpty { return fail("keys_held") }
+        let t = clock.now()
+        switch chooseMenu(path, app) {
+        case .done: return ExecOutcome(ok: true, via: "ax-menu", postedAt: t, observed: observed)
+        case .notFound: return fail("menu_not_found")
+        case .disabled: return fail("menu_disabled")
+        case .failed: return fail("menu_failed")
+        }
     }
 
     // MARK: - copy X Y W H

@@ -427,7 +427,7 @@ _NOT_QUIT_NAME = re.compile(NOT_QUIT_NAME)
 # Lines that press what they land on: an element press, a click, a mouse
 # button going down or up on it, Space or Return (or typed text with a space
 # or line break) on the focused element. Never focusing or typing into it.
-CLOSE_PRESS_VERBS = frozenset({"el_press", "click", "double", "hold", "release", "press", "type"})
+CLOSE_PRESS_VERBS = frozenset({"el_press", "menu", "click", "double", "hold", "release", "press", "type"})
 # Table roles a pixel click is taken to press as they are: anything else under
 # the point (a tab, a row, nothing at all) has the client asked what the
 # click presses (`SafetyGate.target_at`, ax.query with `at`).
@@ -1207,7 +1207,7 @@ WINDOWS_SAFE_COMBOS = [{"control", key} for key in ("l", "t", "f", "c", "a", "z"
     {"control", "shift", "tab"},
     {"control", "shift", "t"},
 ]
-CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open"}
+CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open", "menu"}
 # Element commands are gated like the pixel commands they replace: `press #N`
 # like a click (always risk-checked, with the element's role and name in the
 # question), `type #N "..."` like type (deny rules too). `focus #N` only moves

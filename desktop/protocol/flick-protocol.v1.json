@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
+  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "context", "menus", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "background_shortcut", "off_target_app", "open_not_found", "open_failed", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "address_bar_missed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -73,10 +73,10 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
+          "live.start", "live.stop", "ax.result", "ax.elements", "context.result", "menus.result", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "ax.query", "context.query", "menus.query"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -97,6 +97,8 @@
         {"if": {"properties": {"type": {"const": "live.stop"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
         {"if": {"properties": {"type": {"const": "ax.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXResult"}}}},
         {"if": {"properties": {"type": {"const": "ax.elements"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXElements"}}}},
+        {"if": {"properties": {"type": {"const": "context.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ContextResult"}}}},
+        {"if": {"properties": {"type": {"const": "menus.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MenusResult"}}}},
         {"if": {"properties": {"type": {"const": "memory.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MemorySet"}}}},
         {"if": {"properties": {"type": {"const": "routines.set"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/RoutinesSet"}}}},
         {"if": {"properties": {"type": {"const": "answer.insert"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AnswerInsert"}}}},
@@ -114,7 +116,9 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
-        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
+        {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}},
+        {"if": {"properties": {"type": {"const": "context.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/ContextQuery"}}}},
+        {"if": {"properties": {"type": {"const": "menus.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/MenusQuery"}}}}
       ]
     },
     "BrainEnvelope": {
@@ -372,6 +376,57 @@
       },
       "examples": [{"query_id": "ax_1", "app": "FixtureApp", "elements": [{"role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}], "frame": [1280, 800]}]
     },
+    "ContextResult": {
+      "x-events": ["context.result"], "x-direction": "client-to-brain", "x-swift": "ContextResult",
+      "description": "What is selected and at hand. Whatever the client cannot tell is left out. Password fields are never read; of the clipboard only the kind of thing on it, never its contents. A session with a target app answers about that app only, without the clipboard. Paths write the home folder as ~ (macOS) or %USERPROFILE% (Windows), so the account name stays on the computer and a file dialog takes them.",
+      "type": "object", "required": ["query_id"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"},
+        "app": {"type": ["string", "null"]},
+        "window": {"type": "string", "maxLength": 200, "description": "Title of the window in front."},
+        "document": {"type": "string", "description": "Path of the file that window shows, where the app says."},
+        "selection": {"$ref": "#/$defs/ContextSelection"},
+        "files": {"$ref": "#/$defs/ContextFiles"},
+        "clipboard": {"enum": ["picture", "files", "text", "other"]}
+      },
+      "examples": [{"query_id": "ctx_1", "app": "Slides", "window": "Garden", "selection": {"role": "AXTextArea", "text": "Spring plan"}, "files": {"app": "Finder", "paths": ["~/Pictures/garden.png"]}, "clipboard": "picture"}]
+    },
+    "ContextSelection": {
+      "x-direction": "client-to-brain", "x-swift": "ContextSelection",
+      "description": "The selected text, or the names of the selected entries, of the element with keyboard focus.",
+      "type": "object", "additionalProperties": false,
+      "properties": {"role": {"type": "string"}, "text": {"type": "string", "maxLength": 400}, "items": {"type": "array", "maxItems": 10, "items": {"type": "string"}}}
+    },
+    "ContextFiles": {
+      "x-direction": "client-to-brain", "x-swift": "ContextFiles",
+      "description": "Files selected in the app in front, or in the file manager even when it is behind.",
+      "type": "object", "required": ["paths"], "additionalProperties": false,
+      "properties": {"app": {"type": ["string", "null"]}, "paths": {"type": "array", "maxItems": 10, "items": {"type": "string"}}}
+    },
+    "MenusResult": {
+      "x-events": ["menus.result"], "x-direction": "client-to-brain", "x-swift": "MenusResult",
+      "description": "The entries of the menus of the app in front (only the target app's when there is one) that do something, read without opening them. The system's own menu (sleep, log out) is left out. The brain shows the model only entries that fit the request or a lookup, and never an entry marked data unless the request names it.",
+      "type": "object", "required": ["query_id", "entries"], "additionalProperties": false,
+      "properties": {
+        "query_id": {"type": "string"},
+        "app": {"type": ["string", "null"]},
+        "entries": {"type": "array", "maxItems": 2500, "items": {"$ref": "#/$defs/MenuEntry"}},
+        "truncated": {"type": "boolean"}
+      },
+      "examples": [{"query_id": "menus_1", "app": "Slides", "entries": [{"path": ["File", "Export…"], "key": "cmd+shift+e"}, {"path": ["Arrange", "Group"], "enabled": false}, {"path": ["File", "Open Recent", "Garden"], "data": true}]}]
+    },
+    "MenuEntry": {
+      "x-direction": "client-to-brain", "x-swift": "MenuEntryInfo",
+      "description": "Run with the line menu \"File > Export…\": the path joined with \" > \". The client answers menu_not_found or menu_disabled when it cannot.",
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "array", "minItems": 2, "items": {"type": "string"}},
+        "enabled": {"type": "boolean", "description": "False when the app does not offer it now; left out otherwise."},
+        "checked": {"type": "boolean"},
+        "key": {"type": "string", "description": "Its shortcut, written as the press line takes it."},
+        "data": {"type": "boolean", "description": "True for the user's own things in a menu and not a command: an open window, a page visited, a bookmark, a recent file."}
+      }
+    },
     "AXElements": {
       "x-events": ["ax.elements"], "x-direction": "client-to-brain", "x-swift": "AXElements",
       "description": "From a client bound to one target app (pid plus start time), or from one that shares the whole screen: then the table lists what that screen shows (the app in front, its open menus and dialogs, the menu bar, the Dock or taskbar). Never from Private capture without a target app.",
@@ -548,6 +603,20 @@
       "type": "object", "required": ["who", "active"], "additionalProperties": false,
       "properties": {"who": {"enum": ["user", "agent"]}, "active": {"type": "boolean"}, "interrupted": {"type": "boolean"}},
       "examples": [{"who": "agent", "active": false, "interrupted": true}]
+    },
+    "MenusQuery": {
+      "x-events": ["menus.query"], "x-direction": "brain-to-client", "x-swift": "MenusQuery",
+      "description": "Only sent to clients with the menus capability, as a task needs the menus of the app in front.",
+      "type": "object", "required": ["query_id"], "additionalProperties": false,
+      "properties": {"query_id": {"type": "string"}},
+      "examples": [{"query_id": "menus_1"}]
+    },
+    "ContextQuery": {
+      "x-events": ["context.query"], "x-direction": "brain-to-client", "x-swift": "ContextQuery",
+      "description": "Only sent to clients with the context capability, once as a task starts, and only for a request that points at something (\"add this picture\", \"make it bold\"). The brain waits 0.6 s and starts without the answer after that.",
+      "type": "object", "required": ["query_id"], "additionalProperties": false,
+      "properties": {"query_id": {"type": "string"}},
+      "examples": [{"query_id": "ctx_1"}]
     },
     "AXQuery": {
       "x-events": ["ax.query"], "x-direction": "brain-to-client", "x-swift": "AXQuery",

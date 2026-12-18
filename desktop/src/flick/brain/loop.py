@@ -246,7 +246,7 @@ def keeps_moving(cmd: Command) -> bool:
     """A click, a press on an element or Return (what opens a link or submits
     a search), a scroll (which the app animates after the wheel stops), or
     `open` of a web address (a page loading)."""
-    if cmd.verb in ("click", "double", "el_press", "scroll"):
+    if cmd.verb in ("click", "double", "el_press", "scroll", "menu"):
         return True
     if cmd.verb == "open":
         return str(cmd.args.get("text", "")).lower().startswith(("https://", "http://"))
@@ -257,7 +257,7 @@ def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
     v, a = cmd.verb, cmd.args
-    if v in ("el_focus", "el_type", "el_press", "click", "double", "drag", "open", "type"):
+    if v in ("el_focus", "el_type", "el_press", "click", "double", "drag", "open", "type", "menu"):
         return True
     if v in ("hold", "release"):
         # Any key but a lone modifier: arrows, Escape, letters with a held
@@ -335,7 +335,7 @@ STALL_STOP = 5
 UNVERIFIED_DONE_MAX = 3
 # A line of these that could not be read changes nothing in the app: a done
 # written after it may still be true.
-SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "point", "wait", "done"})
+SAYS_OR_LOOKS = frozenset({"say", "note", "task", "inspect", "lookup", "point", "wait", "done"})
 # Times a task may be shown its result before a done is believed, when the
 # turn that said done drew, dragged or clicked its way by pixel (`_unseen`).
 LOOKS_MAX = 3
@@ -479,6 +479,7 @@ class BrainConfig:
     # The model sees its own drawings in the screenshots (the client lets
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
+    menus: bool = False  # the client reads and chooses menu commands (capability `menus`)
     # The Flick app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     # The longest a run waits while the client holds screen frames (it
@@ -1941,7 +1942,7 @@ class Brain:
             self._finish_timing(timing)
             return
         self._showed = True
-        if cmd.verb == "inspect":
+        if cmd.verb in ("inspect", "lookup"):
             self._inspected = True
         cmd = self._snap(cmd)
         if cmd.verb == "point":
@@ -1969,6 +1970,8 @@ class Brain:
             self.said.append(cmd.args["text"])
         elif cmd.verb == "inspect":
             self._inspect(cmd, frame)
+        elif cmd.verb == "lookup":
+            self.feedback.append(await self._lookup(cmd.args["text"]))
         elif cmd.verb == "done":
             self._done_summary = cmd.args["text"] or "done"
 
@@ -2293,6 +2296,10 @@ class Brain:
             ok = self.tasks.done(cmd.args["id"])
             self.feedback.append(f"task #{cmd.args['id']} {'done' if ok else 'not found'}")
 
+    async def _lookup(self, text: str) -> str:
+        """The answer to `lookup "words"`: the menu commands that fit (server/menus.py)."""
+        return f'lookup "{text}": not available here; look for the control on screen.'
+
     def _inspect(self, cmd: Command, frame: Frame) -> None:
         """Crop the region from the newest frame for the next turn, plus AX info."""
         from io import BytesIO
@@ -2533,6 +2540,7 @@ class Brain:
             app_client=self.cfg.app_client,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
+            menus=self.cfg.menus,
             full_access=not self.gate.confirmations,
             menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),
         )
@@ -3322,7 +3330,7 @@ class Brain:
                         "In web browsers, Return may not submit the form: "
                         "try clicking the Search or Submit button or focusing the field first."
                     )
-                elif cmd.verb in ("click", "double", "el_press"):
+                elif cmd.verb in ("click", "double", "el_press", "menu"):
                     no_change = True
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "

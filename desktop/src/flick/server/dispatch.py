@@ -453,6 +453,7 @@ class SessionBrain(Brain):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._menus_shown: set[str] = set()
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -744,12 +745,36 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    menus = None  # Menus of this session, with a client that reads them
+
+    async def _lookup(self, text):
+        if self.menus is None:
+            return await super()._lookup(text)
+        return await self.menus.lookup(self.notes_app() or "", text, self.task)
+
+    async def _fitting_commands(self):
+        """Once for each app the task gets to: its menu commands that share words with the request."""
+        app = self.notes_app()
+        if self.menus is None or not app or app in self._menus_shown:
+            return
+        hint = await self.menus.fitting(app, self.task)
+        if hint is not None:
+            self._menus_shown.add(app)
+            if hint:
+                self.hints.append(hint)
+
     async def _turn(self, turn):
+        await self._fitting_commands()
         result = await super()._turn(turn)
         await self.report_updates()
         return result
 
+    at_hand = None  # async (request) -> a hint with what is selected and at hand (Session.at_hand)
+
     async def run(self, task):
+        if self.at_hand is not None and (hint := await self.at_hand(task)):
+            self.hints.append(hint)
+            self.private_hints.append(hint)  # in the prompt, never in the run log
         result = await super().run(task)
         await self.report_updates()
         return result

@@ -11,6 +11,8 @@ One command per line; a line is executed as soon as its newline arrives.
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
     open "Safari" | open "Downloads"  (open or bring forward an app, or open a
                                        folder; the client resolves the name)
+    menu "File > Export…"   (choose an entry of the menus of the app in front)
+    lookup "words"      (search those menus; the brain answers, nothing is sent)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
                          an image; the brain crops the frame, the client only
                          puts the picture on the clipboard)
@@ -70,6 +72,8 @@ VERBS = {
     "focus",
     "open",
     "quit",
+    "menu",
+    "lookup",
     "ink",
     "copy",
     "select",
@@ -94,7 +98,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -116,12 +120,13 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit", "menu", "lookup"}
 MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
+MAX_MENU_CHARS = 400
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
@@ -266,7 +271,7 @@ def element_dialog(el: dict) -> str:
 
 
 def command_element(cmd: "Command") -> dict | None:
-    return cmd.args.get("element") if cmd.verb in ELEMENT_REF_VERBS else None
+    return cmd.args.get("element") if cmd.verb in ELEMENT_REF_VERBS or cmd.verb == "menu" else None
 
 
 def element_text(cmd: "Command") -> str:
@@ -280,7 +285,7 @@ def element_text(cmd: "Command") -> str:
 def describe_command(cmd: "Command") -> str:
     """The line plus what an element id stands for, for the confirmation pill
     and logs: `press #12 (button "Send")`."""
-    what = element_text(cmd)
+    what = element_text(cmd) if cmd.verb != "menu" else ""  # its line says it all
     return f"{cmd.raw} ({what})" if what else cmd.raw
 
 
@@ -591,6 +596,15 @@ def parse_line(
             text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable() and not SCHEME.match(text.strip())
         ):
             return bad(f"quit needs an app name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "lookup" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+            return bad(f"lookup needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "menu":
+            path = [p.strip() for p in text.split(" > ") if p.strip()]
+            if len(path) < 2 or len(text) > MAX_MENU_CHARS or not text.isprintable():
+                return bad('menu needs a path like "File > Export…"')
+            # Checked like the press of a menu item with this name; the path counts as a name too.
+            item = {"role": "AXMenuItem", "title": path[-1], "help": " > ".join(path)}
+            return Command(verb, {"text": text, "path": path, "element": item}, raw, index)
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]

@@ -53,6 +53,9 @@ public enum Command: Equatable, Sendable {
     /// Quit a running app by name the way its Quit menu does (never forced).
     /// No OS events, but it acts: refused in Guide.
     case quit(target: String)
+    /// Choose an entry of the menus of the app in front, by its path, without
+    /// opening them. No OS events, but it acts: refused in Guide.
+    case menu(path: [String])
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -116,6 +119,7 @@ public enum Command: Equatable, Sendable {
         case .focusElement: return "focus"
         case .open: return "open"
         case .quit: return "quit"
+        case .menu: return "menu"
         case .copyRegion: return "copy"
         case .pointAt, .pointElement: return "point"
         case .draw(let d): return d.shape.rawValue
@@ -124,7 +128,7 @@ public enum Command: Equatable, Sendable {
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
+    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy", "menu"].contains(verb) }
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -156,7 +160,7 @@ public enum CommandParser {
     static let inkVerbs: Set<String> = DrawParser.verbs
     static let verbs: Set<String> = Set([
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "quit", "point", "ink", "copy",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "quit", "menu", "point", "ink", "copy",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
@@ -167,7 +171,7 @@ public enum CommandParser {
         "key": "press", "hotkey": "press", "keypress": "press", "sleep": "wait",
         "finish": "done", "write": "type",
     ].merging(DrawParser.aliases) { a, _ in a }
-    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open", "quit"]
+    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open", "quit", "menu"]
 
     static func unquote(_ text: String) -> String {
         let s = text.trimmingCharacters(in: .whitespaces)
@@ -310,6 +314,12 @@ public enum CommandParser {
                     return bad("quit needs an app name (1-\(maxOpenChars) printable chars)")
                 }
                 return ok(.quit(target: text))
+            case "menu":
+                let path = MenuCommands.path(text)
+                guard path.count > 1, text.count <= MenuCommands.maxPathChars else {
+                    return bad("menu needs a path like \"File > Export…\"")
+                }
+                return ok(.menu(path: path))
             case "say": return ok(.say(text: text))
             case "done": return ok(.done(text: text))
             default: return ok(.note(text: text))

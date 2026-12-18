@@ -653,6 +653,29 @@ public final class ClientSession {
         }
     }
 
+    /// `menus.query`: the target app's menus, or those of the app in front.
+    func answerMenus(_ q: MenusQuery) {
+        let bound = config.isPrivate ? capturer?.bound : nil
+        if config.isPrivate && bound == nil { return send(EventType.menusResult, MenusResult(query_id: q.query_id, entries: [])) }
+        let target = config.targetApp
+        hitWork.async { [weak self] in
+            let answer = MenuReader.read(q, app: AXSearch.app(target: target, bound: bound))
+            DispatchQueue.main.async { self?.send(EventType.menusResult, answer) }
+        }
+    }
+
+    /// `context.query`: about the target app only when the session has one.
+    func answerContext(_ q: ContextQuery) {
+        let target = config.targetApp
+        let bound = config.isPrivate ? capturer?.bound : nil
+        let targeted = target != nil || config.isPrivate
+        if config.isPrivate && bound == nil { return send(EventType.contextResult, ContextResult(query_id: q.query_id)) }
+        hitWork.async { [weak self] in
+            let answer = ContextReader.read(q, app: AXSearch.app(target: target, bound: bound), targeted: targeted)
+            DispatchQueue.main.async { self?.send(EventType.contextResult, answer) }
+        }
+    }
+
     func answerAX(_ q: AXQuery) {
         if let at = q.at { return answerAX(q, at: at) }
         // A session with a target app answers about that target only (in
@@ -1038,6 +1061,10 @@ public final class ClientSession {
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
+        case EventType.contextQuery:
+            if let q = try? env.payload(ContextQuery.self) { answerContext(q) }
+        case EventType.menusQuery:
+            if let q = try? env.payload(MenusQuery.self) { answerMenus(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil

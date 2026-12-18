@@ -187,6 +187,22 @@ WINDOWS_OPEN_COMMAND_LINE = (
     'open "Name"               (open an app by its Start menu name, or find it open: open "Notepad")\n'
 )
 
+# With a client that reads the menus of the app in front (capability `menus`).
+MENU_COMMAND_LINES = (
+    'menu "Insert > Picture > From File…"   (choose a command of the app in front by its path, without opening its menus)\n'
+    'lookup "remove background, transparent" (search the menus of the app in front for what a step does: several words for '
+    "the same thing; the answer comes with the next screen)\n"
+)
+MENU_RULES = """
+Finding a tool in an app, also one you have never seen, in this order:
+1. A control on screen that does it.
+2. A command in the app's menus: one listed for you, or lookup "words". Choose it with menu "path", written exactly as shown. Never open menus one by one to search them, and never guess a path.
+3. The app's own search or command field. Then what appears once the object is selected: click the object, look for new tabs, toolbars and panels, or right-click it.
+- A greyed out command needs something first: select the object it works on, then choose it again.
+- Check on the next screen that a command did what was asked. If it did something else, undo it.
+- Only when all of this found nothing, say in one sentence that this app has no such tool, and what would give the same result instead.
+"""
+
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
 POINT_PROMPT = """
@@ -342,6 +358,7 @@ def system_prompt(
     draw_visible: bool = False,
     menu_bar: bool = False,
     full_access: bool = False,
+    menus: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -363,6 +380,7 @@ def system_prompt(
     draw: the client draws shapes, cards and ink (capability `draw`); off:
     the v1 Guide prompt and no drawing section.
     full_access: confirmations are off: prompts of the system are answered.
+    menus: the client reads and chooses menu commands (capability `menus`).
     draw_visible: the drawings are in the screenshots (capability
     `draw.visible`): the prompt says which marks are the model's own.
     """
@@ -378,6 +396,8 @@ def system_prompt(
         prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
             "wait MS ", WINDOWS_OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    if menus and not guide:
+        prompt = prompt.replace("wait MS ", MENU_COMMAND_LINES + "wait MS ", 1)
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
@@ -392,6 +412,8 @@ def system_prompt(
         prompt = element_first(prompt)
         if menu_bar:
             prompt = prompt.replace(MAC_MENU_LINE, MAC_MENU_LINE_LISTED, 1)
+    if menus:
+        prompt += MENU_RULES
     el = DRAW_ELEMENT_PROMPT if elements and draw else ""
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
