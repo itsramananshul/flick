@@ -223,12 +223,12 @@ built on Windows and run end to end there (the commits "Windows e2e: a
 whole-screen session types and presses by element number" and "an open
 classic menu is listed first and picked by number"): the window in front
 and the taskbar are read in 146 ms with the frame, the password field is
-never listed, and `type #N` and `press #N` land with real input. The one
-Rust change made after that, `KEEP_TABLES` = 64, is not compiled yet.
+never listed, and `type #N` and `press #N` land with real input.
+`KEEP_TABLES` = 64 has since been built and tested on Windows too.
 
     cd desktop/clients
     cargo fmt --all
-    cargo test -p flick-brain-lines        # parser and table parity with Python
+    cargo test -p flick-lines              # parser and table parity with Python
     cargo test -p flick-client-core        # screen_table, same_or_moved
     cargo test -p flick-windows
     cargo build --release -p flick-windows
@@ -281,32 +281,82 @@ Rust change made after that, `KEEP_TABLES` = 64, is not compiled yet.
 ### Changed after the live runs on the Mac
 
 - `KEEP_TABLES` in `clients/core/src/session.rs` is 64, for the reason
-  above. Not compiled.
+  above. Built and tested on Windows.
 - The brain side is shared, so Windows gets it as is: refusals as feedback,
   the 0.4 s between two presses of one element, the two prompt rules.
-- `covered_target` is now a refusal the model recovers from. If the Windows
-  client checks for a covering window before a whole-screen click, return
-  that error. Ask UI Automation what is at the point
-  (`IUIAutomation::ElementFromPoint`, then the element's process id) instead
-  of trusting window rectangles: a layered click-through window is in the
-  window list too.
+- `covered_target` is now a refusal the model recovers from.
+
+### Done on Windows since
+
+- **The cover check.** Before a whole-screen click, `Accessibility::hit`
+  asks UI Automation what is at the point (`ElementFromPoint`, then its
+  process). Not the element's app (the taskbar's, for a taskbar element):
+  `covered_target`, nothing posted. A window of Flick's own class that
+  takes clicks (the strip's pill, the question card, Settings) is not a
+  cover and is never clicked: the element is pressed or focused through its
+  UI Automation pattern instead (`act_screen`). A see-through Flick window
+  is skipped by the hit test, so it is never taken for a cover. The e2e
+  fixture has a cover window of another class and one of Flick's class.
+- **States.** SelectionItem `IsSelected` and Toggle `ToggleState` are
+  cached with the rest; a checked box reads `on`.
+- **Read-back after a whole-screen `type #N`**
+  (`Accessibility::read_back_focused`: the field that has the keyboard, in
+  whatever app, never a password field). The brain feeds it back for
+  `el_type` as it does for `type`.
+- **A fake-screen session test.** `FakeAccessibility` can report a whole
+  screen; `session_fake.rs` clicks by id, types and reads back, refuses a
+  cover and acts on an element under Flick's own window.
+- `--screen-elements off` on the Windows app, as on the Mac client, for
+  the comparison below.
 
 ### Not done on Windows
 
-- `selected` and on/off state. `to_ax` sets `selected: false, on: None`.
-  Read them with the cache request: add `UIA_SelectionItemPatternId` and
-  `UIA_TogglePatternId` with `AddPattern`, then
-  `GetCachedPatternAs::<IUIAutomationSelectionItemPattern>` /
-  `CachedIsSelected()` and `IUIAutomationTogglePattern` /
-  `CachedToggleState()`. The brain already prints `on`, `off` and
-  `(selected)` for the roles `checkbox`, `radio` and `tab`.
-- Reading the field back after a whole-screen `type #N`
-  (`Accessibility::read_back` needs a bound target today).
-- A session-level test with `FakeAccessibility` returning a screen
-  (`fakes.rs` returns `None`, so full-screen fake sessions behave as before).
 - Reading in parallel. One cached subtree call per window is already one
   round trip each; measure before adding threads.
 - Linux: `Accessibility::screen` has a default that returns `None`.
+
+## Live results (Windows, 17 December 2026)
+
+The same task list on THEEYE, one run per cell. The app itself
+(`flick-windows-app --task ... --no-voice --exit-when-done`, with
+`--screen-elements off` for the left column), whole screen, Drive, Full
+access unless the row says Auto, the default ChatGPT planner. Each browser
+row starts from a new throwaway Chrome profile; a plain window sits behind
+the app under test. Turns count model turns; seconds run from the request
+to the task's end and include the planner's retries: during these runs
+ChatGPT wrote nothing within 8 s on about one turn in four, and each retry
+cost about 9 s.
+
+| Task | Screenshot only | Element list |
+|---|---|---|
+| Search for mechanical keyboards | done, 2 turns, 32.6 s (1 retry), a picture each turn | done, 2 turns, 24.9 s (1 retry), no picture |
+| Open a YouTube video about how bridges are built | done, 14 turns, 93.2 s, pixel clicks after nine waits for the page | done, 5 turns, 45.1 s (1 retry), `press #31` |
+| Carousel: next slide twice | two sideways scrolls in 1 turn, 9.6 s | slide 3, 2 turns, 22.7 s (1 retry), Next by pixel, then by id |
+| 2048, 30 moves | done, 3 turns, 48.8 s (1 retry), 30 key presses | not done, 3 of 3 runs: the first turn timed out twice |
+| Calculator: 8+7+6+4+3+2+1 | 31, 1 turn, 7.7 s, typed with Return | 31, 2 turns, 13.2 s, the 14 keys by id in one turn |
+| Close Calculator, Full access | closed, 6.3 s, not asked, a pixel click on its X | closed, 3.9 s, not asked, alt+f4 |
+| Close Calculator, Auto | closed, 8.5 s, **not asked**: a pixel click on its X | asked after 5.7 s (alt+f4), left open (nobody answered) |
+
+Reading the table:
+
+- The list saves turns where the page names what to press (YouTube 14 to 5
+  turns, a search with no picture). Where the model can type the whole
+  task (the sum, a search URL) the screenshot column is as fast or faster.
+- **Close in Auto by pixel is not asked.** Without the list the model
+  clicked Calculator's X by its pixels, and the gate scored the click 0.5
+  and let it run. With the list the same request was `press alt+f4` and was
+  asked. Open below.
+- **2048 with the list never got a first line from ChatGPT**: three runs,
+  each turn ended at the 8 s limit twice, while the screenshot column ran
+  the same page fine. The game board is not in the list (the page exposes
+  no controls for it); the prompt held Chrome's own controls and the
+  taskbar, 2.5 KB, smaller than the Calculator prompt that worked.
+- **The carousel** was a local test page (Previous and Next buttons, no
+  autoplay). The two scrolls of the left column landed on slide 5 on a
+  page that moved one slide per 60 px of scroll, and on slide 2 on a page
+  that took one slide per gesture: they came 0.1 s apart. The right column
+  pressed Next.
+- The table includes the taskbar on every turn, as designed.
 
 ## Live results (Mac, 17 December 2026)
 
@@ -392,5 +442,8 @@ shown:
   app: the app that was running belonged to another test, and two Flicks
   cannot share the screen. The strip, speech and takeover were not part of
   these runs.
-- **Windows**: the live task list above has not been run on Windows, and
-  the items under "Not done on Windows" still stand.
+- **Windows**: a pixel click on a window's close button is not asked in
+  Auto (see the Windows table), and 2048 with the list got no first line
+  from ChatGPT in three runs. On Windows, Flick's own windows that take
+  clicks are never clicked through (the element is pressed by UI
+  Automation); the Mac strip item above still stands for the Mac.
