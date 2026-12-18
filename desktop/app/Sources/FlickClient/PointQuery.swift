@@ -26,11 +26,13 @@ enum PointQuery {
         guard !f.isNull, let a = m.toShot(f.minX, f.minY), let b = m.toShot(max(f.minX, f.maxX - 0.5), max(f.minY, f.maxY - 0.5))
         else { return nil }
         let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
-        return AXElementInfo(role: AXSearch.reportedRole(role: role, subrole: subrole), title: title.nilIfEmpty,
+        var info = AXElementInfo(role: AXSearch.reportedRole(role: role, subrole: subrole), title: title.nilIfEmpty,
                              label: PointTarget.label(n.label, title: title, subrole: subrole).nilIfEmpty,
                              id: n.identifier.nilIfEmpty, x: a.x, y: a.y, w: max(1, b.x - a.x), h: max(1, b.y - a.y),
                              enabled: n.enabled ? nil : false, help: help.nilIfEmpty,
                              dialog: ElementContext.inheritedDialogText(n).nilIfEmpty)
+        if SystemPrompt.owns(hit.pid) { info.system = true }
+        return info
     }
 
     /// The element a click reaches: what the system finds at the point, or,

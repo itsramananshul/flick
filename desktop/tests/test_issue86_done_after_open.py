@@ -46,6 +46,7 @@ def test_same_app_matching():
     assert same_app("Google Chrome", "Google Chrome")
     assert same_app("Chrome", "Google Chrome")
     assert same_app("Downloads", "Finder")  # a folder opens in Finder
+    assert not same_app("Editor", "Finder", app=True)  # an app held back by a prompt
     assert not same_app("Google Chrome", "Safari")
 
 

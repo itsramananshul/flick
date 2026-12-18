@@ -438,6 +438,10 @@ AT_POINT_LEAVES = frozenset(
 )
 
 
+# The reason a click on one of the system's own prompts asks.
+SYSTEM_PROMPT = "a prompt of the system"
+
+
 def close_name(name: str) -> bool:
     """`name` (one of an element's names) closes a window or tab or quits."""
     n = name.strip().lower()
@@ -1702,7 +1706,7 @@ class SafetyGate:
             # access would run it anyway, so it skips the round trip.
             el = await self.target_at(cmd.args["x"], cmd.args["y"])
             if el is not None:
-                v = self.closing_target(cmd, [el])
+                v = self.closing_target(cmd, [el]) or self.system_prompt(el)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -1831,6 +1835,21 @@ class SafetyGate:
         """The element a click at frame point (x, y) presses, as the client
         reads it now; None when it cannot tell. The base gate has no client."""
         return None
+
+    @staticmethod
+    def system_prompt(el: dict) -> Verdict | None:
+        """Asks before any button of a prompt that belongs to the operating
+        system (open a downloaded app, allow access, trust, install), except
+        one that backs out. The client marks it (`system`): the prompt is no
+        app's, so it is in no element table. Live: a click at the Open button
+        of "is an app downloaded from the Internet" ran without asking."""
+        if el.get("system") is not True or BACKS_OUT.match(element_name(el)):
+            return None
+        dialog = element_dialog(el)
+        return Verdict(
+            "confirm",
+            f"{SYSTEM_PROMPT}: {element_describe(el)}" + (f" in {quote(dialog[:160])}" if dialog else ""),
+        )
 
     def closing_target(self, cmd: Command, targets: Sequence[dict] = ()) -> Verdict | None:
         """Asks when the line presses a Close, Quit or Exit button or menu item

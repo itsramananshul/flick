@@ -9,10 +9,21 @@ that work, and what each client has to provide. Nothing here names an app.
 - **Picture first when the list is thin.** A fully self-drawn window gives an
   empty element list. The picture alone was enough in every such app measured,
   so there is no text recognition step.
-- **Look before done** (`Brain._unseen`). A `done` in the same turn as drawing,
-  dragging, several clicks, a click where the list has no control, or text no
-  field read back is sent back with the picture of the result. At most twice a
-  task.
+- **The final look** (`Brain._changes_content`, `FINAL_LOOK`). A `done` after
+  anything that may have changed the user's document (pixel work, a menu item,
+  an editing shortcut, a button pressed while a document has the keyboard) is
+  taken only after the model compared the screen now with the screen before its
+  first change: is everything asked for there, and is nothing else gone? What
+  was replaced by accident is undone and done again. What cannot be confirmed
+  ends as "not verified", with the reason. Links, game keys and fields that
+  read back cost no extra turn.
+- **Staying in the app** (`Brain._leaves_for_settings`). The system's settings
+  are not opened for a request that names neither the computer nor a system
+  setting: the model is told once to use the app's own, or to ask. An app that
+  did not come to the front after `open` is said so.
+- **The system's prompts** (open a downloaded app, allow, trust, install) are
+  for the user. A button of one, marked `system` by the client, always asks in
+  Auto (`SafetyGate.system_prompt`).
 - **Giving up** (`GAVE_UP`). The first `done` that says "couldn't" is sent back
   once with other routes to try. Never after a refused or declined step.
 - **A stronger model when stuck** (`Brain._stronger`). On a ChatGPT plan the
@@ -32,6 +43,7 @@ that work, and what each client has to provide. Nothing here names an app.
 | `drag`, `hold mouse` / `move` / `release mouse`, modifier held during a click | yes | yes |
 | `field_value` after typing, when a field can be read back | yes | yes |
 | `front_is_browser` from the system's registered browsers | yes | yes |
+| `system: true` in the answer to `ax.query` with `at`, for a button of a prompt that belongs to the system and not to an app | yes (`SystemPrompt`) | to do: SmartScreen, consent and installer prompts |
 | `stale_target` when the place changed after the picture | yes | yes |
 
 The brain turns `press cmd+shift+>` into the keys that make it

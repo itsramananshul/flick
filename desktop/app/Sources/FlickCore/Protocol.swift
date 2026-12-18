@@ -286,6 +286,9 @@ public struct AXElementInfo: Codable, Equatable, Sendable {
     public var ancestor: String?
     /// The title and text of the sheet, dialog or alert it sits in.
     public var dialog: String?
+    /// true for a button of the system's own prompt (open a downloaded app, allow access), which belongs to
+    /// no app (`ax.query` with `at` only; omitted otherwise). The brain asks before it is pressed.
+    public var system: Bool?
     /// The open menu, popover, sheet or dialog it sits in (`ElementContext.layer`), on top of the app;
     /// in a whole-screen table also `menubar` and `dock` (`ElementLayer`).
     public var layer: String?

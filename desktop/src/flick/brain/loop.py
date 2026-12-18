@@ -302,6 +302,23 @@ GAVE_UP = re.compile(
     r"|did(?:n't|n’t| not) work)\b",
     re.I,
 )
+# The operating system's own settings app, by the names it opens under: what
+# is changed there changes the whole computer, not the app the user is in.
+SYSTEM_SETTINGS = {
+    "macos": frozenset({"system settings", "system preferences"}),
+    "windows": frozenset({"settings", "control panel"}),
+    "linux": frozenset({"settings", "system settings"}),
+}
+# Words of a request that is about the computer itself. Without one the
+# planner is asked once whether it means the app the user is in; a request in
+# another language only costs that one turn.
+NAMES_THE_SYSTEM = re.compile(
+    r"\b(?:system|settings?|preferences|control panel|mac(?:book|os)?|computer|laptop|pc|windows|desktop|screen ?saver"
+    r"|display|monitor|resolution|wi-?fi|bluetooth|network|vpn|volume|sound|speakers?|brightness|wallpaper|keyboard"
+    r"|mouse|trackpad|battery|notifications?|do not disturb|(?:dark|light|night|focus|airplane) (?:mode|shift|light)"
+    r"|dock|taskbar|menu bar|printers?|lock screen|login|privacy|permissions?|accessibility|siri)\b",
+    re.I,
+)
 # Sent with the pictures when a task that changed something says done.
 FINAL_LOOK = (
     "You wrote done: check it first, on the pictures. 1. Is every part of what the task asks for there now, the right "
@@ -475,12 +492,13 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
 
 
-def same_app(opened: str, front: str) -> bool:
+def same_app(opened: str, front: str, app: bool = False) -> bool:
     """Is `front` (the frontmost app's name) what `open "opened"` asked for?
-    Loose: "Chrome" matches "Google Chrome"; a folder opens in Finder."""
+    Loose: "Chrome" matches "Google Chrome"; a folder opens in Finder, an
+    `app` (the client named the one it opened) does not."""
     a = opened.strip().lower().removesuffix(".app").strip()
     b = front.strip().lower().removesuffix(".app").strip()
-    return bool(a and b) and (a in b or b in a or b == "finder")
+    return bool(a and b) and (a in b or b in a or (b == "finder" and not app))
 
 
 def _one_break(s: str) -> str:
@@ -711,6 +729,8 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
+        self._asked_system = False  # told once that the request names no system setting
+        self._held_turn = False  # that happened this turn: skip the rest of it
         self._refused_turn = False  # private drive: a system shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
@@ -718,6 +738,7 @@ class Brain:
         self._turn_strokes = 0
         self._stroke_points = 0
         self._stroke_capped = False
+        self._opened_app = False  # the client said that it opened an app, not a folder
         self._opened: str | None = None  # name of the last `open "..."` that ran
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
@@ -757,6 +778,7 @@ class Brain:
         self._before: Frame | None = None  # the screen before the first change (since the last `open`)
         self._edited = False  # a change to what the user has open that no look has checked yet
         self._ever_edited = False
+        self._told_not_in_front = False  # said once per `open` that the app did not come forward
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
@@ -993,7 +1015,23 @@ class Brain:
             and (self._refused_turn or private_drive_shortcut(cmd, self.cfg.platform))
         ):
             return True
-        return self.cfg.guide and cmd.verb not in GUIDE_VERBS
+        if self._held_turn and not self._releasing:
+            return True
+        return self._leaves_for_settings(cmd) or (self.cfg.guide and cmd.verb not in GUIDE_VERBS)
+
+    def _leaves_for_settings(self, cmd: Command) -> bool:
+        """This line opens the system's own settings though nothing the user
+        said is about the computer. Live: "change the colour theme to a light
+        one", meant for an editor that was still opening, turned the whole
+        Mac light. Asked once per task (`_asked_system`)."""
+        if self._asked_system or self.cfg.guide or cmd.verb not in ("open", "el_press"):
+            return False
+        name = cmd.args.get("text") if cmd.verb == "open" else element_name(cmd.args.get("element") or {})
+        names = SYSTEM_SETTINGS.get(resolve_platform(self.cfg.platform), frozenset())
+        if str(name or "").strip().rstrip(".…").lower() not in names:
+            return False
+        said = " ".join([self.task, *self.transcript[-3:]])
+        return not NAMES_THE_SYSTEM.search(said)
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -1007,6 +1045,25 @@ class Brain:
             assessment.cancel()
         timing.dispatched_t = self.clock.now()
         timing.extra["verdict"] = "deny"
+        if self._held_turn:
+            self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
+            self._finish_timing(timing)
+            return
+        if self._leaves_for_settings(cmd):
+            self._asked_system = self._held_turn = self._want_picture = True
+            front = self.frontmost_app()
+            self.confirmed.append(f"{cmd.as_written} (not run: the request names no system setting)")
+            self.feedback.append(
+                f"{cmd.as_written} was not run: it changes the whole computer, and the user named neither the computer "
+                f"nor a system setting. {f'The app in front is {front!r}. ' if front else ''}Take the request as about "
+                "what the user has open: use that app's own menus, settings or command search, or bring the app it is "
+                "about to the front. If it could mean the app or the computer, or the app it is about is not open, "
+                'ask with one say "...?" and stop. Only if it can mean nothing but the whole computer, write the line again.'
+            )
+            self.print(f"  HELD {cmd.raw}: the request names no system setting")
+            self._log("settings_held", line=cmd.raw)
+            self._finish_timing(timing)
+            return
         if not self.cfg.guide:
             # Private Drive: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
@@ -1899,6 +1956,8 @@ class Brain:
                 self._opened = None
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+                self._opened_app = bool(res.opened_app)
+            self._told_not_in_front = False
             if not self._ever_edited:
                 self._before = None  # another app or page: what it shows first is what counts
         if cmd.verb in ("type", "el_type") and res.error is None and res.field_value is not None:
@@ -2192,6 +2251,13 @@ class Brain:
         if self._before is None:
             self._before = frame
         before, self._show_before = (self._before if self._show_before else None), False
+        if (why := self._app_check()) and not self._told_not_in_front:
+            self._told_not_in_front = self._want_picture = True
+            self.feedback.append(
+                f"{why}. It may still be starting, or something is in the way: look at the picture. A prompt of the "
+                "system that asks to open, trust, allow or install something is for the user to answer: do not press "
+                "its button, say what it asks and stop. Do not do the task in another app instead."
+            )
         picture = self._picture(table)
         self._want_picture = False
         request_t = self.clock.now()
@@ -2988,7 +3054,7 @@ class Brain:
         if self._opened is None or self.cfg.dry_run:
             return None
         front = self.frontmost_app()
-        if not front or same_app(self._opened, front):
+        if not front or same_app(self._opened, front, self._opened_app):
             return None
         return f'"{self._opened}" is not in front (the frontmost app is "{front}")'
 
@@ -3130,6 +3196,7 @@ class Brain:
             early = None
             if (
                 self._turn_mutated
+                and not self._held_turn
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
                 and not self._turn_rejected  # the same for a line that never ran
                 and not self._looking  # the planner was just asked to look at the result itself
@@ -3144,7 +3211,7 @@ class Brain:
                 self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
-            self._inspected = self._showed = self._refused_turn = False
+            self._inspected = self._showed = self._refused_turn = self._held_turn = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._moved_only = self._turn_verbs == {"move"}
@@ -3321,9 +3388,10 @@ class Brain:
                     self._log("done_check", ok=False, reason="gave up")
                     self.feedback.append(
                         "You wrote that it could not be done. One way that failed is not the end. If another may work "
-                        "(the app's menus by name, a keyboard shortcut, its own search or Help, closing or moving what "
-                        "is in the way, undoing your own step and starting over), do it now. If only the user can go "
-                        "on, or nothing is left to try, reply with the same done alone."
+                        "(the app's menus by name, a keyboard shortcut, its own search or Help, closing or moving the "
+                        "app's own panel that is in the way, undoing your own step and starting over), do it now. A "
+                        "security or permission prompt of the system is the user's to answer: never press its button. "
+                        "If only the user can go on, or nothing is left to try, reply with the same done alone."
                     )
                     self._want_picture = True
                     self._done_summary = None
