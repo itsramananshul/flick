@@ -16,6 +16,11 @@ struct ShareConsent: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .padding(.bottom, state.disclosureNewLine == nil ? 10 : 4)
+            Text(state.speechText)
+                .font(T.body).foregroundStyle(P.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(.bottom, 10)
             if let new = state.disclosureNewLine {
                 Text(new).font(T.callout.weight(.semibold)).foregroundStyle(P.ink).padding(.bottom, 10)
             }

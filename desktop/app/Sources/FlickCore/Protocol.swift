@@ -445,6 +445,9 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// Keys go to a web browser, by what the system knows (an app registered
     /// for web addresses and pages), under the same rule. nil: unknown.
     public var front_is_browser: Bool? = nil
+    /// Another app is playing sound through this Mac, or was in the last few
+    /// seconds (`SoundWatch`): the microphone hears that too. nil: unknown.
+    public var sound_playing: Bool? = nil
     public var pointer: Point
     public var ax_focus: Focus?
     /// While the app holds every frame (a password field it cannot hide,

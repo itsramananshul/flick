@@ -293,3 +293,10 @@ private func room(_ ms: Int, dbfs: Double, swing: Double) -> [Int16] {
     }
     #expect(!r.state.listening && r.ends == 1 && r.log.last!.contains("no words"), "\(r.log)")
 }
+
+@MainActor @Test func theStripSaysWhatIsQueuedForAfterwards() {
+    #expect(AppState.queuedLine([]) == nil)
+    #expect(AppState.queuedLine(["open Notes"]) == "Next: open Notes")
+    // Newest first, as the task list is: the oldest runs next.
+    #expect(AppState.queuedLine(["close it", "save it", "open Notes"]) == "Next: open Notes, and 2 more")
+}

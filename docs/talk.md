@@ -99,6 +99,9 @@ tasks until the user turns it off.
   the pointer's movement is not a takeover (a hand resting on the trackpad).
   Keys, clicks, scrolling and Esc take over as ever: the microphone also
   hears a video, and that must never keep the user from taking over.
+- **Where speech goes.** "What Flick sends" says it in words: turned into
+  text on this computer, or sent to the service it names when there is no
+  speech model here. With neither, nothing said is sent anywhere.
 - **Stopping.** Esc twice and Stop end the task. The microphone stays on:
   only its switch turns it off.
 
@@ -170,11 +173,25 @@ room also says sentences that begin with a verb:
 What was queued with "after that" outlives a correction: "no, open
 wikipedia instead" changes the running task and the queue stays. "Stop",
 "never mind", "forget that" and "forget it" stop the task and drop the
-queue too: nothing queued starts after a stop (the tasks stay in the list,
-as queued, for the user to start). The client shows what is still queued.
+queue too: nothing queued starts after a stop, and those tasks are shown
+as stopped, so a task that says queued always still runs. The client shows
+what is queued ("Next: open Notes", with "and 2 more" for a longer queue).
 
 A queued task ("after that, scroll down") is tried as an instant command
 when its turn comes, like a request said to an idle Flick.
+
+**While the computer itself plays sound.** The microphone also hears a
+video, music or a call, and Flick cannot tell that voice from the user's.
+The client says so in `client.state` as `sound_playing`: another app has
+sound going out now, or had in the last 3 s (the system says which
+processes play; no sound is read, and the client's own voice never counts).
+While it is true an idle brain starts something only for words said to
+"Flick" by name, or an answer in the half minute after Flick asked.
+Nothing starts before the sentence ends without the name, and "no,
+Chrome" corrects nothing. "Stop" works as ever, a running task is sorted
+as ever, and with nothing playing every rule above is unchanged. The cost:
+with music on, a request needs "Flick, ..." in front. An app that keeps its
+sound output open while silent counts as playing.
 
 What this cannot do: tell his voice from another voice. A short command
 said by a video after a few seconds of quiet ("open the door") still

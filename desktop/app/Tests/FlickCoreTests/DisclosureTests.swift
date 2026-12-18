@@ -281,3 +281,13 @@ import Testing
         #expect(priv?["confirmations"] as? Bool == false)
     }
 }
+
+@Test func whereSpeechGoesIsSaidInWords() {
+    let here = Disclosure.speech(voiceLocal: true, service: "OpenAI")
+    #expect(here.contains("turned into text on this Mac") && here.contains("never leaves") && !here.contains("OpenAI"))
+    let sent = Disclosure.speech(voiceLocal: false, service: "OpenAI")
+    #expect(sent.contains("sent to OpenAI") && sent.contains("Settings > Voice"))
+    // No speech model here and no service accepted: nothing goes anywhere.
+    let none = Disclosure.speech(voiceLocal: false, service: nil)
+    #expect(none.contains("nothing you say is sent anywhere") && !none.contains("sent to"))
+}

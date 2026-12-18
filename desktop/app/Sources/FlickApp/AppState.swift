@@ -598,6 +598,21 @@ final class AppState: ObservableObject {
         Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
     }
 
+    /// Where speech goes (`Disclosure.speech`): this Mac, or OpenAI when its
+    /// key is saved and no speech model runs here.
+    var speechText: String {
+        Disclosure.speech(voiceLocal: voiceStaysLocal, service: keyIsSaved("OpenAI") ? "OpenAI" : nil)
+    }
+
+    /// "Next: open Notes": what was said for afterwards and still waits.
+    var queuedLine: String? { Self.queuedLine(tasks.filter { $0.state == "queued" }.map(\.title)) }
+
+    /// `titles`: the queued tasks, newest first (as `tasks` is).
+    static func queuedLine(_ titles: [String]) -> String? {
+        guard let next = titles.last else { return nil }
+        return titles.count == 1 ? "Next: \(next)" : "Next: \(next), and \(titles.count - 1) more"
+    }
+
     var disclosureText: String {
         Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
     }

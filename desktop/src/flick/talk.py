@@ -285,14 +285,22 @@ def sort_busy(text: str) -> Sorted:
 
 
 def sort_idle(
-    text: str, *, awaiting: bool = False, since_talk: float | None = None, knows=lambda text: False
+    text: str,
+    *,
+    awaiting: bool = False,
+    since_talk: float | None = None,
+    knows=lambda text: False,
+    playing: bool = False,
 ) -> Sorted:
     """An utterance said while nothing runs.
 
     `awaiting`: Flick asked something in the last half minute. `since_talk`:
     seconds since talk that was ignored ended (None: none lately).
     `knows(text)`: Flick has an answer or an action for exactly these words
-    without a model (a greeting, "scroll down", "what's on my screen")."""
+    without a model (a greeting, "scroll down", "what's on my screen").
+    `playing`: the computer itself is playing sound, or just was (a video,
+    music, a call): the microphone hears that too, so only "Flick, ..." and
+    an answer to what Flick asked start anything."""
     if is_stop(text):
         return Sorted("stop", why="stop word")
     if is_fragment(text):
@@ -305,6 +313,8 @@ def sort_idle(
         return Sorted("ignore", why="long talk")
     if awaiting and (confirm_answer(body) is not None or len(said(body).split()) <= 12):
         return Sorted("start", body, "an answer to what Flick asked")
+    if playing:
+        return Sorted("ignore", why="the computer is playing sound")
     in_talk = since_talk is not None and since_talk < TALK_QUIET_S
     if in_talk:
         return Sorted("ignore", why="in the middle of talk")

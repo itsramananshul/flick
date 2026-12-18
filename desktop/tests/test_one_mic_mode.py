@@ -392,6 +392,51 @@ def test_a_minute_of_talk_starts_nothing(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
+def test_while_the_computer_plays_sound_only_the_name_starts_something():
+    """A video says sentences too, and Flick cannot tell that voice from the
+    user's: with sound playing, an idle Flick wants its name."""
+    for words in ["open Safari", "Open the door.", "scroll down", "can you search for shoes", "hello"]:
+        assert talk.sort_idle(words, playing=True, knows=lambda t: True).kind == "ignore", words
+        assert talk.sort_idle(words, knows=lambda t: True).kind == "start", "a quiet room is as before: " + words
+    assert talk.sort_idle("Flick, open Safari", playing=True) == talk.Sorted("start", "open Safari", "said to Flick")
+    assert talk.sort_idle("stop", playing=True).kind == "stop"
+    assert talk.sort_idle("yes", playing=True, awaiting=True).kind == "start"
+
+
+def test_a_video_playing_starts_nothing_and_stop_and_the_name_still_work(monkeypatch):
+    async def run():
+        session, events, started = talking(monkeypatch)
+        session.state["sound_playing"] = True
+        try:
+            assert session.early_candidate("open Safari, search for shoes") is None
+            await session.heard("open Safari")
+            await session.heard("Open the door, it is hot in here.")
+            await settle(session)
+            assert started == [] and [d for _, d in finals(events)] == ["ignore", "ignore"]
+            await session.heard("Flick, open Safari")
+            await settle(session)
+            assert started == ["open Safari"]
+            await session.heard("No, Chrome.")
+            await settle(session)
+            assert started == ["open Safari"], "the video may have said it"
+            # Over a running task "stop" stops, whatever plays.
+            run_task(session, follow_up=lambda text, kind: None)
+            job = session.job
+            await session.heard("stop")
+            await asyncio.sleep(0.05)
+            assert job.cancelled()
+            # Quiet again: as before.
+            session.state.pop("sound_playing")
+            session.talk_ended = None  # and long enough after the talk that was ignored
+            await session.heard("open Mail")
+            await settle(session)
+            assert started[-1] == "open Mail"
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 5))
+
+
 def test_flick_own_voice_starts_nothing_but_stop_still_stops(monkeypatch):
     async def run():
         session, events, started = talking(monkeypatch)
@@ -710,9 +755,13 @@ def test_stop_drops_what_was_queued_for_afterwards(monkeypatch):
         try:
             await session.heard("after that, open Mail")
             assert session.later
+            was = session.later[0]
             await session.heard("stop")
             await asyncio.sleep(0.1)
             assert job.cancelled() and session.later == [] and started == []
+            # Shown as stopped: "queued" always means it will still run.
+            assert not [t for t in session.tasks.list() if t.status == "queued"]
+            assert was in session.stopped
         finally:
             await session.close()
 

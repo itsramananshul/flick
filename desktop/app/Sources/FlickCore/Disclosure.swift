@@ -153,6 +153,21 @@ public enum Disclosure {
 
     static let voiceStays = "; your voice stays on this Mac"
 
+    /// Where speech goes while the microphone is on. `voiceLocal`: the brain
+    /// turns it into text on this Mac. Otherwise it goes to `service`, by
+    /// name; with none (no speech model here and no key for a service),
+    /// nothing said is sent anywhere, and the microphone hears nothing.
+    public static func speech(voiceLocal: Bool, service: String?) -> String {
+        if voiceLocal {
+            return "While the microphone is on, what you say is turned into text on this Mac. The sound never leaves it."
+        }
+        guard let service else {
+            return "The microphone needs the speech model on this Mac: download it in Settings > Voice. Until then nothing you say is sent anywhere."
+        }
+        return "While the microphone is on, the sound of what you say is sent to \(service), which turns it into text. "
+            + "To keep it on this Mac, download the speech model in Settings > Voice."
+    }
+
     /// Who receives per-app notes: the planner only (they go into its prompt),
     /// named as in `recipients`; for the Local model, its server when that is
     /// not on this Mac. nil: they stay on this Mac.

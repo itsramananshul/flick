@@ -301,6 +301,12 @@ struct StripView: View {
                         .transition(.opacity.combined(with: .offset(y: 4)))
                 }
                 Spacer(minLength: 6)
+                if let next = state.queuedLine {
+                    Text(next).font(.system(size: 11.5, weight: .regular)).foregroundStyle(Theme.Strip.text3)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: 170, alignment: .trailing)
+                        .accessibilityLabel(next)
+                }
             }
             .contentShape(Rectangle())
         }

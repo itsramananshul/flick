@@ -295,6 +295,7 @@
         "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app. The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
+        "sound_playing": {"type": "boolean", "description": "Another app is playing sound through this computer, or was in the last 3 s (never the client's own voice). The microphone hears that too, so while it is true an idle brain starts something only for words said to it by name, or an answer to what it asked (docs/talk.md). Only yes or no leaves the computer. Absent: unknown, taken as quiet."},
         "front_is_browser": {"type": "boolean", "description": "The app that keys go to is a web browser, by what the system knows (macOS: registered for https and http addresses and HTML; Windows: registered for https or in the registered browsers), never by a list of names. With a target app it is only ever about that target. Browser-only instant commands (reload, back, find, a web search) run without a model only when it is true. Absent: unknown, treated as not a browser."},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},

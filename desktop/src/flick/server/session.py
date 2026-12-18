@@ -831,13 +831,19 @@ class Session:
         instant command, a greeting, a question about the screen."""
         return self.clause_key(text) is not None or instant.acknowledgement(text) == "Looking at your screen"
 
-    def sorted_idle(self, text):
+    def sound_playing(self):
+        """The client says the computer itself is playing sound, or just was
+        (client.state sound_playing). Not said is quiet."""
+        return self.state.get("sound_playing") is True
+
+    def sorted_idle(self, text, playing=None):
         now = time.monotonic()
         return talk.sort_idle(
             text,
             awaiting=self.asked_at is not None and now - self.asked_at < talk.ANSWER_S,
             since_talk=None if self.talk_ended is None else now - self.talk_ended,
             knows=self.knows,
+            playing=self.sound_playing() if playing is None else playing,
         )
 
     def early_candidate(self, text):
@@ -852,6 +858,8 @@ class Session:
             return None
         if self.later or (self.handoff is not None and not self.handoff.done()):
             return None
+        if self.sound_playing() and not talk.addressed(text):
+            return None  # a video may be saying it
         cut = talk.early_clause(text)
         if cut is None:
             return None
@@ -861,7 +869,7 @@ class Session:
             return None
         if key[0] == "open" and not self.opens_here(key[1]):
             return None
-        if link.route(clause) is not None or self.sorted_idle(clause).kind != "start":
+        if link.route(clause) is not None or self.sorted_idle(clause, playing=False).kind != "start":
             return None
         return key, clause
 
@@ -976,6 +984,8 @@ class Session:
         seconds ago and has already ended ("Open Safari." "No, Chrome."), or None."""
         fix = talk.correction(talk.without_name(text) if talk.addressed(text) else text)
         if not fix or self.last_said is None or time.monotonic() - self.last_said[1] > CORRECT_S:
+            return None
+        if self.sound_playing() and not talk.addressed(text):
             return None
         request = talk.corrected(self.last_said[0], fix)
         return request if talk.is_request(request) else None
@@ -1690,6 +1700,7 @@ class Session:
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
                 self.state.pop("front_is_browser", None)
+                self.state.pop("sound_playing", None)
                 self.state.pop("front_window", None)  # the same: absent is unknown
                 # A report without a hold means frames flow. Kept, the old
                 # reason stayed in the client state the planner reads, and
@@ -2770,8 +2781,11 @@ class Session:
             self.sentence.clear()  # "stop" mid-sentence: the words before it go too
             self.early_run, self.early_seen = (ran if keep_later else None), None
             if not keep_later:
-                # What was said for afterwards does not start by itself any
-                # more; it stays in the list as a queued task.
+                # What was said for afterwards does not start any more: it
+                # is shown as stopped, so "queued" always means it will run.
+                for key in self.later:
+                    self.stopped.add(key)
+                    self.tasks.done(key)
                 self.later.clear()
             for job in (*self.deciding, self.later_job):
                 if job and not job.done() and job != asyncio.current_task():

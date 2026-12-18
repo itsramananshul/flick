@@ -85,6 +85,7 @@ import Testing
         var state = ClientState(held: [], frontmostApp: nil, pointerX: 1, pointerY: 2, axFocus: (role: "AXButton", title: "Go"),
                                 focusContext: "Delete it?", focusAfterCmd: "c_000000000001")
         state.front_is_browser = true
+        state.sound_playing = true
         let stateProps = defs["ClientState"]?["properties"] as? [String: Any]
         let focusProps = (stateProps?["ax_focus"] as? [String: Any])?["properties"] as? [String: Any]
         #expect(try keys(state.ax_focus!) == Set(focusProps?.keys ?? [:].keys))
