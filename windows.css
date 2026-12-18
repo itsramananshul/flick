@@ -159,7 +159,7 @@
 .theater button {
   position: absolute;
   left: 50%;
-  bottom: 10%;
+  bottom: 3.5%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
