@@ -1,33 +1,54 @@
-# Flick desktop guide
+# Command-line accounts and local files
 
-[Build from source](../README.md#build-from-source) · [Privacy](../README.md#what-leaves-your-computer) · [Windows](../clients/windows/README.md) · [Project](https://github.com/itsramananshul/flick)
+This page covers how the brain uses the AI apps on your computer, and where Flick keeps its files. For everything else, see the [developer guide](../README.md) and the [list of docs](../../docs/README.md).
 
-## Try it on Mac
+## Command-line apps
 
-Open the menu-bar icon, choose **Demo** in setup and select **Dry-run**. The scripted planner needs no model account. Dry-run can still capture your screen. For a walkthrough, **Guide** points at the target with a blue triangle and a short label. Press Escape twice to stop.
+Flick can plan with an AI app you've already signed in to. You sign in to that app yourself. Flick starts it and never opens its saved sign-in.
 
-Use **Settings → Privacy** to share one app. Review the recipients before you connect. Voice transcription, Live mode and the safety checker have separate provider choices. A local planner alone does not guarantee that those other services stay on this Mac.
+| App | Model setting | Sign in | Check |
+|---|---|---|---|
+| Codex CLI | `chatgpt:` | `codex login` | `codex login status` |
+| Claude Code | `claude-code:` | `claude`, then sign in | `claude auth status` |
+| OpenCode | `opencode:` | `opencode auth login` | `flick doctor` |
+| Gemini CLI | `gemini-cli:` | In the app | No check; try a request |
+| Qwen Code | `qwen-code:` | In the app | No check; try a request |
+| Cursor Agent | `cursor-agent:` | `cursor-agent login` | `flick doctor` |
+| Pi | `pi:` | `pi auth` | `flick doctor` |
+| Your own program | `custom-cli:` | | |
 
-## Use an installed CLI
+`claude:` without `-code` is different. It uses the Anthropic API with a key.
 
-| Choice in Settings → Models | Planner | Check your own sign-in |
-| --- | --- | --- |
-| Use my ChatGPT plan | `chatgpt:` | `codex login status` |
-| Claude Code | `claude-code:` | `claude auth status` |
+How each one runs:
 
-Sign in directly in the vendor's CLI. Flick never opens its credential files. Both planners receive the current request and screen context. Flick launches a trusted executable by absolute path with a restricted environment and an empty working folder. The CLI itself handles authentication. Your plan's limits and the provider's data handling apply.
+- **Codex** stays open for the length of a task. It gets one tool, which returns Flick's command lines, and no shell, web search or other tools. See [docs/chatgpt-plan.md](../../docs/chatgpt-plan.md).
+- **Claude Code** gets each request on its standard input, with no tools and no MCP servers. Flick checks that both lists are empty when it starts.
+- **The others** start once per step, in an empty folder, with tools, MCP servers and saved sessions off and without your API keys in the environment. Flick throws away an answer that is unfinished or used a tool.
 
-Codex receives one tool, `flick_commands`. Claude Code receives frames and instructions over stdin. The CLI must support safe mode, restricted mode, an empty tool list, strict MCP configuration and nonpersistent sessions. Flick checks the initialization event for empty tool and MCP lists and accepts only plain command lines from a successful turn. Unsupported versions or incompatible managed settings can make this route unavailable. The separate `claude:` alias still selects the Anthropic API with a key.
+A version of an app that can't be locked down this way is refused with a message that says why.
 
-OpenCode appears in `flick doctor` for status only. A configured integration does not establish a valid login. The inspected versions of `opencode run` have no equivalent tool and MCP lockdown. Gemini's API providers remain available, with no Gemini CLI planner.
+**Your own program.** Set `FLICK_CUSTOM_CLI` to its full path and its arguments. `{prompt}` and `{screenshot}` must each be an argument of their own:
 
-## Local files and upgrades
+```sh
+export FLICK_CUSTOM_CLI='/usr/local/bin/my-planner --ask {prompt} --image {screenshot}'
+```
 
-- The source build uses the adjacent `.venv`. Keep it beside the source tree as described in the [build instructions](../README.md#build-from-source).
-- The brain reads `~/.config/flick/config.toml`, `./flick.toml`, `FLICK_*` environment variables and `~/.flick` for private data. The app uses `dev.flick.desktop` for preferences and Keychain entries.
-- Look in `~/Library/Logs/Flick/brain.log` for startup problems. Session logs in `runs/` can include requests, replies and typed text. Keep them private.
-- Updates are manual. Review [Flick releases](https://github.com/itsramananshul/flick/releases) or rebuild locally. A new ad-hoc build may require granting macOS permissions again.
+On a Mac you can enter it under **Custom command** in **Settings > Agent**.
 
-## Change the icon
+## Local files
 
-Run `make app` in `desktop/`. The icon generator draws [the black cursor](../app/Resources/Flick.svg) on a white rounded square for all ten macOS sizes and creates the ICNS with iconutil. The menu bar uses [the white mask](../app/Resources/Flick-white.svg) as a template. Linux packaging uses the black SVG.
+| Path | What's in it |
+|---|---|
+| `~/.config/flick/config.toml` | Your settings for the brain and the command line |
+| `~/.flick` | Speech models, notes, Flick Link and `logs/heard.log` |
+| `~/Library/Logs/Flick/brain.log` | The log of the brain the Mac app started |
+| `%LOCALAPPDATA%\Flick` | The installed copy on Windows, `brain.log` and `update.log` |
+| `runs/` | Logs from `flick run`, in the folder you ran it from |
+
+`runs/` and `heard.log` can hold things you said or typed. Keep them private.
+
+The Mac app's own settings and Keychain items are stored under `dev.flick.desktop`.
+
+## The icon
+
+`make app` draws the Mac icon from [Flick.svg](../app/Resources/Flick.svg). The menu bar uses [Flick-white.svg](../app/Resources/Flick-white.svg).

@@ -1,24 +1,45 @@
 # Security
 
-Flick can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+Flick sees your screen and can use your mouse and keyboard. This page says what it protects, what it doesn't, and how to report a problem.
 
-## Reporting a vulnerability
+## Report a problem
 
-Please report privately to the maintainers (open a private security advisory on the repository once it is public). Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
+Don't put the details of a vulnerability in a public issue. [Open an issue](https://github.com/itsramananshul/flick/issues) that only says you have a security report, and the maintainer will arrange a private way to send it.
 
-## What the project guarantees
+## What Flick does to protect you
 
-- **Disclosure first.** The app streams the whole screen to the model you pick by default and says so on one screen, accepted once, before any frame is sent; the menu bar shows what is sent and to whom while it runs. Private mode sends one app only. The command line injects nothing unless you pass `--live` and confirm at the prompt.
-- **Kill switch.** Esc twice within 1 s stops the run and releases held keys. Real mouse or keyboard input pauses the agent. `--live` refuses to start if the listen-only input tap cannot be installed.
-- **Confirmation for irreversible actions.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first (the user can turn confirmations off). See the Safety section of the README.
-- **Passwords stay out.** Password and secure text field values are never read or sent. On macOS the app also blacks out password fields in every frame before it is encoded. The focused password field is always covered, wherever it is: on the whole screen the focused application's focus is checked (so a prompt in another app's panel counts), in Private mode the shared app's. When the app cannot tell whether the focused element is a password field, cannot read its bounds, or does not have Accessibility access, it sends no frame. Other password fields of the front app (or the shared app) are hidden on a best-effort basis, from a scan refreshed at most every half second. Chrome and other Chromium browsers are asked to expose their page content to Accessibility. When a browser reports the page as the focused element, the app asks the page for its focused element and then for the element at the caret. No frame is sent when the page shows no content to Accessibility, when a read fails, or when neither answers and a check of that page has not yet found it free of password fields. While a session runs, these browsers build accessibility trees, which costs them some CPU and memory. This browser path has not yet been checked on a real Mac, so for now treat password fields in Chrome and other Chromium browsers as best effort. While frames are held for more than about 2 s, the app says why and the agent pauses instead of acting on an old screenshot; if the hold lasts, the run stops and names the cause. Fields an app does not report to Accessibility, custom controls, and the Python-only capture of `flick run` are not covered.
-- **No remote telemetry.** Timing logs are local JSONL files under `runs/`. Nothing is sent anywhere except the model and decision providers you configure.
-- **No keys on disk.** Keys are read from environment variables at call time. Config files only name the variable. Logs record variable names, never values. Provider error messages are reduced to the error text.
-- **Pinned dependencies.** Exact versions in `pyproject.toml`.
+**You see what is shared first.** Setup shows what is sent and to which company before the first picture leaves the computer. **Settings > Privacy** shows it at any time. Private mode limits Flick to one app.
+
+**You can always stop it.** Esc twice stops everything and releases held keys. The app listens for it, not the brain. On Windows, Esc doesn't reach Flick while a window running as administrator is in front. `flick run --live` won't start if it can't listen for Esc.
+
+**Your input wins.** Moving the mouse or pressing a key while Flick acts pauses it.
+
+**Auto asks before steps that are hard to undo.** That covers deleting, sending, posting, paying, signing out, entering passwords, closing windows and quitting apps. Flick shows a countdown, and no answer means no. The check combines fixed rules with a model's opinion, so it can miss something.
+
+**Full access doesn't ask.** It only keeps the fixed list of refused actions, such as typing a destructive shell command. Use it only when you're watching.
+
+**Text on the screen isn't an instruction.** The planner is told to treat web pages and emails as content. A model can still be fooled, which is another reason to stay in Auto.
+
+**Password fields are never read.** Their contents are left out of the list of controls on every system. Pictures are different:
+
+- The Mac app blacks out the password field you're in, in every picture. If it can't tell whether the field is a password field, it sends no picture.
+- It hides other password fields when the app or browser reports them to Accessibility. Custom controls that don't report themselves are not hidden.
+- The Windows app and `flick run` don't black out anything. A password that shows as dots stays dots, but one you've made visible is in the picture.
+
+**Keys aren't kept in plain files.** The Mac app uses the Keychain and the Windows app encrypts them with DPAPI. The command line reads environment variables and never saves them. Logs and error messages leave keys out.
+
+**The brain only listens on this computer.** The MCP server over HTTP also binds to `127.0.0.1` and needs a token of at least 32 characters. Anyone with the token can see your screen through it. Only the app can allow real clicks for an MCP caller.
+
+**Only one agent acts at a time.** A second run that would use the mouse is refused.
+
+**Paired devices are authenticated.** [docs/link.md](../docs/link.md) describes pairing and what a paired device may do.
+
+**Downloads are checked.** Dependencies have exact versions, and speech models are checked with SHA-256. Both apps compare an update with the checksum in the same GitHub release. The Mac app also requires the same signing certificate as the copy you're running. The Windows app has no signature to check, so there the checksum catches a damaged download but not a release someone has tampered with. Apple and Microsoft don't vouch for either app.
 
 ## What you should know
 
-- Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
-- `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
-- Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
-- Grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from.
+- The AI you choose gets your request, the list of controls on the screen and often a picture of it. Its own privacy terms apply. To keep all of it on your computer, use a local planner and a local speech model.
+- `~/.flick/logs/heard.log` keeps what Flick heard, up to 2 MB. It is never uploaded, and you can delete it.
+- `runs/*.jsonl`, written by `flick run` and by `flick serve --runs-dir`, holds requests, model answers and typed text. Keep it private.
+- `flick run --exclude-app <bundle id>` hides an app, such as a password manager, from pictures on a Mac.
+- For `flick run`, macOS gives the permissions to your terminal, so every program you start there has them too. The Mac app has its own.

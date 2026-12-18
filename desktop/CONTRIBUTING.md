@@ -1,18 +1,17 @@
 # Contributing
 
-Thanks for helping. A few rules keep this project safe to run on people's machines.
+Run every command on this page from `desktop/`. [README.md](README.md) explains how the parts fit together.
 
-## Setup
+## Set up
 
-```bash
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/python -m pytest
+On a Mac or Linux:
+
+```sh
+make venv
+make test-brain
 ```
 
-### Windows development
-
-From the checkout in PowerShell:
+On Windows, in PowerShell:
 
 ```powershell
 py -3.12 -m venv .venv
@@ -20,69 +19,59 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
-
-## Checks in `make ci`
-
-Work from the `desktop/` directory. The table lists the available checks. This checkout omits the upstream GitHub workflows, so workflow checks require separate CI setup. Run `make test-python` and `make test-swift` separately on a Mac after installing the development dependencies with `make venv`.
-
-| Part | Target | What it checks |
-| --- | --- | --- |
-| Lint | `make ci-lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`; mypy prints its error count (report only for now) |
-| Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
-| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
-| Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
-| Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
-| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
-
-`make fmt` formats Python and Rust and applies the safe lint fixes. The tools
-are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
-(`make tools`); Rust is the pinned toolchain from rustup (`rustup toolchain
-install 1.98.1 --component clippy,rustfmt` and `rustup target add
-x86_64-pc-windows-msvc --toolchain 1.98.1`).
-
-Run `make tools` to install the full set. Individual CI targets install only
-their required binaries and share the same pinned Python tools environment
-when needed. The standalone `make ci-leaks` and `make ci-conflicts` scans
-use an existing project interpreter or Python 3.11+ on the path.
-`make ci-workflows` checks the tool selection. To run just that check
-offline, use `sh scripts/ci/test_tools.sh`.
-
-Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
-every action pinned by full commit SHA, a read-only token by default, a
-timeout on every job, no `continue-on-error`. A test that cannot pass on
-Windows yet is skipped by name in `tests/conftest.py` with its reason and
-issue, never the whole job.
-
+Keep the checkout path short on Windows. The Rust build fails when a path is longer than 260 characters.
 
 ## Rules
 
-1. **Tests stay offline.** No network, no real screen injection. Use `providers/fake.py`, `decide/fake.py`, `httpx.MockTransport` and synthetic frames.
-2. **Dry-run stays the default.** Anything that injects input must go through `act/executor.py`, the safety gate and the kill switch.
-3. **No vendor SDKs.** Provider adapters use httpx directly and follow `providers/base.py` (`create(model, config)`, set `self.timing`, never put keys in errors).
-4. **No remote telemetry or analytics,** ever. Local JSONL only.
-5. **Pin exact versions** for any new dependency and explain why it is needed.
-6. **No secrets in code, tests, fixtures or git history.**
+1. **Tests stay offline.** They don't use the network, the real screen or the real mouse and keyboard. Use `providers/fake.py`, `decide/fake.py`, `httpx.MockTransport` and made-up screenshots.
+2. **All input goes through the safety gate.** Anything that clicks or types passes `safety/gate.py` and stops on Esc twice.
+3. **The command line and the protocol start in dry-run.** The apps ask for `drive` themselves.
+4. **No vendor SDKs.** Providers use `httpx` and follow `providers/base.py`. Never put a key in an error message.
+5. **No telemetry or analytics.** Logs stay on the computer.
+6. **Pin exact versions** of dependencies, and say why a new one is needed.
+7. **No secrets** in code, tests, fixtures or git history. Use made-up names and addresses in examples.
+8. **Nothing written for one app.** Flick has to work in apps it has never seen, so don't add names, positions or steps for a single app. See [docs/any-app.md](../docs/any-app.md).
 
-## Adding a provider
+## The merge gate
 
-1. Add `src/flick/providers/<vendor>.py` with `create(model, config) -> Provider`.
-2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
-3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
-4. Add a mocked streaming test in `tests/test_providers.py`.
+`make ci` runs every check. This repository has no hosted CI, so run the parts that match your change before you push.
 
-## Adding a decider
+| Command | What it checks |
+|---|---|
+| `make ci-lint` | Formatting and lint for Python and Rust. Type errors are counted, not enforced |
+| `make ci-schema` | The protocol schema, its examples and the brain's messages |
+| `make ci-python` | All Python tests, with a minimum coverage on macOS |
+| `make ci-rust` | Clippy and all client tests |
+| `make ci-swift` | The Mac app's build and tests (macOS only) |
+| `make ci-security` | Secrets in the git history, known vulnerabilities, licences, workflow files and leaked personal paths |
 
-Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
+`make ci-security` can't pass at the moment. Its workflow check expects files in `.github/workflows`, and its leak check still reports example paths in older tests.
 
-## Windows and Linux clients
+`make fmt` formats Python and Rust. `make tools` downloads the pinned checking tools into `.tools/`. For Rust you need the pinned toolchain:
 
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/flick-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
+```sh
+rustup toolchain install 1.98.1 --component clippy,rustfmt
+rustup target add x86_64-pc-windows-msvc --toolchain 1.98.1
+```
+
+For the Mac app, run `app/scripts/test.sh` instead of plain `swift test`, which runs no tests when only the Command Line Tools are installed.
+
+A test that can't pass on Windows is skipped by name in `tests/conftest.py`, with the reason.
+
+## Common changes
+
+**Add a provider.** Create `src/flick/providers/<vendor>.py` with `create(model, config)`. Register it in `VENDORS` in `providers/__init__.py`. Add its key variable, and its address if it needs one, in `config.py`. Test the streaming with a mocked transport in `tests/test_providers.py`.
+
+**Add a decider.** Create `src/flick/decide/<name>.py` with `create(spec_rest, config)`, following `Decider` in `decide/base.py`. Register it in `decide/__init__.py` and test it with a mocked transport.
+
+**Change the protocol.** Edit [protocol/flick-protocol.v1.json](protocol/flick-protocol.v1.json) first, then the brain and each client. See [protocol/README.md](protocol/README.md).
+
+**Change the safety gate or the command grammar.** Parts of both also exist in Rust. Run `make test-gate-parity` or `make test-lines-parity` to see where they differ.
+
+**Change how the apps look.** Follow [docs/design.md](../docs/design.md).
+
+**Change a benchmark.** [BENCHMARKS.md](BENCHMARKS.md) is generated from `benchmarks/*.json`. Run `make bench-report` instead of editing it.
 
 ## Style
 
-Python 3.11+, type hints, small modules, plain docstrings that say why. Run `make ci` before sending a change.
+Python 3.11 or newer, with type hints. Small modules. Docstrings that say why, in plain words.
