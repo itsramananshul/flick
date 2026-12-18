@@ -12,7 +12,7 @@ import SwiftUI
 /// starts the new one, keeping the old copy until the new one runs.
 @MainActor
 final class Updater: ObservableObject {
-    static let shared = Updater()
+    static let shared = Updater(defaults: AppState.store)
 
     enum Phase: Equatable {
         case idle
@@ -279,9 +279,8 @@ final class Updater: ObservableObject {
     static func handOver(staging: URL, current: URL, new: URL, origin: URL? = nil) throws {
         let script = staging.appendingPathComponent("swap.sh")
         let backup = current.deletingLastPathComponent().appendingPathComponent(".Flick-backup.app", isDirectory: true)
-        let logs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".flick/logs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-        let log = logs.appendingPathComponent("flick-app.log")
+        let log = AppLog.file
+        try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Updates.swapScript.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         var args = [String(getpid()), current.path, new.path, backup.path, log.path]
