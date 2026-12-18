@@ -574,8 +574,10 @@ public final class ClientSession {
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     /// Planner context from the local memory ("" clears it on the brain).
-    public func setMemory(_ text: String) {
-        send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
+    /// `on`: Memory is on, so the brain may keep and use ways that worked (`ways.json`).
+    public func setMemory(_ text: String, on: Bool = false) {
+        struct Memory: Encodable { let text: String, on: Bool }
+        send(EventType.memorySet, Memory(text: text.prefixScalars(WireLimits.memoryChars), on: on))  // the brain refuses longer
     }
 
     /// Ask the brain to type `text` into the focused field. It runs as a

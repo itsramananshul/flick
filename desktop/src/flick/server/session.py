@@ -55,6 +55,7 @@ from ..elements import ElementStore
 from ..types import Frame, Message
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .context import TIMEOUT_S as CONTEXT_TIMEOUT_S, context_hint, points_at
+from ..ways import Ways
 from .menus import TIMEOUT_S as MENUS_TIMEOUT_S, Menus
 from . import routines
 from ..link import runtime as link
@@ -482,6 +483,7 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        self.memory_on = False  # the app said Memory is on: ways that worked may be kept (ways.py)
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
         self.displays = {}  # display id -> session.create display info (origin, size in points)
@@ -1906,6 +1908,7 @@ class Session:
                 if self.memory and not text.strip():  # turned off or cleared: forget the earlier tasks too
                     self._history.clear()
                 self.memory = text.strip()
+                self.memory_on = d.get("on") is True
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -2102,8 +2105,12 @@ class Session:
             )
         b.waiting_tasks = lambda: tuple(self.later)
         b.menus = self.menus if planning and model is None and b.cfg.menus and not guide else None
+        b.ways = Ways.in_data_dir(cfg.data_dir) if planning and model is None and not guide and self.remembers_ways() else None
         b.at_hand = self.at_hand if planning and model is None and not guide else None
         return b
+
+    def remembers_ways(self) -> bool:
+        return self.memory_on and self.mode == "drive" and bool(getattr(self.cfg, "data_dir", ""))
 
     @property
     def history(self):
@@ -2436,6 +2443,8 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome, b.worked_on())
+                with suppress(OSError):  # a full disk is no reason to fail a finished task
+                    b.learn(result)
                 self.follow_up_late(b, result)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.

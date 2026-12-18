@@ -321,6 +321,9 @@ pub struct AxResult {
 #[serde(deny_unknown_fields)]
 pub struct MemorySet {
     pub text: String,
+    /// Memory is on: the brain may keep which controls did a request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -425,6 +428,8 @@ pub struct MenusResult {
     pub entries: Vec<MenuEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

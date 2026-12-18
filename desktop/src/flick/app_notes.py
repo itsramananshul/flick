@@ -115,13 +115,73 @@ def _check_line(line: str) -> str:
     return line
 
 
-class AppNotes:
+class AppsFile:
+    """One owner-only JSON file with a list per app (`apps`), in the data folder."""
+
+    name = ""
+
     def __init__(self, path: str | Path):
         self.path = Path(path).expanduser()
 
     @classmethod
-    def in_data_dir(cls, data_dir: str | Path) -> AppNotes:
-        return cls(Path(data_dir).expanduser() / FILE_NAME)
+    def in_data_dir(cls, data_dir: str | Path):
+        return cls(Path(data_dir).expanduser() / cls.name)
+
+    @contextmanager
+    def _locked(self):
+        """One writer at a time (the app and a terminal can both write):
+        an exclusive lock on a lock file next to it for the whole
+        read-modify-write, flock on macOS and Linux and msvcrt.locking on
+        Windows. Writes go through a unique temp file and an atomic replace,
+        so a reader never sees half a file."""
+        # Private like the rest of the data folder (tasks, control endpoint).
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            elif msvcrt is not None:
+                _lock_windows(fd)
+                try:
+                    yield
+                finally:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            else:  # no lock call on this system: the atomic replace still keeps the file whole
+                yield
+        finally:
+            os.close(fd)  # closing releases a flock
+
+    def _write(self, apps: dict[str, list]) -> None:
+        """Replace the file atomically. Call with the lock held."""
+        if not apps:
+            self._unlink()
+            return
+        # A unique temp name in the same folder: two writers never share one.
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:  # mkstemp makes it 0600
+                json.dump({"version": 1, "apps": apps}, fh, ensure_ascii=False, indent=2)
+            _while_shared(lambda: os.replace(tmp, self.path))
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+
+    def _unlink(self) -> None:
+        try:
+            _while_shared(self.path.unlink)
+        except FileNotFoundError:
+            pass
+
+    def clear(self) -> None:
+        """Delete the file (all apps)."""
+        with self._locked():
+            self._unlink()
+
+
+class AppNotes(AppsFile):
+    name = FILE_NAME
 
     # ------------------------------------------------------------------ read
     def _read(self) -> dict[str, list[str]]:
@@ -176,53 +236,6 @@ class AppNotes:
         return None
 
     # ----------------------------------------------------------------- write
-    @contextmanager
-    def _locked(self):
-        """One writer at a time (the app and a terminal can both change notes):
-        an exclusive lock on a lock file next to the notes for the whole
-        read-modify-write, flock on macOS and Linux and msvcrt.locking on
-        Windows. Writes go through a unique temp file and an atomic replace,
-        so a reader never sees half a file."""
-        # Private like the rest of the data folder (tasks, control endpoint).
-        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.path.with_name(self.path.name + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
-        try:
-            if fcntl is not None:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                yield
-            elif msvcrt is not None:
-                _lock_windows(fd)
-                try:
-                    yield
-                finally:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            else:  # no lock call on this system: the atomic replace still keeps the file whole
-                yield
-        finally:
-            os.close(fd)  # closing releases a flock
-
-    def _write(self, notes: dict[str, list[str]]) -> None:
-        """Replace the file atomically. Call with the lock held."""
-        if not notes:
-            self._unlink()
-            return
-        # A unique temp name in the same folder: two writers never share one.
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:  # mkstemp makes it 0600
-                json.dump({"version": 1, "apps": notes}, fh, ensure_ascii=False, indent=2)
-            _while_shared(lambda: os.replace(tmp, self.path))
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
-
-    def _unlink(self) -> None:
-        try:
-            _while_shared(self.path.unlink)
-        except FileNotFoundError:
-            pass
-
     def add(self, app: str, line: str) -> tuple[str, list[str]]:
         """Append one note for `app`; returns the app's stored name (as first
         added, so "mail.app" adds to "Mail") and its notes."""
@@ -257,8 +270,3 @@ class AppNotes:
             del notes[stored]
             self._write(notes)
         return stored
-
-    def clear(self) -> None:
-        """Delete the notes file (all apps)."""
-        with self._locked():
-            self._unlink()

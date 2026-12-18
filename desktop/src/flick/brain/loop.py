@@ -837,6 +837,7 @@ class Brain:
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
         self._settings_at_start: bool | None = None  # the system's settings were in front when the task began
+        self.no_effect: list[Command] = []  # lines that ran and changed nothing on screen
         self._accepted: list[str] = []  # prompts of the system this task answered, until the model was told to name them
         self._answered: list[str] = []  # all of them, until a done summary names them
         self._asked_system = False  # told once that the request names no system setting
@@ -3330,6 +3331,7 @@ class Brain:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True
+                    self.no_effect.append(cmd)
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
                         "In web browsers, Return may not submit the form: "
@@ -3337,6 +3339,7 @@ class Brain:
                     )
                 elif cmd.verb in ("click", "double", "el_press", "menu"):
                     no_change = True
+                    self.no_effect.append(cmd)
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
                         "Verify the target position or try a different control."

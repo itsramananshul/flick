@@ -95,6 +95,15 @@ then "this app has no such tool", with what would give the same result.
   brain asks once what is selected: text or entries in the app in front, files
   in the file manager even when it is behind, the open document. Of the
   clipboard only the kind. Nothing from a password field.
+- **Ways that worked** (`ways.py`, `~/.flick/ways.json`). After a task that
+  ended done in one app: the app, its version, the telling words of the request
+  and the names of the controls, menu commands and shortcuts used. The next
+  request like it gets them as a hint. Only while Memory is on (`memory.set`
+  with `on: true`), shown in Settings > Memory and deleted by Clear memory.
+  Never kept: what was typed, quoted or selected, names and numbers in the
+  request, positions, anything from a web browser. Steps before an undo and
+  steps that changed nothing are left out, and a way that stops working is
+  dropped. So a web app in a browser is searched again each time.
 - **Earlier requests** of the last 30 minutes are context for the next one
   ("bigger", "undo that"), also with Memory off: then in the running brain
   only, never on disk.

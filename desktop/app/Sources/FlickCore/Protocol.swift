@@ -324,8 +324,10 @@ public struct MenusResult: Codable, Equatable, Sendable {
     public var app: String?
     public var entries: [MenuEntryInfo]
     public var truncated: Bool?
+    public var version: String?
 
-    public init(query_id: String, app: String? = nil, entries: [MenuEntryInfo], truncated: Bool? = nil) {
+    public init(query_id: String, app: String? = nil, entries: [MenuEntryInfo], truncated: Bool? = nil, version: String? = nil) {
+        self.version = version
         self.query_id = query_id
         self.app = app
         self.entries = entries

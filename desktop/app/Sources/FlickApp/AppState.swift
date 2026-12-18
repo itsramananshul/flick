@@ -1629,7 +1629,7 @@ final class AppState: ObservableObject {
 
     func sendMemory() {
         guard status == .connected else { return }
-        session?.setMemory(memoryContext)
+        session?.setMemory(memoryContext, on: companion.memoryEnabled)
     }
 
     func clearMemory() {

@@ -8,10 +8,10 @@ from contextlib import suppress
 from io import BytesIO
 
 from PIL import Image
-from .. import draw
+from .. import draw, ways
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import GAVE_UP, STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
@@ -458,6 +458,8 @@ class SessionBrain(Brain):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._menus_shown: set[str] = set()
+        self._ran: list[tuple[str, Command]] = []  # (app in front, line) of every acting line that ran
+        self._ways_shown: dict[str, list[dict]] = {}  # per app: the remembered ways this task was told
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -690,6 +692,7 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            self._ran.append((self.notes_app() or "", cmd))
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -761,6 +764,12 @@ class SessionBrain(Brain):
     async def _fitting_commands(self):
         """Once for each app the task gets to: its menu commands that share words with the request."""
         app = self.notes_app()
+        if self.ways is not None and app and app not in self._ways_shown:
+            self._ways_shown[app] = known = self.ways.find(app, self.task) if self._remembers_in_front() else []
+            if known:
+                hint = ways.hint(app, known)
+                self.hints.append(hint)
+                self.private_hints.append(hint)  # in the prompt, never in the run log
         if self.menus is None or not app or app in self._menus_shown:
             return
         hint = await self.menus.fitting(app, self.task)
@@ -774,6 +783,33 @@ class SessionBrain(Brain):
         result = await super()._turn(turn)
         await self.report_updates()
         return result
+
+    ways = None  # Ways (ways.py), only while the user has Memory on
+
+    def _remembers_in_front(self) -> bool:
+        """Not in a web browser: its controls are the page's."""
+        return self.executor.s.state.get("front_is_browser") is not True
+
+    def learn(self, result) -> None:
+        """After a task: keep the way that worked, drop one that did not."""
+        if self.ways is None:
+            return
+        summary = result.summary or " ".join(self.said[-1:])
+        failed = bool(GAVE_UP.search(summary)) or summary.casefold().startswith("unconfirmed")
+        if result.status == "done" and not failed:
+            apps = {app for app, cmd in self._ran if cmd.verb != "open"}
+            if len(apps) != 1 or not (app := apps.pop()) or not self._remembers_in_front():
+                return
+            ran = [cmd for _, cmd in self._ran if cmd.verb != "open" and not any(cmd is c for c in self.no_effect)]
+            if self.menus is not None and any(cmd.verb == "menu" and self.menus.is_data(app, cmd.args["path"]) for cmd in ran):
+                return
+            typed = " ".join(str(cmd.args["text"]) for cmd in ran if cmd.verb in ("type", "el_type"))
+            version = self.menus.version(app) if self.menus is not None else ""
+            self.ways.keep(app, version, self.task, ways.steps(ran, typed), typed)
+        elif failed or result.status in ("unverified", "stuck", "max_turns"):
+            for app, known in self._ways_shown.items():
+                if known:
+                    self.ways.drop(app, known)
 
     at_hand = None  # async (request) -> a hint with what is selected and at hand (Session.at_hand)
 

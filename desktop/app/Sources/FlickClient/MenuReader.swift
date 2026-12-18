@@ -75,7 +75,12 @@ enum MenuReader {
         let (found, cut) = entries(of: app)
         let windows = AXNode.application(pid: app.processIdentifier).windows.map(\.title)
         return MenusResult(query_id: q.query_id, app: app.localizedName, entries: MenuCommands.infos(found, windows: windows),
-                           truncated: cut ? true : nil)
+                           truncated: cut ? true : nil, version: version(of: app))
+    }
+
+    private static func version(of app: NSRunningApplication) -> String? {
+        let v = app.bundleURL.flatMap { Bundle(url: $0) }?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return v.map { String($0.prefix(40)) }
     }
 
     enum Choice: Equatable { case done, notFound, disabled, failed }

@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import math
-import re
 import time
+
+from ..wording import words
 
 TIMEOUT_S = 2.5
 FIRST_WAIT_S = 0.15  # a turn waits this long for a list that is being read
@@ -23,28 +24,6 @@ LIST_MAX = 60  # of one menu asked for by its name
 MAX_ENTRIES = 2500
 NAMES_CHARS = 6000  # every command by name, when no word of a lookup fits
 GROUP_MAX = 30  # of one menu there: a list of fonts must not push the rest out
-_WORD = re.compile(r"[^\W_]+")
-_STOP = frozenset(
-    "a an the this that these those it its them my your our me you i we of to in on at as is are be do does with for and or "
-    "from into by please can could would want now then some any one all make let get put go here there so just up out".split()
-)
-
-
-def stem(word: str) -> str:
-    w = word.casefold()
-    for end in ("ing", "ies", "es", "s", "ed"):
-        if len(w) > len(end) + 3 and w.endswith(end) and not w.endswith("ss"):
-            return w[: -len(end)] + ("y" if end == "ies" else "")
-    return w[:-1] if len(w) > 4 and w.endswith("e") else w
-
-
-def words(text: str) -> list[str]:
-    """The telling words of `text`, shortened so "sharing" finds "Share"."""
-    out: list[str] = []
-    for w in _WORD.findall(text):
-        if w.casefold() not in _STOP and (s := stem(w)) not in out:
-            out.append(s)
-    return out
 
 
 class MenuList:
@@ -53,6 +32,8 @@ class MenuList:
     def __init__(self, app: str, answer: dict):
         self.app = app
         self.read_at = time.monotonic()
+        version = answer.get("version")
+        self.version = version if isinstance(version, str) and version.isprintable() and len(version) <= 40 else ""
         self.entries: list[dict] = []
         seen: dict[str, int] = {}
         raw = answer.get("entries")
@@ -169,6 +150,14 @@ class Menus:
         if task := self.read(app, again):
             await asyncio.wait({task}, timeout=wait_s)
         return self._lists.get(app)
+
+    def version(self, app: str) -> str:
+        return known.version if (known := self._lists.get(app)) else ""
+
+    def is_data(self, app: str, path: list[str]) -> bool:
+        """The path is one of the user's own entries there, as far as is known."""
+        known = self._lists.get(app)
+        return known is not None and any(e["data"] and e["path"] == path for e in known.entries)
 
     async def fitting(self, app: str, request: str) -> str | None:
         """What the request may need from the menus, as a prompt hint. None: not read yet."""

@@ -230,8 +230,9 @@
       "x-events": ["memory.set"], "x-direction": "client-to-brain",
       "description": "The user's local memory (recent tasks, stated preferences) as planner context. The brain keeps it in the session only, adds it to the planner prompt, and leaves it out of run logs. Empty clears it.",
       "type": "object", "required": ["text"], "additionalProperties": false,
-      "properties": {"text": {"type": "string", "maxLength": 2000}},
-      "examples": [{"text": "Stated preferences: I use Arc"}, {"text": ""}]
+      "properties": {"text": {"type": "string", "maxLength": 2000},
+        "on": {"type": "boolean", "description": "True while the user has Memory on: the brain may then keep which controls and menu commands did a request in an app (ways.json in its data folder, docs/any-app.md) and use them the next time. False or left out: none are kept or read."}},
+      "examples": [{"text": "Stated preferences: I use Arc", "on": true}, {"text": ""}]
     },
     "AnswerInsert": {
       "x-events": ["answer.insert"], "x-direction": "client-to-brain",
@@ -411,9 +412,10 @@
         "query_id": {"type": "string"},
         "app": {"type": ["string", "null"]},
         "entries": {"type": "array", "maxItems": 2500, "items": {"$ref": "#/$defs/MenuEntry"}},
-        "truncated": {"type": "boolean"}
+        "truncated": {"type": "boolean"},
+        "version": {"type": "string", "maxLength": 40, "description": "The app's version, as it states it."}
       },
-      "examples": [{"query_id": "menus_1", "app": "Slides", "entries": [{"path": ["File", "Export…"], "key": "cmd+shift+e"}, {"path": ["Arrange", "Group"], "enabled": false}, {"path": ["File", "Open Recent", "Garden"], "data": true}]}]
+      "examples": [{"query_id": "menus_1", "app": "Slides", "version": "16.2", "entries": [{"path": ["File", "Export…"], "key": "cmd+shift+e"}, {"path": ["Arrange", "Group"], "enabled": false}, {"path": ["File", "Open Recent", "Garden"], "data": true}]}]
     },
     "MenuEntry": {
       "x-direction": "client-to-brain", "x-swift": "MenuEntryInfo",

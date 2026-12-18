@@ -469,6 +469,8 @@ class Client:
                 frontmost_bundle="com.google.Chrome" if self.a.front == "Google Chrome" else "test.page",
                 pointer=dict(x=10, y=10), drive_consent=True,
             )  # fmt: skip
+            if a.memory:
+                await self.send("memory.set", text="", on=True)
             loop = asyncio.create_task(self.frames_loop())
             await asyncio.sleep(2.0)
             out = Path(a.out)
@@ -513,6 +515,7 @@ async def main():
     p.add_argument("--approve", action="store_true", help="answer yes to every question")
     p.add_argument("--front", default="Google Chrome", help="the app the brain is told is in front")
     p.add_argument("--menus", action="store_true", help="the page plays an app with menus (window.menus(), window.menu(path), window.context())")
+    p.add_argument("--memory", action="store_true", help="say that Memory is on (ways that worked are kept in the brain's data folder)")
     p.add_argument("--hits", action="store_true", help="answer what is at a point from the page's window.at(x, y)")
     p.add_argument("--pretend-open", action="store_true", help='`open "App"` says it worked and opens nothing')
     p.add_argument("--screen-read", action="store_true", help="offer screen.read (text and zoom)")
