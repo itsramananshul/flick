@@ -1081,3 +1081,32 @@ def test_a_correction_said_mid_task_is_marked_in_the_next_prompt_after_what_ran_
     assert "click 500 600" not in calls[1]
     assert calls[2].index("click 100 200") < calls[2].index(mark) < calls[2].index("click 500 600")
     assert brain.said_at == [(1, "no, the other one")], "one command had run when the words reached a prompt"
+
+
+def test_the_run_log_says_why_idle_words_were_left_alone(monkeypatch):
+    """Two live runs left "Open Chess." alone and the log could not say
+    whether another app's sound was the reason."""
+
+    async def run():
+        session, events, started = talking(monkeypatch)
+        logged = []
+
+        class Log:
+            def event(self, name, **kw):
+                logged.append((name, kw))
+
+            def close(self):
+                pass
+
+        session.telemetry = Log()
+        session.state["sound_playing"] = True
+        try:
+            await session.heard("Open Chess.")
+            await session.heard("Flick, open Chess.")
+        finally:
+            await session.close()
+        sorts = [kw for name, kw in logged if name == "talk_sorted"]
+        assert (sorts[0]["kind"], sorts[0]["why"]) == ("ignore", "the computer is playing sound")
+        assert sorts[1]["kind"] == "start"
+
+    asyncio.run(asyncio.wait_for(run(), 5))

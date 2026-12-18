@@ -923,10 +923,13 @@ class Session:
         if self.telemetry:
             self.telemetry.event("talk_sorted", kind="stop", by="rule", ms=round((time.monotonic() - t0) * 1000, 1))
 
-    def sorted_event(self, kind, by, ended):
+    def sorted_event(self, kind, by, ended, why=None):
+        """`why`: the rule's reason, for a run log that has to say why words
+        were left alone ("the computer is playing sound")."""
         if self.telemetry:
             ms = None if ended is None else round((time.monotonic() - ended) * 1000)
-            self.telemetry.event("talk_sorted", kind=kind, by=by, ms=ms, task_id=self.current)
+            more = {"why": why} if why else {}
+            self.telemetry.event("talk_sorted", kind=kind, by=by, ms=ms, task_id=self.current, **more)
 
     def hold(self, text, ended):
         """Into the held sentence: it starts the next task once the user is
@@ -977,7 +980,7 @@ class Session:
         s = self.sorted_idle(text)
         if s.kind == "ignore" and (again := self.corrects_last(text)) is not None:
             s = talk.Sorted("start", again, "corrects the last request")
-        self.sorted_event(s.kind, "rule", ended)
+        self.sorted_event(s.kind, "rule", ended, s.why)
         await self.show_heard(text, True, s.kind)
         if s.kind == "start":
             self.asked_at = None
