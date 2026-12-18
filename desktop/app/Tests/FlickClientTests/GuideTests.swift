@@ -183,6 +183,22 @@ final class FakeSink: PCMSink {
         #expect(escapes == 1)
     }
 
+    @MainActor @Test func escapeAnswersAnOpenQuestionNoAndTwiceStillStops() {
+        let overlay = OverlayController()
+        let s = ClientSession(config: SessionConfig(), overlay: overlay)
+        var answers: [Bool] = []
+        overlay.model.onConfirm = { answers.append($1) }
+        overlay.model.requestConfirm(id: "c1", summary: "Press Send", countdown: 10)
+        s.userEscaped()
+        #expect(overlay.model.confirm == nil && answers == [false])
+        s.userEscaped()  // no question: nothing to answer
+        #expect(answers == [false] && !s.stopped)
+        // The tap decides Esc twice on its own, question or not.
+        let tap = UserInputTap(clock: SessionClock())
+        #expect(tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, userData: 0, time: 1)) == .ignore)
+        #expect(tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, userData: 0, time: 1.5)) == .killAll)
+    }
+
     // MARK: Spoken replies
 
     func sayEnvelope(_ text: String) -> Envelope { Envelope(type: EventType.say, ts: 0, data: ["text": .string(text)]) }

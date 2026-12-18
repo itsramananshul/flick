@@ -271,6 +271,14 @@ public final class ClientSession {
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
     public func stopSpeaking() { speaker?.stop() }
 
+    /// One Esc from the user, whichever app is in front: what is on screen
+    /// goes away, and an open question is answered no. Esc twice still stops
+    /// everything (InputArbiter).
+    func userEscaped() {
+        escapePressed()
+        overlay?.model.answerConfirm(false, source: .key)
+    }
+
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
     func escapePressed() {
@@ -313,7 +321,7 @@ public final class ClientSession {
                 DispatchQueue.main.async { self?.userInput(d) }
             }
             t.onEscape = { [weak self] in
-                DispatchQueue.main.async { self?.escapePressed() }
+                DispatchQueue.main.async { self?.userEscaped() }
             }
             if !t.start() {
                 if config.mode == .drive {

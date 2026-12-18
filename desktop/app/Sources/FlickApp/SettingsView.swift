@@ -426,7 +426,7 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Microphone on and off, in Flick") { Keycap(text: "⌘D") }
-                LabeledContent("Cancel a confirmation") { Text("Click Cancel, or click the strip and press Esc").foregroundStyle(P.ink2) }
+                LabeledContent("Cancel a confirmation") { Keycap(text: "Esc") }
                 Text("Do it is a click only: no key confirms a risky step.").font(T.callout).foregroundStyle(P.ink2)
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")

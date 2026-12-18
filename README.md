@@ -172,7 +172,7 @@ These don't need the AI.
 | Open Flick to type | <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> (Option + Shift + Space) | Click the strip |
 | Stop everything | <kbd>Esc</kbd> <kbd>Esc</kbd> | <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Microphone, while the text field is open | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Ctrl</kbd> <kbd>D</kbd> |
-| Cancel a question | Click **Cancel** | Click **Cancel** |
+| Cancel a question | <kbd>Esc</kbd> or click **Cancel** | Click **Cancel** |
 
 Change the microphone key, and on a Mac the one that opens Flick, in **Settings > Shortcuts**.
 
