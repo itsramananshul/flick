@@ -1,0 +1,146 @@
+# One microphone mode: always talking
+
+The microphone is on or off. While it is on Flick listens the whole time,
+also while it works, and sorts what it hears. Typing stays as it is.
+
+This file is the contract between the brain and a client (the Mac app, the
+Windows client). The brain side is in `desktop/src/flick/talk.py` and
+`server/session.py`. An older client that knows none of this keeps working:
+everything new is sent only to a client that names the capability
+`talk.continuous` in `session.create`.
+
+## Three loops
+
+They run at the same time and none waits for another.
+
+1. **Listen.** The client's microphone and its speech detection, and the
+   brain's partial transcripts. Never paused by a model call, an action or
+   Flick's own speech.
+2. **Decide.** Each finished clause or utterance is sorted (below). Clear
+   cases by rule, at once. The rest by one small model call of its own: it
+   shares no queue and no lock with the task's planner, and the task goes on
+   while it runs.
+3. **Do.** The running task. It takes a decision at a safe point between
+   actions. "Stop" also cancels the planning call in flight and the lines
+   not yet run. After a change it plans from the screen as it is now.
+
+Only one task controls the screen at a time.
+
+## What the client sends
+
+Nothing new on the wire.
+
+- `session.create` with `capabilities` containing `talk.continuous` (and
+  `talk.transcript`, which it implies).
+- While the mic is on: audio as binary media frames of kind 2 (PCM16, 24 kHz,
+  mono), as for push to talk. Send them while there is sound that may be
+  speech; silence need not be sent.
+- The client finds the end of each utterance itself (about 0.7 s of quiet)
+  and sends `input.audio.end` with `{"hands_free": true}` (and `pointer`,
+  as before). No key, click or other message is needed to send anything.
+- Audio goes on during a task, during a model call and while a confirmation
+  is on screen.
+- Sound that does not pause: cut the utterance yourself after 30 s (send
+  `input.audio.end`, go on with the next frame). The brain drops a single
+  utterance longer than 120 s without transcribing it, and says nothing.
+- While the client plays Flick's own voice, either cancel the echo or set
+  `"echo": true` on the `input.audio.end` of an utterance that overlapped
+  it. The brain then takes only a stop word from that utterance.
+- Mic off: stop sending. An utterance cut off by it: `input.audio.end` with
+  `{"cancel": true}`.
+
+## What the brain sends
+
+| Event | When | New for `talk.continuous` |
+|---|---|---|
+| `live.transcript` `{role:"user", text, final:false}` | every 0.6 s of speech or so, while an utterance is being said; also during a task | sent during a task too |
+| `live.transcript` `{role:"user", text, final:true, decision}` | once per utterance that had words | the `decision` field |
+| `task.updated` with `state:"queued"` | a request said with "after that", "when you are done": it waits its turn and starts by itself | queued spoken requests |
+| `task.updated`, `computer.commands` **before** `input.audio.end` | a first clause that is complete and safe starts while the user still speaks ("open Safari, search for…") | yes: do not assume a task starts only after the utterance ended |
+| `say` `{text, ack:true}` | what is starting ("Opening Safari") | unchanged |
+| `computer.label.updated` `Paused` | "stop", "wait" | unchanged |
+
+`decision` is one of:
+
+| Value | Meaning | What the client shows |
+|---|---|---|
+| `start` | a new request, started now | the words, as a request |
+| `add` | folded into the running task at its next step | the words, then the task goes on |
+| `change` | a correction: the planning call in flight is cancelled, the task plans again from the screen as it is | the words |
+| `later` | queued behind the running task | the words; the queue is in `task.updated` |
+| `replace` | the running task ended and this one started | the words |
+| `answer` | a question about what Flick is doing, answered with a `say`; the task is not touched | the words, then the answer |
+| `stop` | everything stopped | "Stopped" |
+| `ignore` | not meant for Flick: nothing happens | the words, quietly (dimmed, no sound, gone after a moment) |
+| `wait` | half a sentence; held until the rest comes | the words |
+
+A client must treat a value it does not know as `ignore`.
+
+## What the client shows
+
+Three states that must look different, so that silence never looks like
+listening forever:
+
+- **mic on**, nothing heard: a steady mark;
+- **hearing**: sound is coming in; the partial words appear as they are said;
+- **working**: a task runs. The mic stays on, and the first two states still
+  show beside it.
+
+The mic is off when the app starts. Turned on, it stays on through and after
+tasks until the user turns it off.
+
+## Rules of the brain
+
+### Acting before the sentence ends
+
+The partial transcript is cut into clauses. The first one starts when all of
+this holds:
+
+- nothing else is running or held;
+- it is followed by the start of another clause, and read the same in two
+  partial transcripts in a row;
+- it is a command Flick runs without a model and that is easy to undo: open
+  an app or a site, scroll, a new tab. Never close, quit, delete, send, buy,
+  sign out; never a clause whose words can still change what it means
+  ("search for mechanical…").
+
+When the utterance ends, the final transcript is cut the same way. A clause
+that already ran is not run again, also when the final words differ a
+little ("Open Safari." for "open safari"): it is compared by what it does,
+not by its letters. The rest follows as one request, in order. A correction
+of the clause that ran ("no, Chrome") becomes the request it means ("open
+Chrome").
+
+Full access still never asks; Auto asks where it asked before.
+
+### While a task runs
+
+| Said | Decision |
+|---|---|
+| "stop", "wait", "cancel", "hold on" (the whole utterance) | `stop`, at once, from the partial transcript, no model |
+| "no, …", "not that …", "actually …", "I meant …", "instead …" | `change` |
+| "and …", "also …", "then …", "too", a short phrase that is no command ("the second one", "faster") | `add` |
+| "after that …", "afterwards …", "when you are done …", "once that is done …", "later …" | `later` |
+| a command of its own ("open Mail") | by its meaning: `replace` or `later`; a model call decides, and `replace` if it does not answer in 4 s |
+| "what are you doing", "why …", "how long …" | `answer` |
+| a lone word, a long stretch of talk, talk that is no request | `ignore` |
+
+### While nothing runs
+
+Started (`start`): a command ("open …", "can you …"), a greeting, a question
+about the screen ("what is this", "what's on my screen"), anything after
+"Flick" or "hey Flick", and an answer in the half minute after Flick asked
+something. Everything else is `ignore`: with Full access a wrong action costs
+more than a missed one. More than 30 words in one utterance, with no "Flick"
+in front, is talk and is ignored too.
+
+## For the Windows client
+
+- Declare `talk.continuous` only once `LiveTranscript` in
+  `clients/protocol/src/brain.rs` takes the optional `decision` string (it
+  denies unknown fields today).
+- One mic control: on or off. No push to talk, no one-request button, no
+  separate Live choice.
+- Speech detection on the client, an utterance ends after about 0.7 s of
+  quiet; frames and `input.audio.end {"hands_free": true}` as above.
+- Show the three states and the partial words.
