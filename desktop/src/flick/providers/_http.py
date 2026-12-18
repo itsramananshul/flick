@@ -13,6 +13,12 @@ from ..redact import redact_provider_text
 from .base import BUSY_STATUSES, ProviderBusy, ProviderError, StreamTiming, retry_after_s
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
+# An idle connection is kept this long. httpx's own 5 s dropped it between
+# two requests of a person talking to Flick, so nearly every turn paid for a
+# new TCP and TLS handshake (about 60 ms more to a nearby server, several
+# hundred to a far one; scripts/profile_step.py --connect). A connection the
+# server closed in the meantime is replaced by the pool, as before.
+KEEPALIVE_S = 120.0
 USER_AGENT = "flick/0.1"
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
@@ -36,6 +42,7 @@ def client(base_url: str = "") -> httpx.AsyncClient:
         # Match doctor: a local model should not require NO_PROXY to be reachable.
         c = httpx.AsyncClient(
             timeout=DEFAULT_TIMEOUT,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10, keepalive_expiry=KEEPALIVE_S),
             headers={"user-agent": USER_AGENT},
             trust_env=not _is_loopback(httpx.URL(base_url).host),
         )
@@ -51,6 +58,20 @@ async def aclose_all() -> None:
     loop = asyncio.get_running_loop()
     for key in [k for k, (owner, _) in _clients.items() if owner is loop]:
         await _clients.pop(key)[1].aclose()
+
+
+async def preconnect(base_url: str, timeout: float = 5.0) -> bool:
+    """Open (or keep open) the pooled connection to `base_url`, so the next
+    request starts on a warm one. One HEAD to the address itself: no key, no
+    prompt, nothing about the user. Whatever the server answers is fine; True
+    when it answered at all."""
+    if not base_url:
+        return False
+    try:
+        await client(base_url).head(base_url, timeout=timeout)
+        return True
+    except (httpx.HTTPError, OSError, ValueError):
+        return False
 
 
 def _safe_error_text(body: bytes, limit: int = 400) -> str:

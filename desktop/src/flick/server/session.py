@@ -62,6 +62,14 @@ GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 # Planners with a local process to start before the first request (Codex's
 # app-server). HTTP providers already reuse one pooled connection.
 WARM_VENDORS = {"chatgpt", "codex"}
+# The planner is made ready again when the user starts to speak, at most
+# this often: a connection the server dropped while nobody spoke is back
+# before the request is.
+REWARM_EVERY_S = 20.0
+# A request planned on the early transcript (Speculation) that no finished
+# recording has claimed after this long is dropped: the user is still
+# talking, or the recording was thrown away.
+SPECULATION_MAX_S = 6.0
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
 MAX_MEMORY_CHARS = 2000
@@ -327,6 +335,10 @@ class Session:
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
+        self.spec = None  # a request being planned on its early transcript (Speculation)
+        self._spec_drops = set()  # dropped ones still winding down (they hold the acting lock until then)
+        self.warmed_at = 0.0  # monotonic time of the last warm-up (rewarm)
+        self._fast_skipped = False  # said once why the fast planner is not used
         self.display = 0
         self.live = None
         # Set from session.create: the app the client aims input at, if any.
@@ -525,21 +537,65 @@ class Session:
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
-        if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
-            self.warming = asyncio.create_task(self.warm_provider())
+        self.rewarm()
+
+    def warms(self):
+        """Is there anything to get ready before a request: Codex's
+        app-server, or the fast planner's connection."""
+        return split_spec(self.cfg.provider)[0] in WARM_VENDORS or bool(getattr(self.cfg, "fast_provider", ""))
+
+    def rewarm(self):
+        """Get the planner ready now, unless that was done a moment ago:
+        when the session opens, and again when the user starts to speak."""
+        now = time.monotonic()
+        if not self.warms() or (self.warming is not None and not self.warming.done()):
+            return
+        if self.warmed_at and now - self.warmed_at < REWARM_EVERY_S:
+            return
+        self.warmed_at = now
+        try:
+            self.warming = asyncio.get_running_loop().create_task(self.warm_provider())
+        except RuntimeError:
+            pass  # no event loop (unit tests feed media directly)
 
     async def warm_provider(self):
         """Get the configured planner ready while the user is still speaking:
         for Codex, start its app-server now (shared, so a request that comes
-        first waits for this start instead of a second one). Only that local
-        process starts; nothing about the screen is sent. Any failure is left
-        for the first request to report, as before."""
+        first waits for this start instead of a second one); for a fast
+        planner over HTTP, open its connection. Only that local process or
+        that connection starts; nothing about the screen is sent. Any failure
+        is left for the first request to report, as before."""
         try:
-            await get_provider(self.cfg.provider, self.cfg).warm()
+            warm = getattr(self.planner(), "warm", None)
+            if callable(warm):
+                await warm()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log(f"provider warm-up skipped: {type(exc).__name__}")
+
+    def planner(self, provider=None):
+        """The provider that plans a task: the named one, else the user's
+        chosen `provider`, with their `fast_provider` in front of it for
+        simple steps when they set one (providers/router.py). The fast one
+        is left out, and why is logged once, when it cannot run: no key, a
+        bad spec, a scripted planner, Guide mode."""
+        cfg = self.cfg
+        strong = get_provider(provider or cfg.provider, cfg)
+        spec = getattr(cfg, "fast_provider", "") or ""
+        if provider is not None or not spec or self.mode == "guide" or scripted(cfg.provider):
+            return strong
+        try:
+            self.require_key(spec)
+            fast = get_provider(spec, cfg)
+        except Exception as exc:
+            if not self._fast_skipped:
+                self._fast_skipped = True
+                log(f"fast planner {spec} not used: {type(exc).__name__}: {error_text(exc, limit=160)}")
+            return strong
+        from ..providers.router import RoutedProvider
+
+        return RoutedProvider(fast, strong)
 
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
@@ -565,6 +621,7 @@ class Session:
                 return
             if not self.audio:
                 self.speech_began = time.monotonic()
+                self.rewarm()  # the user started to speak: the planner is ready when they stop
             self.audio.extend(payload)
             self.feed_early(payload)
             return
@@ -1217,7 +1274,7 @@ class Session:
         sink.held.keys = list(self.state.get("held", []))
         guide = self.mode == "guide"
         b = SessionBrain(
-            provider=model or get_provider(provider or cfg.provider, cfg),
+            provider=model or (self.planner(provider) if planning else get_provider(provider or cfg.provider, cfg)),
             decider=decision,
             ring=self.ring,
             executor=sink,

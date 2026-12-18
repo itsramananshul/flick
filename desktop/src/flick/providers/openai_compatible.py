@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from ..commands import model_space
 from ..config import _is_loopback
 from ..redact import redact_provider_text
-from ._http import sse_json
+from ._http import preconnect, sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 OLLAMA_PORT = 11434
@@ -75,6 +75,11 @@ class OpenAICompatibleProvider:
             h["authorization"] = f"Bearer {self._key}"
         return h
 
+    async def warm(self) -> None:
+        """Open the connection to the server now (session start, the user
+        starts speaking), so the request itself does not wait for it."""
+        await preconnect(self.base_url)
+
     def payload(self, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
         p = build_payload(self.model, messages, images, max_tokens)
         if self.think_off:
@@ -92,7 +97,10 @@ class OpenAICompatibleProvider:
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         if not self.base_url:
-            raise ProviderError(f"no base URL for {self.vendor}")
+            raise ProviderError(
+                f"no address for {self.vendor}: set [base_urls] {self.vendor} = \"https://.../v1\" in "
+                "~/.config/flick/config.toml"
+            )
         self.timing = StreamTiming()
         async for ev in sse_json(
             f"{self.base_url}/chat/completions",

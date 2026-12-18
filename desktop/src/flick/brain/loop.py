@@ -45,6 +45,7 @@ from ..decide import base as dq
 from ..decide.base import Decider
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, busy_reply, unreadable_reply
+from ..providers.router import simple_request
 from ..redact import error_text
 from ..safety.gate import (
     AX_FOCUS_FAILED,
@@ -289,6 +290,10 @@ class BrainConfig:
     # The model service said it was overloaded before any line of a turn ran
     # (ProviderBusy): wait this long, then plan that turn once more.
     busy_retry_s: float = 1.0
+    # With a fast planner beside the user's own (providers/router.py): the
+    # first turns of a simple task may go to the fast one. A task still going
+    # after this many turns is not a simple one.
+    fast_turns: int = 3
     replan_check: bool | None = None  # default: on in live mode only
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -675,6 +680,9 @@ class Brain:
         # this task because it wrote pixel commands.
         self._want_picture = False
         self._pixels_used = False
+        # A fast planner beside the user's own (providers/router.py): once a
+        # turn of this task went to the user's provider, the rest do too.
+        self._escalated = False
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
@@ -2006,6 +2014,18 @@ class Brain:
         words = " ".join([self.task, *self.transcript[-3:]])
         return bool(VISUAL_TASK.search(words))
 
+    def _fast_turn(self, turn: int, table, picture: bool) -> bool:
+        """May this turn go to the fast planner first? Only a simple step:
+        a short single request, the screen as a rich element list with no
+        screenshot needed (so nothing visual, nothing failed or refused last
+        turn, no pixel commands so far), early in the task, and no turn of
+        it handed to the user's provider yet."""
+        if self._escalated or self.cfg.guide or turn > self.cfg.fast_turns:
+            return False
+        if table is None or not table.rich or picture:
+            return False
+        return simple_request(self.task) and all(simple_request(t) for t in self.transcript[-2:])
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -2090,6 +2110,11 @@ class Brain:
             menu_bar=bool(table) and any(el.get("layer") == "menubar" for el in table.elements.values()),
         )
         messages = [Message("system", prompt), Message("user", context)]
+        # Two planners (providers/router.py): which one this turn asks first.
+        route = getattr(self.provider, "route", None)
+        lane = route(self._fast_turn(turn, table, picture)) if callable(route) else None
+        if lane == "strong":
+            self._escalated = True
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
@@ -2104,6 +2129,7 @@ class Brain:
             elements=len(table) if table else 0,
             controls=table.controls() if table else 0,
             picture=picture,
+            **({"lane": lane} if lane else {}),
         )
 
         parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
@@ -2272,6 +2298,20 @@ class Brain:
                     await aclose()
                 except Exception:
                     pass
+        if lane == "fast" and (getattr(self.provider, "failed", False) or n_cmds == 0):
+            # The fast planner failed or wrote no command: the user's
+            # provider plans the rest of this task.
+            self._escalated = True
+            why = getattr(self.provider, "why", "") or "the fast model wrote no command"
+            self.print(f"fast planner: {why}; the rest of this task goes to the chosen model")
+            self._log(
+                "fast_fallback",
+                turn=turn,
+                why=why,
+                commands=n_cmds,
+                fast_ms=getattr(self.provider, "fast_ms", None),
+                same_turn=getattr(self.provider, "used", "") == "strong",
+            )
         pt = getattr(self.provider, "timing", None)
         ttft = None
         if pt is not None and pt.first_token_at is not None:
@@ -2280,6 +2320,7 @@ class Brain:
             "turn_done",
             turn=turn,
             commands=n_cmds,
+            **({"model": self.provider.name} if lane else {}),
             text="".join(text_parts),
             prose=parser.prose[-5:],
             ttft_ms=ttft,

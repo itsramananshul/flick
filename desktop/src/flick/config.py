@@ -31,6 +31,9 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "deepseek": ["DEEPSEEK_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
+    # A LiteLLM proxy (one key in front of many models). It has no default
+    # address: set [base_urls] litellm = "https://your-proxy/v1".
+    "litellm": ["LITELLM_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
@@ -95,6 +98,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Where the screen and the voice go: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
+        "fast_provider",
         "stt",
         "stt_early",
         # Live mode streams screen frames and the microphone to live_provider,
@@ -180,6 +184,14 @@ DRIVE_MAX_TURNS = UNLIMITED_TURNS
 class Config:
     provider: str = "openrouter:google/gemini-3.1-flash-lite"
     decider: str = "openai:gpt-6-luna"
+    # A second, faster planner for simple steps (providers/router.py), e.g.
+    # "litellm:some/flash-model". "" = none: every turn goes to `provider`.
+    # With one, a short single-step request on a screen the element list
+    # describes goes to it first; `provider` takes over when it fails, when
+    # a turn needs the screenshot and for everything longer. It sees the
+    # same element list and request `provider` would, so it is the user's
+    # choice alone (never ./flick.toml).
+    fast_provider: str = ""
     dry_run: bool = True
 
     # capture
