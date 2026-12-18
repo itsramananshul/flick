@@ -18,15 +18,27 @@ The tests use the same fakes (`core/src/fakes.rs`). `make test-clients` also run
 
 ## Linux
 
-### X11 app
+### Desktop app
 
-Build from this directory with `cargo build --locked -j2 -p flick-linux`. Install the brain in a Python virtual environment first (see `make venv` in the parent directory). The strip uses system Python at `/usr/bin/python3`, GTK 3, GIO and Cairo. The [tested versions](linux/gtk-versions.txt) are available on Debian 12 through `python3-gi python3-gi-cairo gir1.2-gtk-3.0`. Install `at-spi2-core` and run in an X11 desktop with a session bus, XInput 2 and XTest.
+Make `Flick-linux.AppImage` executable and run it. Use `--appimage-extract-and-run` on machines without FUSE. The image includes GTK, Python, the brain, speech recognition libraries, fonts and audio clients. The desktop supplies its accessibility and session buses, audio server, and display server. Updates in Settings use GitHub Releases and check the matching entry in `SHA256SUMS.txt` before replacing a writable AppImage.
 
-Set `FLICK_PYTHON` to the absolute path of the virtual environment's Python and `FLICK_PROVIDER` to your chosen provider spec. Launch `target/debug/flick-linux` or `target/debug/flick-linux --mode drive`. Each task starts an authenticated loopback brain. The demo model cannot drive the whole screen.
+On first launch, choose an installed agent or enter a model and an OpenAI-compatible endpoint. A supplied key is stored through Secret Service. If no keyring is available, Flick explains why it cannot save the key. Settings also controls accessible control sharing, Guide or Drive, microphone and automatic listening.
 
-Allow desktop control, click the top strip, then type your request and press Return. Auto asks before risky steps. Full access skips those questions and keeps the deny rules. Cancel, timeout and injected clicks refuse a confirmation. Move the mouse or press a key to pause, click the paused field and type `go on` to resume. Esc twice stops a task. Right-click the strip to quit.
+Click the microphone or use Ctrl+D in Ask. On X11, Ctrl+Alt+Space toggles listening globally. Install the local Parakeet v3 model in Voice first. Audio comes from PulseAudio or PipeWire's Pulse server. Say “Flick” before a command while other audio plays.
 
-X11 checks exposed AT-SPI password bounds before encoding each frame. It cannot recognize secrets in custom-drawn controls that supply no password role. Avoid sensitive screens. The app currently shares display 1, with typed requests only. Voice capture, setup and Wayland drive are pending.
+### Running from source
+
+Build from this directory with `cargo build --locked -j2 -p flick-linux`. Install the brain in a Python virtual environment first (see `make venv` in the parent directory). The strip uses system Python at `/usr/bin/python3`, GTK 3, GIO and Cairo. The [AppImage versions](linux/gtk-versions.txt) are pinned separately. On Debian 12 install `python3-gi python3-gi-cairo gir1.2-gtk-3.0`. Install `at-spi2-core` and run in an X11 desktop with a session bus, XInput 2 and XTest.
+
+Set `FLICK_PYTHON` to the absolute path of the virtual environment's Python and choose a provider during setup. Launch `target/debug/flick-linux` or `target/debug/flick-linux --mode drive`. Each task starts an authenticated loopback brain. The demo model cannot drive the whole screen.
+
+Allow desktop control, click the top strip, then type your request and press Return. Auto asks before risky steps. Full access skips those questions and keeps the deny rules. Cancel and timeout refuse a confirmation. X11 also checks the raw hardware button press. On X11, move the mouse or press a key to pause, click the paused field and type `go on` to resume. Esc twice stops a task. Right-click the strip to quit.
+
+X11 checks exposed AT-SPI password bounds before encoding each frame. It cannot recognize secrets in custom-drawn controls that supply no password role. Avoid sensitive screens. The app shares display 1.
+
+### Building the AppImage
+
+Run `linux/packaging/build-appimage.sh` from here on x86_64 Linux. Use Ubuntu 22.04 for the runtime libraries. To build against a separate clean Ubuntu tree, set `FLICK_SYSROOT` to its absolute path. Install GTK 3, GTK layer shell and Secret Service with their GI typelibs, DejaVu fonts, Adwaita icons, PipeWire libraries and modules, and pulseaudio-utils in that tree. The build system needs the pinned Rust toolchain, Clang, PipeWire development headers, binutils, pkg-config, Cairo and GObject Introspection development headers, Python 3, a C compiler, curl and standard archive tools. The package uses standalone CPython. Build the client on a system with glibc 2.35 or older compatible symbols. The output under `../.scratch/appimage/` includes both stable and versioned filenames and a checksum list.
 
 ### Command line
 
@@ -46,14 +58,13 @@ Headless requests cannot authorize Drive. The graphical app handles consent.
 | Input | XTest | RemoteDesktop portal |
 | Esc twice | XInput2 | GlobalShortcuts portal, Super+Esc by default |
 
-On Wayland the portal doesn't say which program owns the window you pick, so Flick relies on your choice.
+Wayland defaults to Guide on first setup. Pick the primary monitor. The portal does not establish the owner of a selected window. Flick withholds the frame if a password field is exposed because global coordinates can be unreliable. Drive requires both RemoteDesktop devices and a bound stop shortcut. Wayland does not provide X11-style physical input verification or pause-on-input. Use Stop or the compositor-assigned shortcut. GTK layer shell places the strip on KDE and wlroots. Other desktops use a regular window. The cursor overlay requires layer shell and one monitor.
 
 ### What has been tested
 
-The X11 app was exercised in a Debian 12 container under Openbox on Xvfb and TigerVNC with a test-only scripted provider. The Xvfb integration test covers password geometry, Private capture, element actions and held-key release. A live provider and physical hardware remain untested.
+X11 testing used Debian 12, Openbox, Xvfb and TigerVNC with a scripted provider and a separate live brain. The integration test covers password geometry, Private capture, element actions and held-key release. Voice testing used a synthetic audio source. Clean Ubuntu 22.04 and 24.04, Debian 12 and Fedora 43 root filesystems were used to check AppImage setup over a shared X display.
 
-
-`make e2e-linux` has passed on Ubuntu 24.04 with Xvfb (X11), and `make appimage-linux` has built an AppImage there. The Wayland code compiles against PipeWire, but has not been run on a real Wayland desktop. No Linux build is published.
+The Wayland strip and keyboard entry ran on nested KWin and Sway. The ordinary window ran on Mutter. GNOME Shell needed a login service unavailable in the container. Neither virtual portal delivered screen frames, so Wayland capture, driving, shortcut activation and physical hardware remain unverified.
 
 ## Dependencies
 
