@@ -295,6 +295,7 @@
         "held": {"type": "array", "items": {"type": "string"}},
         "frontmost_app": {"type": ["string", "null"]},
         "frontmost_bundle": {"type": ["string", "null"], "maxLength": 255, "description": "The macOS bundle id of the app frontmost_app names, under the same rule (with a target app, only the target's), and only while key lines go to that app. The safety gate lets Return in a text area run without asking only in a short list of document and editor apps it names. Absent: unknown."},
+        "front_is_browser": {"type": "boolean", "description": "The app that keys go to is a web browser, by what the system knows (macOS: registered for https and http addresses and HTML; Windows: registered for https or in the registered browsers), never by a list of names. With a target app it is only ever about that target. Browser-only instant commands (reload, back, find, a web search) run without a model only when it is true. Absent: unknown, treated as not a browser."},
         "pointer": {"type": "object", "required": ["x", "y"], "additionalProperties": false,
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
         "drive_consent": {"type": "boolean"},
@@ -306,7 +307,7 @@
         "front_window": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x, y, w, h] in global points: the frontmost app's front window, cut to the visible screen (no menu bar, no Dock), never one of the client's own windows, under the same rule as frontmost_app (with a target app, only the target's). Spoken and typed scrolls land at the pointer only inside it, else at its centre. Absent: unknown."}
       },
       "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}},
-                   {"held": [], "frontmost_app": "Google Chrome", "pointer": {"x": 600, "y": 400}, "front_window": [80, 60, 1280, 820]}]
+                   {"held": [], "frontmost_app": "Google Chrome", "front_is_browser": true, "pointer": {"x": 600, "y": 400}, "front_window": [80, 60, 1280, 820]}]
     },
     "FrameMeta": {
       "x-events": ["media.frame.meta"], "x-direction": "client-to-brain", "x-swift": "FrameMeta",

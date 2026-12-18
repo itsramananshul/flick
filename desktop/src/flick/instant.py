@@ -22,15 +22,15 @@
     (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
-                                  all but undo only in a known browser (is_browser)
-    close tab | close this tab -> press cmd+w (ctrl+w), only in a known browser; the
+                                  all but undo only in a web browser (`browser`)
+    close tab | close this tab -> press cmd+w (ctrl+w), only in a web browser; the
                                   safety gate asks first in Auto, as for any close
     copy | paste | cut | select all | redo
                                -> press cmd+c | cmd+v | cmd+x | cmd+a | cmd+shift+z (ctrl off macOS)
     pause | play | resume      -> press playpause (the media key; macOS and Windows)
     search for <words> | google <words> | look up <words>
                                -> press cmd+l, type "<words>", press del, press return
-                                  only in a known browser; "search for X on YouTube" or
+                                  only in a web browser; "search for X on YouTube" or
                                   "in Notes" goes to the model
     click | press | tap | open | select <name> [button|link|tab|...]
                                -> press #N "<name>"   (element_line: only when exactly one
@@ -303,8 +303,10 @@ _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SH
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
 # Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
 # in Mail, cmd+f finds in the source, not on a page. They run locally only
-# when the app input goes to is a known browser; anywhere else (or when the
-# brain does not know the app) the phrase goes to the model. Undo is global.
+# when the client says the app keys go to is a web browser (client.state
+# front_is_browser: what the system has registered, never a list of names);
+# anywhere else, or when it does not say, the phrase goes to the model. Undo
+# is global.
 BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "close_tab"})
 # Play or pause whatever is playing, by the keyboard's own media key: only
 # the bare words. "play the second video" or "play some jazz" is a task.
@@ -323,51 +325,6 @@ _SEARCH_ELSEWHERE = re.compile(
     re.I,
 )
 MAX_SEARCH_CHARS = 120
-# Browser app names as the clients report them (macOS localizedName, the
-# Windows and Linux target's name), lowercased, without ".exe".
-_BROWSER_NAMES = frozenset(
-    {
-        "chrome",
-        "msedge",
-        "edge",
-        "arc",
-        "orion",
-        "zen",
-        "zen browser",
-        "duckduckgo",
-        "librewolf",
-        "waterfox",
-        "floorp",
-        "vivaldi",
-        "sigmaos",
-        "dia",
-        "comet",
-        "roo",
-        "roonav",
-        "thorium",
-        "yandex",
-        "whale",
-        "naver whale",
-        "epiphany",
-        "gnome web",
-        "konqueror",
-    }
-)
-# Families with channels and editions: "Google Chrome Canary", "Firefox
-# Developer Edition", "Safari Technology Preview", "Microsoft Edge Beta".
-_BROWSER_FAMILY = re.compile(
-    r"^(?:google\s+chrome|chromium|microsoft\s+edge|mozilla\s+firefox|firefox|safari|brave(?:\s+browser)?|opera)"
-    r"(?:\s.*)?$"
-)
-
-
-def is_browser(app: str | None) -> bool:
-    """True when `app` (a reported or target app name) is a known web browser."""
-    if not isinstance(app, str):
-        return False
-    name = re.sub(r"\.exe$", "", app.strip().lower()).strip()
-    return name in _BROWSER_NAMES or bool(_BROWSER_FAMILY.match(name))
-
 
 def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
     mac = resolve_platform(platform) == "macos"
@@ -423,16 +380,15 @@ def match(
     last_scroll: tuple[float, int, int] | None = None,
     now: float | None = None,
     platform: str | None = None,
-    app: str | None = None,
+    browser: bool = False,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
     `last_scroll` is (time, dx, dy) of the last scroll that ran in this
     session; "again" and "a little more" match only within 15 s of it.
     `platform` (session.create; None: the brain's own OS): zoom uses ctrl off macOS.
-    `app` is the app input goes to (the target app, else the frontmost app
-    the client reports; None: unknown). Find, back, forward, reload and new
-    tab match only when it is a known browser (BROWSER_ONLY).
+    `browser`: the client says the app input goes to is a web browser. Find,
+    back, forward, reload and new tab match only then (BROWSER_ONLY).
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
@@ -491,7 +447,7 @@ def match(
         # only this copy: the text that gets typed must stay as it was sent.
         m = _SHORTCUT.match(unicodedata.normalize("NFC", low).lstrip("¡¿").strip())
         if m and m.lastgroup:
-            if m.lastgroup in BROWSER_ONLY and not is_browser(app):
+            if m.lastgroup in BROWSER_ONLY and not browser:
                 # Not here, and not as anything else either: "open the find
                 # bar" must not become `open "find bar"`.
                 return None
@@ -502,7 +458,7 @@ def match(
         return Intent("press", keys=("playpause",))
 
     m = _SEARCH.match(s)
-    if m and is_browser(app):
+    if m and browser:
         query = (_quoted(m.group(1)) or m.group(1)).strip()
         if (
             query

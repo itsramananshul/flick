@@ -243,16 +243,12 @@ public final class ClientSession {
             guard let self, let target = self.config.targetApp else { return nil }
             let bound = self.capturer?.bound
             guard !self.config.isPrivate || bound != nil,
-                  let bundle = AXSearch.app(target: target, bound: bound)?.bundleURL?.standardizedFileURL else { return nil }
-            // Only an app registered for both web schemes, never an arbitrary URL handler.
-            for scheme in ["https", "http"] {
-                guard let sample = URL(string: "\(scheme)://example.com"),
-                      NSWorkspace.shared.urlsForApplications(toOpen: sample).contains(where: { $0.standardizedFileURL == bundle })
-                else { return nil }
-            }
-            return bundle
+                  let app = AXSearch.app(target: target, bound: bound) else { return nil }
+            // Only an app registered as a browser, never an arbitrary URL handler.
+            return Browsers.shared.isBrowser(app.bundleIdentifier) == true ? app.bundleURL?.standardizedFileURL : nil
         }
         executor.targetBrowser = browser
+        DispatchQueue.global(qos: .utility).async { _ = Browsers.shared.isBrowser("warm") }  // the first ask takes a moment
         // Private Drive types only while the app capture is bound to is in front.
         executor.boundTarget = { [weak self] in
             guard let self, self.config.isPrivate else { return nil }
@@ -926,6 +922,10 @@ public final class ClientSession {
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
             frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+        // Whatever app keys go to: with a target app that is the target, also
+        // while another app is in front. Only yes or no leaves the Mac.
+        s.front_is_browser = executor.targetPID(at: nil).flatMap { NSRunningApplication(processIdentifier: $0) }
+            .flatMap { Browsers.shared.isBrowser($0.bundleIdentifier) }
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         if let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {

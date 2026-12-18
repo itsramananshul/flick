@@ -31,15 +31,15 @@ def lines(text, **kw):
 # ---------------------------------------------------------------- the grammar
 @pytest.mark.parametrize("text", ["close tab", "close this tab", "Close the current tab.", "bro close the tab"])
 def test_close_tab_is_one_chord_in_a_browser_only(text):
-    assert lines(text, platform="macos", app="Google Chrome") == ["press cmd+w"]
-    assert lines(text, platform="windows", app="msedge.exe") == ["press control+w"]
-    assert lines(text, platform="macos", app="Notes") is None  # cmd+w closes a note's window there
+    assert lines(text, platform="macos", browser=True) == ["press cmd+w"]
+    assert lines(text, platform="windows", browser=True) == ["press control+w"]
+    assert lines(text, platform="macos") is None  # cmd+w closes a note's window there
     assert lines(text, platform="macos") is None  # the app is not known
 
 
 def test_closing_anything_else_is_the_models():
     for text in ("close the window", "close Safari", "close all tabs", "close the other tabs", "close tab 3"):
-        assert instant.match(text, platform="macos", app="Safari") is None, text
+        assert instant.match(text, platform="macos", browser=True) is None, text
 
 
 @pytest.mark.parametrize(
@@ -58,8 +58,8 @@ def test_closing_anything_else_is_the_models():
     ],
 )
 def test_clipboard_chords(text, mac, other):
-    assert lines(text, platform="macos", app="Notes") == ([f"press {mac}"] if mac else None)
-    assert lines(text, platform="windows", app="notepad") == ([f"press {other}"] if other else None)
+    assert lines(text, platform="macos") == ([f"press {mac}"] if mac else None)
+    assert lines(text, platform="windows") == ([f"press {other}"] if other else None)
 
 
 @pytest.mark.parametrize("text", ["pause", "Pause.", "resume", "play", "pause the video", "pause it", "play/pause"])
@@ -72,7 +72,7 @@ def test_play_and_pause_are_the_media_key_on_the_mac(text):
 
 @pytest.mark.parametrize("text", ["play some jazz", "play the second video", "pause for a second and open notes", "play 2048"])
 def test_playing_something_is_a_task(text):
-    assert instant.match(text, platform="macos", app="Safari") is None
+    assert instant.match(text, platform="macos", browser=True) is None
 
 
 @pytest.mark.parametrize(
@@ -87,14 +87,14 @@ def test_playing_something_is_a_task(text):
     ],
 )
 def test_a_web_search_goes_through_the_address_bar(text, query):
-    assert lines(text, platform="macos", app="Google Chrome") == [
+    assert lines(text, platform="macos", browser=True) == [
         "press cmd+l",
         f'type "{query}"',
         "press del",  # drops a completion to a site visited before: it is a search
         "press return",
     ]
-    assert lines(text, platform="windows", app="chrome.exe")[0] == "press control+l"
-    assert lines(text, platform="windows", app="Roo") == lines(text, platform="windows", app="Google Chrome")
+    assert lines(text, platform="windows", browser=True)[0] == "press control+l"
+    assert lines(text, platform="windows", browser=True) == lines(text, platform="windows", browser=True)
 
 
 @pytest.mark.parametrize(
@@ -109,13 +109,13 @@ def test_a_web_search_goes_through_the_address_bar(text, query):
     ],
 )
 def test_a_search_somewhere_else_or_with_more_steps_is_a_task(text):
-    assert instant.match(text, platform="macos", app="Safari") is None or instant.match(
-        text, platform="macos", app="Safari"
+    assert instant.match(text, platform="macos", browser=True) is None or instant.match(
+        text, platform="macos", browser=True
     ).kind != "search"
 
 
 def test_a_search_needs_a_browser_in_front():
-    assert instant.match("search for mechanical keyboards", platform="macos", app="Notes") is None
+    assert instant.match("search for mechanical keyboards", platform="macos") is None
     assert instant.match("search for mechanical keyboards", platform="macos") is None
 
 
@@ -186,8 +186,8 @@ def test_no_table_no_match():
 
 
 # ----------------------------------------------------------------- the session
-async def run(monkeypatch, text, elements=(), app="Google Chrome", fail=None, script='done "the model did it"\n'):
-    """Say `text` with the whole screen shared and `app` in front; returns
+async def run(monkeypatch, text, elements=(), browser=True, fail=None, script='done "the model did it"\n'):
+    """Say `text` with the whole screen shared and a web browser (or not) in front; returns
     (the lines the client ran, the planner). `fail`: the error the client
     answers the first line with."""
     monkeypatch.setenv("FLICK_FAKE_ANSWERS", json.dumps({"risk": LOW, "step_done": 1.0}))
@@ -198,7 +198,7 @@ async def run(monkeypatch, text, elements=(), app="Google Chrome", fail=None, sc
     async with client(decider="fake", mode="drive", target=None, platform="macos") as (ws, s):
         s.confirmations = False
         s.cfg.provider = "openai-compatible:test"  # a planner that may act on the whole screen
-        s.state["frontmost_app"] = app
+        s.state["front_is_browser"] = browser
         if elements:
             await send(ws, "ax.elements", **payload(*elements))
             await asyncio.sleep(0.05)

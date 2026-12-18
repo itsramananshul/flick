@@ -704,11 +704,9 @@ public final class Executor {
     /// browser (Mail, Notes), so the link goes to the default browser.
     public lazy var activeBrowser: () -> URL? = { [weak self] in
         guard let self, let pid = Apps.frontmost?.processIdentifier, pid != self.ownPID,
-              let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL?.standardizedFileURL,
-              let sample = URL(string: "https://example.com")
+              let app = NSRunningApplication(processIdentifier: pid)
         else { return nil }
-        return NSWorkspace.shared.urlsForApplications(toOpen: sample)
-            .contains(where: { $0.standardizedFileURL == bundle }) ? bundle : nil
+        return Browsers.shared.isBrowser(app.bundleIdentifier) == true ? app.bundleURL?.standardizedFileURL : nil
     }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
 

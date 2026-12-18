@@ -807,15 +807,18 @@ class Session:
     def talk_on(self):
         return "talk.continuous" in self.capabilities
 
+    def in_browser(self):
+        """The client says keys go to a web browser (with a target app: that
+        the target is one). Not said is not a browser."""
+        return self.state.get("front_is_browser") is True
+
     def clause_key(self, clause):
         """What `clause` does when Flick runs it without a model, as a value
         to compare ("Open Safari." and "open safari" are the same), or None."""
         text = talk.bare(self.as_request(clause or ""))
         if not text:
             return None
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
-        intent = instant.match(text, last_scroll=None, now=self.clock.now(), platform=self.platform, app=app)
+        intent = instant.match(text, last_scroll=None, now=self.clock.now(), platform=self.platform, browser=self.in_browser())
         if intent is None:
             return None
         return (intent.kind, " ".join(intent.text.lower().split()), intent.keys, intent.dx, intent.dy, intent.pages)
@@ -1190,9 +1193,7 @@ class Session:
             return False  # nothing heard by an open microphone reaches a model before it is a request
         if link.route(text) is not None or routines.match(self.routines, text):
             return False
-        front = self.state.get("frontmost_app")
-        app = self.target_app or (front if isinstance(front, str) else None)
-        if instant.match(text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app):
+        if instant.match(text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, browser=self.in_browser()):
             return False
         if self.element_intent(text) is not None:
             return False
@@ -1685,6 +1686,7 @@ class Session:
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
+                self.state.pop("front_is_browser", None)
                 self.state.pop("front_window", None)  # the same: absent is unknown
                 # A report without a hold means frames flow. Kept, the old
                 # reason stayed in the client state the planner reads, and
@@ -2020,14 +2022,14 @@ class Session:
         # A task re-activated from the list or sent to a named provider is
         # always planned by the model.
         if routine is None and (key is None or queued) and provider is None:
-            # Browser shortcuts need the app input goes to: the target, else
-            # the app the client reports in front (None when it does not say).
-            front = self.state.get("frontmost_app")
-            app = self.target_app or (front if isinstance(front, str) else None)
             intent = None
             if not planned:
                 intent = instant.match(
-                    text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                    text,
+                    last_scroll=self.last_scroll,
+                    now=self.clock.now(),
+                    platform=self.platform,
+                    browser=self.in_browser(),
                 )
             if (
                 intent is not None
