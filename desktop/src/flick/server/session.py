@@ -2542,7 +2542,7 @@ class Session:
                         else f"not finished ({result.status})"
                     )
                 self.remember(t, outcome, b.worked_on())
-                if result.status == "done" and (PLAYS.match(t.title) or any(c.startswith("media play") for c in b.confirmed)):
+                if result.status == "done" and (PLAYS.match(t.title) or any(c.startswith("media play") for c in getattr(b, "confirmed", ()))):
                     self.playing_for_user = True
                     self.play_step = play_step(b)
                 with suppress(OSError):  # a full disk is no reason to fail a finished task

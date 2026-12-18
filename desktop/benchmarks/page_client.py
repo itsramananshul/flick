@@ -317,9 +317,10 @@ class Client:
                 if e["role"] != "AXTextArea":
                     await self.key(["cmd", "a"])
                 await self.type(json.loads(rest[rest.index('"'):]))
-            else:
+            elif verb != "set":
                 return "bad_command"
-            return None
+            if verb != "set":
+                return None
         if verb == "move":
             if self.button:
                 x0, y0 = self.at

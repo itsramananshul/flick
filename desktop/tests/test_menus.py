@@ -154,6 +154,23 @@ def test_a_lookup_that_matches_nothing_shows_the_apps_own_names():
     assert len(many.names()) < 7000 and "Menu 8: 20 commands" in many.names()
 
 
+def test_an_entry_that_shares_one_word_does_not_hide_the_right_one():
+    """Live: "import media add video" showed only what has "add" in it; the command was Bring In Media."""
+    async def ask():
+        return {"app": "Cutter", "entries": [{"path": ["File", "Bring In Clips…"]}, {"path": ["Clip", "Add Marker"]}, {"path": ["Clip", "Split"]}]}
+
+    async def go():
+        m = Menus(ask)
+        told = await m.lookup("Cutter", "import media add video", "x")
+        assert told.index('menu "Clip > Add Marker"') < told.index("- File: Bring In Clips…")
+        # Once for a request; and not at all when an entry has all the words.
+        assert "Bring In" not in await m.lookup("Cutter", "add sparkle footage", "x")
+        assert "Bring In" in await m.lookup("Cutter", "add footage", "y")
+        assert "Bring In" not in await m.lookup("Cutter", "add marker", "z")
+
+    asyncio.run(go())
+
+
 def test_a_path_the_app_does_not_have_is_answered_with_what_it_has():
     m = Menus(None)
     assert m.instead("Slides", "Format > Crop") is None
