@@ -136,10 +136,18 @@ def test_the_last_click_is_seen_before_done():
 def test_the_same_sentence_as_chat_text_confirms_the_done(reply, calls):
     """Live: asked to look, the model wrote its summary again without `done`,
     and a whole turn went into asking for it as a command."""
-    brain, provider = live(['drag 1 1 9 9\ndone "Saved the form."\n', reply, 'done "ok"\n'], early_done_threshold=None)
+    brain, provider = live(['click 5 5\ndone "Saved the form."\n', reply, 'done "ok"\n'], early_done_threshold=None)
+    brain._unseen = lambda: False
     result = asyncio.run(brain.run("fill it in and save it"))
     assert (result.status, len(provider.calls)) == ("done", calls)
     assert result.summary == ("Saved the form." if calls == 2 else "ok")
+
+
+def test_a_changed_document_needs_more_than_the_same_sentence():
+    """Live: the title was replaced, and "Added a table" was just said again."""
+    brain, provider = live(['drag 1 1 9 9\ndone "Added it."\n', "Added it.\n", 'done "ok"\n'], early_done_threshold=None)
+    result = asyncio.run(brain.run("add a table with three rows"))
+    assert (result.summary, len(provider.calls)) == ("ok", 3)
 
 
 @pytest.mark.parametrize("role", ["AXWebArea", "document", "image", "text", "window", "group", "AXGroup", ""])
@@ -255,3 +263,16 @@ def test_nothing_runs_after_a_line_that_was_refused():
     second = provider.calls[1]["messages"][1].content
     assert "press 1 (ok)" in second and "press 2" not in second and "press return" not in second
     assert "lines after the rejected one did not run either" in second
+
+
+def test_the_look_names_its_two_pictures():
+    brain, provider = live(['drag 1 1 9 9\ndone "Drew it."\n', 'done "ok"\n'], early_done_threshold=None)
+    seen, stream = [], provider.stream
+
+    def watched(messages, *, images=(), **kw):
+        seen.append([f.label for f in images])
+        return stream(messages, images=images, **kw)
+
+    provider.stream = watched
+    asyncio.run(brain.run("draw a line"))
+    assert seen == [[""], ["the screen as it is now", "the screen before your first change"]]

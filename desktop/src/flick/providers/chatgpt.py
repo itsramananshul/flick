@@ -96,12 +96,14 @@ KEEP_PREAMBLE = (
     "You are running inside Flick through the Codex CLI. You have exactly one tool, "
     f"{TOOL_NAME}. Deliver the next command lines by calling {TOOL_NAME} once with all of them. Its answer is the "
     "screen after they ran (a new picture of it, when there is one, comes as a message beside it); then call it again "
-    "with the next lines. Flick closes the task, not you: whenever another screen comes, also after a done, answer it "
-    "with another call, be it only done again. Only the newest screen counts: element numbers and "
+    "with the next lines. Flick closes the task, not you: when another screen comes after a done, your done was not "
+    "taken yet; do what is asked there, with another call. Only the newest screen counts: element numbers and "
     "coordinates from an earlier one are void. Do not write the commands as chat text and do not use any other "
     "tool.\n\n"
 )
 NEW_PICTURE = "The screen as it is now, for your next call."
+# With several, the last one must not pass for the screen as it is now.
+NEW_PICTURES = "The pictures for your next call, each named above it. Act on the screen as it is now, not on the others."
 # A kept thread starts over with the whole screen past these: what the model
 # reads again every turn should not grow without end.
 KEEP_TURNS = 40
@@ -904,7 +906,11 @@ def build_input(
         text = convo[0].content
     else:
         text = "\n\n".join(f"[{m.role}]\n{m.content}" for m in convo)
-    items: list[dict] = [{"type": "image", "url": f.data_url()} for f in images]
+    items: list[dict] = []
+    for n, f in enumerate(images, 1):
+        if len(images) > 1 and f.label:
+            items.append({"type": "text", "text": f"Image {n}, {f.label}:", "text_elements": []})
+        items.append({"type": "image", "url": f.data_url()})
     items.append(
         {"type": "text", "text": text or "Look at the screen and choose the next commands.", "text_elements": []}
     )
@@ -984,7 +990,7 @@ class PlanTask:
         """The turn input without an element list the model already has."""
         out = []
         for item in items:
-            text = item.get("text")
+            text = item.get("text") if item is items[-1] else None  # before it: the pictures' names
             if isinstance(text, str) and (m := _LIST.search(text)):
                 if self.listed == m[0]:
                     item = {**item, "text": text.replace(m[0], _SAME_LIST, 1)}
@@ -1304,19 +1310,21 @@ class ChatGPTProvider:
         if task.pending is None:  # the model closed its turn itself
             turn = await client.request("turn/start", self._turn_params(task.thread_id, items))
             return str(((turn or {}).get("turn") or {}).get("id") or "")
-        pictures = [i for i in items if i["type"] == "image"]
+        *pictures, screen = items  # the pictures with their names, then the text
         if pictures:
             # Codex takes a picture as the user's input, not in a tool answer
             # (there the model got it as text: 22,000 tokens and no picture).
-            said = {"type": "text", "text": NEW_PICTURE, "text_elements": []}
+            # Live: the screen from before the first change came last, under
+            # "the screen as it is now", and the model did its work again.
+            several = sum(i["type"] == "image" for i in pictures) > 1
+            said = {"type": "text", "text": NEW_PICTURES if several else NEW_PICTURE, "text_elements": []}
             await client.request(
                 "turn/steer",
                 {"threadId": task.thread_id, "expectedTurnId": task.turn_id, "input": [*pictures, said]},
                 timeout=5,
             )
         msg, task.pending = task.pending, None
-        told = [{"type": "inputText", "text": i["text"]} for i in items if i["type"] == "text"]
-        await client.reply(msg, {"success": True, "contentItems": told})
+        await client.reply(msg, {"success": True, "contentItems": [{"type": "inputText", "text": screen["text"]}]})
         return task.turn_id
 
     @staticmethod

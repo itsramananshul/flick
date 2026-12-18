@@ -133,6 +133,25 @@ def test_the_next_screen_answers_the_call_and_the_picture_is_steered_in():
     assert "Turn 3 of 9" in answers[1][0]["text"]
 
 
+def test_several_pictures_are_named_one_by_one():
+    """Live: [now, before the first change] were followed by "the screen as it
+    is now": the model took the old one for it and did its work again."""
+    from dataclasses import replace
+
+    now, old = replace(FRAME, label="the screen as it is now"), replace(FRAME, label="the screen before your first change")
+
+    async def steps(task, read):
+        await read(screen(1))
+        assert await read(screen(2), [now, old]) == ['done "ok"\n']
+
+    sent, _ = play([["press #1"], ['done "ok"']], steps)
+    said = [i.get("text", "picture") for i in next(m for m in sent if m.get("method") == "turn/steer")["params"]["input"]]
+    assert said[:4] == ["Image 1, the screen as it is now:", "picture", "Image 2, the screen before your first change:", "picture"]
+    assert said[4:] == [chatgpt.NEW_PICTURES] and "now, not" in said[4]
+    answer = next(m["result"]["contentItems"] for m in sent if "result" in m)
+    assert len(answer) == 1 and "Turn 2 of 9" in answer[0]["text"] and "same list" in answer[0]["text"]
+
+
 def test_a_stopped_step_starts_over_with_the_whole_screen():
     async def steps(task, read):
         await read(screen(1))

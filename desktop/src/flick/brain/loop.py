@@ -2456,6 +2456,16 @@ class Brain:
         # along only when the turn needs it (`_picture`), as a lighter copy.
         shots = [lighter(f) for f in frames] if table is not None and table.rich else list(frames)
         images = (shots if picture else []) + self.extra_images + ([lighter(before)] if before is not None else [])
+        if len(images) > 1:
+            # Named one by one: in a turn that stays open "image 1" is not enough.
+            now = len(shots) - 1 if picture else -1
+            for i, image in enumerate(images):
+                if before is not None and i == len(images) - 1:
+                    images[i] = replace(image, label="the screen before your first change")
+                elif i < now:
+                    images[i] = replace(image, label=image.label or "an earlier screen")
+                elif i == now:
+                    images[i] = replace(image, label=f"the screen as it is now{f' ({image.label})' if image.label else ''}")
         self.extra_images = []
         prompt = system_prompt(
             self.space,
@@ -3717,7 +3727,6 @@ class Brain:
                     self.print("done not taken yet: the result is compared with the screen before it")
                     self._log("done_look", turn=turn)
                     self.feedback.append(FINAL_LOOK)
-                    self._looked_for = "" if unsure else summary
                     if self._after_repeat(changes0, result):
                         break
                     self._want_picture = True
