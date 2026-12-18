@@ -496,8 +496,28 @@ What these runs found, now fixed:
    too, and the move count starts again after a click on a control, so
    swallowed arrows are not counted as moves.
 
-Not checked: a spoken command. The Mac app has no test-audio input
-(`FLICK_TEST_AUDIO` exists only in the Windows client).
+### Spoken, through the real speech path
+
+`FLICK_TEST_AUDIO=<file>` now feeds a recording to the Mac app in place of
+the microphone (push to talk lets go when it ends). Each command below was
+made with `say`, converted to a 16 kHz mono WAV, and heard by the local
+Parakeet v3 model (English) in the real dev build, throwaway Chrome, the
+ChatGPT planner, Full access, push to talk. Times count from letting go.
+
+| Said | Heard | First action | Result |
+|---|---|---|---|
+| "open wikipedia dot org" | OpenWikipedia.org | 2.3 s | done, 1 turn |
+| "search for mechanical keyboards" | Search for mechanical keyboards. | 2.5 s | done, 1 turn, opened Wikipedia's search |
+| "scroll down" | Scroll down. | 0.2 s | done, no model turn |
+| "what's on my screen" | What's on my screen? | 4.1 s | the answer card described the page |
+| "hi" | Hi | 2.7 s | "Hi! How can I help?" |
+
+Found, now fixed: the first "what's on my screen" answered nothing. The
+model quoted the page's title inside its answer (`answer "... "Keyboard
+technology" article ..."`), the line was refused and only `done` ran. An
+answer that ends on its closing quote, with the quotes inside in pairs, is
+now taken whole. The Rust line parser does not have this yet, and the
+parity fixture has no case for it.
 
 ## Open
 

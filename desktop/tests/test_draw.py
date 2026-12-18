@@ -80,6 +80,25 @@ def test_every_shape_parses_to_a_canonical_line():
     assert cmd('card 30 30 "Line one\\nLine two"').args["text"] == "Line one\nLine two"
 
 
+def test_an_answer_may_quote_a_title_inside_its_text():
+    # Live, "what's on my screen" came back with a page title in straight
+    # quotes; the line was refused and the user heard no answer.
+    line = 'answer "Chrome is showing Wikipedia\'s "Keyboard technology" article. Tabs: "Wikipedia"."'
+    p = cmd(line)
+    assert isinstance(p, Command) and p.verb == "answer", p
+    assert p.args["text"] == 'Chrome is showing Wikipedia\'s "Keyboard technology" article. Tabs: "Wikipedia".'
+    again = cmd(p.raw)
+    assert (again.verb, again.args) == (p.verb, p.args)
+    assert cmd('answer 10 20 "the "Send" button"').args == {"x": 10, "y": 20, "text": 'the "Send" button'}
+    t = table(FIELD, SEARCH)
+    assert parse_line('answer #1 "the "Search" field"', elements=t).args["text"] == 'the "Search" field'
+    # What was refused before stays refused: no closing quote, or options after the text.
+    assert isinstance(cmd('answer "the "Send" button'), Rejected)
+    assert isinstance(cmd('answer "a "b" c" frobnicate'), Rejected)
+    # Prose is still prose.
+    assert cmd('Answer "a "b" c"') is None
+
+
 def test_element_shapes_need_the_turn_table():
     t = table(FIELD, SEARCH, dict(SEND, enabled=False))
     box = parse_line('box #2 "Search" color=#ff3b30cc', elements=t)

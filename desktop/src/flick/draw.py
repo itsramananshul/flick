@@ -292,6 +292,43 @@ def parse(verb: str, verb_word: str, rest: str, raw: str, index: int, in_bounds,
     """
     from .commands import Rejected
 
+    p = _parse(verb, verb_word, rest, raw, index, in_bounds, size, elements, command_cls)
+    if verb == "answer" and isinstance(p, Rejected):
+        # `answer "It shows the "Keyboard" article"`: the model quoted a title
+        # inside its answer. The text runs to the line's last quote.
+        joined = _inner_quotes_escaped(rest)
+        if joined != rest:
+            q = _parse(verb, verb_word, joined, raw, index, in_bounds, size, elements, command_cls)
+            if not isinstance(q, Rejected) and q is not None:
+                return q
+    return p
+
+
+def _inner_quotes_escaped(rest: str) -> str:
+    """`"a "b" c"` -> `"a \\"b\\" c"` when the line ends on the quote that
+    closes the text and the quotes inside come in pairs; anything else unchanged."""
+    s = rest.rstrip()
+    first = s.find('"')
+    if first < 0 or len(s) - 1 <= first or s[-1] != '"':
+        return rest
+    body, out, i, inside = s[first + 1 : -1], [], 0, 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            out.append(body[i : i + 2])
+            i += 2
+            continue
+        inside += ch == '"'
+        out.append('\\"' if ch == '"' else ch)
+        i += 1
+    if inside == 0 or inside % 2:
+        return rest
+    return s[:first] + '"' + "".join(out) + '"'
+
+
+def _parse(verb: str, verb_word: str, rest: str, raw: str, index: int, in_bounds, size, elements, command_cls):
+    from .commands import Rejected
+
     prose_ok = verb_word[:1].isupper()
 
     def bad(reason: str):
