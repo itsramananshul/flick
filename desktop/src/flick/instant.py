@@ -168,6 +168,31 @@ def plain(text: str) -> str:
         s = rest[:-1].rstrip() if rest.endswith(",") else rest
 
 
+# A greeting or a thank-you alone is answered at once: there is nothing to
+# look at or plan. Anything after it ("hi, open Safari", "hey what's this")
+# is a request and goes on as one.
+_NAME = r"(?:\s+(?:there|flick|buddy|mate|man|bro|dude))?"
+_SMALL_TALK = (
+    (re.compile(rf"^(?:hi+|hello+|hey+|hiya|howdy|yo|sup|hola|namaste|good\s+(?:morning|afternoon|evening)){_NAME}$", re.I),
+     "Hi! How can I help?"),
+    (re.compile(rf"^(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+are\s+you\s+doing)(?:\s+today)?{_NAME}$", re.I),
+     "Doing well. What can I do for you?"),
+    (re.compile(rf"^(?:thanks|thank\s+you|thanks\s+a\s+lot|thank\s+you\s+so\s+much|thank\s+you\s+very\s+much|cheers){_NAME}$", re.I),
+     "You're welcome."),
+)  # fmt: skip
+
+
+def small_talk(text: str) -> str | None:
+    """The reply to a greeting or a thank-you said alone, else None."""
+    s = " ".join((text or "").replace("’", "'").replace(",", " ").split()).rstrip(" .!?")
+    if not s or len(s) > 40:
+        return None
+    for pattern, reply in _SMALL_TALK:
+        if pattern.match(s):
+            return reply
+    return None
+
+
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
@@ -327,8 +352,8 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | scroll_on | press | click | type | repeat | search | element
-    text: str = ""  # open: the name; type: the text; search: the query; element: the whole command line
+    kind: str  # open | scroll | scroll_on | press | click | type | repeat | search | element | say
+    text: str = ""  # open: the name; type: the text; search: the query; element: the whole command line; say: the reply
     keys: tuple[str, ...] = ()
     dx: int = 0
     dy: int = 0
@@ -367,6 +392,8 @@ def match(
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
+    if reply := small_talk(text):
+        return Intent("say", text=reply)
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
     request = _POLITE.sub("", plain(text))
@@ -654,6 +681,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"press {intent.keys[0]}+l", "type " + quote(intent.text), "press del", "press return"]
     if k == "element":
         return [intent.text]
+    if k == "say":
+        return ["say " + quote(intent.text)]
     if k == "open":
         if error := link_error(intent.text):
             raise InstantError(error)

@@ -22,6 +22,7 @@ from ..audio import local_speech
 from ..audio.correct import correct as correct_names
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
+from ..audio.spoken import spoken
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import (
     HeldSpeech,
@@ -730,7 +731,8 @@ class Session:
         out, a misheard app or site name ("open sofari") as the name meant."""
         text = clean_transcript(heard)
         if text and not instant.verbatim(text):
-            text = correct_names(text, self.app_names())
+            # "OpenWikipedia.org", "wikipedia dot org": as it would be typed.
+            text = correct_names(spoken(text), self.app_names())
         return text
 
     def may_plan_early(self, text):
