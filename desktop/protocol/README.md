@@ -1,7 +1,7 @@
 # Flick protocol
 
-`flick-protocol.v1.json` is the client-brain wire contract as JSON Schema
-(draft 2020-12). One WebSocket per session at `ws://127.0.0.1:8765/v1/session`.
+`flick-protocol.v1.json` defines the messages between an app and the brain, as
+JSON Schema (draft 2020-12). One WebSocket per session at `ws://127.0.0.1:8765/v1/session`.
 Each text frame is one JSON envelope `{type, id, session, ts, data}` and
 validates against the schema; binary frames carry media with a 13-byte header
 (`x-media`).
@@ -13,11 +13,12 @@ validates against the schema; binary frames carry media with a 13-byte header
 - One `$defs` entry per payload, with `x-events` (the event names that use it),
   `x-direction` (`client-to-brain` or `brain-to-client`), `x-swift` (the
   Swift type) and `examples`.
-- `x-media`, `x-modes` (`dry-run` is the default), `x-capabilities`,
-  `x-client-errors` and `x-observed-via`: the enumerations clients share.
+- `x-media`, `x-modes`, `x-capabilities`, `x-client-errors` and
+  `x-observed-via`: the lists of names clients share. A client says which
+  capabilities it has in `session.create`.
 - `x-draw`: drawing on screen (shapes, ink, the answer card): the lines, options,
-  limits and user controls. The macOS client implements it; Windows and Linux
-  are marked TODO there and do not send the `draw` capability yet.
+  limits and user controls. Only the Mac client implements it. Windows and
+  Linux don't send the `draw` capability.
 
 Unknown fields are rejected (`additionalProperties: false`), so a field added
 on one side and not here fails the tests.
@@ -43,7 +44,8 @@ on one side and not here fails the tests.
 
 ## Rules every client keeps
 
-- Dry-run is the default mode: plan every event, post nothing.
+- A session is `dry-run` unless the client asks for another mode: plan every
+  event, post nothing. The Mac and Windows apps ask for `drive`.
 - Guide mode never acts: the client itself refuses every input-posting line
   (click, press, type, element lines) in a guide session, whatever the brain sends.
 - `session.create.platform` (`macos`, `windows`, `linux`; absent: the brain
@@ -52,10 +54,13 @@ on one side and not here fails the tests.
 - Full-screen capture is the default; Private mode binds to one app instance
   (pid plus start time) and fails closed (no window, no frame; a foreign frame
   or a reused pid stops capture for good).
-- Accessibility reads only the bound target. Secure text fields and everything
-  under them are never read or listed. Another app's name never goes to the
-  brain (`client.state.frontmost_app` is the target's name or null).
-- Esc twice stops everything (`computer.input.nack` with scope `escape`). A client
+- With the whole screen shared, Accessibility reads the app in front, its menu
+  bar and the Dock or taskbar. In Private mode it reads only the bound app, and
+  no other app's name goes to the brain (`client.state.frontmost_app` is the
+  bound app's name or null). Linux reads controls only in Private mode.
+- Password fields and everything under them are never read or listed.
+- Esc twice stops everything (`computer.input.nack` with scope `escape`). The
+  client handles it without waiting for the brain. A client
   that draws clears its drawings on one Esc and says so (`draw.event` cleared).
 - Drawings never post input and are never drawn over a password field.
 - A client without UI denies every `confirm.request`.
