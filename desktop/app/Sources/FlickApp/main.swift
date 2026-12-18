@@ -110,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // or without a key is offered the ChatGPT plan without opening Settings.
         if state.modelOffer != nil { state.checkChatGPTPlan() }
         if !state.onboarded { show("onboarding") } else { state.connect() }
-        Updater.shared.flickIdle = { [weak self] in self?.state.quiet ?? true }
+        Updater.shared.busy = { [weak self] in self?.state.busy }
+        Updater.shared.stopTask = { [weak self] in self?.state.stopForRestart() }
         Updater.shared.start()
         // Tests only, with settings of their own: a window to start with ("settings").
         if AppState.store !== UserDefaults.standard, let name = ProcessInfo.processInfo.environment["FLICK_SHOW_WINDOW"] {
@@ -226,8 +227,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        Quitting.step = "closing the session"
         state.session?.close()
+        Quitting.step = "stopping the brain"
         state.brain.stop()  // only stops a brain this app started
+        Quitting.step = "putting back the apps' accessibility settings"
         SecureFieldMask.restoreManualAccessibility()  // Electron apps and browsers go back as they were
     }
 

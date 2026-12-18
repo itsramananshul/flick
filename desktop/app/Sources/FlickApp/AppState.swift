@@ -83,6 +83,21 @@ enum TaskBook {
         }
     }
 
+    /// A task of a session that is over (Flick quit, crashed or was updated
+    /// mid-task, or the brain went away) never gets its end from a brain:
+    /// it ended there. Left "active", it would count as running for good.
+    static func endingUnfinished(_ tasks: [TaskRecord]) -> [TaskRecord] {
+        tasks.map { t in
+            guard t.state == "active" || t.state == "queued" else { return t }
+            var t = t
+            t.state = "stopped"
+            t.ended = t.ended ?? t.started
+            t.notes.append(cutOff)
+            return t
+        }
+    }
+    static let cutOff = "Cut off: Flick or its brain stopped."
+
     /// The active task of this session (never a stale record from history).
     static func activeIndex(session: String?, in tasks: [TaskRecord]) -> Int? {
         let prefix = run(session: session, task: "")
@@ -482,7 +497,7 @@ final class AppState: ObservableObject {
         voiceName = d.string(forKey: "voiceName") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
-        tasks = HistoryStore.load()
+        tasks = TaskBook.endingUnfinished(HistoryStore.load())
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
@@ -672,10 +687,48 @@ final class AppState: ObservableObject {
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }
-    /// Nothing running, queued, heard or said: an update may restart Flick now.
-    var quiet: Bool {
-        !tasks.contains { $0.state == "active" || $0.state == "queued" } && !hearing && !flickSpeaking()
-            && ![.thinking, .working, .waiting].contains(label)
+    /// A task the brain is working on, or has waiting.
+    var taskRunning: Bool { tasks.contains { $0.state == "active" || $0.state == "queued" } }
+
+    /// Why an update waits before it restarts Flick by itself; nil: nothing
+    /// runs, is heard or said. A label the brain never took back ("Thinking"
+    /// with no task) counts for `labelAlone` seconds and is cleared then.
+    var busy: Updater.Busy? {
+        if taskRunning { return .task }
+        if microphoneOpen && (hearing || listening) { return .other("the user is speaking") }
+        if flickSpeaking() { return .other("Flick is speaking") }
+        guard [.thinking, .working, .waiting].contains(label) else { return nil }
+        if audioClock() - labelSince < Self.labelAlone { return .other("the brain says \"\(label.word)\"") }
+        AppLog.write("cleared the label \"\(label.word)\": no task ran for \(Int(Self.labelAlone)) s")
+        forgetBusyLabel()
+        return nil
+    }
+    static let labelAlone: TimeInterval = 60
+    private var labelSince: TimeInterval = 0
+
+    /// Nothing says "Thinking", "Working" or "Waiting for you" any more.
+    private func forgetBusyLabel() {
+        label = .idle
+        // A recording kept for the next connection still shows that it waits.
+        guard !endWhenConnected, [.thinking, .working, .waiting].contains(overlay.model.state) else { return }
+        overlay.model.set(state: .idle)
+    }
+
+    /// The session is over, however it ended: its tasks are too, and a new
+    /// one starts at rest without saying so (a brain announces only changes).
+    private func sessionEnded() {
+        forgetBusyLabel()
+        guard taskRunning else { return }
+        tasks = TaskBook.endingUnfinished(tasks)
+        HistoryStore.save(tasks, session: brainSession)
+    }
+
+    /// "Stop task and restart": the task stops as with Esc, which releases
+    /// every key and button Flick holds, and its record is closed.
+    func stopForRestart() {
+        AppLog.write("update: stopping the running task for the restart")
+        stop()
+        sessionEnded()
     }
     var recent: [TaskRecord] { Array(tasks.filter { $0.state != "active" }.prefix(3)) }
 
@@ -691,6 +744,7 @@ final class AppState: ObservableObject {
         connectionAttempt = attempt
         session?.close()
         session = nil
+        sessionEnded()
         brainReportsVoiceLocal = nil  // the next brain says for itself
         // Nothing is captured or sent before the user accepted the disclosure.
         guard disclosureAccepted else {
@@ -894,6 +948,7 @@ final class AppState: ObservableObject {
             // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
+            self.sessionEnded()
             // The lost connection is the news; a recording not sent yet waits for the next one.
             if !self.endWhenConnected { self.stopWaitingForWords() }
             self.failPending(why)
@@ -911,7 +966,11 @@ final class AppState: ObservableObject {
             if !ack { self?.showAnswer(text) }
             self?.showReply(text, ack: ack)
         }
-        s.events.label = { [weak self] l in self?.label = FlickState(label: l.label) }
+        s.events.label = { [weak self] l in
+            guard let self else { return }
+            self.label = FlickState(label: l.label)
+            self.labelSince = self.audioClock()
+        }
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self?.microphoneOpen ?? false }
@@ -1933,7 +1992,8 @@ extension Step {
 
 enum HistoryStore {
     /// Off for `--self-test`: its dry run never reads or joins the user's history.
-    static var enabled = true
+    /// Only the app has a history: a test never reads or writes the user's.
+    static var enabled = Bundle.main.bundleIdentifier == "dev.flick.desktop"
     static var url: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Flick")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

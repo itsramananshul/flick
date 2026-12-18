@@ -79,7 +79,7 @@ struct SettingsView: View {
                     case .shortcuts: shortcuts
                     case .voice: voice
                     case .link: LinkSettingsPage(link: LinkModel.shared)
-                    case .updates: UpdatesPage(updater: Updater.shared)
+                    case .updates: UpdatesPage(updater: Updater.shared, taskRunning: state.taskRunning)
                     case .about: about
                     }
                 }

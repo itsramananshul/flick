@@ -31,10 +31,31 @@ final class Updater: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var lastChecked: Date?
     /// Install a checked update by itself, restarting only while idle.
-    @Published var automatic: Bool { didSet { UserDefaults.standard.set(automatic, forKey: "autoUpdate") } }
+    @Published var automatic: Bool { didSet { defaults.set(automatic, forKey: "autoUpdate") } }
 
-    /// True when no task runs and Flick isn't hearing or speaking; AppState sets it.
-    var flickIdle: () -> Bool = { true }
+    /// What keeps an automatic restart waiting.
+    enum Busy: Equatable {
+        /// A task really runs: waited for as long as it takes.
+        case task
+        /// Anything else is over within `stuckAfter`, or stuck.
+        case other(String)
+        var reason: String { if case let .other(why) = self { return why } else { return "a task is running" } }
+    }
+    /// What Flick is doing, nil when nothing; AppState sets it.
+    var busy: () -> Busy? = { nil }
+    /// Stops the running task and releases every key and button; AppState sets it.
+    var stopTask: () -> Void = {}
+    static let stuckAfter: TimeInterval = 600
+    private var otherSince: TimeInterval?
+    private var waitLogged: String?
+    // Replaced in tests.
+    var log: (String) -> Void = { AppLog.write("update: \($0)") }
+    var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var userIdle: () -> TimeInterval = {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+    }
+    var handOver: (URL, URL, URL) throws -> Void = { try Updater.handOver(staging: $0, current: $1, new: $2) }
+    var quit: () -> Void = { Quitting.now() }
     /// How long the user must have left the keyboard and pointer alone before
     /// an automatic restart.
     static let userIdleBeforeRestart: TimeInterval = 120
@@ -42,7 +63,10 @@ final class Updater: ObservableObject {
     let current: String
     let appURL: URL
     private var offer: (version: String, app: GitHubRelease.Asset, sums: GitHubRelease.Asset)?
-    private var staged: (version: String, app: URL)?
+    var staged: (version: String, app: URL)?
+    /// Why the last update was rolled back.
+    @Published private(set) var lastFailure: String?
+    let defaults: UserDefaults
     private var timer: Timer?
     private var idleTimer: Timer?
     private var working = false
@@ -50,16 +74,27 @@ final class Updater: ObservableObject {
     /// The release to compare with: GitHub's latest, or a test's own feed.
     let feed: URL
 
-    init(bundle: Bundle = .main, feed: URL = Updates.latestURL, automatic: Bool? = nil) {
+    init(bundle: Bundle = .main, feed: URL? = nil, automatic: Bool? = nil, app: URL? = nil, defaults: UserDefaults = .standard) {
         current = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? Flick.version
-        appURL = bundle.bundleURL
-        self.feed = feed
-        self.automatic = automatic ?? UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
+        appURL = app ?? bundle.bundleURL
+        self.defaults = defaults
+        // FLICK_UPDATE_FEED: a test's own release, only for a copy built in the repository.
+        let test = Install.isDevelopmentBuild(bundle.bundleURL)
+            ? ProcessInfo.processInfo.environment["FLICK_UPDATE_FEED"].flatMap(URL.init(string:)) : nil
+        self.feed = feed ?? test ?? Updates.latestURL
+        self.automatic = automatic ?? defaults.object(forKey: "autoUpdate") as? Bool ?? true
     }
 
     /// Checks 5 s after launch, then every 6 hours.
     func start() {
         guard timer == nil else { return }
+        // A helper that had to put this version back: say so, and leave that
+        // version to the user's click instead of trying it again and again.
+        if let why = try? String(contentsOf: stagingDir.appendingPathComponent("swap.sh.failed"), encoding: .utf8), !why.isEmpty {
+            lastFailure = "The last update didn't work: \(why)."
+            log("the last update failed: \(why)")
+            defaults.set(defaults.string(forKey: "updateTried"), forKey: "updateFailed")
+        }
         // What the last update left beside the app (its helper and an empty folder).
         try? FileManager.default.removeItem(at: stagingDir)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in Task { await self?.check() } }
@@ -77,7 +112,7 @@ final class Updater: ObservableObject {
         case let .available(v): return "Version \(v) is available"
         case let .downloading(v): return "Downloading version \(v)…"
         case let .ready(v): return "Version \(v) is ready; Flick restarts when you're away"
-        case let .installing(v): return "Installing version \(v)…"
+        case let .installing(v): return "Restarting into version \(v)…"
         case let .failed(why): return why
         }
     }
@@ -106,7 +141,7 @@ final class Updater: ObservableObject {
             case let .available(v, app, sums):
                 offer = (v, app, sums)
                 phase = .available(v)
-                if automatic { await install(now: false) }
+                if automatic, v != defaults.string(forKey: "updateFailed") { await install(now: false) }
             }
         } catch {
             lastChecked = Date()
@@ -114,39 +149,73 @@ final class Updater: ObservableObject {
         }
     }
 
-    /// Install: download and check now; restart at once when `now` (the button)
-    /// and no task runs, else when Flick and the user are idle.
+    /// Install: download and check, then restart. `now` (the buttons) always
+    /// restarts, stopping a running task first; by itself Flick waits until
+    /// it and the user are idle.
     func install(now: Bool) async {
+        if now { wantsNow = true }  // a click during the automatic download counts
         guard !working else { return }
+        if let s = staged, !FileManager.default.fileExists(atPath: s.app.path) { staged = nil }  // removed meanwhile
         if staged == nil {
-            guard let offer else { return }
+            guard let offer else {
+                wantsNow = false
+                if now { phase = .failed("The downloaded update is gone. Check again.") }
+                return
+            }
             working = true
             defer { working = false }
             phase = .downloading(offer.version)
             do {
                 staged = (offer.version, try await download(offer))
             } catch {
+                wantsNow = false
                 phase = .failed("Update not installed: \(Self.describe(error))")
                 return
             }
         }
         guard let staged else { return }
+        if wantsNow {
+            wantsNow = false
+            restart(into: staged.app, version: staged.version, why: "the user clicked")
+            return
+        }
         phase = .ready(staged.version)
-        if now && flickIdle() { restart(into: staged.app, version: staged.version); return }
         waitForIdle()
     }
+    private var wantsNow = false
+    /// A checked download is there: a failed restart can be tried again.
+    var canRestart: Bool { staged != nil }
 
     private func waitForIdle() {
         idleTimer?.invalidate()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let staged = self.staged else { return }
-                let away = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-                guard self.flickIdle(), away >= Self.userIdleBeforeRestart else { return }
-                self.idleTimer?.invalidate()
-                self.restart(into: staged.app, version: staged.version)
-            }
+            Task { @MainActor in self?.restartIfIdle() }
         }
+    }
+
+    /// One look at whether the automatic restart can happen; says why not,
+    /// once per reason.
+    func restartIfIdle() {
+        guard let staged, case .ready = phase else { return }
+        var waits: String?
+        switch busy() {
+        case .task?:
+            otherSince = nil
+            waits = Busy.task.reason
+        case .other(let why)?:
+            let since = otherSince ?? now()
+            otherSince = since
+            if now() - since < Self.stuckAfter { waits = why } else { log("\(why) for \(Int(Self.stuckAfter / 60)) minutes: taken as stuck") }
+        case nil: otherSince = nil
+        }
+        if waits == nil, userIdle() < Self.userIdleBeforeRestart { waits = "the Mac is in use" }
+        if let waits {
+            if waits != waitLogged { log("version \(staged.version) is ready and waits: \(waits)") }
+            waitLogged = waits
+            return
+        }
+        idleTimer?.invalidate()
+        restart(into: staged.app, version: staged.version, why: "nothing runs and the user is away")
     }
 
     /// Where a download unpacks: beside the app, so the swap is a rename on one volume.
@@ -181,17 +250,27 @@ final class Updater: ObservableObject {
 
     /// Starts the detached helper, then quits; the helper waits for this
     /// process to exit before it touches the app.
-    private func restart(into app: URL, version: String) {
-        phase = .installing(version)
-        do {
-            try Self.handOver(staging: stagingDir, current: appURL, new: app)
-        } catch {
-            phase = .failed("Update not installed: \(Self.describe(error))")
-            return
+    private func restart(into app: URL, version: String, why: String) {
+        guard !restarting else { return }
+        restarting = true
+        phase = .installing(version)  // "Restarting…", before anything that takes time
+        log("restarting into \(version): \(why)")
+        defaults.set(version, forKey: "updateTried")
+        DispatchQueue.main.async { [self] in
+            if busy() == .task { stopTask() }
+            do {
+                try handOver(stagingDir, appURL, app)
+            } catch {
+                restarting = false
+                log("the restart failed: \(Self.describe(error))")
+                phase = .failed("Flick couldn't restart into version \(version): \(Self.describe(error))")
+                return
+            }
+            // A moment for the window to show it, and for the brain to hear of the stop.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [self] in quit() }
         }
-        NSLog("update: restarting into \(version)")
-        NSApp.terminate(nil)
     }
+    private var restarting = false
 
     /// Writes the swap helper into `staging` and starts it detached: once
     /// this process exits it puts `new` in place of `current` (keeping the old
@@ -208,7 +287,12 @@ final class Updater: ObservableObject {
         var args = [String(getpid()), current.path, new.path, backup.path, log.path]
         if let origin { args += ["8", origin.path] }
         // `sh -c '... &'` exits at once, so the helper belongs to launchd, not to Flick.
+        let started = staging.appendingPathComponent("swap.sh.started")
+        try? FileManager.default.removeItem(at: started)
         try run("/bin/sh", ["-c", "nohup /bin/sh \"$0\" \"$@\" >/dev/null 2>&1 &", script.path] + args)
+        // Flick quits only for a helper that runs.
+        for _ in 0..<60 where !FileManager.default.fileExists(atPath: started.path) { usleep(50_000) }
+        guard FileManager.default.fileExists(atPath: started.path) else { throw UpdateError("the update helper did not start") }
     }
 
     // MARK: - checks
@@ -275,9 +359,34 @@ struct UpdateError: Error {
     init(_ message: String) { self.message = message }
 }
 
+/// Quitting for an update must end: the helper waits for this process.
+enum Quitting {
+    /// What the quit is doing, for the log line when it takes too long.
+    nonisolated(unsafe) static var step = "asking the app to quit"
+    static let patience: TimeInterval = 6
+
+    /// Quits. After `patience` seconds (a dialog that refuses to close, a
+    /// brain or an app that does not answer) it says what held it and ends
+    /// the process; SIGTERM releases every key and button first.
+    @MainActor static func now() {
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + patience) {
+            AppLog.write("update: Flick was still \(step) after \(Int(patience)) s; ended")
+            kill(getpid(), SIGTERM)
+            sleep(2)
+            kill(getpid(), SIGKILL)
+        }
+        // AppKit refuses to quit while a sheet or an alert is up.
+        for w in NSApp.windows { if let sheet = w.attachedSheet { w.endSheet(sheet) } }
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        NSApp.terminate(nil)
+    }
+}
+
 /// Settings > Updates.
 struct UpdatesPage: View {
     @ObservedObject var updater: Updater
+    /// A task runs now: the buttons say that they stop it.
+    var taskRunning = false
 
     var body: some View {
         Form {
@@ -285,9 +394,11 @@ struct UpdatesPage: View {
                 LabeledContent {
                     switch updater.phase {
                     case .available:
-                        Button("Install") { Task { await updater.install(now: true) } }
+                        Button(taskRunning ? "Stop task and install" : "Install") { Task { await updater.install(now: true) } }
                     case .ready:
-                        Button("Restart now") { Task { await updater.install(now: true) } }
+                        restartButton
+                    case .failed where updater.canRestart:
+                        restartButton
                     case .checking, .downloading, .installing:
                         ProgressView().controlSize(.small)
                     default:
@@ -318,10 +429,14 @@ struct UpdatesPage: View {
         }
     }
 
+    private var restartButton: some View {
+        Button(taskRunning ? "Stop task and restart" : "Restart now") { Task { await updater.install(now: true) } }
+    }
+
     private var isProblem: Bool { if case .failed = updater.phase { return true } else { return false } }
 
     private var detail: String {
-        let version = "This is version \(updater.current)."
+        let version = [updater.lastFailure, "This is version \(updater.current)."].compactMap { $0 }.joined(separator: " ")
         guard let at = updater.lastChecked else { return version }
         let f = DateFormatter()
         f.dateStyle = .none
@@ -381,6 +496,7 @@ enum UpdateRun {
             }
             // Restarts at once: the helper starts and this process quits.
             await updater.install(now: true)
+            try? await Task.sleep(for: .seconds(10))  // quits before this is over
             print(updater.statusLine)
             exit(1)
         }
