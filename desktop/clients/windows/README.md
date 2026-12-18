@@ -75,7 +75,7 @@ make test-clients      # adds runs against the real brain with a scripted model
 
 The app asks GitHub for the latest release 5 seconds after it starts, about every hour, after the PC wakes, when you open **Settings > Updates** and when you press **Check now**.
 
-A new version is downloaded in the background, at most 1 MB a second, and checked against `SHA256SUMS.txt`. Flick then restarts into it when all of this is true:
+A new version is downloaded in the background, at most 1 MB a second, and checked against `SHA256SUMS.txt`. On a metered network Flick only shows the version and waits for **Install**. Flick then restarts into it when all of this is true:
 
 - No task is running or waiting, and nothing is being typed into Flick.
 - The microphone hears nothing. Sound that goes on for 10 minutes no longer counts.

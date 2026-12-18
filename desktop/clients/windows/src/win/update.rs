@@ -230,6 +230,16 @@ pub fn hand_off(f: &Folders) -> Result<(), String> {
         .map_err(|e| format!("could not start the update: {e}"))
 }
 
+/// Windows counts what this network carries (a phone's hotspot, a plan with a
+/// limit), or does not say that it is free.
+pub fn metered() -> bool {
+    use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+    let cost = NetworkInformation::GetInternetConnectionProfile()
+        .and_then(|p| p.GetConnectionCost())
+        .and_then(|c| c.NetworkCostType());
+    cost != Ok(NetworkCostType::Unrestricted)
+}
+
 /// A version is unpacked beside the root, ready to be swapped in.
 pub fn is_staged(f: &Folders) -> bool {
     f.staged.join(APP_EXE).is_file() && f.staged.join(UPDATER_EXE).is_file()

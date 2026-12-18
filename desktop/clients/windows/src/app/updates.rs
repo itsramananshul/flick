@@ -59,6 +59,8 @@ struct Shared {
     now: bool,
     /// This version did not start the last time: only a click installs it.
     failed: Option<Version>,
+    /// It was not downloaded because the network is metered.
+    metered: bool,
 }
 
 enum Ask {
@@ -110,6 +112,7 @@ impl Updates {
             auto: false,
             now: false,
             failed: None,
+            metered: false,
         };
         Self {
             shared: Arc::new(Mutex::new(shared)),
@@ -176,6 +179,12 @@ impl Updates {
     /// A version that did not start the last time.
     pub fn failed(&self) -> Option<Version> {
         self.lock().failed
+    }
+
+    /// An update waits because the network is metered.
+    pub fn metered(&self) -> bool {
+        let s = self.lock();
+        s.auto && s.metered
     }
 
     /// A version waits to be started: which, and whether the user asked for
@@ -364,8 +373,9 @@ fn fetch(shared: &Mutex<Shared>, found: &Found, v: Version, gently: bool) -> boo
     }
 }
 
-/// With automatic updates, a version that was found is downloaded at once.
-fn fetch_by_itself(shared: &Mutex<Shared>) {
+/// With automatic updates, a version that was found is downloaded at once,
+/// except over a metered network: the next check looks again.
+fn fetch_by_itself(shared: &Mutex<Shared>, metered: impl Fn() -> bool) {
     let (found, v) = {
         let s = shared.lock().unwrap_or_else(|e| e.into_inner());
         match (&s.state, &s.found) {
@@ -373,6 +383,15 @@ fn fetch_by_itself(shared: &Mutex<Shared>) {
             _ => return,
         }
     };
+    let metered = metered();
+    {
+        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+        s.metered = metered;
+        s.seq += 1;
+    }
+    if metered {
+        return log(&format!("update: {v} waits: the network is metered"));
+    }
     // A copy that cannot update itself only says what is available.
     if wu::install_root().is_some() && fetch(shared, &found, v, true) {
         set(shared, State::Ready(v));
@@ -422,13 +441,13 @@ fn worker(shared: &Mutex<Shared>, rx: &Receiver<Ask>) {
                 let clicked = clicked && matches!(ask, Ask::Check);
                 guarded(shared, || {
                     check(shared, clicked, &mut seen);
-                    fetch_by_itself(shared);
+                    fetch_by_itself(shared, wu::metered);
                 });
                 last = Some(Instant::now());
                 next = later();
             }
             Ask::Install => guarded(shared, || install(shared)),
-            Ask::Auto => guarded(shared, || fetch_by_itself(shared)),
+            Ask::Auto => guarded(shared, || fetch_by_itself(shared, wu::metered)),
         }
     }
 }
@@ -535,12 +554,22 @@ mod tests {
     fn a_version_that_did_not_start_is_left_to_a_click() {
         let u = Updates::fixed(available(), None);
         u.lock().found = Some(Found::UpToDate);
-        (u.lock().auto, u.lock().failed) = (true, Some(Version(9, 9, 9)));
-        fetch_by_itself(&u.shared);
+        {
+            let mut s = u.lock();
+            (s.auto, s.failed) = (true, Some(Version(9, 9, 9)));
+        }
+        fetch_by_itself(&u.shared, || false);
         assert_eq!(u.state().0, available());
         // A test build's folder is not one Flick updates itself in.
         u.lock().failed = None;
-        fetch_by_itself(&u.shared);
+        fetch_by_itself(&u.shared, || false);
         assert_eq!(u.state().0, available());
+        assert!(!u.metered());
+        // Over a metered network it waits, and the page says why.
+        fetch_by_itself(&u.shared, || true);
+        assert_eq!(u.state().0, available());
+        assert!(u.metered());
+        u.set_auto(false);
+        assert!(!u.metered(), "nothing waits: the user installs");
     }
 }

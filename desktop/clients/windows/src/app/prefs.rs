@@ -494,6 +494,8 @@ impl Page {
                         format!("Version {v} is available"),
                         if self.updates.failed() == Some(*v) {
                             format!("It did not start last time, so Flick went back to {now}. Install tries it again.")
+                        } else if self.updates.metered() {
+                            format!("You have {now}. This network is metered, so Flick waits for another one, or for you to press Install.")
                         } else {
                             format!("You have {now}. Install downloads it, checks it and restarts Flick.")
                         },
