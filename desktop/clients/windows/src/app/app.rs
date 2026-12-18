@@ -432,6 +432,7 @@ impl App {
                 x.model.clone(),
                 x.encrypted_key.clone(),
                 x.voice_accepted.clone(),
+                x.fast_replies,
             )
         };
         let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
@@ -776,6 +777,10 @@ impl App {
                 self.linger = None;
                 self.view.begin_task(Some(&title));
             }
+            Update::Queue(line) => {
+                log(&format!("queue: {}", line.as_deref().unwrap_or("empty")));
+                self.view.queue = line;
+            }
             Update::Words(text, decision) => {
                 if let Some(d) = decision {
                     log(&format!("heard: {text} ({d:?})"));
@@ -848,6 +853,7 @@ impl App {
                 self.session = None;
                 self.ending = false;
                 self.view.hearing = false;
+                self.view.queue = None;
                 match r {
                     Err(e) => {
                         self.mic_off();
@@ -1098,6 +1104,7 @@ impl App {
         if self.awake_at.is_some_and(|t| now >= t) {
             let was = self.away();
             (self.asleep, self.awake_at) = (false, None);
+            self.updates.woke();
             self.away_changed(was);
         }
         // Typing ends when the island loses the keyboard and holds nothing.

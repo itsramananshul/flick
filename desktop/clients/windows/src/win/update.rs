@@ -69,26 +69,50 @@ fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
+/// GitHub's last answer. With its ETag the next check asks only whether it
+/// has changed (304: it has not).
+pub struct Seen {
+    etag: String,
+    body: String,
+    found: Found,
+}
+
 /// Ask GitHub for the latest release. No release at all (404) is up to date,
 /// and so is a newer one whose checksums do not list the Windows zip yet
 /// (or cannot be read): the next check looks again.
-pub fn check(running: Version) -> Result<Found, String> {
-    let found = match curl(
-        &["--max-time", "20", "--header", "Accept: application/vnd.github+json"],
-        update::LATEST_URL,
-    ) {
-        Ok(body) => update::decide(running, &String::from_utf8_lossy(&body))?,
+pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String> {
+    let known = seen.as_ref().map(|s| format!("If-None-Match: {}", s.etag));
+    let mut args = vec!["--include", "--max-time", "20", "--header", "Accept: application/vnd.github+json"];
+    if let Some(k) = &known {
+        args.extend(["--header", k.as_str()]);
+    }
+    let out = match curl(&args, update::LATEST_URL) {
+        Ok(out) => out,
         Err(e) if e.contains("error: 404") => return Ok(Found::UpToDate),
         Err(e) => return Err(e),
     };
-    let Found::Available { sums, .. } = &found else {
-        return Ok(found);
+    let answer = update::last_answer(&String::from_utf8_lossy(&out)).ok_or("GitHub sent an answer Flick cannot read")?;
+    let (etag, body) = match (answer.status, seen.take()) {
+        (304, Some(s)) if matches!(s.found, Found::Available { .. }) => {
+            let found = s.found.clone();
+            *seen = Some(s);
+            return Ok(found);
+        }
+        (304, Some(s)) => (Some(s.etag), s.body),
+        _ => (answer.etag, answer.body),
     };
-    let text = curl(&["--max-time", "20"], &sums.url).ok();
-    Ok(update::offered(
-        found,
-        text.as_deref().map(String::from_utf8_lossy).as_deref(),
-    ))
+    let found = match update::decide(running, &body)? {
+        Found::Available { version, zip, sums } => {
+            let text = curl(&["--max-time", "20"], &sums.url).ok();
+            update::offered(
+                Found::Available { version, zip, sums },
+                text.as_deref().map(String::from_utf8_lossy).as_deref(),
+            )
+        }
+        none => none,
+    };
+    *seen = etag.map(|etag| Seen { etag, body, found: found.clone() });
+    Ok(found)
 }
 
 /// SHA-256 of a file, lower-case hex.
@@ -211,6 +235,27 @@ pub fn clean_up() {
             if name.starts_with("flick-updater-") && name.ends_with(".exe") && name != mine {
                 let _ = std::fs::remove_file(e.path());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo test -p flick-windows --lib -- --ignored github`.
+    #[test]
+    #[ignore = "asks GitHub"]
+    fn github_says_nothing_changed_the_second_time() {
+        for running in [Version(0, 0, 1), Version(999, 0, 0)] {
+            let mut seen = None;
+            let first = check(running, &mut seen).unwrap();
+            let s = seen.as_mut().expect("an ETag");
+            // Only a 304 keeps the body that is already here.
+            s.body.push(' ');
+            let body = s.body.clone();
+            assert_eq!(check(running, &mut seen).unwrap(), first);
+            assert_eq!(seen.unwrap().body, body);
         }
     }
 }

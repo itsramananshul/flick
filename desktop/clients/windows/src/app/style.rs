@@ -114,6 +114,9 @@ pub const LINE: Font = font(Face::Text, 13.5, MEDIUM);
 pub const FIELD_TEXT: Font = font(Face::Text, 14., REGULAR);
 pub const STOP: Font = font(Face::Text, 12., SEMIBOLD);
 pub const CHIP: Font = font(Face::Text, 10.5, SEMIBOLD);
+/// "Next: ...", beside the running task, and the most room it takes.
+pub const NEXT: Font = font(Face::Text, 11.5, REGULAR);
+pub const NEXT_MAX_W: f32 = 170.;
 pub const KEYCAP: Font = font(Face::Mono, 11., MEDIUM);
 pub const PILL: Font = font(Face::Text, 13., SEMIBOLD);
 pub const TAG: Font = font(Face::Text, 12., MEDIUM);

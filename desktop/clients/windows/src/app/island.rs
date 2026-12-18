@@ -63,6 +63,8 @@ const OPEN_RIGHT: f32 = 10.;
 /// The live dot and the gap between the mark and it.
 const LIVE_DOT: f32 = 6.;
 const LIVE_DOT_GAP: f32 = 7.;
+/// Left of "Next: ...".
+const NEXT_GAP: f32 = 10.;
 /// Bars of the waveform beside the words said over a task.
 const SMALL_WAVE: usize = 7;
 
@@ -214,6 +216,7 @@ impl Island {
         let same = self.drawn.as_ref().is_some_and(|d| {
             d.0.phase == key.0.phase
                 && d.0.line() == key.0.line()
+                && d.0.queue == key.0.queue
                 && d.0.asking == key.0.asking
                 && d.0.sheet == key.0.sheet
                 && d.0.full_access == key.0.full_access
@@ -364,6 +367,11 @@ fn bars(cv: &Canvas, wave: &VecDeque<f32>, n: usize, x: f32, cy: f32) -> f32 {
     x + n as f32 * (bw + gap)
 }
 
+/// A task runs, or waits for the user.
+fn running(v: &View) -> bool {
+    matches!(v.phase, Phase::Working | Phase::Waiting | Phase::Paused)
+}
+
 /// The shape's size for what it shows, in DIPs.
 pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
     if !is_open(v) {
@@ -375,6 +383,11 @@ pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
         let around = if v.full_access { 170. } else { 90. } + dot_room(v);
         let text = g.text(n, style::LINE, 10_000., false).map_or(0., |t| t.w);
         w = (text + around).ceil().clamp(w, style::ISLAND_NOTICE_W);
+    }
+    // What waits brings its own room, so the task's title keeps all of its.
+    if let Some(q) = v.queue.as_deref().filter(|_| v.sheet.is_none() && !v.asking && running(v)) {
+        let text = g.text(q, style::NEXT, style::NEXT_MAX_W, false).map_or(0., |t| t.w);
+        w += (text.min(style::NEXT_MAX_W) + NEXT_GAP).ceil();
     }
     (w, style::ISLAND_ROW_H)
 }
@@ -589,7 +602,7 @@ fn draw(
         }
         Ok(())
     };
-    let working = matches!(v.phase, Phase::Working | Phase::Waiting | Phase::Paused);
+    let working = running(v);
 
     // Listening: a live 14-bar waveform, the words as they are heard, the
     // typing switch, and the microphone, white while it is on.
@@ -610,7 +623,8 @@ fn draw(
 
     match v.phase {
         // Working: a small white breathing dot, the task's title, Stop.
-        // Paused and Your turn: their line, Stop. What the user says over it
+        // Paused and Your turn: their line, Stop. What waits ("Next: ...")
+        // is at the right. What the user says over it
         // shows in place of the title, then the title is back.
         Phase::Working | Phase::Waiting | Phase::Paused => {
             let r = stop(cv, g, right, cy)?;
@@ -627,6 +641,14 @@ fn draw(
             }
             if v.hearing {
                 x = bars(cv, ctx.wave, SMALL_WAVE, x, cy) + 10.;
+            }
+            // What waits, dimmed at the right; words said over the task have
+            // the line to themselves.
+            if let Some(q) = v.queue.as_deref().filter(|_| v.heard.is_none() && !v.hearing) {
+                let t = g.text(q, style::NEXT, style::NEXT_MAX_W, false)?;
+                let w = t.w.min(style::NEXT_MAX_W);
+                cv.text(&t, right - w, cy - t.h / 2., style::TEXT_3);
+                right -= w + NEXT_GAP;
             }
             if v.heard.is_some() { said(x, right)? } else { line_text(cv, &v.line(), x, right, p.text)? }
         }

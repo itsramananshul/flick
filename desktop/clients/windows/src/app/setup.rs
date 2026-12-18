@@ -35,6 +35,8 @@ pub enum Hit {
     Skip,
     Model(usize),
     CustomModel,
+    /// Settings: the ChatGPT plan's faster tier.
+    FastReplies,
     Field(usize),
     Access(bool),
     /// Share one app (Private mode) or the whole screen.
@@ -256,6 +258,7 @@ impl Draft {
                 self.custom = true;
                 self.focus = Some(CUSTOM);
             }
+            Hit::FastReplies => self.s.fast_replies = !self.s.fast_replies,
             Hit::Access(on) => self.s.full_access = on,
             Hit::Private(on) => self.s.private_app = on,
             Hit::Hotkey(i) => self.s.hotkey = Hotkey::ALL[i],

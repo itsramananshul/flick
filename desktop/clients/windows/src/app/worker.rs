@@ -47,6 +47,8 @@ pub enum Update {
     Words(String, Option<Decision>),
     /// A task started: its title, as the brain took the request.
     Started(String),
+    /// What waits for the running task ("Next: open Notes"), or nothing.
+    Queue(Option<String>),
     Step(String),
     /// A risky step waits for Cancel / Do it: the summary and the seconds
     /// before it is cancelled on its own.
@@ -160,6 +162,10 @@ impl Brain {
         // Speech on this PC (Parakeet v3) once its model is downloaded.
         // Always said: the brain's own choice would be a service.
         cmd.args(["--stt", super::speech::spec(super::speech::installed(), &settings.voice_accepted)]);
+        // The plan's faster tier is the brain's own default.
+        if settings.provider == Provider::ChatGpt && !settings.fast_replies {
+            cmd.args(["--codex-fast-tier", "off"]);
+        }
         cmd.current_dir(python.parent().unwrap_or(&python))
             .env_remove("OPENAI_COMPATIBLE_API_KEY")
             .env_remove("FLICK_OPENAI_COMPATIBLE_BASE_URL")
@@ -278,14 +284,18 @@ fn frame_every(busy: bool, speaking: bool, words_due: bool, listened: bool) -> O
 #[derive(Default)]
 struct Jobs {
     current: Option<serde_json::Value>,
-    queued: Vec<serde_json::Value>,
+    /// With their titles, the one that runs next first.
+    queued: Vec<(serde_json::Value, String)>,
 }
 
 impl Jobs {
     /// Whether this update starts a task, and whether it ends the one shown.
-    fn update(&mut self, id: &serde_json::Value, state: &str) -> (bool, bool) {
-        let waited = self.queued.iter().any(|q| q == id);
-        self.queued.retain(|q| q != id);
+    fn update(&mut self, id: &serde_json::Value, state: &str, title: &str) -> (bool, bool) {
+        let place = self.queued.iter().position(|(q, _)| q == id);
+        let waited = place.is_some();
+        if state != "queued" {
+            self.queued.retain(|(q, _)| q != id);
+        }
         let current = self.current.as_ref() == Some(id);
         match state {
             "active" => {
@@ -293,7 +303,10 @@ impl Jobs {
                 (!current, false)
             }
             "queued" => {
-                self.queued.push(id.clone());
+                match place {
+                    Some(i) => self.queued[i].1 = title.to_string(),
+                    None => self.queued.push((id.clone(), title.to_string())),
+                }
                 (false, false)
             }
             _ if current => {
@@ -306,6 +319,16 @@ impl Jobs {
                 (new, new)
             }
         }
+    }
+
+    /// "Next: open Notes": what was said for afterwards and still waits (the
+    /// Mac's words, AppState.queuedLine).
+    fn line(&self) -> Option<String> {
+        let (_, next) = self.queued.first()?;
+        Some(match self.queued.len() {
+            1 => format!("Next: {next}"),
+            n => format!("Next: {next}, and {} more", n - 1),
+        })
     }
 }
 
@@ -634,7 +657,11 @@ impl Plan {
                     }
                 }
                 Some(BrainEvent::TaskUpdated(t)) => {
-                    let (started, ended) = jobs.update(&t.task_id, &t.state);
+                    let before = jobs.line();
+                    let (started, ended) = jobs.update(&t.task_id, &t.state, &t.title);
+                    if jobs.line() != before {
+                        send(Update::Queue(jobs.line()));
+                    }
                     if started {
                         (sent, asked) = (false, true);
                         if !ended {
@@ -745,26 +772,46 @@ mod tests {
     #[test]
     fn a_task_starts_and_ends_once_whatever_else_waits() {
         let mut j = Jobs::default();
-        assert_eq!(j.update(&json!(1), "active"), (true, false));
-        assert_eq!(j.update(&json!(1), "active"), (false, false), "a note on it");
+        assert_eq!(j.update(&json!(1), "active", "open Notes"), (true, false));
+        assert_eq!(j.update(&json!(1), "active", "open Notes"), (false, false), "a note on it");
         // "after that, open mail": it waits, then starts by itself.
-        assert_eq!(j.update(&json!(2), "queued"), (false, false));
-        assert_eq!(j.update(&json!(1), "done"), (false, true));
-        assert_eq!(j.queued, [json!(2)]);
-        assert_eq!(j.update(&json!(2), "active"), (true, false));
+        assert_eq!(j.update(&json!(2), "queued", "open Notes"), (false, false));
+        assert_eq!(j.update(&json!(1), "done", "open Notes"), (false, true));
+        assert_eq!(j.line().as_deref(), Some("Next: open Notes"));
+        assert_eq!(j.update(&json!(2), "active", "open Notes"), (true, false));
         assert!(j.queued.is_empty());
         // Replaced: the old one's end may come after the new one's start.
-        assert_eq!(j.update(&json!(3), "active"), (true, false));
-        assert_eq!(j.update(&json!(2), "stopped"), (false, false));
-        assert_eq!(j.update(&json!(3), "done"), (false, true));
+        assert_eq!(j.update(&json!(3), "active", "open Notes"), (true, false));
+        assert_eq!(j.update(&json!(2), "stopped", "open Notes"), (false, false));
+        assert_eq!(j.update(&json!(3), "done", "open Notes"), (false, true));
     }
 
     #[test]
     fn a_task_told_only_when_it_is_over_counts_and_a_dropped_one_does_not() {
         let mut j = Jobs::default();
-        assert_eq!(j.update(&json!("a"), "done"), (true, true), "an instant command");
-        j.update(&json!("b"), "queued");
-        assert_eq!(j.update(&json!("b"), "stopped"), (false, false), "never ran");
+        assert_eq!(j.update(&json!("a"), "done", "open Notes"), (true, true), "an instant command");
+        j.update(&json!("b"), "queued", "open Notes");
+        assert_eq!(j.update(&json!("b"), "stopped", "open Notes"), (false, false), "never ran");
+    }
+
+    #[test]
+    fn what_waits_is_told_in_order_with_the_macs_words() {
+        let mut j = Jobs::default();
+        j.update(&json!(1), "active", "open Calculator");
+        assert_eq!(j.line(), None);
+        j.update(&json!(2), "queued", "open Notes");
+        assert_eq!(j.line().as_deref(), Some("Next: open Notes"));
+        j.update(&json!(3), "queued", "save it");
+        j.update(&json!(4), "queued", "close it");
+        // Told again (its words completed): it keeps its place.
+        j.update(&json!(2), "queued", "open Notes");
+        assert_eq!(j.line().as_deref(), Some("Next: open Notes, and 2 more"));
+        j.update(&json!(1), "done", "open Calculator");
+        j.update(&json!(2), "active", "open Notes");
+        assert_eq!(j.line().as_deref(), Some("Next: save it, and 1 more"));
+        j.update(&json!(3), "stopped", "save it");
+        j.update(&json!(4), "stopped", "close it");
+        assert_eq!(j.line(), None);
     }
 
     #[test]

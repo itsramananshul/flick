@@ -103,8 +103,11 @@ The Windows build and installer need verification on a Windows host. Run Clippy 
 
 Settings > Updates. Flick asks GitHub for the latest release
 (`releases/latest` of itsramananshul/flick, tags `vMAJOR.MINOR.PATCH`,
-drafts and prereleases ignored) 5 seconds after it starts, every 6 hours,
-and on "Check now". When the release is newer than the version built in
+drafts and prereleases ignored) 5 seconds after it starts, every hour (plus
+up to 10 minutes at random), 20 seconds after the PC wakes and when the page
+opens (both only when the last answer is over 5 minutes old), and on "Check
+now". It sends the last answer's
+ETag, so GitHub answers 304 while nothing has changed. When the release is newer than the version built in
 (the repository's `VERSION` file, stamped by `build.rs`), the page shows
 "Version Y is available" and Install. Install downloads
 `Flick-windows-<ver>.zip` and `SHA256SUMS.txt`, checks the zip's SHA-256,

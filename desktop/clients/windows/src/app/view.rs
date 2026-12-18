@@ -121,6 +121,8 @@ pub struct View {
     pub hearing: bool,
     /// The words being said, or said just now.
     pub heard: Option<Heard>,
+    /// What waits for the running task: "Next: open Notes".
+    pub queue: Option<String>,
     /// The next thing Flick says answers a question (`Decision::Answer`).
     pub answering: bool,
     /// Full access: no Cancel / Do it before risky actions.
@@ -142,6 +144,7 @@ impl Default for View {
             mic: Mic::Off,
             hearing: false,
             heard: None,
+            queue: None,
             answering: false,
             full_access: false,
             cursor_out: false,
@@ -167,6 +170,7 @@ impl View {
             mic: self.mic,
             hearing: self.hearing,
             heard: self.heard.take(),
+            queue: self.queue.take(),
             answering: self.answering,
             ..Self::default()
         };

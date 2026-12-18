@@ -22,8 +22,10 @@ use std::time::Duration;
 pub const LATEST_URL: &str = "https://api.github.com/repos/itsramananshul/flick/releases/latest";
 /// The release's checksums: one `<sha256>  <asset>` line per asset.
 pub const SUMS: &str = "SHA256SUMS.txt";
-/// Checked at launch and then this often.
-pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Checked at launch and then this often, plus up to `CHECK_SPREAD`, so
+/// copies that start together do not all ask at the same moment.
+pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+pub const CHECK_SPREAD: Duration = Duration::from_secs(10 * 60);
 /// The app in the root, and the updater that comes with it.
 pub const APP_EXE: &str = r"bin\flick-windows-app.exe";
 pub const UPDATER_EXE: &str = r"bin\flick-updater.exe";
@@ -115,6 +117,32 @@ pub fn offered(found: Found, sums: Option<&str>) -> Found {
         Found::Available { zip, .. } if sums.and_then(|s| listed_sum(s, &zip.name)).is_none() => Found::UpToDate,
         _ => found,
     }
+}
+
+/// One HTTP answer, as `curl --include` prints it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub status: u16,
+    pub etag: Option<String>,
+    pub body: String,
+}
+
+/// The last answer in `out`: a proxy's and any redirect's headers come first.
+pub fn last_answer(out: &str) -> Option<Answer> {
+    let mut rest = out;
+    let mut last = None;
+    while rest.starts_with("HTTP/") {
+        let (head, body) = rest.split_once("\r\n\r\n")?;
+        let mut lines = head.lines();
+        let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
+        let etag = lines.find_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            name.eq_ignore_ascii_case("etag").then(|| value.trim().to_string())
+        });
+        last = Some(Answer { status, etag, body: String::new() });
+        rest = body;
+    }
+    last.map(|a| Answer { body: rest.to_string(), ..a })
 }
 
 /// The SHA-256 the sums file lists for `name` (`<hex>  <name>` or
@@ -235,6 +263,17 @@ mod tests {
         for bad in ["0.2", "0.2.1.4", "0.2.1-beta", "v", "", "0.02.1", "a.b.c", "0.2.-1"] {
             assert_eq!(Version::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_last_answer_counts_and_keeps_its_etag() {
+        let out = "HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 301 \r\nlocation: https://api.github.com/x\r\netag: \"old\"\r\n\r\nHTTP/2 200 \r\ncontent-type: application/json\r\nETag: W/\"abc\"\r\n\r\n{\"a\":\"x\\r\\n\"}";
+        let a = last_answer(out).unwrap();
+        assert_eq!((a.status, a.etag.as_deref(), a.body.as_str()), (200, Some("W/\"abc\""), "{\"a\":\"x\\r\\n\"}"));
+        let a = last_answer("HTTP/2 304 \r\netag: \"abc\"\r\n\r\n").unwrap();
+        assert_eq!((a.status, a.body.as_str()), (304, ""));
+        assert_eq!(last_answer("{}"), None);
+        assert_eq!(last_answer("HTTP/2 200 \r\ncut"), None);
     }
 
     #[test]

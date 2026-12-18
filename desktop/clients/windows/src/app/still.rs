@@ -178,6 +178,11 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut v = working("add 47 and 38 in Calculator");
     v.step("Pressing 4".into());
     scenes.push(("island-working", v, Field::default(), None));
+    let next = |q: &str, v: View| View { queue: Some(q.into()), ..v };
+    scenes.push(("island-working-next", next("Next: open Notes", working("add 47 and 38 in Calculator")), Field::default(), None));
+    let long = "Next: play a video about mechanical keyboards, and 2 more";
+    let v = View { full_access: true, ..working("type Paris in the City field") };
+    scenes.push(("island-working-next-longest", next(long, v), Field::default(), None));
     let mut v = View { full_access: true, ..working("tidy my desktop") };
     v.step("Opening File Explorer".into());
     scenes.push(("island-working-full-access", v, Field::default(), None));

@@ -1,5 +1,6 @@
 //! Updates (Settings > Updates): Flick asks GitHub for the latest release a
-//! few seconds after launch and every 6 hours, and at once on "Check now".
+//! few seconds after launch, every hour and after the PC wakes, when the
+//! page opens, and at once on "Check now".
 //! "Install" downloads it, checks its SHA-256, unpacks it beside the app
 //! and hands over to `flick-updater`, which swaps it in after Flick quits
 //! and starts it again. All of it off the UI thread; the page reads the
@@ -10,13 +11,19 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use flick_windows::update::{self, CHECK_EVERY, Found, Version};
+use flick_windows::update::{self, CHECK_EVERY, CHECK_SPREAD, Found, Version};
 use flick_windows::win::update as wu;
 
 use super::app::log;
 
 /// The first check, this long after launch (the brain starts first).
 const FIRST_CHECK: Duration = Duration::from_secs(5);
+/// After the PC wakes, its network needs a moment.
+const AFTER_WAKE: Duration = Duration::from_secs(20);
+/// An answer this new is good enough when the PC wakes or the page opens (as
+/// on the Mac): GitHub answers 60 questions an hour from one address.
+const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
+const CHECK_FAILED: &str = "Could not check for updates";
 /// Why a click could not be acted on.
 const STOPPED: &str = "Flick's updater is not running. Quit Flick and open it again.";
 
@@ -44,6 +51,10 @@ struct Shared {
 
 enum Ask {
     Check,
+    /// The page was opened.
+    Opened,
+    /// The PC woke up.
+    Woke,
     Install,
 }
 
@@ -94,7 +105,24 @@ impl Updates {
     }
 
     pub fn check_now(&self) {
-        self.ask(Ask::Check, "Could not check for updates");
+        self.ask(Ask::Check, CHECK_FAILED);
+    }
+
+    /// The Updates page opened: what it shows should be fresh.
+    pub fn opened(&self) {
+        self.tell(Ask::Opened);
+    }
+
+    /// The PC is awake again.
+    pub fn woke(&self) {
+        self.tell(Ask::Woke);
+    }
+
+    /// Not a click: with nobody to take it, nothing is said.
+    fn tell(&self, what: Ask) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(what);
+        }
     }
 
     pub fn install(&self) {
@@ -146,21 +174,49 @@ fn local_time() -> String {
     format!("{:02}:{:02}", t.wHour, t.wMinute)
 }
 
-fn check(shared: &Mutex<Shared>) {
-    set(shared, State::Checking);
-    let result = wu::check(running());
+/// `clicked`: the user asked, so the page says that it checks and what went
+/// wrong. Otherwise an answer it already shows stays until a new one is here.
+fn check(shared: &Mutex<Shared>, clicked: bool, seen: &mut Option<wu::Seen>) {
+    let keep = !clicked && matches!(get(shared), State::UpToDate | State::Available(_));
+    if !keep {
+        set(shared, State::Checking);
+    }
+    checked(shared, keep, wu::check(running(), seen));
+}
+
+fn checked(shared: &Mutex<Shared>, keep: bool, result: Result<Found, String>) {
     let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-    s.state = match &result {
+    let state = match &result {
         Ok(Found::UpToDate) => State::UpToDate,
         Ok(Found::Available { version, .. }) => State::Available(*version),
-        Err(e) => State::Failed("Could not check for updates".into(), e.clone()),
+        Err(e) => State::Failed(CHECK_FAILED.into(), e.clone()),
     };
-    log(&format!("update check: {:?}", s.state));
+    log(&format!("update check: {state:?}"));
+    if result.is_err() && keep {
+        return;
+    }
+    s.state = state;
     if result.is_ok() {
         s.checked_at = Some(local_time());
     }
     s.found = result.ok();
     s.seq += 1;
+}
+
+/// Opening the page asks GitHub, unless it did a moment ago, or the page
+/// says why an update could not be installed.
+fn ask_on_open(state: &State, since_last: Option<Duration>) -> bool {
+    !matches!(state, State::Failed(what, _) if what != CHECK_FAILED) && stale(since_last)
+}
+
+fn stale(since_last: Option<Duration>) -> bool {
+    since_last.is_none_or(|t| t >= FRESH_FOR)
+}
+
+/// The next check: an hour on, and up to ten minutes more.
+fn later() -> Instant {
+    let dice = u64::from_str_radix(&super::worker::random_hex(4), 16).unwrap_or(0);
+    Instant::now() + CHECK_EVERY + Duration::from_secs(dice % CHECK_SPREAD.as_secs())
 }
 
 fn install(shared: &Mutex<Shared>) {
@@ -198,16 +254,27 @@ fn install(shared: &Mutex<Shared>) {
 
 fn worker(shared: &Mutex<Shared>, rx: &Receiver<Ask>) {
     let mut next = Instant::now() + FIRST_CHECK;
+    let mut last: Option<Instant> = None;
+    let mut seen = None;
     loop {
+        let mut clicked = true;
         let ask = match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Ok(a) => a,
-            Err(RecvTimeoutError::Timeout) => Ask::Check,
+            Err(RecvTimeoutError::Timeout) => {
+                clicked = false;
+                Ask::Check
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         };
         match ask {
-            Ask::Check => {
-                guarded(shared, || check(shared));
-                next = Instant::now() + CHECK_EVERY;
+            Ask::Woke if stale(last.map(|t| t.elapsed())) => next = next.min(Instant::now() + AFTER_WAKE),
+            Ask::Woke => {}
+            Ask::Opened if !ask_on_open(&get(shared), last.map(|t| t.elapsed())) => {}
+            Ask::Check | Ask::Opened => {
+                let clicked = clicked && matches!(ask, Ask::Check);
+                guarded(shared, || check(shared, clicked, &mut seen));
+                last = Some(Instant::now());
+                next = later();
             }
             Ask::Install => guarded(shared, || install(shared)),
         }
@@ -255,6 +322,34 @@ mod tests {
         let u = Updates::fixed(State::UpToDate, None);
         install(&u.shared);
         assert_eq!(u.state().0, State::UpToDate);
+    }
+
+    #[test]
+    fn a_check_nobody_asked_for_keeps_the_answer_when_it_fails() {
+        for shown in [State::UpToDate, available()] {
+            let u = Updates::fixed(shown.clone(), Some("14:05"));
+            checked(&u.shared, true, Err("no network".into()));
+            assert_eq!(u.state(), (shown, Some("14:05".into())));
+            checked(&u.shared, false, Err("no network".into()));
+            assert!(matches!(u.state().0, State::Failed(..)), "a click says so");
+        }
+    }
+
+    #[test]
+    fn opening_the_page_asks_every_five_minutes_and_leaves_a_failed_install() {
+        assert!(ask_on_open(&State::NotChecked, None));
+        assert!(ask_on_open(&available(), Some(FRESH_FOR)));
+        assert!(!ask_on_open(&State::UpToDate, Some(Duration::from_secs(5))));
+        assert!(ask_on_open(&State::Failed(CHECK_FAILED.into(), String::new()), None));
+        assert!(!ask_on_open(&State::Failed("Could not install version 9.9.9".into(), String::new()), None));
+    }
+
+    #[test]
+    fn the_next_check_is_an_hour_on_and_never_at_one_fixed_moment() {
+        let wait = |t: Instant| t.saturating_duration_since(Instant::now());
+        let all: Vec<u64> = (0..20).map(|_| wait(later()).as_secs()).collect();
+        assert!(all.iter().all(|s| (3599..3600 + 600).contains(s)), "{all:?}");
+        assert!(all.iter().any(|s| s.abs_diff(all[0]) > 1), "{all:?}");
     }
 
     #[test]

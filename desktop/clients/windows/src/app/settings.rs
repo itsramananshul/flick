@@ -126,6 +126,8 @@ pub struct Settings {
     pub provider: Provider,
     /// The model for the ChatGPT or Claude plan ("" or "default": the CLI's own).
     pub plan_model: String,
+    /// ChatGPT plan: ask for the plan's faster tier when the model has one.
+    pub fast_replies: bool,
     pub endpoint: String,
     /// The model of the OpenAI-compatible endpoint.
     pub model: String,
@@ -161,6 +163,7 @@ impl Default for Settings {
         Self {
             provider: Provider::default(),
             plan_model: String::new(),
+            fast_replies: true,
             endpoint: String::new(),
             model: String::new(),
             encrypted_key: Vec::new(),
@@ -401,7 +404,7 @@ mod tests {
     fn old_settings_files_load_with_voice_on_and_the_default_hotkey() {
         // A settings file from before Drive needed no consent still loads.
         let s: Settings = serde_json::from_str(r#"{"provider":"Claude","allow_drive":false}"#).unwrap();
-        assert!(s.voice && !s.onboarded);
+        assert!(s.voice && !s.onboarded && s.fast_replies);
         // Setup finished before the whole screen was shared: asked once more.
         let s: Settings = serde_json::from_str(r#"{"provider":"ChatGpt","onboarded":true}"#).unwrap();
         assert!(s.onboarded && !s.private_app && !s.may_share_screen());

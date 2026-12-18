@@ -402,6 +402,12 @@ impl Page {
                     y += t.h + 10.;
                     y += setup::model_picker(cv, g, p, px, y, pw, d, blink, hits, rects)? + 24.;
                 }
+                if d.s.provider == Provider::ChatGpt {
+                    // The Mac's words (ChatGPTPlanSettings.swift).
+                    y = self.group(cv, g, px, y, pw, Some("ChatGPT plan"), &[
+                        row("Faster replies", "Asks for your plan's faster tier when the model has one. Some models use up your plan sooner on it.", Ctl::Switch(d.s.fast_replies, Hit::FastReplies)),
+                    ], hits)?;
+                }
             }
             2 => {
                 let mic = match self.mic {
@@ -467,7 +473,7 @@ impl Page {
             UPDATES => {
                 let (state, at) = self.updates.state();
                 let now = updates::running();
-                let every = "Flick checks on its own when it starts and every 6 hours.";
+                let every = "Flick checks when it starts, about every hour, when the PC wakes and when you open this page.";
                 let checked = at.map_or(every.to_string(), |t| format!("Last checked at {t}. {every}"));
                 let (title, note, ctl) = match &state {
                     State::NotChecked => ("Updates".to_string(), every.to_string(), Ctl::Button("Check now", Hit::CheckUpdates)),
@@ -531,6 +537,9 @@ impl Page {
                 self.page = i;
                 self.scroll = 0.;
                 self.d.message = None;
+                if i == UPDATES {
+                    self.updates.opened();
+                }
                 return None;
             }
             Hit::Rescan => {
