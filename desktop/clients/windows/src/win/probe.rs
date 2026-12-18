@@ -7,6 +7,7 @@ use std::ffi::c_void;
 use flick_client_core::privacy::{ProcessProbe, WindowInfo};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, RECT, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     QueryFullProcessImageNameW, WaitForSingleObject,
@@ -15,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PWSTR};
+use windows::core::{BOOL, HSTRING, PWSTR};
 
 use crate::winlist::{self, RawWindow};
 
@@ -79,6 +80,37 @@ pub fn image_path(pid: u32) -> Option<String> {
     // SAFETY: buf holds len u16s; len is updated to the written length.
     unsafe { QueryFullProcessImageNameW(p.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.ok()?;
     Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+/// What a program calls itself ("Google Chrome"), from its file's version
+/// information; None when it has none.
+pub fn program_name(path: &str) -> Option<String> {
+    let file = HSTRING::from(path);
+    // SAFETY: the sizes come from Windows; `at` and `len` point into `data`,
+    // which outlives their use.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&file, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&file, None, size, data.as_mut_ptr().cast()).ok()?;
+        let query = |what: &str| {
+            let (mut at, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
+            let found = VerQueryValueW(data.as_ptr().cast(), &HSTRING::from(what), &mut at, &mut len).as_bool();
+            (found && !at.is_null() && len > 0).then_some((at, len as usize))
+        };
+        // The first language the file lists (two words: language, codepage).
+        let (lang, _) = query(r"\VarFileInfo\Translation").filter(|(_, len)| *len >= 4)?;
+        let [language, codepage] = std::ptr::read_unaligned(lang.cast::<[u16; 2]>());
+        let (name, len) = query(&format!(
+            r"\StringFileInfo\{language:04x}{codepage:04x}\FileDescription"
+        ))?;
+        let name = String::from_utf16_lossy(std::slice::from_raw_parts(name.cast::<u16>(), len));
+        let name = name.trim_end_matches('\0').trim();
+        (!name.is_empty() && name.chars().count() <= 60 && !name.chars().any(char::is_control))
+            .then(|| name.to_string())
+    }
 }
 
 pub fn hwnd(raw: isize) -> HWND {
@@ -224,6 +256,16 @@ mod tests {
         // the exited process must answer None anyway. (From public #75.)
         assert_eq!(start_time(pid), None);
         assert_eq!(start_time(0), None);
+    }
+
+    #[test]
+    fn a_program_names_itself() {
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        if std::path::Path::new(edge).is_file() {
+            assert_eq!(program_name(edge).as_deref(), Some("Microsoft Edge"));
+        }
+        assert!(program_name(r"C:\Windows\System32\cmd.exe").is_some_and(|n| n.contains("Windows")));
+        assert_eq!(program_name(r"C:\no\such.exe"), None);
     }
 
     #[test]

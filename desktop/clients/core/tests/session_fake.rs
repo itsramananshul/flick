@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use flick_client_core::backend::{AxAction, Hit};
 use flick_client_core::fakes::{self, FakeHandles};
 use flick_client_core::media;
-use flick_client_core::privacy::{AxNode, CaptureScope, ScreenPart, TargetBinding};
+use flick_client_core::privacy::{AxNode, CaptureScope, FrontApp, ScreenPart, TargetBinding};
 use flick_client_core::protocol::*;
 use flick_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
 use flick_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
@@ -890,13 +890,13 @@ fn open_starts_an_app_by_name_through_the_launcher() {
 }
 
 #[test]
-fn open_sends_a_web_address_to_the_default_browser() {
+fn open_sends_a_web_address_to_the_browser() {
     // "open wikipedia.org" failed on Windows: the launcher took names only.
     let open = |name: &str, mode: &str| json!([{"cmd_id": "c1", "line": format!("open \"{name}\""), "frame_seq": 1, "mode": mode}]);
-    // With and without a target app: the hotkey binds a session to the app
-    // in front, whatever it is.
+    // In a whole-screen session, and in a Private one that shares a browser.
     for private in [false, true] {
         let (mut c, mut brain, h) = session(Mode::Drive, private);
+        *h.target_browses.borrow_mut() = private;
         for name in ["https://wikipedia.org", "wikipedia.org"] {
             let r = command(&mut brain, &mut c, open(name, "drive"));
             assert_eq!(r[0]["observed"], json!({"via": "launch", "open": "url"}), "{r:?}");
@@ -914,6 +914,13 @@ fn open_sends_a_web_address_to_the_default_browser() {
         assert_eq!(h.links.borrow().len(), 2, "a refused address opens nothing");
         assert!(h.posted.borrow().is_empty());
     }
+    // A Private session that shares another app opens no browser at all.
+    let (mut c, mut brain, h) = session(Mode::Drive, true);
+    for name in ["https://wikipedia.org", "wikipedia.org"] {
+        let r = command(&mut brain, &mut c, open(name, "drive"));
+        assert_eq!(r[0]["error"], json!("off_target_app"));
+    }
+    assert!(h.links.borrow().is_empty());
     // An installed app whose name reads like a host is the app.
     let (mut c, mut brain, h) = session(Mode::Drive, false);
     h.apps.borrow_mut().insert("paint.net".into(), "Paint.NET".into());
@@ -955,10 +962,43 @@ fn ctrl_l_fails_when_the_page_keeps_the_keyboard() {
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };
-    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(other)).unwrap();
+    c.report_front(front(other, "Bank"), AT).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
-    c.send_state(vec![], Point { x: 1.0, y: 2.0 }, Some(APP)).unwrap();
+    c.report_front(front(APP, "fixture"), AT).unwrap();
     assert_eq!(brain.expect("client.state")["frontmost_app"], json!("FixtureApp"));
+}
+
+const AT: Point = Point { x: 1.0, y: 2.0 };
+
+fn front(binding: TargetBinding, name: &str) -> Option<FrontApp> {
+    Some(FrontApp {
+        binding,
+        name: name.into(),
+    })
+}
+
+#[test]
+fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
+    let (mut c, mut brain, h) = session(Mode::Drive, false);
+    h.apps.borrow_mut().insert("calculator".into(), "Calculator".into());
+    let chrome = TargetBinding { pid: 7, start_time: 7 };
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    let state = brain.expect("client.state");
+    assert_eq!(state["frontmost_app"], json!("Google Chrome"));
+    assert_eq!(state["drive_consent"], json!(true), "Drive goes on");
+    // The same app again is no news.
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert!(brain.idle());
+    // `open` from any app; what it brings forward keeps the name it was opened by.
+    let open = json!([{"cmd_id": "c1", "line": "open \"Calculator\"", "mode": "drive"}]);
+    let r = command(&mut brain, &mut c, open);
+    assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+    c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
+    assert!(brain.idle(), "not in front yet");
+    c.report_front(front(APP, "calc-host"), AT).unwrap();
+    assert_eq!(brain.expect("client.state")["frontmost_app"], json!("Calculator"));
+    c.report_front(None, AT).unwrap();
+    assert_eq!(brain.expect("client.state")["frontmost_app"], Value::Null);
 }
 
 #[test]

@@ -153,6 +153,27 @@ pub(crate) fn type_burst(text: &str, target: TargetBinding) -> Result<(), String
     type_line(text, target, &mut Held::default())
 }
 
+/// Select what the focused one-line field holds, so the text typed next
+/// replaces it, as a whole-screen `type #N` does.
+pub(crate) fn select_all(target: TargetBinding) -> Result<(), String> {
+    // SAFETY: GetAsyncKeyState only reads key state.
+    keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &[])?;
+    if !front::in_front(target) {
+        return Err("off_target_window: the target app is not in front".into());
+    }
+    let (screen, layout) = screen_and_layout();
+    let down = |key: &str| PlannedEvent::KeyDown { key: key.into() };
+    let up = |key: &str| PlannedEvent::KeyUp { key: key.into() };
+    keys::drive(
+        &[down("control"), down("a"), up("a"), up("control")],
+        screen,
+        &layout_fn(layout),
+        &mut Held::default(),
+        &mut send,
+        &mut sleep_ms,
+    )
+}
+
 fn sleep_ms(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
 }

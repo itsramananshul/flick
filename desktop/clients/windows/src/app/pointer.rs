@@ -2,7 +2,9 @@
 //! keyline. It leaves the island's mark, flies on a gentle curve to what
 //! Flick acts on (swelling a little mid-flight), shows the blue click ring
 //! where it lands, a small glass tag beside the tip (typing text out letter
-//! by letter), rests 2.2 s on its last target and flies home to the island.
+//! by letter), and rests on its last target until the task ends: then it
+//! flies home to the island, once. Between steps it stays where it is, however
+//! long the next one takes to plan.
 //! It never follows the user's pointer and never takes a click: the overlay
 //! window lets everything through.
 
@@ -33,8 +35,6 @@ const RING_GROW: f32 = style::CLICK_RING_TIME;
 const PAD: f32 = 14.;
 /// Short text next to the work is cut to this many characters.
 const NOTE_MAX: usize = 60;
-/// With no new target and no "done" for this long, it goes home anyway.
-const IDLE_HOME: f32 = 6.;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Leg {
@@ -99,6 +99,12 @@ pub fn paint_ring(cv: &Canvas, x: f32, y: f32, k: f32) {
 /// `to`, with the bow `max_bow` in the same unit.
 pub fn along(from: (f32, f32), to: (f32, f32), max_bow: f32, t: f32) -> (f32, f32) {
     arc(from, to, max_bow, ease_in_out(t.clamp(0., 1.)))
+}
+
+/// Whether the cursor leaves its last target: only once the task is over
+/// (`going_home`), after a moment's rest. Never on a timer alone.
+fn leaves(going_home: bool, rested: f32) -> bool {
+    going_home && rested >= style::REST
 }
 
 impl Pointer {
@@ -264,9 +270,7 @@ impl Pointer {
             }
             Leg::Rest { since } => {
                 let rested = now.duration_since(since).as_secs_f32();
-                // Done: rest on the last target, then home. No new target for
-                // a while: home anyway.
-                if (self.going_home && rested >= style::REST) || rested > IDLE_HOME {
+                if leaves(self.going_home, rested) {
                     self.leg = self.back(now);
                 }
                 self.ring_frame(g, rested);
@@ -352,6 +356,49 @@ impl Pointer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_stays_between_steps_and_goes_home_once() {
+        // Three steps, each planned for a long time: it never leaves.
+        for planning in [3., 30., 600.] {
+            assert!(!leaves(false, planning), "{planning} s between steps");
+        }
+        // The task is done: a moment on the last target, then home.
+        assert!(!leaves(true, 0.5));
+        assert!(leaves(true, style::REST));
+    }
+
+    /// The real cursor through a task with slow planning between its steps.
+    #[test]
+    #[ignore = "shows the cursor for a few seconds"]
+    fn a_slow_task_sends_it_home_exactly_once() {
+        let _queue = super::super::comp::ui_thread().unwrap();
+        let g = Gfx::new().unwrap();
+        wnd::register().unwrap();
+        let mut p = Pointer::new(&g, false).unwrap();
+        p.speed = 4.;
+        let mut trips = 0;
+        let mut run = |p: &mut Pointer, secs: f32| {
+            let end = Instant::now() + std::time::Duration::from_secs_f32(secs);
+            while Instant::now() < end {
+                let was = matches!(p.leg, Leg::Back { .. });
+                p.frame(&g);
+                trips += (!was && matches!(p.leg, Leg::Back { .. })) as u32;
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            trips
+        };
+        for x in [300, 500] {
+            p.go(&g, (200, 0), x, 300, "", false);
+            assert_eq!(run(&mut p, 8.), 0, "home between steps");
+            assert_eq!(p.at(), Some((x, 300)), "still on its last target");
+        }
+        p.go_home((200, 0)); // the task is done
+        assert_eq!(run(&mut p, 5.), 1);
+        p.go_home((200, 0)); // the session ends
+        assert_eq!(run(&mut p, 3.), 1);
+        assert!(!p.busy());
+    }
 
     #[test]
     fn the_flight_starts_and_ends_where_it_should_and_bows() {

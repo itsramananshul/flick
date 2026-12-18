@@ -621,6 +621,10 @@ impl Accessibility for WinAx {
             if !super::front::in_front(target) {
                 return Err("off_target_window: the target app is not in front".into());
             }
+            if element.role == "field" {
+                // A one-line field: the text replaces what it held.
+                super::input::select_all(target)?;
+            }
             super::input::type_burst(text, target)?;
             return Ok(act.via());
         }

@@ -107,6 +107,32 @@ _SWEARING = re.compile(r"\b(?:the\s+fuck|fucking|fuckin'?|freaking|frickin'?|eff
 _VERBATIM = re.compile(r"^(?:type|write|enter|dictate|say)\b", re.I)
 
 
+_ONE_OF_KIND = re.compile(r"^an?\s+(?=.+\s(?:browser|app|application)$)", re.I)
+# A name spelled out at the end of a request: "R double O", "R, O, O".
+_LETTER = r"(?:(?:double|triple)[\s-]+)?[a-z]"
+_SPELLED = re.compile(
+    rf"^(?P<said>.*?)(?:^|[\s,.:;-]+)(?:(?:that['’]?s|spelled|spelt)[\s,:]+)?(?P<letters>{_LETTER}(?:[\s,.-]+{_LETTER})+)$",
+    re.I,
+)
+
+
+def spelled_name(name: str) -> str | None:
+    """The app name spelled out after (or instead of) the one heard: "a roue
+    browser, R double O" is "roo". None when nothing is spelled."""
+    m = _SPELLED.match(name.strip()) if len(name) <= MAX_OPEN_CHARS else None
+    if not m or _TASKY.search(m["said"]) or len(m["said"].split()) > 4:
+        return None
+    letters = ""
+    times = 1
+    for part in re.findall(r"[a-z]+", m["letters"].lower()):
+        if len(part) > 1:
+            times = {"double": 2, "triple": 3}[part]
+        else:
+            letters += part * times
+            times = 1
+    return letters if len(letters) >= 3 else None
+
+
 # What Flick says at once while it starts a request ("Opening Safari"), by
 # the request's first verb. Verbs whose outcome needs a confirmation (send,
 # delete, buy) get no early word: they may not happen.
@@ -500,7 +526,11 @@ def match(
         return Intent("type", text=body)
 
     if verb == "open" and rest:
-        name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
+        if name := spelled_name(rest):
+            return Intent("open", text=name)
+        # "a root browser", "a calculator app": one app, named with its kind.
+        name = _ONE_OF_KIND.sub("", rest)
+        name = re.sub(r"^(the|my)\s+", "", name, flags=re.I).strip()
         name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
         name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
         if (

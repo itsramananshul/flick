@@ -17,7 +17,7 @@ use crate::link;
 use crate::media::{self, MediaKind};
 use crate::owner;
 use crate::plan::{self, Mapping};
-use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
+use crate::privacy::{self, CaptureScope, FrameGuard, FrontApp, TargetBinding};
 use crate::protocol::*;
 use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
 use crate::transport::{Incoming, Transport};
@@ -68,6 +68,9 @@ fn drive_consent(mode: Mode) -> Option<bool> {
 
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+
+/// How long after `open` the app may take to come to the front.
+const OPENED_FRONT_WAIT: Duration = Duration::from_secs(5);
 
 /// Frames whose mapping a command may still name: 16 s at 4 frames a
 /// second, longer than a slow model turn (a turn names the frame it saw).
@@ -169,6 +172,14 @@ pub struct Client<T: Transport> {
     pointer: Option<Box<dyn FnMut(i32, i32, String)>>,
     /// Microphone chunks sent (their own sequence, as on macOS).
     audio_seq: u32,
+    /// The app in front and the held keys, as last reported (`report_front`).
+    reported: Option<(Option<String>, Vec<String>)>,
+    front: Option<TargetBinding>,
+    /// An app `open` started, until it is seen in front: its name, whether
+    /// it was open already, and when.
+    opening: Option<(String, bool, Instant)>,
+    /// The app `open` last brought forward, and the name it was opened by.
+    opened: Option<(TargetBinding, String)>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -208,6 +219,10 @@ impl<T: Transport> Client<T> {
             pending_confirm: None,
             pointer: None,
             audio_seq: 0,
+            reported: None,
+            front: None,
+            opening: None,
+            opened: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -820,11 +835,10 @@ impl<T: Transport> Client<T> {
     /// client's launcher (`Backends::launcher`), which starts the app by its
     /// name and waits for its window; a client without one refuses.
     ///
-    /// A web address ([`link`]) opens in the default browser, in a session
-    /// with a target app too: on Windows every Drive session is bound to the
-    /// app in front, and "open wikipedia.org" must work from any of them.
-    /// Nothing in that browser is shared or acted on. A bare host is an
-    /// address only when no app has that name ("Paint.NET").
+    /// A web address ([`link`]) opens in the browser in front, else in the
+    /// default one. A Private session opens it only in its own app, if that
+    /// is a browser. A bare host is an address only when no app has that
+    /// name ("Paint.NET").
     fn open(&mut self, name: &str) -> Result<Value, String> {
         if self.cfg.mode == Mode::Background {
             return self.open_app(name);
@@ -842,7 +856,8 @@ impl<T: Transport> Client<T> {
         if self.cfg.mode == Mode::DryRun {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
-        self.b.launcher.open_link(url)?;
+        let target = self.binding();
+        self.b.launcher.open_link(url, target)?;
         Ok(json!({ "via": "launch", "open": "url" }))
     }
 
@@ -859,6 +874,7 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
         }
         let opened = self.b.launcher.open(name, target)?;
+        self.opening = Some((opened.name.clone(), opened.already, Instant::now()));
         let via = if opened.already { "already-open" } else { "launch" };
         Ok(json!({ "via": via, "opened_app": opened.name }))
     }
@@ -1068,17 +1084,48 @@ impl<T: Transport> Client<T> {
         Ok(d)
     }
 
-    /// `client.state` with the pointer and held keys. `frontmost` is the
-    /// frontmost app instance; only the target's name is ever sent.
-    pub fn send_state(
-        &mut self,
-        held: Vec<String>,
-        pointer: Point,
-        frontmost: Option<TargetBinding>,
-    ) -> Result<(), String> {
+    /// Tell the brain which app is in front and what the agent holds, when
+    /// either changed since the last report.
+    ///
+    /// An app `open` just brought forward is reported by the name it was
+    /// opened by: the Start menu's "Outlook (classic)" calls itself
+    /// "Microsoft Outlook", and the brain compares the two.
+    pub fn report_front(&mut self, front: Option<FrontApp>, pointer: Point) -> Result<(), String> {
+        if let (Some((name, already, at)), Some(f)) = (&self.opening, &front) {
+            if *already || Some(f.binding) != self.front {
+                self.opened = Some((f.binding, name.clone()));
+                self.opening = None;
+            } else if at.elapsed() > OPENED_FRONT_WAIT {
+                self.opening = None;
+            }
+        }
+        let front = front.map(|mut f| {
+            if let Some((binding, name)) = &self.opened
+                && *binding == f.binding
+            {
+                f.name = name.clone();
+            }
+            f
+        });
+        self.front = front.as_ref().map(|f| f.binding);
+        let now = (
+            privacy::frontmost_for_wire(front.as_ref(), &self.cfg.scope),
+            self.b.input.held(),
+        );
+        if self.reported.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        self.send_state(now.1.clone(), pointer, front.as_ref())?;
+        self.reported = Some(now);
+        Ok(())
+    }
+
+    /// `client.state` with the pointer and held keys. `front` is the app in
+    /// front; what of it is sent is `privacy::frontmost_for_wire`'s choice.
+    pub fn send_state(&mut self, held: Vec<String>, pointer: Point, front: Option<&FrontApp>) -> Result<(), String> {
         let state = ClientState {
             held,
-            frontmost_app: privacy::frontmost_for_wire(frontmost, &self.cfg.scope),
+            frontmost_app: privacy::frontmost_for_wire(front, &self.cfg.scope),
             pointer,
             drive_consent: drive_consent(self.cfg.mode),
         };

@@ -437,11 +437,24 @@ pub fn same_or_moved(el: &AxElement, now: &[AxElement]) -> Option<AxElement> {
 
 /// `client.state.frontmost_app`: the target's name when it is frontmost, else
 /// None. Another app's name never leaves the client.
-pub fn frontmost_for_wire(frontmost: Option<TargetBinding>, scope: &CaptureScope) -> Option<String> {
+///
+/// Private mode: the target's name while it is in front, never another app's.
+/// With the whole screen shared the app in front is in the picture anyway:
+/// its name is sent, so "search for X" knows a browser is in front.
+pub fn frontmost_for_wire(front: Option<&FrontApp>, scope: &CaptureScope) -> Option<String> {
+    let front = front?;
     match scope {
-        CaptureScope::Private { binding, name, .. } if frontmost == Some(*binding) => Some(name.clone()),
-        _ => None,
+        CaptureScope::Private { binding, name, .. } => (front.binding == *binding).then(|| name.clone()),
+        CaptureScope::FullScreen { .. } => Some(front.name.clone()),
     }
+}
+
+/// The app whose window has the keyboard.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrontApp {
+    pub binding: TargetBinding,
+    /// As people know it ("Google Chrome"), never a window title.
+    pub name: String,
 }
 
 #[cfg(test)]
@@ -716,11 +729,20 @@ mod tests {
 
     #[test]
     fn other_apps_names_never_reach_the_wire() {
-        assert_eq!(frontmost_for_wire(Some(APP), &private()), Some("FixtureApp".into()));
-        assert_eq!(frontmost_for_wire(Some(OTHER), &private()), None);
+        let front = |binding| FrontApp {
+            binding,
+            name: "Some App".into(),
+        };
+        let screen = CaptureScope::FullScreen { display: 1 };
         assert_eq!(
-            frontmost_for_wire(Some(OTHER), &CaptureScope::FullScreen { display: 1 }),
-            None
+            frontmost_for_wire(Some(&front(APP)), &private()),
+            Some("FixtureApp".into())
         );
+        assert_eq!(frontmost_for_wire(Some(&front(OTHER)), &private()), None);
+        assert_eq!(
+            frontmost_for_wire(Some(&front(OTHER)), &screen),
+            Some("Some App".into())
+        );
+        assert_eq!(frontmost_for_wire(None, &screen), None);
     }
 }

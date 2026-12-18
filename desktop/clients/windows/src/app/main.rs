@@ -17,6 +17,7 @@ mod capsule;
 mod comp;
 #[cfg(windows)]
 mod detect;
+mod errors;
 #[cfg(windows)]
 mod field;
 #[cfg(windows)]

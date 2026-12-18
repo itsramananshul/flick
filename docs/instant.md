@@ -310,10 +310,9 @@ client change. The Windows client's side:
    wikipedia.org visited before: typing "wikip" completes to
    wikipedia.org, and "search for wikip" still searched for "wikip" (1.6 s
    and 2.0 s, no model): the forward delete drops the autocomplete. Like
-   "new tab" and "close tab", it needs the app in front: the client names
-   it only in a session bound to an app, which the hotkey starts. A
-   whole-screen session (`--task` without `--private`) never names it, so
-   there these requests go to the model.
+   "new tab" and "close tab", it needs the app in front, and the client
+   names it in every Windows session (`Client::report_front`), whole-screen
+   or Private.
    After ctrl+L in a browser the client waits, up to 1.5 s, until UI
    Automation says the focus is a field outside the page, as the Mac does,
    else it answers `address_bar_missed` (`WinAx::address_field_ready`).
@@ -329,19 +328,27 @@ client change. The Windows client's side:
    whether the time is in the app-server's start, the first byte or the
    model.
 5. **"open wikipedia.org"**: done. The client opens http and https
-   addresses in the default browser and brings its window forward
-   (`WinLauncher::open_link`). `clients/core/src/link.rs` checks the
+   addresses in the browser in front, else in the default browser, and
+   brings its window forward (`WinLauncher::open_link`). A Private session
+   opens one only in its own app, if that is a browser. `clients/core/src/link.rs` checks the
    address again on the client: every other scheme, spaces, quotes, bad
    escapes and user names are refused; a bare host gets https://, unless an
    app has that name. Live in Chrome, with no model: 0.9 s typed at the
    hotkey, 0.8 s spoken. For a live test, `FLICK_TEST_BROWSER` (a program
    or shortcut) and `FLICK_TEST_BROWSER_EXE` (its file name) stand in for
    the default browser.
-6. **A hotkey session is bound to the app in front**, so "open calculator"
-   from a browser is refused as `off_target_app`. `--task` without
-   `--private` shares the whole screen and does not show this.
+6. **"open calculator" from any app**: done. A hotkey session shares the
+   whole screen, once the user has accepted the "What Flick sends" text
+   (`Settings::may_share_screen`). "Private: one app" in Settings > Privacy
+   keeps the old one-app session, where another app is refused as
+   `off_target_app`.
+7. **Misheard and spelled app names**: "open a root browser" and "a roue
+   browser, R double O" open Roo if it is installed. `instant.spelled_name`
+   reads the spelling; `clients/windows/src/launch.rs` (`pick`) matches a
+   name that ends in "browser" to the browsers Windows has registered, and
+   only if one is clearly closest. No name is built in.
 
-6. **The fast model setting.** The brain side is shared: `flick serve
+8. **The fast model setting.** The brain side is shared: `flick serve
    --fast-provider litellm:MODEL --fast-base-url URL` (or `--fast-provider
    off`), with the key in the brain's environment as `LITELLM_API_KEY`.
    The Windows client needs the same Settings section (switch, server,

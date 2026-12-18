@@ -40,7 +40,7 @@ pub enum Hit {
     /// Cancel (the default) / Do it on a question.
     Cancel,
     DoIt,
-    /// The mic button: switch typing and voice.
+    /// The mic button: talk instead of typing; while it listens, send.
     Mic,
     /// Settings.
     Gear,
@@ -153,7 +153,7 @@ impl Island {
         self.scale = self.monitor.scale;
         let s = self.scale;
         let m = style::SHADOW_MARGIN;
-        let w = ((style::ISLAND_OPEN_W_STEPS + 2. * m) * s).ceil() as i32;
+        let w = ((style::ISLAND_NOTICE_W + 2. * m) * s).ceil() as i32;
         let h = ((style::ISLAND_ROW_H + m) * s).ceil() as i32;
         let r = self.monitor.work;
         let left = match self.side {
@@ -333,7 +333,17 @@ fn idle_size(g: &Gfx, v: &View) -> (f32, f32) {
 
 /// The shape's size for what it shows, in DIPs.
 pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
-    if is_open(v) { (style::ISLAND_OPEN_W, style::ISLAND_ROW_H) } else { idle_size(g, v) }
+    if !is_open(v) {
+        return idle_size(g, v);
+    }
+    let mut w = style::ISLAND_OPEN_W;
+    if let Some(n) = v.notice.as_deref().filter(|_| !v.asking && v.sheet.is_none() && v.phase != Phase::Listening) {
+        // The mark, the red ! or the dot, Stop and the Full access tag.
+        let around = if v.full_access { 170. } else { 90. };
+        let text = g.text(n, style::LINE, 10_000., false).map_or(0., |t| t.w);
+        w = (text + around).ceil().clamp(w, style::ISLAND_NOTICE_W);
+    }
+    (w, style::ISLAND_ROW_H)
 }
 
 /// What the drawing needs besides the view.
@@ -523,8 +533,14 @@ fn draw(
 
     match v.phase {
         // Listening: a live 14-bar waveform, the words as they are heard
-        // (cut at the head), a caret, and the typing switch.
+        // (cut at the head), a caret, the typing switch, and the microphone,
+        // white while it is on: a click sends what was said.
         Phase::Listening => {
+            let mic = Rect::new(right - style::MIC, cy - style::MIC / 2., style::MIC, style::MIC);
+            cv.fill_circle(mic.x + mic.w / 2., cy, mic.w / 2., style::PRIMARY);
+            cv.glyph(g, GLYPH_MIC, mic, 11.5, style::INK);
+            push(mic, Hit::Mic);
+            right = mic.x - 10.;
             let n = ctx.wave.len();
             let (bw, gap) = (style::WAVE_BAR_W, style::WAVE_GAP);
             for (i, a) in ctx.wave.iter().enumerate() {

@@ -175,6 +175,12 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut v = working("add 47 and 38 in Calculator");
     v.phase = Phase::Paused;
     scenes.push(("island-paused", v, Field::default(), None));
+    let mut v = working("open photoshop");
+    v.finish(Err(super::errors::plain("open_not_found: no installed app is called \"photoshop\"")));
+    scenes.push(("island-error", v, Field::default(), None));
+    let mut v = View { full_access: true, ..working("type my password") };
+    v.finish(Err(super::errors::plain("bad_command: secure text fields are never read or typed by element")));
+    scenes.push(("island-error-longest", v, Field::default(), None));
     let mut v = working("add 47 and 38 in Calculator");
     v.say(Who::Flick, "47 plus 38 is 85.");
     v.finish(Ok(()));
@@ -279,7 +285,7 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
 
 fn setup_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let (w, h) = (style::ONBOARD_W, style::ONBOARD_H);
-    let names = ["welcome", "permissions", "agent", "mode", "done"];
+    let names = ["welcome", "permissions", "agent", "sends", "mode", "done"];
     let mut steps = Steps::new(base);
     steps.scan.wait(Duration::from_secs(15));
     for (i, name) in names.iter().enumerate() {
@@ -287,6 +293,8 @@ fn setup_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>) ->
         let t = style::HALFTONE_STILL_T + i as f32 * 2.5;
         out.push(save(g, dir, &format!("setup-{}-{name}", i + 1), w, h, |cv| steps.draw(cv, g, w, h, t))?);
     }
+    let mut share = Steps::share(&Settings { onboarded: true, ..base.clone() });
+    out.push(save(g, dir, "share-asked-once", w, h, |cv| share.draw(cv, g, w, h, 25.))?);
     steps.go(2);
     steps.manual = true;
     let _ = g.render(8, 8, 1., |cv| steps.draw(cv, g, w, h, 21.));

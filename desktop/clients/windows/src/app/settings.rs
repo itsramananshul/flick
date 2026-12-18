@@ -141,7 +141,16 @@ pub struct Settings {
     pub cursor_speed: CursorSpeed,
     /// First-run setup finished.
     pub onboarded: bool,
+    /// Private mode: a session shares and uses only the app in front when
+    /// it starts. Off (the whole screen) by default.
+    pub private_app: bool,
+    /// The sharing text the user accepted (`SHARING_TEXT`); 0: none yet.
+    pub sharing_accepted: u32,
 }
+
+/// The text on what Flick sends that setup shows now. Raise it when what is
+/// shared changes: the user is asked again before the next session.
+pub const SHARING_TEXT: u32 = 1;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -157,6 +166,8 @@ impl Default for Settings {
             side: Side::default(),
             cursor_speed: CursorSpeed::default(),
             onboarded: false,
+            private_app: false,
+            sharing_accepted: 0,
         }
     }
 }
@@ -181,6 +192,28 @@ pub fn agent_model_ok(m: &str) -> bool {
 }
 
 impl Settings {
+    /// The user read and accepted that the whole screen is shared.
+    pub fn may_share_screen(&self) -> bool {
+        self.sharing_accepted >= SHARING_TEXT
+    }
+
+    /// Who gets what Flick sends, in plain words.
+    pub fn recipient(&self) -> String {
+        match self.provider {
+            Provider::ChatGpt => "OpenAI, through your ChatGPT plan".into(),
+            Provider::Claude => "Anthropic, through your Claude plan".into(),
+            Provider::Agent(Agent::OpenCode) => "OpenCode's model provider".into(),
+            Provider::Agent(Agent::Gemini) => "Google, through Gemini CLI".into(),
+            Provider::Agent(Agent::Qwen) => "Qwen Code's model provider".into(),
+            Provider::Agent(Agent::Cursor) => "Cursor".into(),
+            Provider::Agent(Agent::Pi) => "Pi's model provider".into(),
+            Provider::Compatible => {
+                let host = self.endpoint.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or_default();
+                if host.is_empty() { "the endpoint you set up".into() } else { format!("the endpoint at {host}") }
+            }
+        }
+    }
+
     pub fn spec(&self) -> Result<String, &'static str> {
         match self.provider {
             Provider::Agent(agent) => {
@@ -354,6 +387,10 @@ mod tests {
         // A settings file from before Drive needed no consent still loads.
         let s: Settings = serde_json::from_str(r#"{"provider":"Claude","allow_drive":false}"#).unwrap();
         assert!(s.voice && !s.onboarded);
+        // Setup finished before the whole screen was shared: asked once more.
+        let s: Settings = serde_json::from_str(r#"{"provider":"ChatGpt","onboarded":true}"#).unwrap();
+        assert!(s.onboarded && !s.private_app && !s.may_share_screen());
+        assert!(Settings { sharing_accepted: SHARING_TEXT, ..s }.may_share_screen());
         assert_eq!((s.hotkey, s.side), (Hotkey::CtrlAltSpace, Side::Centre));
         assert_eq!(Hotkey::CtrlShiftSpace.modifiers(), 2 | 4);
     }

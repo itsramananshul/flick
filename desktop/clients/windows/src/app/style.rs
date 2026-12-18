@@ -178,6 +178,8 @@ pub const ISLAND_IDLE_H: f32 = 34.;
 pub const ISLAND_IDLE_RADIUS: f32 = 12.;
 pub const ISLAND_OPEN_W: f32 = 420.;
 pub const ISLAND_OPEN_W_STEPS: f32 = 460.;
+/// With a notice, so that its sentence is read whole.
+pub const ISLAND_NOTICE_W: f32 = 720.;
 pub const ISLAND_OPEN_RADIUS: f32 = 20.;
 /// The open row, and the content inside it.
 pub const ISLAND_ROW_H: f32 = 44.;

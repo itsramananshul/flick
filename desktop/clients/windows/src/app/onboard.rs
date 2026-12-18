@@ -1,8 +1,8 @@
 //! First-run setup (brand/DESIGN.md): a paper-white window with black
 //! halftone dot waves rolling across it, and one white card (720 x 700,
 //! radius 20) for the steps: welcome, permissions, the agent (the CLI scan)
-//! and its model, the mode, done. The card has the mark and Flick on top,
-//! "Step n of 3" with three bars, a 28 bold title, and a footer with Back,
+//! and its model, what Flick sends, the mode, done. The card has the mark and
+//! Flick on top, "Step n of 4" with four bars, a 28 bold title, and a footer with Back,
 //! Skip and the ink primary button. After this the app is black glass.
 //!
 //! The waves redraw at most `HALFTONE_FPS` times a second, stop while the
@@ -15,7 +15,7 @@ use super::{
     gfx::{Canvas, Gfx, Rect},
     halftone::{self, Noise},
     prefs::{Outcome, centred_window, flat},
-    settings::{Provider, Settings},
+    settings::{Provider, SHARING_TEXT, Settings},
     setup::{self, Draft, Hit, Hits, Scan},
     style::{self, Rgba},
     widgets::{self, ON_WHITE},
@@ -32,9 +32,14 @@ use windows::{
     core::{HSTRING, w},
 };
 
-pub const STEPS: usize = 5;
-/// The steps that count in "Step n of 3", by step.
-const NAMED: [Option<&str>; STEPS] = [None, Some("Permissions"), Some("Agent"), Some("Mode"), None];
+pub const STEPS: usize = 6;
+/// What Flick sends: its own window too (`Steps::share`).
+const SHARE: usize = 3;
+/// The steps that count in "Step n of 4", by step.
+const NAMED: [Option<&str>; STEPS] =
+    [None, Some("Permissions"), Some("Agent"), Some("What Flick sends"), Some("Mode"), None];
+/// How many of them.
+const COUNTED: usize = 4;
 /// Content inset on the card.
 const PAD: f32 = 40.;
 /// The header (mark, Flick, the step) and the footer heights on the card.
@@ -80,6 +85,9 @@ pub fn mic_allowed() -> Option<bool> {
 /// stills (`--render`).
 pub struct Steps {
     pub step: usize,
+    /// Only the step on what Flick sends, for someone who finished setup
+    /// before the whole screen was shared.
+    pub share_only: bool,
     pub d: Draft,
     pub scan: Scan,
     noise: Noise,
@@ -106,6 +114,7 @@ impl Steps {
         };
         Self {
             step: 0,
+            share_only: false,
             d: Draft::new(settings),
             scan: Scan::start(),
             noise: Noise::new(style::HALFTONE_SEED),
@@ -120,6 +129,11 @@ impl Steps {
             caret_since: Instant::now(),
             still: !on.as_bool(),
         }
+    }
+
+    /// Just what Flick sends, to accept.
+    pub fn share(settings: &Settings) -> Self {
+        Self { step: SHARE, share_only: true, ..Self::new(settings) }
     }
 
     /// Seconds into the waves; the still frame when animations are off.
@@ -168,14 +182,14 @@ impl Steps {
         cv.mark_in(Rect::new(card.x + 30., cy - 11., 20., 22.), style::INK);
         let t = g.text("Flick", style::SETUP_BRAND, 120., false)?;
         cv.text(&t, card.x + 57., cy - t.h / 2., style::ON_PAPER);
-        let Some(name) = NAMED[self.step] else { return Ok(()) };
+        let Some(name) = NAMED[self.step].filter(|_| !self.share_only) else { return Ok(()) };
         let n = NAMED[..=self.step].iter().filter(|s| s.is_some()).count();
-        let label = g.text(&format!("Step {n} of 3 \u{00B7} {name}"), style::STEP_LABEL, 300., false)?;
+        let label = g.text(&format!("Step {n} of {COUNTED} \u{00B7} {name}"), style::STEP_LABEL, 300., false)?;
         let right = card.right() - 28.;
         cv.text(&label, right - label.w, card.y + 30. - label.h / 2., style::ON_PAPER_3);
         let (bw, bh) = style::STEP_BAR;
-        for i in 0..3 {
-            let x = right - (3 - i) as f32 * bw - (2 - i) as f32 * 4.;
+        for i in 0..COUNTED {
+            let x = right - (COUNTED - i) as f32 * bw - (COUNTED - 1 - i) as f32 * 4.;
             let c = if i < n { style::INK } else { style::PAPER_LINE };
             cv.fill_round(Rect::new(x, card.y + 44., bw, bh), bh / 2., c);
         }
@@ -189,6 +203,7 @@ impl Steps {
         let cy = top + FOOTER_H / 2.;
         let next = match self.step {
             0 => "Get started",
+            SHARE => "I understand",
             s if s + 1 == STEPS => "Start Flick",
             _ => "Continue",
         };
@@ -197,7 +212,7 @@ impl Steps {
         widgets::button(cv, g, nr, next, BUTTON, true, p, 10.)?;
         hits.push((nr, Hit::Next));
         let mut left_end = card.x + PAD;
-        if self.step > 0 {
+        if self.step > 0 && !self.share_only {
             let t = g.text("Back", QUIET, 100., false)?;
             let x = card.x + PAD - 2.;
             cv.polyline(&[(x + 6., cy - 6.), (x, cy), (x + 6., cy + 6.)], style::ON_PAPER_3, 1.6);
@@ -347,7 +362,7 @@ impl Steps {
                     }
                     cy += r.h + 10.;
                 }
-                let note = "Windows asks nothing for Flick to see the screen and act with UI Automation. Flick looks only while it works on what you asked.";
+                let note = "Windows asks nothing for Flick to see the screen and act with UI Automation. While a task runs, Flick sees your whole screen. The step called What Flick sends says what leaves this PC.";
                 cy += 4. + setup::para(cv, g, note, style::NOTE, x, cy + 4., w, style::ON_PAPER_3)?;
             }
             2 => {
@@ -400,45 +415,33 @@ impl Steps {
                     )? + 4.;
                 }
             }
-            3 => {
-                cy = self.title(cv, g, x, cy, w, "How much should Flick ask?", "Change it any time in Settings > Safety, or with the chip in the island.")?;
-                let gap = 14.;
-                let cw = (w - gap) / 2.;
-                let mut tallest: f32 = 0.;
-                for (k, (full, title, words, glyph)) in
-                    [(false, "Auto", setup::AUTO_WORDS, '\u{EA18}'), (true, "Full access", setup::FULL_WORDS, '\u{E785}')]
-                        .into_iter()
-                        .enumerate()
+            SHARE => {
+                cy = self.title(cv, g, x, cy, w, "What Flick sends", "Flick has to see your screen to work on it. Read this before it starts.")?;
+                let who = format!("{}, together with what you asked. Nothing is sent while no task runs.", d.s.recipient());
+                for (head, words) in
+                    [("Your whole screen", setup::SHARED_WORDS), ("Who gets it", who.as_str()), ("Passwords", setup::PASSWORD_WORDS)]
                 {
-                    let on = d.s.full_access == full;
-                    let pad = style::PLAN_PAD;
-                    let words = words.split_once(": ").map_or(words, |(_, rest)| rest);
-                    let wt = g.text(words, style::NOTE, cw - 2. * pad, true)?;
-                    let tt = g.text(title, style::PLAN_TITLE, cw - 2. * pad, false)?;
-                    let h = pad + style::PLAN_TILE + 14. + tt.h + 6. + wt.h + pad;
-                    tallest = tallest.max(h);
-                    let r = Rect::new(x + k as f32 * (cw + gap), cy, cw, 200_f32.max(h));
-                    cv.shadows(r, style::PLAN_RADIUS, &[style::Shadow { color: style::hex(0, 0.05), blur: 8., y: 2. }]);
-                    cv.fill_round(r, style::PLAN_RADIUS, style::PAPER);
-                    cv.stroke_round(r, style::PLAN_RADIUS, if on { style::INK } else { style::PAPER_LINE }, if on { 1.5 } else { 1. });
-                    let tile = Rect::new(r.x + pad, r.y + pad, style::PLAN_TILE, style::PLAN_TILE);
-                    cv.fill_round(tile, style::PLAN_TILE_RADIUS, if on { style::INK } else { style::PAPER_RAISED });
-                    if !on {
-                        cv.stroke_round(tile, style::PLAN_TILE_RADIUS, style::GREY_2, 1.);
-                    }
-                    cv.glyph(g, glyph, tile, 15., if on { style::PAPER } else { style::INK });
-                    if on {
-                        let t = g.text("In use", style::ROW_STRONG, 100., false)?;
-                        let tx = r.right() - pad - t.w;
-                        cv.text(&t, tx, tile.y + 2., style::INK);
-                        widgets::check(cv, tx - 13., tile.y + 2. + t.h / 2., 11., style::INK, 1.6);
-                    }
-                    let ty = tile.bottom() + 14.;
-                    cv.text(&tt, r.x + pad, ty, style::ON_PAPER);
-                    cv.text(&wt, r.x + pad, ty + tt.h + 6., style::ON_PAPER_2);
-                    hits.push((r, Hit::Access(full)));
+                    let t = g.text(head, style::ROW_STRONG, w, false)?;
+                    cv.text(&t, x, cy, style::ON_PAPER);
+                    cy += t.h + 3.;
+                    cy += setup::para(cv, g, words, style::NOTE, x, cy, w, style::ON_PAPER_2)? + 12.;
                 }
-                cy += 200_f32.max(tallest) + 16.;
+                cy += 2.;
+                let cards = [
+                    Choice { on: !d.s.private_app, title: "Whole screen", words: setup::SCREEN_WORDS, glyph: '\u{E7F4}', hit: Hit::Private(false) },
+                    Choice { on: d.s.private_app, title: "Private: one app", words: setup::PRIVATE_WORDS, glyph: '\u{E72E}', hit: Hit::Private(true) },
+                ];
+                cy += choices(cv, g, x, cy, w, 150., &cards, hits)? + 14.;
+                cy += setup::para(cv, g, "Change it any time in Settings > Privacy.", style::NOTE, x, cy, w, style::ON_PAPER_3)?;
+            }
+            4 => {
+                cy = self.title(cv, g, x, cy, w, "How much should Flick ask?", "Change it any time in Settings > Safety, or with the chip in the island.")?;
+                let rest = |words: &'static str| words.split_once(": ").map_or(words, |(_, rest)| rest);
+                let cards = [
+                    Choice { on: !d.s.full_access, title: "Auto", words: rest(setup::AUTO_WORDS), glyph: '\u{EA18}', hit: Hit::Access(false) },
+                    Choice { on: d.s.full_access, title: "Full access", words: rest(setup::FULL_WORDS), glyph: '\u{E785}', hit: Hit::Access(true) },
+                ];
+                cy += choices(cv, g, x, cy, w, 200., &cards, hits)? + 16.;
                 cy += setup::para(cv, g, "Either way, Esc twice stops Flick at once.", style::NOTE, x, cy, w, style::ON_PAPER_3)?;
             }
             _ => {
@@ -456,6 +459,7 @@ impl Steps {
                 let rows = [
                     ("Agent", agent.to_string()),
                     ("Model", if model.is_empty() { "Default".into() } else { model }),
+                    ("Shares", if d.s.private_app { "One app (Private)".into() } else { "The whole screen".into() }),
                     ("Mode", if d.s.full_access { "Full access".into() } else { "Auto".into() }),
                     ("Open Flick", key.to_string()),
                 ];
@@ -513,6 +517,9 @@ impl Steps {
                     return None;
                 }
             }
+            SHARE if self.share_only => {
+                return Some(Settings { sharing_accepted: SHARING_TEXT, ..self.d.s.clone() });
+            }
             s if s + 1 >= STEPS => {
                 let mut done = match self.d.finish() {
                     Ok(s) => s,
@@ -522,6 +529,7 @@ impl Steps {
                     }
                 };
                 done.onboarded = true;
+                done.sharing_accepted = SHARING_TEXT;
                 if let Err(e) = done.save() {
                     self.d.message = Some(e.into());
                     return None;
@@ -618,6 +626,54 @@ impl Steps {
     }
 }
 
+/// One of two cards to choose from.
+struct Choice {
+    on: bool,
+    title: &'static str,
+    words: &'static str,
+    glyph: char,
+    hit: Hit,
+}
+
+/// The two cards side by side, at least `min_h` high. Returns their height.
+#[allow(clippy::too_many_arguments)]
+fn choices(cv: &Canvas, g: &Gfx, x: f32, y: f32, w: f32, min_h: f32, cards: &[Choice; 2], hits: &mut Hits) -> windows::core::Result<f32> {
+    let gap = 14.;
+    let cw = (w - gap) / 2.;
+    let pad = style::PLAN_PAD;
+    let mut texts = Vec::new();
+    let mut tallest = min_h;
+    for c in cards {
+        let words = g.text(c.words, style::NOTE, cw - 2. * pad, true)?;
+        let title = g.text(c.title, style::PLAN_TITLE, cw - 2. * pad, false)?;
+        tallest = tallest.max(pad + style::PLAN_TILE + 14. + title.h + 6. + words.h + pad);
+        texts.push((title, words));
+    }
+    for (k, (c, (title, words))) in cards.iter().zip(&texts).enumerate() {
+        let r = Rect::new(x + k as f32 * (cw + gap), y, cw, tallest);
+        cv.shadows(r, style::PLAN_RADIUS, &[style::Shadow { color: style::hex(0, 0.05), blur: 8., y: 2. }]);
+        cv.fill_round(r, style::PLAN_RADIUS, style::PAPER);
+        cv.stroke_round(r, style::PLAN_RADIUS, if c.on { style::INK } else { style::PAPER_LINE }, if c.on { 1.5 } else { 1. });
+        let tile = Rect::new(r.x + pad, r.y + pad, style::PLAN_TILE, style::PLAN_TILE);
+        cv.fill_round(tile, style::PLAN_TILE_RADIUS, if c.on { style::INK } else { style::PAPER_RAISED });
+        if !c.on {
+            cv.stroke_round(tile, style::PLAN_TILE_RADIUS, style::GREY_2, 1.);
+        }
+        cv.glyph(g, c.glyph, tile, 15., if c.on { style::PAPER } else { style::INK });
+        if c.on {
+            let t = g.text("In use", style::ROW_STRONG, 100., false)?;
+            let tx = r.right() - pad - t.w;
+            cv.text(&t, tx, tile.y + 2., style::INK);
+            widgets::check(cv, tx - 13., tile.y + 2. + t.h / 2., 11., style::INK, 1.6);
+        }
+        let ty = tile.bottom() + 14.;
+        cv.text(title, r.x + pad, ty, style::ON_PAPER);
+        cv.text(words, r.x + pad, ty + title.h + 6., style::ON_PAPER_2);
+        hits.push((r, c.hit));
+    }
+    Ok(tallest)
+}
+
 /// The permission pictures: 0 a pointing hand (act), 1 a dashed screen with
 /// a record dot (see), 2 a microphone (hear). `k` below 1 draws them small.
 fn perm_glyph(cv: &Canvas, g: &Gfx, which: usize, r: Rect, k: f32, c: Rgba) {
@@ -680,8 +736,17 @@ pub struct Onboard {
 
 impl Onboard {
     pub fn open(g: &Gfx, settings: &Settings, capturable: bool) -> Result<Self, String> {
+        Self::window(g, w!("Set up Flick"), Steps::new(settings), capturable)
+    }
+
+    /// What Flick sends, to accept once (`Steps::share`).
+    pub fn open_share(g: &Gfx, settings: &Settings, capturable: bool) -> Result<Self, String> {
+        Self::window(g, w!("What Flick sends"), Steps::share(settings), capturable)
+    }
+
+    fn window(g: &Gfx, title: windows::core::PCWSTR, steps: Steps, capturable: bool) -> Result<Self, String> {
         let e = |e: windows::core::Error| e.to_string();
-        let hwnd = centred_window(w!("Set up Flick"), style::ONBOARD_W, style::ONBOARD_H)?;
+        let hwnd = centred_window(title, style::ONBOARD_W, style::ONBOARD_H)?;
         wnd::exclude_from_capture(hwnd, capturable);
         white_frame(hwnd);
         let host = Host::new(g, hwnd).map_err(e)?;
@@ -697,7 +762,7 @@ impl Onboard {
             _host: host,
             panel,
             scale: wnd::scale_of(hwnd),
-            steps: Steps::new(settings),
+            steps,
             drawn_at: None,
             dirty: true,
         })

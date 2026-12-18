@@ -2,6 +2,7 @@
 
 use super::{
     audio::Mic,
+    errors,
     settings::{Provider, Settings},
     vad::{self, Vad},
     view,
@@ -10,7 +11,7 @@ use flick_client_core::{
     Client, ClientConfig,
     owner::Owner,
     privacy::{CaptureScope, private_display},
-    protocol::{BrainEvent, Mode},
+    protocol::{BrainEvent, Mode, Point},
     transport::WsTransport,
 };
 use flick_windows::{CLIENT_NAME, brain, hooks, win};
@@ -51,6 +52,8 @@ pub enum Update {
     Listening(bool),
     /// Microphone level in dBFS, about 30 times a second.
     Level(f32),
+    /// A step failed, as the client reports it (for the log).
+    Failed(String),
     /// Something to show for a moment that does not end the session.
     Notice(String),
     /// One request finished; the session stays open for the next.
@@ -212,6 +215,10 @@ pub enum Cmd {
     /// The talk key went down or up: while held, everything is speech; its
     /// release ends the utterance at once.
     Talk(bool),
+    /// The strip's microphone while it listens: send what was said now.
+    Send,
+    /// The strip's microphone in a session that is open: listen again.
+    Listen,
     Answer(bool),
     Stop,
 }
@@ -225,6 +232,9 @@ pub struct Plan {
     pub token: String,
     /// Open the microphone for the whole session.
     pub voice: bool,
+    /// Started by a click on the strip's microphone: it takes one request,
+    /// and listens again only after another click or the talk key.
+    pub one_request: bool,
     pub first: Option<String>,
     /// false: no whole-screen element table (`--screen-elements off`).
     pub screen_elements: bool,
@@ -233,13 +243,60 @@ pub struct Plan {
 /// A session ends on its own this long after the last task finished with
 /// nothing said or typed since.
 pub const IDLE_END: Duration = Duration::from_secs(20);
-/// Or this long after it began with no request at all.
+/// Or this long after it began with no request at all (no microphone).
 pub const NOTHING_END: Duration = Duration::from_secs(30);
+/// A microphone that opened and heard no speech for this long gives up.
+pub const SILENCE_END: Duration = Duration::from_secs(8);
+/// What the microphone still hears right after a click sent the request is
+/// its tail, not the next request.
+const SENT_QUIET: Duration = Duration::from_secs(1);
 const LEVEL_EVERY: Duration = Duration::from_millis(33);
 /// Frames as the Mac streams them: up to 4 a second, so the brain sees an
 /// action's result within a quarter second. A frame that shows nothing new
 /// keeps the last element table (core `read_table`).
 pub const FRAME_EVERY: Duration = Duration::from_millis(250);
+
+/// When the microphone's words count, and when its silence ends the wait.
+struct Ear {
+    /// Hands-free speech opens a request.
+    open: bool,
+    /// Only one request per click.
+    once: bool,
+    /// Waiting for the first word since then.
+    waiting: Option<Instant>,
+    /// Sent by a click: deaf until then.
+    deaf: Option<Instant>,
+}
+
+impl Ear {
+    fn new(mic: bool, once: bool, typed: bool, now: Instant) -> Self {
+        Ear { open: mic, once, waiting: (mic && !typed).then_some(now), deaf: None }
+    }
+
+    fn hears(&self, held: bool, now: Instant) -> bool {
+        held || (self.open && self.deaf.is_none_or(|t| now >= t))
+    }
+
+    /// Speech began, or a request was typed.
+    fn heard(&mut self) {
+        self.waiting = None;
+    }
+
+    /// The request is complete: after one taken by a click, stop listening.
+    fn sent(&mut self, by_click: bool, now: Instant) {
+        self.waiting = None;
+        self.open &= !self.once;
+        self.deaf = by_click.then(|| now + SENT_QUIET);
+    }
+
+    fn listen(&mut self, now: Instant) {
+        (self.open, self.waiting, self.deaf) = (true, Some(now), None);
+    }
+
+    fn gave_up(&self, now: Instant) -> bool {
+        self.waiting.is_some_and(|t| now.duration_since(t) >= SILENCE_END)
+    }
+}
 
 fn audio_error(code: &str) -> bool {
     code == "audio" || code.starts_with("audio_")
@@ -313,7 +370,7 @@ impl Plan {
         }
 
         let (audio_tx, audio) = std::sync::mpsc::channel();
-        let _mic = if self.voice {
+        let mic = if self.voice {
             match Mic::open(audio_tx) {
                 Ok(m) => Some(m),
                 Err(e) => {
@@ -325,10 +382,16 @@ impl Plan {
             None
         };
         let mut vad = Vad::default();
+        let mut ear = Ear::new(mic.is_some(), self.one_request, self.first.is_some(), Instant::now());
+        let mut front = win::front::FrontWatch::default();
+        // Why the last step of this request failed, and what the brain said
+        // about it: shown if the request ends badly, not while it recovers.
+        let mut failed: Option<String> = None;
         let mut held = false;
         let mut busy = false;
         let mut quiet_since = Some(Instant::now());
         let mut asked = false;
+        c.report_front(front.now(), pointer_now())?;
         if let Some(text) = self.first {
             c.send_text(&text)?;
             busy = true;
@@ -342,6 +405,7 @@ impl Plan {
             if c.stopped() {
                 return Ok(());
             }
+            c.report_front(front.now(), pointer_now())?;
             // The user: typed text, the talk key, answers, stop.
             for cmd in cmds.try_iter() {
                 match cmd {
@@ -351,6 +415,8 @@ impl Plan {
                     Cmd::Text(t) => {
                         c.send_text(&t)?;
                         (busy, asked, heard, quiet_since) = (true, true, false, None);
+                        ear.heard();
+                        failed = None;
                     }
                     Cmd::Talk(down) => {
                         held = down;
@@ -358,6 +424,27 @@ impl Plan {
                         if !down && let Some(vad::Event::End) = vad.cut() {
                             c.end_audio(win_pointer())?;
                             send(Update::Listening(false));
+                            (busy, asked, heard) = (true, true, false);
+                            ear.sent(false, Instant::now());
+                            failed = None;
+                        }
+                    }
+                    Cmd::Send => {
+                        if let Some(vad::Event::End) = vad.cut() {
+                            c.speaking(false, win::monitor::clock());
+                            c.end_audio(win_pointer())?;
+                            send(Update::Listening(false));
+                            (busy, asked, heard) = (true, true, false);
+                            ear.sent(true, Instant::now());
+                            failed = None;
+                        } else if ear.waiting.is_some() && !busy {
+                            // Nothing was said: the click closes the microphone.
+                            stop.store(true, Ordering::Release);
+                        }
+                    }
+                    Cmd::Listen => {
+                        if mic.is_some() {
+                            ear.listen(Instant::now());
                         }
                     }
                     Cmd::Answer(yes) => {
@@ -382,11 +469,15 @@ impl Plan {
                     last_level = Instant::now();
                     send(Update::Level(vad::level_db(&chunk)));
                 }
+                if !ear.hears(held, Instant::now()) {
+                    continue;
+                }
                 for e in vad.push(&chunk, held) {
                     match e {
                         vad::Event::Start(pre) => {
                             c.speaking(true, win::monitor::clock());
                             send(Update::Listening(true));
+                            ear.heard();
                             quiet_since = None;
                             for p in pre {
                                 c.send_audio(&p)?;
@@ -400,9 +491,18 @@ impl Plan {
                             c.end_audio(win_pointer())?;
                             send(Update::Listening(false));
                             (busy, asked, heard) = (true, true, false);
+                            ear.sent(false, Instant::now());
+                            failed = None;
                         }
                     }
                 }
+            }
+            if ear.gave_up(Instant::now()) && !vad.speaking() {
+                if !busy {
+                    return Err(errors::NOTHING_HEARD.into());
+                }
+                send(Update::Notice(errors::NOTHING_HEARD.into()));
+                ear.sent(false, Instant::now());
             }
             let event = c.pump(Duration::from_millis(15))?;
             if c.stopped() {
@@ -410,21 +510,26 @@ impl Plan {
             }
             for r in c.results.drain(..) {
                 if let Some(error) = r.error {
-                    send(Update::Notice(format!("Could not do that: {error}")));
+                    send(Update::Failed(error.clone()));
+                    failed = Some(errors::plain(&error));
                 }
             }
             match event {
                 Some(BrainEvent::Say(s)) => send(Update::Say(s.text, s.ack)),
                 Some(BrainEvent::Label(l)) => send(Update::Label(l.label)),
                 Some(BrainEvent::Error(e)) if audio_error(&e.code) => {
-                    send(Update::Notice(e.message));
+                    send(Update::Notice(errors::from_brain(&e.message)));
                     if !busy {
                         quiet_since.get_or_insert_with(Instant::now);
                     }
                 }
                 // Brain errors are about one request, not the session; a
                 // closed brain ends it through pump's Err.
-                Some(BrainEvent::Error(e)) => send(Update::Notice(e.message)),
+                Some(BrainEvent::Error(e)) => {
+                    let said = errors::from_brain(&e.message);
+                    failed.get_or_insert_with(|| said.clone());
+                    send(Update::Notice(said));
+                }
                 Some(BrainEvent::ConfirmRequest(r)) => {
                     let seconds = r.countdown_s.clamp(0., 59.) as f32;
                     pending = Some((r.confirm_id, Instant::now() + Duration::from_secs_f32(seconds)));
@@ -445,12 +550,13 @@ impl Plan {
                     let ended = match t.state.as_str() {
                         "done" | "unverified" => Some(Ok(())),
                         "stopped" | "failed" | "error" | "timeout" | "stuck" | "dismissed" => {
-                            Some(Err(format!("Task {}", t.state)))
+                            Some(Err(failed.take().unwrap_or_else(|| errors::task(&t.state).into())))
                         }
                         _ => None,
                     };
                     if let Some(result) = ended {
                         busy = false;
+                        failed = None;
                         quiet_since = Some(Instant::now());
                         send(Update::TaskDone(result));
                     }
@@ -471,6 +577,11 @@ impl Plan {
             }
         }
     }
+}
+
+fn pointer_now() -> Point {
+    let (x, y) = win_pointer().unwrap_or_default();
+    Point { x: x as f64, y: y as f64 }
 }
 
 fn win_pointer() -> Option<(i32, i32)> {
@@ -510,5 +621,41 @@ impl Running {
     pub fn halt(&self) {
         self.stop.store(true, Ordering::Release);
         let _ = self.cmds.send(Cmd::Stop);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_microphone_click_takes_one_request() {
+        let t = Instant::now();
+        let mut ear = Ear::new(true, true, false, t);
+        assert!(ear.hears(false, t));
+        assert!(!ear.gave_up(t + 7 * S) && ear.gave_up(t + 8 * S), "8 s of silence");
+        ear.heard();
+        assert!(!ear.gave_up(t + 60 * S), "speech began");
+        ear.sent(false, t + 5 * S);
+        assert!(!ear.hears(false, t + 10 * S), "one request, then it stops listening");
+        assert!(ear.hears(true, t + 10 * S), "the talk key still works");
+        ear.listen(t + 20 * S);
+        assert!(ear.hears(false, t + 20 * S) && ear.gave_up(t + 28 * S), "another click listens again");
+    }
+
+    #[test]
+    fn the_hotkey_stays_open_and_a_click_cuts_the_tail() {
+        let t = Instant::now();
+        let mut ear = Ear::new(true, false, false, t);
+        ear.heard();
+        ear.sent(true, t);
+        assert!(!ear.hears(false, t + S / 2), "the tail of what was said");
+        assert!(ear.hears(false, t + S), "then the next request");
+        assert!(!ear.gave_up(t + 60 * S), "no word about silence after a request");
+        let typed = Ear::new(true, false, true, t);
+        assert!(!typed.gave_up(t + 60 * S));
+        assert!(!Ear::new(false, false, false, t).hears(false, t), "no microphone");
     }
 }

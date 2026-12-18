@@ -1637,9 +1637,9 @@ class Session:
     def opens_here(self, name: str) -> bool:
         """May an instant `open` of `name` run in this session? Always
         without a target app; with one, that app itself, and a web address
-        too: the Mac client opens it in the shared browser (and refuses it if
-        the shared app is no browser), the Windows client in the default
-        browser. Every other name the client refuses as off_target_app."""
+        too: the client opens it in the shared browser (and refuses it if
+        the shared app is no browser). Every other name the client refuses as
+        off_target_app."""
         if not self.target_app:
             return True
         if name.lower().startswith(("https://", "http://")) and resolve_platform(self.platform) in ("macos", "windows"):

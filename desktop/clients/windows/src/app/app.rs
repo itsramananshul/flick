@@ -20,7 +20,7 @@
 
 use super::{
     capsule::{Answer, Capsule},
-    comp,
+    comp, errors,
     gfx::Gfx,
     island::{Hit, Island},
     onboard::Onboard,
@@ -171,6 +171,11 @@ struct App {
     hotkey: Option<Hotkey>,
     /// The app in front when Flick was summoned (Drive acts on it).
     front: Option<String>,
+    /// Its window: it gets the keyboard back once a request is typed, so
+    /// Flick's keys never land in the strip.
+    front_window: isize,
+    /// A typed request that waits until the sharing text is accepted.
+    after_share: Option<String>,
     last_step: String,
     linger: Option<Instant>,
     level: Option<f32>,
@@ -274,6 +279,8 @@ fn run(args: Args) -> Result<(), String> {
         args: args.clone(),
         hotkey: None,
         front: None,
+        front_window: 0,
+        after_share: None,
         last_step: String::new(),
         linger: None,
         level: None,
@@ -297,8 +304,7 @@ fn run(args: Args) -> Result<(), String> {
         } else if recorded {
             // Recorded speech: listen at once, as after a tap of the hotkey.
             app.front = args.private.clone();
-            app.view.phase = Phase::Listening;
-            let _ = app.start_session(None, true);
+            app.listen(false);
         }
     }
     if args.settings || args.demo.as_deref() == Some("settings-mode") {
@@ -395,7 +401,12 @@ impl App {
 
     /// New settings from Settings or setup: the hotkey, the island and the
     /// brain follow them.
-    fn apply(&mut self, s: Settings) {
+    fn apply(&mut self, mut s: Settings) {
+        if s.sharing_accepted < self.settings.sharing_accepted {
+            // Settings was open while the sharing text was accepted.
+            s.sharing_accepted = self.settings.sharing_accepted;
+            let _ = s.save();
+        }
         // What the brain runs with: only a change there restarts it.
         let brain = |x: &Settings| {
             (
@@ -436,7 +447,39 @@ impl App {
         }
     }
 
-    fn start_session(&mut self, first: Option<String>, voice: bool) -> bool {
+    /// The text on what Flick sends, in a window of its own: before the
+    /// first whole-screen session of someone who finished setup without it.
+    fn open_share(&mut self, first: Option<String>) {
+        self.after_share = first;
+        if let Some(o) = &self.onboard {
+            wnd::activate(o.hwnd);
+            return;
+        }
+        log("asking to accept what Flick sends");
+        match Onboard::open_share(&self.g, &self.settings, self.args.capturable) {
+            Ok(o) => self.onboard = Some(o),
+            Err(e) => self.notice(&e),
+        }
+    }
+
+    /// Open the microphone in a new session: after a tap of the hotkey, or
+    /// for `one_request` after a click on the strip's microphone.
+    fn listen(&mut self, one_request: bool) -> bool {
+        self.linger = None;
+        self.view.notice = None;
+        self.view.phase = Phase::Listening;
+        self.view.transcript.clear();
+        self.view.steps.clear();
+        let started = self.start_session(None, true, one_request);
+        if !started {
+            // A notice says why, or the sharing text is open.
+            self.view.phase = Phase::Stopped;
+            self.linger.get_or_insert(Instant::now());
+        }
+        started
+    }
+
+    fn start_session(&mut self, first: Option<String>, voice: bool, one_request: bool) -> bool {
         let Some(brain) = self.brain.as_mut() else {
             self.notice("The brain is not running. Open Settings and save to start it.");
             return false;
@@ -448,10 +491,21 @@ impl App {
                 return false;
             }
         };
-        let private = match self.mode {
-            Mode::Drive => self.args.private.clone().or_else(|| self.front.clone()),
-            _ => self.args.private.clone(),
+        let private = match (&self.args.private, self.settings.private_app) {
+            (Some(name), _) => Some(name.clone()),
+            (None, false) => None,
+            (None, true) => {
+                let Some(name) = self.front.clone() else {
+                    self.notice("Private mode needs an app. Click its window first, then ask.");
+                    return false;
+                };
+                Some(name)
+            }
         };
+        if private.is_none() && !self.settings.may_share_screen() {
+            self.open_share(first);
+            return false;
+        }
         let plan = Plan {
             mode: self.mode,
             private,
@@ -459,6 +513,7 @@ impl App {
             addr,
             token: brain.token().to_string(),
             voice,
+            one_request,
             first,
             screen_elements: !self.args.no_screen_elements,
         };
@@ -481,13 +536,15 @@ impl App {
         self.island.focused = false;
         self.island.field.set("");
         self.linger = None;
+        self.give_back();
         self.view.begin_task(Some(&text));
         match &self.session {
             Some(s) => s.send(Cmd::Text(text)),
             None => {
                 let voice = self.voice();
-                if !self.start_session(Some(text), voice) {
+                if !self.start_session(Some(text), voice, false) {
                     self.view.phase = Phase::Stopped;
+                    self.linger.get_or_insert(Instant::now());
                 }
             }
         }
@@ -540,8 +597,57 @@ impl App {
         log(&format!("mode {mode:?}"));
     }
 
-    /// The island's mic button: from typing to talking (a session that
-    /// listens), or back to typing.
+    /// The app that was in front before the strip took the keyboard, unless
+    /// the user has clicked somewhere else since.
+    fn remember_front(&mut self) {
+        // SAFETY: a plain query.
+        let h = unsafe { GetForegroundWindow() };
+        if flick_windows::win::probe::pid_of(h) != std::process::id() {
+            (self.front, self.front_window) = (wnd::front_app(), h.0 as isize);
+        }
+    }
+
+    fn give_back(&mut self) {
+        // SAFETY: plain queries; a stale handle only fails.
+        if unsafe { GetForegroundWindow() } == self.island.hwnd && self.front_window != 0 {
+            flick_windows::win::front::activate(self.front_window);
+        }
+    }
+
+    /// A click on the strip's microphone: take one spoken request. While it
+    /// listens, send what was said at once.
+    fn mic_click(&mut self) {
+        log("microphone clicked");
+        if self.view.phase == Phase::Listening && !self.view.asking {
+            if let Some(s) = &self.session {
+                s.send(Cmd::Send);
+            }
+            return;
+        }
+        if !self.voice() {
+            self.notice("The microphone is off. Turn on Talk to Flick in Settings > Voice.");
+            return;
+        }
+        self.view.asking = false;
+        self.island.focused = false;
+        self.give_back();
+        match &self.session {
+            Some(s) => {
+                s.send(Cmd::Listen);
+                if !matches!(self.view.phase, Phase::Working | Phase::Waiting) {
+                    self.linger = None;
+                    self.view.notice = None;
+                    self.view.transcript.clear();
+                    self.view.phase = Phase::Listening;
+                }
+            }
+            None => {
+                self.listen(true);
+            }
+        }
+    }
+
+    /// Ctrl+D: from typing to talking (a session that listens), or back.
     fn mic(&mut self) {
         if self.view.phase == Phase::Listening {
             self.stop();
@@ -552,16 +658,12 @@ impl App {
             return;
         }
         self.view.asking = false;
-        self.linger = None;
-        self.view.notice = None;
-        self.view.phase = Phase::Listening;
-        self.view.transcript.clear();
-        self.view.steps.clear();
-        let _ = self.start_session(None, true);
+        self.give_back();
+        self.listen(false);
     }
 
     fn hotkey_down(&mut self) {
-        self.front = wnd::front_app().or_else(|| self.front.clone());
+        self.remember_front();
         let had_session = self.session.is_some();
         self.hotkey = Some(Hotkey {
             down_at: Instant::now(),
@@ -574,15 +676,8 @@ impl App {
             self.on_island(Hit::Island, 0.);
             return;
         }
-        if !had_session {
-            self.linger = None;
-            self.view.notice = None;
-            self.view.phase = Phase::Listening;
-            self.view.transcript.clear();
-            self.view.steps.clear();
-            if !self.start_session(None, true) {
-                self.hotkey = None;
-            }
+        if !had_session && !self.listen(false) {
+            self.hotkey = None;
         }
     }
 
@@ -676,6 +771,7 @@ impl App {
                 self.view.level = l;
                 self.level = Some(l);
             }
+            Update::Failed(e) => log(&format!("step failed: {e}")),
             Update::Notice(n) => self.notice(&n),
             Update::TaskDone(r) => {
                 log(&format!("task done: {r:?}"));
@@ -691,8 +787,9 @@ impl App {
                 self.hotkey = None;
                 match r {
                     Err(e) => {
-                        self.view.finish(Err(e.clone()));
-                        self.notice(&e);
+                        let said = errors::ended(&e);
+                        self.view.finish(Err(said.clone()));
+                        self.notice(&said);
                     }
                     Ok(()) => {
                         if matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Listening) {
@@ -733,7 +830,7 @@ impl App {
         match hit {
             Hit::Island | Hit::Field => {
                 if !self.view.asking {
-                    self.front = wnd::front_app().or_else(|| self.front.clone());
+                    self.remember_front();
                 }
                 self.view.asking = true;
                 self.island.focused = true;
@@ -745,7 +842,7 @@ impl App {
             Hit::Access => self.set_full_access(!self.settings.full_access),
             Hit::Stop => self.stop(),
             Hit::Gear => self.open_settings(),
-            Hit::Mic => self.mic(),
+            Hit::Mic => self.mic_click(),
             Hit::Cancel | Hit::DoIt => {
                 if matches!(self.view.sheet, Some(Sheet::Confirm { .. })) {
                     self.answer(hit == Hit::DoIt);
@@ -817,9 +914,36 @@ impl App {
         {
             match o.handle(&self.g, msg) {
                 Outcome::Saved(s) => {
-                    log("setup finished");
+                    if o.steps.share_only {
+                        log(&format!("sharing accepted, one app only: {}", s.private_app));
+                        // Only the answer: the rest may have changed meanwhile.
+                        self.onboard = None;
+                        let now = Settings {
+                            sharing_accepted: s.sharing_accepted,
+                            private_app: s.private_app,
+                            ..self.settings.clone()
+                        };
+                        if let Err(e) = now.save() {
+                            self.notice(e);
+                        }
+                        self.apply(now);
+                    } else {
+                        log("setup finished");
+                        self.onboard = None;
+                        self.apply(s);
+                    }
+                    if let Some(text) = self.after_share.take() {
+                        self.submit(text);
+                    }
+                }
+                Outcome::Closed if self.settings.onboarded => {
+                    // The sharing text was closed, not accepted: asked again
+                    // before the next session.
                     self.onboard = None;
-                    self.apply(s);
+                    self.after_share = None;
+                    if self.brain.is_none() {
+                        self.start_brain();
+                    }
                 }
                 Outcome::Closed => {
                     // Not finished: it comes back next launch; the brain

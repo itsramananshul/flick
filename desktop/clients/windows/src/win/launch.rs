@@ -2,8 +2,8 @@
 //! its window. The choices are in [`crate::launch`]; this reads the shell's
 //! Apps folder (Start-menu shortcuts, App Paths programs and Store apps),
 //! starts the entry through `shell:AppsFolder` (no arguments, no path from
-//! the model) and watches the window list. A web address goes to the default
-//! browser the same way, as one word the core has checked.
+//! the model) and watches the window list. A web address goes to the browser
+//! in front, else to the default browser, as one word the core has checked.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -18,11 +18,15 @@ use windows::Win32::UI::Shell::{
     IShellItem, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHGetKnownFolderItem, SIGDN,
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, ShellExecuteExW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, SW_SHOWNORMAL};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
+    RegOpenKeyExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use super::probe;
-use crate::launch::{self, App};
+use crate::launch::{self, App, Browser};
 
 /// How long a started app may take to show its window.
 pub const WINDOW_WAIT: Duration = Duration::from_secs(20);
@@ -147,6 +151,77 @@ fn default_browser() -> Option<String> {
     Some(path.split('\0').next()?.to_string()).filter(|p| !p.is_empty())
 }
 
+const REGISTERED: &str = r"Software\Clients\StartMenuInternet";
+
+/// A key's default value, when it is text.
+fn text_value(root: HKEY, key: &str) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut size = size_of_val(&buf) as u32;
+    // SAFETY: buf and size describe a valid out buffer for a string value.
+    let read = unsafe {
+        RegGetValueW(
+            root,
+            &HSTRING::from(key),
+            PCWSTR::null(),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    read.ok().ok()?;
+    let s = String::from_utf16_lossy(&buf);
+    Some(s.split('\0').next()?.to_string()).filter(|s| !s.is_empty())
+}
+
+/// The browsers registered on this PC, for this user and for everyone.
+fn browsers() -> Vec<Browser> {
+    let mut out = Vec::new();
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut key = HKEY::default();
+        // SAFETY: a read-only open; the handle is closed below.
+        if unsafe { RegOpenKeyExW(root, &HSTRING::from(REGISTERED), None, KEY_READ, &mut key) }.is_err() {
+            continue;
+        }
+        for i in 0..64 {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            // SAFETY: name and len describe a valid out buffer.
+            let next =
+                unsafe { RegEnumKeyExW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
+            if next.is_err() {
+                break;
+            }
+            let id = String::from_utf16_lossy(&name[..len as usize]);
+            let Some(command) = text_value(root, &format!(r"{REGISTERED}\{id}\shell\open\command")) else {
+                continue;
+            };
+            out.push(Browser {
+                name: text_value(root, &format!(r"{REGISTERED}\{id}")).unwrap_or(id),
+                exe: launch::exe_stem(launch::command_program(&command)),
+            });
+        }
+        // SAFETY: opened above, closed once.
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
+    }
+    out
+}
+
+/// The program file of the browser in front, if one is.
+fn browser_in_front() -> Option<String> {
+    // SAFETY: a plain read.
+    browser_of(probe::pid_of(unsafe { GetForegroundWindow() }))
+}
+
+/// The program file of the process `pid`, if it is a browser.
+fn browser_of(pid: u32) -> Option<String> {
+    let path = probe::image_path(pid)?;
+    let exe = launch::exe_stem(&path);
+    (launch::is_browser(&exe) || browsers().iter().any(|b| b.exe == exe)).then_some(path)
+}
+
 /// `FLICK_TEST_BROWSER`: a program or shortcut that gets the address in
 /// place of the default browser, so a live test opens nothing in the
 /// user's own browser; `FLICK_TEST_BROWSER_EXE` is its program's file name
@@ -201,9 +276,10 @@ impl Launcher for WinLauncher {
                 false => Err("open_failed: the app this session shares has no window open any more".into()),
             };
         }
-        let app = match launch::pick(&listed(false)?, name) {
+        let browsers = browsers();
+        let app = match launch::pick(&listed(false)?, &browsers, name) {
             Some(app) => app.clone(),
-            None => launch::pick(&listed(true)?, name)
+            None => launch::pick(&listed(true)?, &browsers, name)
                 .cloned()
                 .ok_or_else(|| format!("open_not_found: no installed app is called {name:?}"))?,
         };
@@ -220,12 +296,18 @@ impl Launcher for WinLauncher {
             });
         }
         let before: HashSet<isize> = windows_now().into_iter().map(|(h, _)| h).collect();
+        // SAFETY: a plain read, here and below.
+        let front = unsafe { GetForegroundWindow() };
         start(&app)?;
         let deadline = Instant::now() + WINDOW_WAIT;
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(250));
-            let appeared = windows_now().into_iter().any(|(h, _)| !before.contains(&h));
-            if appeared || open_window(&app.name, exe.as_deref()).is_some() {
+            let now = windows_now();
+            let appeared = now.iter().any(|(h, _)| !before.contains(h));
+            // An app that was running already shows the window it had.
+            let front_now = unsafe { GetForegroundWindow() };
+            let came_forward = front_now != front && now.iter().any(|(h, _)| *h == front_now.0 as isize);
+            if appeared || came_forward || open_window(&app.name, exe.as_deref()).is_some() {
                 // Let the first paint land before the next frame.
                 std::thread::sleep(Duration::from_millis(500));
                 return Ok(Opened {
@@ -237,17 +319,28 @@ impl Launcher for WinLauncher {
         Err(format!("open_failed: {} started but showed no window", app.name))
     }
 
-    /// The shell hands `url` to the default browser, which shows it in a tab
-    /// of its window or in a new one; that window comes to the front.
-    fn open_link(&mut self, url: &str) -> Result<(), String> {
-        let test = test_browser();
-        let exe = match &test {
-            Some(_) => std::env::var("FLICK_TEST_BROWSER_EXE").ok(),
-            None => default_browser().map(|path| launch::exe_stem(&path)),
+    /// The browser in front gets `url`, as on the Mac; with none there, the
+    /// default browser does. It shows in a tab of its window or in a new
+    /// one; that window comes to the front.
+    /// With `target` the address goes to that app or nowhere.
+    fn open_link(&mut self, url: &str, target: Option<TargetBinding>) -> Result<(), String> {
+        let chosen = match target {
+            Some(t) => Some(browser_of(t.pid).ok_or("off_target_app")?),
+            None => browser_in_front(),
+        };
+        let default = default_browser().map(|path| launch::exe_stem(&path));
+        // The default browser is started the shell's way, with the arguments
+        // it registered; another one is given the address alone.
+        let (program, exe) = match test_browser() {
+            Some(test) => (Some(test), std::env::var("FLICK_TEST_BROWSER_EXE").ok()),
+            None => match chosen.map(|path| (launch::exe_stem(&path), path)) {
+                Some((exe, path)) if Some(&exe) != default.as_ref() => (Some(path), Some(exe)),
+                _ => (None, default),
+            },
         };
         let shown = || exe.as_deref().map(windows_of).unwrap_or_default();
         let before = shown();
-        match &test {
+        match &program {
             Some(browser) => shell_open(browser, Some(url)),
             None => shell_open(url, None),
         }
@@ -297,10 +390,17 @@ mod tests {
         super::super::init().unwrap();
         let apps = apps().unwrap();
         assert!(apps.len() > 5, "{}", apps.len());
-        for name in ["Notepad", "notepad", "Calculator", "edge", "notpad"] {
-            let app = launch::pick(&apps, name).unwrap_or_else(|| panic!("{name}"));
+        let browsers = browsers();
+        eprintln!("{browsers:?}");
+        assert!(browsers.iter().any(|b| b.exe == "msedge"));
+        for name in ["Notepad", "notepad", "Calculator", "edge", "notpad", "edge browser"] {
+            let app = launch::pick(&apps, &browsers, name).unwrap_or_else(|| panic!("{name}"));
             eprintln!("{name} -> {} | {}", app.name, app.parsing);
         }
-        assert!(launch::pick(&apps, "No such app here").is_none());
+        assert!(launch::pick(&apps, &browsers, "No such app here").is_none());
+        // Names to try on this PC: FLICK_TEST_NAMES="root browser;roo".
+        for name in std::env::var("FLICK_TEST_NAMES").unwrap_or_default().split(';') {
+            eprintln!("{name:?} -> {:?}", launch::pick(&apps, &browsers, name));
+        }
     }
 }

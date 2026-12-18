@@ -234,6 +234,8 @@ pub struct FakeLauncher {
     pub opened: Opens,
     pub aliases: Rc<RefCell<Vec<String>>>,
     pub links: Rc<RefCell<Vec<String>>>,
+    /// Whether the bound target is a browser.
+    pub target_browses: Rc<RefCell<bool>>,
 }
 
 impl Launcher for FakeLauncher {
@@ -255,7 +257,10 @@ impl Launcher for FakeLauncher {
         }
     }
 
-    fn open_link(&mut self, url: &str) -> Result<(), String> {
+    fn open_link(&mut self, url: &str, target: Option<TargetBinding>) -> Result<(), String> {
+        if target.is_some() && !*self.target_browses.borrow() {
+            return Err("off_target_app".into());
+        }
         self.links.borrow_mut().push(url.to_string());
         Ok(())
     }
@@ -286,6 +291,7 @@ pub struct FakeHandles {
     pub opened: Opens,
     pub aliases: Rc<RefCell<Vec<String>>>,
     pub links: Rc<RefCell<Vec<String>>>,
+    pub target_browses: Rc<RefCell<bool>>,
 }
 
 /// Fake backends. `target` makes the fake capture report frames from that
@@ -326,6 +332,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         opened: launcher.opened.clone(),
         aliases: launcher.aliases.clone(),
         links: launcher.links.clone(),
+        target_browses: launcher.target_browses.clone(),
     };
     (
         Backends {

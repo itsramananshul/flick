@@ -180,10 +180,12 @@ pub trait Launcher {
         Err(NO_LAUNCHER.into())
     }
 
-    /// Open a web address in the default browser. `url` passed
-    /// [`crate::link`]: http or https, one word, no options.
-    fn open_link(&mut self, url: &str) -> Result<(), String> {
-        let _ = url;
+    /// Open a web address in the browser in front, else in the default one.
+    /// `url` passed [`crate::link`]: http or https, one word, no options.
+    /// With `target` (Private mode) only that app opens it, and only if it
+    /// is a browser: anything else is `off_target_app`.
+    fn open_link(&mut self, url: &str, target: Option<TargetBinding>) -> Result<(), String> {
+        let _ = (url, target);
         Err(NO_LAUNCHER.into())
     }
 

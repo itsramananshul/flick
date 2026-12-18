@@ -6,6 +6,7 @@ import os
 
 import pytest
 
+from flick import instant
 from flick.audio import correct, heard
 from test_hands_free_listening import make_session, settle, utterance
 
@@ -34,6 +35,38 @@ def test_a_misheard_name_becomes_the_name_meant(said, meant):
 )
 def test_anything_not_clearly_a_known_name_stays_as_heard(said):
     assert correct.correct(said) == said
+
+
+# Two ways speech-to-text wrote a request for a browser called Roo. The brain
+# takes the filler out and reads the spelling; the client finds the app among
+# those installed (clients/windows/src/launch.rs, `pick`).
+@pytest.mark.parametrize(
+    "said, name",
+    [
+        ("um can you open a root browser", "root browser"),
+        ("open a roue browser, R double O", "roo"),
+        ("Open a roue browser, R, double O.", "roo"),
+        ("open R-O-O", "roo"),
+        ("open the calculator app", "calculator"),
+        ("open a calculator app", "calculator"),
+    ],
+)
+def test_an_app_named_with_its_kind_or_spelled_opens_without_a_model(monkeypatch, said, name):
+    session, _ = make_session(monkeypatch, [])
+    intent = instant.match(session.as_request(said), platform="windows", app="Google Chrome")
+    assert intent is not None and (intent.kind, intent.text.lower()) == ("open", name)
+
+
+def test_a_spelled_name_alone_is_read():
+    assert instant.spelled_name("A roue browser, R double O") == "roo"
+
+
+@pytest.mark.parametrize(
+    "said",
+    ["open a new browser", "open a new browser tab", "open a file", "open the door and type a b c", "open a YouTube video"],
+)
+def test_other_things_named_with_a_stay_with_the_model(said):
+    assert instant.match(said, platform="windows", app="Google Chrome") is None
 
 
 def test_names_the_client_reports_count_too():

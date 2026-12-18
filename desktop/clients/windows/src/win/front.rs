@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use flick_client_core::privacy::TargetBinding;
+use flick_client_core::privacy::{FrontApp, TargetBinding};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, SendInput, VK_MENU,
 };
@@ -28,6 +28,54 @@ pub fn in_front(target: TargetBinding) -> bool {
 fn owns(h: isize, target: TargetBinding) -> bool {
     let (pid, _) = probe::owner_of(probe::hwnd(h));
     pid == target.pid && probe::start_time(pid) == Some(target.start_time)
+}
+
+/// The windows of Windows itself: no app a request is about.
+const SHELL: [&str; 6] = [
+    "explorer",
+    "searchhost",
+    "startmenuexperiencehost",
+    "shellexperiencehost",
+    "textinputhost",
+    "lockapp",
+];
+
+/// The app in front, read again only when another window comes forward.
+#[derive(Default)]
+pub struct FrontWatch {
+    window: isize,
+    app: Option<FrontApp>,
+}
+
+impl FrontWatch {
+    /// The app a request is about now. Flick's own windows do not count: a
+    /// request typed into the strip is about the app behind it. None: the
+    /// desktop, or a program that cannot be asked.
+    pub fn now(&mut self) -> Option<FrontApp> {
+        // SAFETY: a plain read.
+        let h = unsafe { GetForegroundWindow() };
+        if h.0.is_null() || h.0 as isize == self.window {
+            return self.app.clone();
+        }
+        let (pid, _) = probe::owner_of(h);
+        if pid == std::process::id() {
+            return self.app.clone();
+        }
+        let path = probe::image_path(pid).unwrap_or_default();
+        if winlist::is_frame_host_image(&path) {
+            // A Store app's frame before the app is in it: ask again.
+            return self.app.clone();
+        }
+        self.window = h.0 as isize;
+        let exe = crate::launch::exe_stem(&path);
+        self.app = probe::start_time(pid)
+            .filter(|_| !exe.is_empty() && !SHELL.contains(&exe.as_str()))
+            .map(|start_time| FrontApp {
+                binding: TargetBinding { pid, start_time },
+                name: probe::program_name(&path).unwrap_or(exe),
+            });
+        self.app.clone()
+    }
 }
 
 fn alt(flags: u32) -> INPUT {

@@ -37,6 +37,8 @@ pub enum Hit {
     CustomModel,
     Field(usize),
     Access(bool),
+    /// Share one app (Private mode) or the whole screen.
+    Private(bool),
     Hotkey(usize),
     Voice,
     Side(usize),
@@ -253,6 +255,7 @@ impl Draft {
                 self.focus = Some(CUSTOM);
             }
             Hit::Access(on) => self.s.full_access = on,
+            Hit::Private(on) => self.s.private_app = on,
             Hit::Hotkey(i) => self.s.hotkey = Hotkey::ALL[i],
             Hit::Voice => self.s.voice = !self.s.voice,
             Hit::Side(i) => self.s.side = Side::ALL[i],
@@ -612,6 +615,13 @@ pub fn model_picker(
     h += para(cv, g, note, style::NOTE, x, y + h, w, p.dim)?;
     Ok(h)
 }
+
+/// What Flick sends: the same words in setup, in the window that asks
+/// once, and in Settings > Privacy.
+pub const SHARED_WORDS: &str = "While a task runs, Flick takes pictures of your whole screen, with every window on it, and reads the names and text of its buttons and fields.";
+pub const PASSWORD_WORDS: &str = "Flick never reads what is typed in a password field. A password you have made visible on screen is in the picture, so hide it first.";
+pub const SCREEN_WORDS: &str = "Flick works in any app: it opens apps, switches windows and browses for you.";
+pub const PRIVATE_WORDS: &str = "Flick sees and uses only the app in front when you ask. It cannot open or use other apps.";
 
 pub const AUTO_WORDS: &str =
     "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, and signing out.";
