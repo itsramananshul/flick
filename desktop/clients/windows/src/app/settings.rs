@@ -138,10 +138,13 @@ pub struct Settings {
     pub full_access: bool,
     pub hotkey: Hotkey,
     /// Flick may use the microphone (off: typing only). Whether it is on now
-    /// is never saved: it is off at every start.
+    /// is never a setting: it is off at every start, except when Flick was
+    /// restarted for an update while it was on.
     pub voice: bool,
     pub side: Side,
     pub cursor_speed: CursorSpeed,
+    /// Download, check and install updates without a click.
+    pub auto_update: bool,
     /// First-run setup finished.
     pub onboarded: bool,
     /// Private mode: a session shares and uses only the app in front when
@@ -172,6 +175,7 @@ impl Default for Settings {
             voice: true,
             side: Side::default(),
             cursor_speed: CursorSpeed::default(),
+            auto_update: true,
             onboarded: false,
             private_app: false,
             sharing_accepted: 0,
@@ -404,7 +408,7 @@ mod tests {
     fn old_settings_files_load_with_voice_on_and_the_default_hotkey() {
         // A settings file from before Drive needed no consent still loads.
         let s: Settings = serde_json::from_str(r#"{"provider":"Claude","allow_drive":false}"#).unwrap();
-        assert!(s.voice && !s.onboarded && s.fast_replies);
+        assert!(s.voice && !s.onboarded && s.fast_replies && s.auto_update);
         // Setup finished before the whole screen was shared: asked once more.
         let s: Settings = serde_json::from_str(r#"{"provider":"ChatGpt","onboarded":true}"#).unwrap();
         assert!(s.onboarded && !s.private_app && !s.may_share_screen());

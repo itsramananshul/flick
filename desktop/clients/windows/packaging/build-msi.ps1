@@ -67,6 +67,7 @@ Write-Host "1/4 client (release)"
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
 $PreviousEncoded = $env:CARGO_ENCODED_RUSTFLAGS
 $PreviousRustFlags = $env:RUSTFLAGS
+if ($env:FLICK_UPDATE_FEED) { throw "FLICK_UPDATE_FEED is set: that is a test build, not one to package" }
 $PreviousVersion = $env:FLICK_VERSION
 try {
   $env:FLICK_VERSION = $Version

@@ -20,6 +20,7 @@ path = "src/bin/fixture.rs"
 [dependencies]
 flick-client-core.workspace = true
 # Reading GitHub's release answer (`update.rs`, tested on any OS).
+serde.workspace = true
 serde_json.workspace = true
 
 # Microsoft's own projection of the Windows API, pinned exactly (Cargo.lock
@@ -93,7 +94,6 @@ path = "src/bin/updater.rs"
 # Raw Win32 handles for DPAPI and the brain's process job (src/app).
 # Same windows-sys release already locked by this workspace.
 [target.'cfg(windows)'.dependencies]
-serde.workspace = true
 serde_json.workspace = true
 # Vector2 and Matrix3x2 for Direct2D and Composition: the windows crate's own
 # dependency, already locked at this version.

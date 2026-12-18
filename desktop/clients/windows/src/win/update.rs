@@ -50,7 +50,7 @@ fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
             "--show-error",
             "--location",
             "--proto",
-            "=https",
+            if update::TEST_FEED.is_some() { "=http,https" } else { "=https" },
             "--proto-redir",
             "=https",
         ])
@@ -168,7 +168,9 @@ fn remove(p: &Path) {
 
 /// Download the new version, check it, and unpack it beside the root
 /// (`Folders::staged`). The download is checked before it is unpacked.
-pub fn stage(found: &Found, f: &Folders) -> Result<Version, String> {
+/// `gently`: nobody waits for it, so it leaves most of the network to what
+/// the user and Flick are doing.
+pub fn stage(found: &Found, f: &Folders, gently: bool) -> Result<Version, String> {
     let Found::Available { version, zip, sums } = found else {
         return Err("Flick is up to date".into());
     };
@@ -177,7 +179,9 @@ pub fn stage(found: &Found, f: &Folders) -> Result<Version, String> {
     let sums_text = curl(&["--max-time", "30"], &sums.url)?;
     let sums_text = String::from_utf8_lossy(&sums_text).into_owned();
     let zip_path = f.zip.to_string_lossy().into_owned();
-    curl(&["--max-time", "900", "--output", &zip_path], &zip.url)?;
+    let mut args = vec!["--output", zip_path.as_str()];
+    args.extend(if gently { ["--max-time", "3600", "--limit-rate", "1M"].as_slice() } else { &["--max-time", "900"] });
+    curl(&args, &zip.url)?;
     let actual = sha256(&f.zip)?;
     if let Err(e) = update::verify(&sums_text, &zip.name, &actual) {
         remove(&f.zip);
@@ -194,7 +198,7 @@ pub fn stage(found: &Found, f: &Folders) -> Result<Version, String> {
         .output()
         .map_err(|e| format!("could not unpack the download: {e}"))?;
     remove(&f.zip);
-    if !out.status.success() || !f.staged.join(APP_EXE).is_file() || !f.staged.join(UPDATER_EXE).is_file() {
+    if !out.status.success() || !is_staged(f) {
         remove(&f.staged);
         return Err(format!("the download of version {version} is not a whole Flick"));
     }
@@ -226,8 +230,18 @@ pub fn hand_off(f: &Folders) -> Result<(), String> {
         .map_err(|e| format!("could not start the update: {e}"))
 }
 
-/// Updater copies left in %TEMP% by earlier updates.
+/// A version is unpacked beside the root, ready to be swapped in.
+pub fn is_staged(f: &Folders) -> bool {
+    f.staged.join(APP_EXE).is_file() && f.staged.join(UPDATER_EXE).is_file()
+}
+
+/// What earlier updates left: a download that was never installed, and
+/// updater copies in %TEMP%.
 pub fn clean_up() {
+    if let Some(f) = install_root().map(|r| update::folders(&r)) {
+        remove(&f.staged);
+        remove(&f.zip);
+    }
     let mine = format!("flick-updater-{}.exe", std::process::id());
     if let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) {
         for e in dir.flatten() {

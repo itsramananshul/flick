@@ -107,21 +107,38 @@ drafts and prereleases ignored) 5 seconds after it starts, every hour (plus
 up to 10 minutes at random), 20 seconds after the PC wakes and when the page
 opens (both only when the last answer is over 5 minutes old), and on "Check
 now". It sends the last answer's
-ETag, so GitHub answers 304 while nothing has changed. When the release is newer than the version built in
-(the repository's `VERSION` file, stamped by `build.rs`), the page shows
-"Version Y is available" and Install. Install downloads
-`Flick-windows-<ver>.zip` and `SHA256SUMS.txt`, checks the zip's SHA-256,
-unpacks it into `<root>.new` beside the install folder and starts
-`flick-updater` (from a copy in %TEMP%), then Flick quits. The updater waits
+ETag, so GitHub answers 304 while nothing has changed.
+
+When the release is newer than the version built in (the repository's
+`VERSION` file, stamped by `build.rs`), Flick downloads
+`Flick-windows-<ver>.zip` and `SHA256SUMS.txt`, checks the zip's SHA-256 and
+unpacks it into `<root>.new` beside the install folder. By itself it does
+that at 1 MB/s at most, so a running task keeps its network. The version is
+then ready, and Flick restarts into it once no task is running or queued, the
+microphone hears nothing (sound that goes on for 10 minutes is not waited
+for), nothing is being typed into Flick, and neither the PC nor Flick was
+used for 2 minutes. "Restart now" on the page does it at once. With "Install
+updates automatically" off, the page only says "Version Y is available" and
+offers Install.
+
+To restart, Flick starts `flick-updater` (from a copy in %TEMP%) and quits.
+The updater waits
 for Flick to exit, renames the install folder to `<root>.old` and
 `<root>.new` into its place, starts the new Flick, and removes `<root>.old`
 once the new one is still running 10 seconds later. When the new one exits
-sooner, it goes to `<root>.failed` and the old one comes back and starts.
+sooner, it goes to `<root>.failed` and the old one comes back and starts;
+that version is then installed again only on a click. What Flick was doing
+is in `%LOCALAPPDATA%\Flick\update.json` for those seconds: whether the
+microphone was on, the mode, and the open page of Settings, so the next
+Flick goes on the same way (on a locked PC the microphone stays closed until
+it is unlocked).
 It logs to `%LOCALAPPDATA%\Flick\update.log`. No installer, prompt, UAC,
 service or scheduled task. Only a copy in a per-user folder (under
 %LOCALAPPDATA% or the user profile, never Program Files) updates itself;
 an MSI install says it cannot. The rules (version compare, asset pick,
-checksum, swap and roll back) are in `src/update.rs` and tested on any OS.
+checksum, when to restart, swap and roll back) are in `src/update.rs` and
+tested on any OS. A test build made with `FLICK_UPDATE_FEED` set to a local
+`latest.json` updates from there instead of GitHub; a released one cannot.
 
 `scripts/release-windows.ps1 <ver>` (repository root) builds the portable
 Flick with `build-msi.ps1 -StageOnly`, zips it, adds its line to the

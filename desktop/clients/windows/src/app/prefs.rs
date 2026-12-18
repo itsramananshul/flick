@@ -217,6 +217,15 @@ impl Page {
         self.scroll = (self.scroll + dy).clamp(0., max);
     }
 
+    pub fn go_to(&mut self, page: usize) {
+        self.page = page.min(PAGES.len() - 1);
+        self.scroll = 0.;
+        self.d.message = None;
+        if self.page == UPDATES {
+            self.updates.opened();
+        }
+    }
+
     /// Scroll to the end (stills).
     pub fn scroll_to_end(&mut self, h: f32) {
         self.scroll = (self.content_h - h).max(0.);
@@ -475,24 +484,38 @@ impl Page {
                 let now = updates::running();
                 let every = "Flick checks when it starts, about every hour, when the PC wakes and when you open this page.";
                 let checked = at.map_or(every.to_string(), |t| format!("Last checked at {t}. {every}"));
+                let auto = d.s.auto_update;
+                let away = "Flick restarts when you're away.";
                 let (title, note, ctl) = match &state {
                     State::NotChecked => ("Updates".to_string(), every.to_string(), Ctl::Button("Check now", Hit::CheckUpdates)),
                     State::Checking => ("Checking for updates\u{2026}".to_string(), every.to_string(), Ctl::None),
                     State::UpToDate => (format!("Flick is up to date (v{now})"), checked, Ctl::Button("Check now", Hit::CheckUpdates)),
                     State::Available(v) => (
                         format!("Version {v} is available"),
-                        format!("You have {now}. Install downloads it, checks it and restarts Flick."),
+                        if self.updates.failed() == Some(*v) {
+                            format!("It did not start last time, so Flick went back to {now}. Install tries it again.")
+                        } else {
+                            format!("You have {now}. Install downloads it, checks it and restarts Flick.")
+                        },
                         Ctl::Button("Install", Hit::InstallUpdate),
+                    ),
+                    State::Downloading(v) => (format!("Downloading version {v}\u{2026}"), format!("You have {now}. {away}"), Ctl::None),
+                    State::Ready(v) => (
+                        format!("Version {v} is ready"),
+                        if auto { format!("You have {now}. {away}") } else { format!("You have {now}. It is downloaded and checked.") },
+                        Ctl::Button("Restart now", Hit::InstallUpdate),
                     ),
                     State::Installing(v) => (
                         format!("Installing version {v}\u{2026}"),
                         "Downloading it and checking its SHA-256. Flick restarts on its own.".to_string(),
                         Ctl::None,
                     ),
-                    State::Restarting(v) => (format!("Restarting into version {v}\u{2026}"), String::new(), Ctl::None),
                     State::Failed(what, why) => (what.clone(), why.clone(), Ctl::Button("Check now", Hit::CheckUpdates)),
                 };
-                y = self.group(cv, g, gx, y, gw, Some("Updates"), &[row(&title, note, ctl)], hits)?;
+                y = self.group(cv, g, gx, y, gw, Some("Updates"), &[
+                    row(&title, note, ctl),
+                    row("Install updates automatically", "A new version is downloaded and checked, then Flick restarts once nothing is running and you've been away for 2 minutes.", Ctl::Switch(auto, Hit::AutoUpdate)),
+                ], hits)?;
                 y = self.group(cv, g, gx, y, gw, Some("This copy"), &[
                     row("Version", "", Ctl::Value(format!("{now}"))),
                     row("Where updates come from", "Flick's releases on GitHub. Each download is checked against its SHA-256 before it is installed. No installer, no prompt: Flick swaps the new version in and starts it.", Ctl::None),
@@ -534,12 +557,7 @@ impl Page {
         let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h)?;
         match hit {
             Hit::Nav(i) => {
-                self.page = i;
-                self.scroll = 0.;
-                self.d.message = None;
-                if i == UPDATES {
-                    self.updates.opened();
-                }
+                self.go_to(i);
                 return None;
             }
             Hit::Rescan => {

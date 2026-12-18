@@ -282,8 +282,9 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
         ("checking", State::Checking, None),
         ("up-to-date", State::UpToDate, Some("14:05")),
         ("available", State::Available(next), Some("14:05")),
+        ("downloading", State::Downloading(next), Some("14:05")),
+        ("ready", State::Ready(next), Some("14:05")),
         ("installing", State::Installing(next), Some("14:05")),
-        ("restarting", State::Restarting(next), Some("14:05")),
         ("failed", State::Failed("Could not check for updates".into(), "could not reach GitHub (Could not resolve host: api.github.com)".into()), None),
     ] {
         page.updates = Updates::fixed(state, at);

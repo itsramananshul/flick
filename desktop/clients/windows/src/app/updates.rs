@@ -1,20 +1,23 @@
 //! Updates (Settings > Updates): Flick asks GitHub for the latest release a
 //! few seconds after launch, every hour and after the PC wakes, when the
 //! page opens, and at once on "Check now".
-//! "Install" downloads it, checks its SHA-256, unpacks it beside the app
-//! and hands over to `flick-updater`, which swaps it in after Flick quits
-//! and starts it again. All of it off the UI thread; the page reads the
-//! state. The rules are in `flick_windows::update`, the Windows half in
-//! `flick_windows::win::update`.
+//! A newer one is downloaded, its SHA-256 checked, and unpacked beside the
+//! app, all off the UI thread: by itself when Settings says so, else on
+//! "Install". Then it is ready, and the app's loop restarts Flick into it: at
+//! once after a click, else when nothing runs and nobody is at the PC.
+//! `flick-updater` swaps it in after Flick quits and starts it. The page
+//! reads the state. The rules are in `flick_windows::update`, the Windows
+//! half in `flick_windows::win::update`.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use flick_windows::update::{self, CHECK_EVERY, CHECK_SPREAD, Found, Version};
+use flick_windows::update::{self, CHECK_EVERY, CHECK_SPREAD, Found, Handover, Version};
 use flick_windows::win::update as wu;
 
 use super::app::log;
+use super::worker::data_dir;
 
 /// The first check, this long after launch (the brain starts first).
 const FIRST_CHECK: Duration = Duration::from_secs(5);
@@ -33,8 +36,12 @@ pub enum State {
     Checking,
     UpToDate,
     Available(Version),
+    /// By itself.
+    Downloading(Version),
+    /// Downloaded and checked: Flick restarts into it once nobody needs it.
+    Ready(Version),
+    /// After a click, until Flick has quit.
     Installing(Version),
-    Restarting(Version),
     /// What failed, and why.
     Failed(String, String),
 }
@@ -46,7 +53,12 @@ struct Shared {
     found: Option<Found>,
     /// Bumped on every change, so the page redraws.
     seq: u64,
-    quit: bool,
+    /// Settings: install without a click.
+    auto: bool,
+    /// The user asked for it: restart at once.
+    now: bool,
+    /// This version did not start the last time: only a click installs it.
+    failed: Option<Version>,
 }
 
 enum Ask {
@@ -56,6 +68,8 @@ enum Ask {
     /// The PC woke up.
     Woke,
     Install,
+    /// Updates were just set to install by themselves.
+    Auto,
 }
 
 #[derive(Clone)]
@@ -65,13 +79,23 @@ pub struct Updates {
 }
 
 impl Updates {
-    /// The checker, on its own thread.
-    pub fn start() -> Self {
+    /// The checker, on its own thread. `failed`: the version that did not
+    /// start the last time.
+    pub fn start(auto: bool, failed: Option<Version>) -> Self {
+        if let Some(feed) = update::TEST_FEED {
+            log(&format!("test build: updates come from {feed}"));
+        }
         let me = Self::fixed(State::NotChecked, None);
+        {
+            let mut s = me.lock();
+            (s.auto, s.failed) = (auto, failed);
+        }
         let (tx, rx) = channel();
         let shared = me.shared.clone();
-        std::thread::spawn(move || worker(&shared, &rx));
-        wu::clean_up();
+        std::thread::spawn(move || {
+            wu::clean_up();
+            worker(&shared, &rx);
+        });
         Self { tx: Some(tx), ..me }
     }
 
@@ -83,7 +107,9 @@ impl Updates {
             checked_at: checked_at.map(str::to_string),
             found: None,
             seq: 0,
-            quit: false,
+            auto: false,
+            now: false,
+            failed: None,
         };
         Self {
             shared: Arc::new(Mutex::new(shared)),
@@ -137,10 +163,88 @@ impl Updates {
         }
     }
 
-    /// The update is handed over: Flick should quit now (once).
-    pub fn take_quit(&self) -> bool {
-        std::mem::take(&mut self.lock().quit)
+    /// The switch in Settings.
+    pub fn set_auto(&self, on: bool) {
+        if std::mem::replace(&mut self.lock().auto, on) != on {
+            log(&format!("updates install by themselves: {on}"));
+            if on {
+                self.tell(Ask::Auto);
+            }
+        }
     }
+
+    /// A version that did not start the last time.
+    pub fn failed(&self) -> Option<Version> {
+        self.lock().failed
+    }
+
+    /// A version waits to be started: which, and whether the user asked for
+    /// it. By itself only while Settings says so.
+    pub fn ready(&self) -> Option<(Version, bool)> {
+        let s = self.lock();
+        match s.state {
+            State::Installing(v) if s.now => Some((v, true)),
+            State::Ready(v) if s.auto => Some((v, false)),
+            _ => None,
+        }
+    }
+
+    /// Start the updater, which waits for Flick to quit. Returns whether
+    /// Flick should quit now. Called by the app's loop, so nothing the user
+    /// asks can come in between.
+    pub fn restart(&self, v: Version) -> bool {
+        {
+            let mut s = self.lock();
+            if !matches!(s.state, State::Ready(w) | State::Installing(w) if w == v) {
+                return false; // a newer one was found just now
+            }
+            (s.state, s.now) = (State::Installing(v), false);
+            s.seq += 1;
+        }
+        let done = wu::install_root()
+            .ok_or(NO_ROOT.to_string())
+            .and_then(|root| wu::hand_off(&update::folders(&root)));
+        match done {
+            Ok(()) => {
+                log(&format!("update: restarting into {v}"));
+                true
+            }
+            Err(why) => {
+                could_not(&self.shared, v, why);
+                false
+            }
+        }
+    }
+}
+
+const NO_ROOT: &str = "This copy of Flick runs from a folder it cannot update. Run it from your user folder.";
+
+fn handover_file() -> Option<std::path::PathBuf> {
+    data_dir().map(|d| d.join("update.json"))
+}
+
+/// What Flick did when it last quit for an update.
+pub fn handover() -> Option<Handover> {
+    serde_json::from_slice(&std::fs::read(handover_file()?).ok()?).ok()
+}
+
+/// Keep it, or forget it (None).
+pub fn keep_handover(h: Option<&Handover>) {
+    let Some(file) = handover_file() else { return };
+    match h.and_then(|h| serde_json::to_vec(h).ok()) {
+        Some(bytes) => {
+            if let Err(e) = std::fs::write(file, bytes) {
+                log(&format!("update: could not keep what Flick was doing: {e}"));
+            }
+        }
+        None => {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 pub fn running() -> Version {
@@ -177,7 +281,11 @@ fn local_time() -> String {
 /// `clicked`: the user asked, so the page says that it checks and what went
 /// wrong. Otherwise an answer it already shows stays until a new one is here.
 fn check(shared: &Mutex<Shared>, clicked: bool, seen: &mut Option<wu::Seen>) {
-    let keep = !clicked && matches!(get(shared), State::UpToDate | State::Available(_));
+    let shown = get(shared);
+    if matches!(shown, State::Installing(_)) {
+        return; // Flick is about to quit
+    }
+    let keep = matches!(shown, State::Ready(_)) || !clicked && matches!(shown, State::UpToDate | State::Available(_));
     if !keep {
         set(shared, State::Checking);
     }
@@ -195,10 +303,17 @@ fn checked(shared: &Mutex<Shared>, keep: bool, result: Result<Found, String>) {
     if result.is_err() && keep {
         return;
     }
-    s.state = state;
     if result.is_ok() {
         s.checked_at = Some(local_time());
     }
+    // A version that waits to be started stays, unless a newer one is out.
+    if let State::Ready(waiting) = s.state
+        && !matches!(state, State::Available(v) if v > waiting)
+    {
+        s.seq += 1;
+        return;
+    }
+    s.state = state;
     s.found = result.ok();
     s.seq += 1;
 }
@@ -219,7 +334,56 @@ fn later() -> Instant {
     Instant::now() + CHECK_EVERY + Duration::from_secs(dice % CHECK_SPREAD.as_secs())
 }
 
+fn could_not(shared: &Mutex<Shared>, v: Version, why: String) {
+    log(&format!("update to {v} failed: {why}"));
+    set(shared, State::Failed(format!("Could not install version {v}"), why));
+}
+
+/// Download, check and unpack the version that was found, unless it is there
+/// already.
+fn fetch(shared: &Mutex<Shared>, found: &Found, v: Version, gently: bool) -> bool {
+    let Some(root) = wu::install_root() else {
+        could_not(shared, v, NO_ROOT.into());
+        return false;
+    };
+    let f = update::folders(&root);
+    if matches!(get(shared), State::Ready(w) if w == v) && wu::is_staged(&f) {
+        return true;
+    }
+    set(shared, if gently { State::Downloading(v) } else { State::Installing(v) });
+    log(&format!("update: downloading {v} for {}", root.display()));
+    match wu::stage(found, &f, gently) {
+        Ok(_) => {
+            log(&format!("update: {v} checked and unpacked"));
+            true
+        }
+        Err(e) => {
+            could_not(shared, v, e);
+            false
+        }
+    }
+}
+
+/// With automatic updates, a version that was found is downloaded at once.
+fn fetch_by_itself(shared: &Mutex<Shared>) {
+    let (found, v) = {
+        let s = shared.lock().unwrap_or_else(|e| e.into_inner());
+        match (&s.state, &s.found) {
+            (State::Available(v), Some(found)) if s.auto && s.failed != Some(*v) => (found.clone(), *v),
+            _ => return,
+        }
+    };
+    // A copy that cannot update itself only says what is available.
+    if wu::install_root().is_some() && fetch(shared, &found, v, true) {
+        set(shared, State::Ready(v));
+    }
+}
+
+/// The user's click.
 fn install(shared: &Mutex<Shared>) {
+    if matches!(get(shared), State::Installing(_)) {
+        return; // a second click: Flick is about to quit
+    }
     let found = shared.lock().unwrap_or_else(|e| e.into_inner()).found.clone();
     let Some(found @ Found::Available { version, .. }) = found else {
         // A check that ran since the click found nothing to install; its own
@@ -229,26 +393,10 @@ fn install(shared: &Mutex<Shared>) {
         }
         return;
     };
-    let v = version;
-    let failed = |why: String| {
-        log(&format!("update to {v} failed: {why}"));
-        set(shared, State::Failed(format!("Could not install version {v}"), why));
-    };
-    let Some(root) = wu::install_root() else {
-        return failed("This copy of Flick runs from a folder it cannot update. Run it from your user folder.".into());
-    };
-    set(shared, State::Installing(v));
-    log(&format!("update: installing {v} into {}", root.display()));
-    let f = update::folders(&root);
-    match wu::stage(&found, &f).and_then(|_| wu::hand_off(&f)) {
-        Ok(()) => {
-            log(&format!("update: {v} checked and unpacked; restarting"));
-            let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-            s.state = State::Restarting(v);
-            s.quit = true;
-            s.seq += 1;
-        }
-        Err(e) => failed(e),
+    if fetch(shared, &found, version, false) {
+        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+        (s.state, s.now) = (State::Installing(version), true);
+        s.seq += 1;
     }
 }
 
@@ -272,11 +420,15 @@ fn worker(shared: &Mutex<Shared>, rx: &Receiver<Ask>) {
             Ask::Opened if !ask_on_open(&get(shared), last.map(|t| t.elapsed())) => {}
             Ask::Check | Ask::Opened => {
                 let clicked = clicked && matches!(ask, Ask::Check);
-                guarded(shared, || check(shared, clicked, &mut seen));
+                guarded(shared, || {
+                    check(shared, clicked, &mut seen);
+                    fetch_by_itself(shared);
+                });
                 last = Some(Instant::now());
                 next = later();
             }
             Ask::Install => guarded(shared, || install(shared)),
+            Ask::Auto => guarded(shared, || fetch_by_itself(shared)),
         }
     }
 }
@@ -357,5 +509,38 @@ mod tests {
         let u = Updates::fixed(State::Checking, None);
         guarded(&u.shared, || panic!("test"));
         assert!(matches!(u.state().0, State::Failed(..)), "Check now is offered again");
+    }
+
+    #[test]
+    fn a_version_that_is_ready_waits_for_the_user_or_a_newer_one() {
+        let found = |v| {
+            let asset = |name: &str| update::Asset { name: name.into(), url: "https://x".into(), size: 1 };
+            Found::Available { version: v, zip: asset("zip"), sums: asset("sums") }
+        };
+        let (v, newer) = (Version(9, 9, 9), Version(9, 9, 10));
+        let u = Updates::fixed(State::Ready(v), None);
+        assert_eq!(u.ready(), None, "only while Settings says so");
+        u.set_auto(true);
+        for answer in [Ok(Found::UpToDate), Err("no network".into()), Ok(found(v))] {
+            checked(&u.shared, true, answer);
+            assert_eq!(u.ready(), Some((v, false)));
+        }
+        checked(&u.shared, true, Ok(found(newer)));
+        assert_eq!(u.state().0, State::Available(newer));
+        assert_eq!(u.ready(), None, "the newer one is not downloaded yet");
+    }
+
+    /// One that did not start would otherwise be tried again and again.
+    #[test]
+    fn a_version_that_did_not_start_is_left_to_a_click() {
+        let u = Updates::fixed(available(), None);
+        u.lock().found = Some(Found::UpToDate);
+        (u.lock().auto, u.lock().failed) = (true, Some(Version(9, 9, 9)));
+        fetch_by_itself(&u.shared);
+        assert_eq!(u.state().0, available());
+        // A test build's folder is not one Flick updates itself in.
+        u.lock().failed = None;
+        fetch_by_itself(&u.shared);
+        assert_eq!(u.state().0, available());
     }
 }

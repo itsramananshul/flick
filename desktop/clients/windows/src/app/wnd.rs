@@ -15,12 +15,15 @@ use windows::{
             DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData},
             LibraryLoader::GetModuleHandleW,
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
-            RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
+            RemoteDesktop::{
+                NOTIFY_FOR_THIS_SESSION, WTS_CURRENT_SESSION, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW,
+                WTSRegisterSessionNotification, WTSSessionInfoEx,
+            },
             Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
         },
         UI::{
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::{GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB},
+            Input::KeyboardAndMouse::{GetKeyState, GetLastInputInfo, LASTINPUTINFO, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB},
             WindowsAndMessaging::*,
         },
     },
@@ -58,6 +61,39 @@ impl Away {
 pub fn watch_lock(hwnd: HWND) -> bool {
     // SAFETY: a live window of this thread.
     unsafe { WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) }.is_ok()
+}
+
+/// The PC is locked now (for a Flick that starts while it is).
+pub fn locked() -> bool {
+    /// WTS_SESSIONSTATE_LOCK.
+    const LOCK: i32 = 0;
+    let (mut data, mut len) = (PWSTR::null(), 0);
+    // SAFETY: Windows hands out a block of `len` bytes, read only when it
+    // holds the whole struct and freed here.
+    unsafe {
+        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut len).is_err() {
+            return false;
+        }
+        let info = data.0.cast::<WTSINFOEXW>();
+        let locked = len as usize >= size_of::<WTSINFOEXW>()
+            && (*info).Level == 1
+            && (*info).Data.WTSInfoExLevel1.SessionFlags == LOCK;
+        WTSFreeMemory(data.0.cast());
+        locked
+    }
+}
+
+/// How long ago the keyboard or the pointer was used, in this session.
+pub fn input_idle() -> std::time::Duration {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: fills a plain struct; both clocks are 32-bit milliseconds.
+    unsafe {
+        if !GetLastInputInfo(&mut l).as_bool() {
+            return std::time::Duration::ZERO;
+        }
+        std::time::Duration::from_millis(GetTickCount().wrapping_sub(l.dwTime) as u64)
+    }
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

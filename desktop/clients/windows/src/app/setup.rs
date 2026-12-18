@@ -51,6 +51,7 @@ pub enum Hit {
     /// Settings > Voice: download the on-device speech model.
     DownloadSpeech,
     InstallUpdate,
+    AutoUpdate,
     Back,
     Next,
 }
@@ -263,6 +264,7 @@ impl Draft {
             Hit::Private(on) => self.s.private_app = on,
             Hit::Hotkey(i) => self.s.hotkey = Hotkey::ALL[i],
             Hit::Voice => self.s.voice = !self.s.voice,
+            Hit::AutoUpdate => self.s.auto_update = !self.s.auto_update,
             Hit::Side(i) => self.s.side = Side::ALL[i],
             _ => return false,
         }

@@ -18,8 +18,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 /// The latest published release (GitHub leaves out drafts and prereleases).
-pub const LATEST_URL: &str = "https://api.github.com/repos/itsramananshul/flick/releases/latest";
+pub const LATEST_URL: &str = match TEST_FEED {
+    Some(url) => url,
+    None => "https://api.github.com/repos/itsramananshul/flick/releases/latest",
+};
+/// A test build's own release, on this PC: set FLICK_UPDATE_FEED while
+/// building. A released Flick has none, and nothing can give it one.
+pub const TEST_FEED: Option<&str> = option_env!("FLICK_UPDATE_FEED");
 /// The release's checksums: one `<sha256>  <asset>` line per asset.
 pub const SUMS: &str = "SHA256SUMS.txt";
 /// Checked at launch and then this often, plus up to `CHECK_SPREAD`, so
@@ -102,7 +110,7 @@ pub fn decide(running: Version, json: &str) -> Result<Found, String> {
             })
         })
     };
-    let https = |a: Option<Asset>| a.filter(|a| a.url.starts_with("https://"));
+    let https = |a: Option<Asset>| a.filter(|a| a.url.starts_with("https://") || TEST_FEED.is_some());
     let (Some(zip), Some(sums)) = (https(asset(&zip_name(version))), https(asset(SUMS))) else {
         return Ok(Found::UpToDate);
     };
@@ -165,6 +173,67 @@ pub fn verify(sums: &str, name: &str, actual: &str) -> Result<(), String> {
         Some(_) => Err(format!(
             "{name} does not match its checksum, so Flick did not install it"
         )),
+    }
+}
+
+/// What keeps a checked update from restarting Flick by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    /// Waited for as long as it takes.
+    Task(&'static str),
+    /// Over within `STUCK_AFTER`, or taken as stuck (a television the
+    /// microphone hears all evening).
+    Passing(&'static str),
+}
+
+/// How long nobody may have used the PC, or Flick by voice, before an update
+/// restarts Flick by itself (as on the Mac).
+pub const AWAY_FOR: Duration = Duration::from_secs(2 * 60);
+pub const STUCK_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Why the restart waits, or nothing. `busy`: what Flick does now and for
+/// how long; `unused`: since the keyboard, the pointer or Flick was used.
+pub fn waits_for(busy: Option<(Busy, Duration)>, unused: Duration) -> Option<&'static str> {
+    match busy {
+        Some((Busy::Task(why), _)) => Some(why),
+        Some((Busy::Passing(why), since)) if since < STUCK_AFTER => Some(why),
+        _ if unused < AWAY_FOR => Some("the PC is in use"),
+        _ => None,
+    }
+}
+
+/// What Flick was doing when it quit for an update (`update.json`), so the
+/// one that starts next goes on the same way.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Handover {
+    /// The version it quit for.
+    pub to: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+    /// The microphone was on.
+    pub mic: bool,
+    /// Guide mode, not Drive.
+    pub guide: bool,
+    /// The app Flick was summoned in (private mode shares only that one).
+    pub front: Option<String>,
+    /// The page Settings was open on.
+    pub settings: Option<usize>,
+}
+
+/// Older than this it is no restart for an update any more.
+const HANDOVER_FOR: u64 = 5 * 60;
+
+impl Handover {
+    /// It was written a moment ago: go on as it says.
+    pub fn fresh(&self, now: u64) -> bool {
+        self.at <= now && now - self.at < HANDOVER_FOR
+    }
+
+    /// The version that should run now and does not: it did not start, and
+    /// the old one came back. Installed again only when the user asks.
+    pub fn failed(&self, running: Version) -> Option<Version> {
+        Version::parse(&self.to).filter(|to| *to > running)
     }
 }
 
@@ -459,5 +528,35 @@ mod tests {
         assert_eq!(version_in(&f.failed), "0.2.1");
         assert!(!f.backup.exists());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_update_restarts_flick_only_when_nobody_needs_it() {
+        let min = |m: u64| Duration::from_secs(m * 60);
+        assert_eq!(waits_for(None, min(3)), None);
+        assert!(waits_for(None, Duration::from_secs(119)).is_some(), "somebody was just here");
+        // A task, queued or running, is waited for however long it takes.
+        assert_eq!(waits_for(Some((Busy::Task("a task"), min(90))), min(90)), Some("a task"));
+        // Sound is waited for, but not a whole evening of it.
+        assert_eq!(waits_for(Some((Busy::Passing("sound"), min(9))), min(90)), Some("sound"));
+        assert_eq!(waits_for(Some((Busy::Passing("sound"), min(10))), min(90)), None);
+        assert!(waits_for(Some((Busy::Passing("sound"), min(10))), min(1)).is_some());
+    }
+
+    #[test]
+    fn the_next_flick_goes_on_as_this_one_was() {
+        let h = Handover { to: "9.9.9".into(), at: 1000, mic: true, settings: Some(6), ..Handover::default() };
+        let back: Handover = serde_json::from_str(&serde_json::to_string(&h).unwrap()).unwrap();
+        assert_eq!(back, h);
+        assert!(h.fresh(1000) && h.fresh(1299) && !h.fresh(1300) && !h.fresh(999));
+        // The new one runs, or the old one came back.
+        assert_eq!(h.failed(Version(9, 9, 9)), None);
+        assert_eq!(h.failed(Version(9, 9, 8)), Some(Version(9, 9, 9)));
+        assert_eq!(Handover::default().failed(Version(0, 0, 1)), None);
+    }
+
+    #[test]
+    fn a_released_flick_asks_github() {
+        assert!(TEST_FEED.is_some() || LATEST_URL.starts_with("https://api.github.com/"));
     }
 }

@@ -2,7 +2,8 @@
 //! Settings, the bundled brain on loopback, and at most one session.
 //!
 //! Ctrl+Alt+Space turns the microphone on or off (docs/talk.md): on, Flick
-//! listens the whole time, also while it works; it is off at launch. A click
+//! listens the whole time, also while it works; it is off at launch, unless
+//! Flick was restarted for an update while it was on. A click
 //! on the island opens a one-line field to type. Esc twice stops everything
 //! (the session's keyboard hook).
 //!
@@ -36,6 +37,7 @@ use super::{
     worker::{Brain, Cmd, Plan, Running, Update, data_dir},
 };
 use flick_client_core::protocol::Mode;
+use flick_windows::update::{self, Busy, Handover};
 use std::{
     io::Write,
     os::windows::fs::OpenOptionsExt,
@@ -54,6 +56,8 @@ use windows::{
 };
 
 const HOTKEY: i32 = 1;
+/// Sounds closer together than this are one, for an update that waits.
+const HEARD_JUST_NOW: Duration = Duration::from_secs(10);
 
 #[derive(Default, Clone)]
 struct Args {
@@ -190,6 +194,19 @@ struct App {
     level: Option<f32>,
     last_tick: Instant,
     quit_at: Option<Instant>,
+    /// Flick was last used by voice or did something, for an update that
+    /// waits until nobody needs it.
+    used_at: Instant,
+    /// The microphone hears something, on and off, since then, and last
+    /// heard something then.
+    noise: (Instant, Instant),
+    /// Why that update waits, as the log last said it.
+    waits: Option<&'static str>,
+    /// It is restarting for an update: what it was doing is kept.
+    restarting: bool,
+    /// Just started into an update: kept until this version has proved to
+    /// run, so the old one can go on the same way if it comes back.
+    proven_at: Option<Instant>,
 }
 
 pub fn main() -> i32 {
@@ -250,6 +267,12 @@ fn run(args: Args) -> Result<(), String> {
     let g = Gfx::new().map_err(|e| e.to_string())?;
     wnd::register()?;
     let settings = Settings::load().unwrap_or_default();
+    let real = args.demo.is_none() && args.task.is_none();
+    let handover = if real { updates::handover() } else { None };
+    let failed = handover.as_ref().and_then(|h| h.failed(updates::running()));
+    if let Some(v) = failed {
+        log(&format!("the update to {v} did not start; this is {} again", updates::running()));
+    }
     if let Some(rgb) = args.backdrop {
         let m = wnd::primary();
         wnd::backdrop(m.full, rgb)?;
@@ -274,8 +297,8 @@ fn run(args: Args) -> Result<(), String> {
         speech: Speech::new(),
         model_used: None,
         brain_stt: false,
-        updates: if args.demo.is_none() && args.task.is_none() {
-            Updates::start()
+        updates: if real {
+            Updates::start(settings.auto_update, failed)
         } else {
             Updates::fixed(State::NotChecked, None)
         },
@@ -306,6 +329,11 @@ fn run(args: Args) -> Result<(), String> {
         level: None,
         last_tick: Instant::now(),
         quit_at: args.quit_after.map(|s| Instant::now() + Duration::from_secs_f32(s)),
+        used_at: Instant::now(),
+        noise: (Instant::now(), Instant::now()),
+        waits: None,
+        restarting: false,
+        proven_at: None,
     };
     if let Some(scene) = &args.demo {
         app.demo(scene);
@@ -316,6 +344,9 @@ fn run(args: Args) -> Result<(), String> {
             app.open_setup();
         } else {
             app.start_brain();
+            if let Some(h) = handover {
+                app.go_on(h);
+            }
         }
         if let Some(task) = args.task.clone() {
             app.front = args.private.clone();
@@ -436,6 +467,7 @@ impl App {
             )
         };
         let restart = brain(&self.settings) != brain(&s) || self.brain.is_none();
+        self.updates.set_auto(s.auto_update);
         let session = |x: &Settings| (x.full_access, x.private_app, x.hotkey);
         let renew = session(&self.settings) != session(&s);
         self.settings = s;
@@ -521,6 +553,7 @@ impl App {
     /// The PC was locked or unlocked, sleeps or is awake again.
     fn on_away(&mut self, a: Away) {
         let was = self.away();
+        self.used_at = Instant::now();
         match a {
             Away::Locked => self.locked = true,
             Away::Unlocked => self.locked = false,
@@ -529,6 +562,113 @@ impl App {
             Away::Awake => self.awake_at = Some(Instant::now() + Duration::from_secs(3)),
         }
         self.away_changed(was);
+    }
+
+    /// Started by the updater: on as the Flick before this one was.
+    fn go_on(&mut self, h: Handover) {
+        if h.fresh(updates::unix_now()) {
+            log(&format!(
+                "going on after the update: microphone {}, {}",
+                if h.mic { "on" } else { "off" },
+                if h.guide { "guide" } else { "drive" }
+            ));
+            if h.guide {
+                self.mode = Mode::Guide;
+            }
+            self.front = h.front.clone();
+            if let Some(page) = h.settings {
+                self.open_settings();
+                if let Some(p) = &mut self.prefs {
+                    p.page.go_to(page);
+                }
+            }
+            if h.mic && self.voice() {
+                self.mic_wanted = true;
+                self.locked = wnd::locked();
+                if self.away() {
+                    log("microphone paused: the PC is locked or asleep");
+                } else {
+                    self.listen(true);
+                }
+            }
+        }
+        self.proven_at = Some(Instant::now() + Duration::from_secs(15));
+    }
+
+    /// This version runs (or the old one is back for good): nothing of the
+    /// restart is used again. Only a version that failed is remembered.
+    fn forget_handover(&mut self) {
+        self.proven_at = None;
+        match self.updates.failed() {
+            Some(v) => updates::keep_handover(Some(&Handover { to: v.to_string(), ..Handover::default() })),
+            None => updates::keep_handover(None),
+        }
+    }
+
+    /// What an update has to wait for.
+    fn busy(&self) -> Option<(Busy, Duration)> {
+        let task = matches!(self.view.phase, Phase::Working | Phase::Waiting | Phase::Paused)
+            || self.view.queue.is_some()
+            || self.view.sheet.is_some()
+            || self.waiting_text.is_some()
+            || self.ending;
+        let why = if task {
+            Busy::Task("a task is running or queued")
+        } else if self.onboard.is_some() {
+            Busy::Task("setup is open")
+        } else if !self.island.field.is_empty() || self.prefs.as_ref().is_some_and(|p| p.page.d.focus.is_some()) {
+            Busy::Task("something is being typed")
+        } else if matches!(self.speech.state(), speech::State::Downloading(_)) {
+            Busy::Task("the speech model is downloading")
+        } else if self.asleep {
+            Busy::Task("the PC is asleep")
+        } else if self.view.hearing || self.mic_wanted && self.noise.1.elapsed() < HEARD_JUST_NOW {
+            // What was just said may still be on its way to becoming a task.
+            Busy::Passing("the microphone hears something")
+        } else {
+            return None;
+        };
+        Some((why, self.noise.0.elapsed()))
+    }
+
+    /// A downloaded update: start it after a click, or once nothing runs and
+    /// nobody is here.
+    fn update_if_free(&mut self) {
+        if self.restarting {
+            return;
+        }
+        let Some((v, clicked)) = self.updates.ready() else {
+            self.waits = None;
+            return;
+        };
+        let why = if clicked {
+            None
+        } else {
+            update::waits_for(self.busy(), self.used_at.elapsed().min(wnd::input_idle()))
+        };
+        if let Some(why) = why {
+            if self.waits != Some(why) {
+                log(&format!("update: {v} is ready and waits: {why}"));
+                self.waits = Some(why);
+            }
+            return;
+        }
+        log(&format!("update: {}", if clicked { "the user clicked" } else { "nothing runs and nobody is here" }));
+        updates::keep_handover(Some(&Handover {
+            to: v.to_string(),
+            at: updates::unix_now(),
+            mic: self.mic_wanted,
+            guide: self.mode == Mode::Guide,
+            front: self.front.clone(),
+            settings: self.prefs.as_ref().map(|p| p.page.page),
+        }));
+        self.restarting = self.updates.restart(v);
+        if self.restarting {
+            // SAFETY: ends this thread's loop.
+            unsafe { PostQuitMessage(0) };
+        } else {
+            self.forget_handover();
+        }
     }
 
     /// The microphone closes while the PC is locked or asleep, and what was
@@ -753,6 +893,17 @@ impl App {
     }
 
     fn on_update(&mut self, u: Update) {
+        match &u {
+            Update::Say(..) | Update::Started(_) | Update::TaskDone(_) | Update::Ended(_) => self.used_at = Instant::now(),
+            Update::Hearing(on) => {
+                let now = Instant::now();
+                if *on && now - self.noise.1 >= HEARD_JUST_NOW {
+                    self.noise.0 = now;
+                }
+                self.noise.1 = now;
+            }
+            _ => {}
+        }
         match u {
             Update::Label(l) => self.view.label(&l),
             Update::Model(m) => {
@@ -1138,11 +1289,10 @@ impl App {
             log("speech model ready; restarting the brain with it");
             self.restart_brain();
         }
-        if self.updates.take_quit() {
-            log("quitting for the update");
-            // SAFETY: ends this thread's loop.
-            unsafe { PostQuitMessage(0) };
+        if self.proven_at.is_some_and(|t| now >= t) {
+            self.forget_handover();
         }
+        self.update_if_free();
         if self.quit_at.is_some_and(|t| now >= t) && !self.pointer.busy() {
             // SAFETY: ends this thread's loop.
             unsafe { PostQuitMessage(0) };
@@ -1187,6 +1337,10 @@ impl App {
     }
 
     fn shutdown(&mut self) {
+        // The user quit: the next Flick starts as it always does.
+        if self.proven_at.is_some() && !self.restarting {
+            self.forget_handover();
+        }
         if let Some(s) = self.session.take() {
             s.halt();
             // A session mid-connect may take its timeout; don't wait for it.
