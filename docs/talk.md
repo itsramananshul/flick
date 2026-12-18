@@ -89,6 +89,19 @@ listening forever:
 The mic is off when the app starts. Turned on, it stays on through and after
 tasks until the user turns it off.
 
+### The same on every client
+
+- **Locked or asleep.** The microphone closes while the computer is locked
+  or asleep, and what was half heard is dropped (`input.audio.end` with
+  `cancel`), so nothing said to a locked computer is acted on. Afterwards it
+  goes back to how the user left it, and the strip says "Microphone on again".
+- **Taking over.** While the user speaks, and for half a second after, only
+  the pointer's movement is not a takeover (a hand resting on the trackpad).
+  Keys, clicks, scrolling and Esc take over as ever: the microphone also
+  hears a video, and that must never keep the user from taking over.
+- **Stopping.** Esc twice and Stop end the task. The microphone stays on:
+  only its switch turns it off.
+
 ## Rules of the brain
 
 ### Acting before the sentence ends

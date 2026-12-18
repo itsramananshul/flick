@@ -325,3 +325,26 @@ func audioSamples(_ events: [UtteranceDetector.Event]) -> Int {
     #expect(!CompanionSettings.moveLegacyOpen(in: mine))
     #expect(CompanionSettings.load(from: mine).open == Shortcut("option+cmd+k"))
 }
+
+@Test func theMicrophoneIsHeldWhileTheMacIsLockedOrAsleepAndComesBackAsItWasLeft() {
+    var p = MicPause()
+    let closes = p.began(.locked, micOn: true)
+    #expect(closes && p.paused)
+    // Asleep as well, with the microphone already closed: nothing more to close.
+    let closesAgain = p.began(.asleep, micOn: false)
+    let opensWhileLocked = p.ended(.asleep)
+    let opens = p.ended(.locked)
+    #expect(!closesAgain && !opensWhileLocked && opens && !p.paused)
+    // It was off: it stays off.
+    let closesOff = p.began(.asleep, micOn: false)
+    let opensOff = p.ended(.asleep)
+    #expect(!closesOff && !opensOff)
+    // An unlock with no lock before it changes nothing.
+    let opensUnasked = p.ended(.locked)
+    #expect(!opensUnasked)
+    // Turned off by the user meanwhile: that is how they left it.
+    _ = p.began(.locked, micOn: true)
+    p.userSwitched()
+    let opensAfterSwitch = p.ended(.locked)
+    #expect(!opensAfterSwitch)
+}

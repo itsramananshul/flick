@@ -90,8 +90,10 @@ public struct ObservedInput: Equatable, Sendable {
 /// - The keys of Flick's own shortcuts (`ownShortcuts`: talk, start
 ///   listening, open) never interrupt.
 /// - While the user speaks to Flick and for `afterSpeech` seconds after
-///   (`speaking(_:at:)`), nothing but Esc counts: a hand still on the
-///   trackpad or the talk keys being let go is part of talking to Flick.
+///   (`speaking(_:at:)`), the pointer's movement does not count: a hand
+///   still on the trackpad is part of talking to Flick. Keys, clicks,
+///   scrolling and Esc take over as ever: the microphone is on all the time
+///   and also hears a video, which must never keep the user from taking over.
 /// - Plain mouse motion interrupts only past `moveThreshold` events inside
 ///   `moveWindow` seconds that also cover `minTravel` points in a straight
 ///   line (the pointer tolerance, `PointerTolerance`), so a bumped trackpad
@@ -173,7 +175,7 @@ public struct InputArbiter: Sendable {
             return agentBusy ? .interrupt : .ignore
         }
         if (e.kind == .keyDown || e.kind == .keyUp) && isOwnShortcut(e) { return .ignore }
-        if e.time < quietUntil {
+        if e.kind == .mouseMove, e.time < quietUntil {
             moves.removeAll()
             return .ignore
         }

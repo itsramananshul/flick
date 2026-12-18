@@ -75,6 +75,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = main
     }
 
+    /// The microphone is not open on a locked or sleeping Mac (AppState.micPauseBegan).
+    func watchLockAndSleep() {
+        let lock = DistributedNotificationCenter.default()
+        let work = NSWorkspace.shared.notificationCenter
+        let watch: [(NotificationCenter, Notification.Name, MicPause.Reason, Bool)] = [
+            (lock, Notification.Name("com.apple.screenIsLocked"), .locked, true),
+            (lock, Notification.Name("com.apple.screenIsUnlocked"), .locked, false),
+            (work, NSWorkspace.willSleepNotification, .asleep, true),
+            (work, NSWorkspace.didWakeNotification, .asleep, false),
+        ]
+        for (center, name, reason, began) in watch {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let state = self?.state else { return }
+                    began ? state.micPauseBegan(reason) : state.micPauseEnded(reason)
+                }
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         let profile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Flick")
@@ -96,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         strip.openSettings = { [weak self] in self?.show("settings") }
         strip.openHistory = { [weak self] in self?.show("history") }
         strip.show()
+        watchLockAndSleep()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening, state.$handsFree)
             .sink { [weak self] _ in

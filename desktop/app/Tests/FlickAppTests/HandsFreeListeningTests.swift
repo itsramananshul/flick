@@ -154,6 +154,30 @@ private final class Rig {
     #expect(!r.state.hearing)
 }
 
+@MainActor @Test func aLockedMacClosesTheMicrophoneDropsHalfASentenceAndUnlockingOpensItAgain() {
+    let r = Rig()
+    var dropped = 0
+    r.state.dropUtterance = { dropped += 1 }
+    r.state.startHandsFree()
+    r.mic.say(quiet(300))
+    r.mic.say(tone(600, dbfs: -20))
+    #expect(r.state.hearing)
+    r.state.micPauseBegan(.locked)
+    #expect(!r.state.handsFree && !r.state.microphoneOpen && !r.state.hearing)
+    #expect(dropped == 1 && r.ends == 0, "half a sentence said to a locked Mac is not a request")
+    r.state.micPauseBegan(.asleep)
+    r.state.micPauseEnded(.asleep)
+    #expect(!r.state.handsFree, "still locked")
+    r.state.micPauseEnded(.locked)
+    #expect(r.state.handsFree && r.mic.starts == 2)
+    #expect(r.state.overlay.model.bubble?.text == "Microphone on again")
+    // Off when it was locked: off afterwards.
+    r.state.stopHandsFree()
+    r.state.micPauseBegan(.locked)
+    r.state.micPauseEnded(.locked)
+    #expect(!r.state.handsFree && r.mic.starts == 2)
+}
+
 @MainActor @Test func theMicButtonTurnsTheMicrophoneOnAndOffAndSendsNothing() {
     let r = Rig()
     #expect(!r.state.handsFree, "off when the app starts")

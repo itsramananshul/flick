@@ -108,14 +108,29 @@ import Testing
         #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 9, time: 2, flags: 0), agentBusy: true) == .interrupt)
     }
 
-    @Test func inputWhileTheUserSpeaksAndHalfASecondAfterDoesNotTakeOver() {
+    @Test func whileTheUserSpeaksOnlyThePointerMovingDoesNotTakeOver() {
         var a = InputArbiter()
         a.speaking(true, at: 1)
-        #expect(a.observe(ObservedInput(kind: .mouseDown, time: 2), agentBusy: true) == .ignore)
-        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 3), agentBusy: true) == .ignore)
+        for i in 0..<6 {
+            let move = ObservedInput(kind: .mouseMove, time: 2 + Double(i) * 0.02, x: Double(i) * 40, y: 0)
+            #expect(a.observe(move, agentBusy: true) == .ignore)
+        }
+        // The microphone also hears a video: keys, clicks and scrolling still take over.
+        #expect(a.observe(ObservedInput(kind: .mouseDown, time: 2.5), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: 0, time: 3), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .scroll, time: 3.5), agentBusy: true) == .interrupt)
+        #expect(a.observe(ObservedInput(kind: .keyDown, keyCode: Keys.escapeKeyCode, time: 3.8), agentBusy: true) == .interrupt)
         a.speaking(false, at: 4)
-        #expect(a.observe(ObservedInput(kind: .scroll, time: 4.4), agentBusy: true) == .ignore)
-        #expect(a.observe(ObservedInput(kind: .mouseDown, time: 4.6), agentBusy: true) == .interrupt)
+        for i in 0..<6 {
+            let move = ObservedInput(kind: .mouseMove, time: 4.1 + Double(i) * 0.02, x: Double(i) * 40, y: 0)
+            #expect(a.observe(move, agentBusy: true) == .ignore)
+        }
+        var moved = InputArbiter.Decision.ignore
+        for i in 0..<6 {
+            let move = ObservedInput(kind: .mouseMove, time: 4.6 + Double(i) * 0.02, x: Double(i) * 40, y: 0)
+            if a.observe(move, agentBusy: true) == .interrupt { moved = .interrupt }
+        }
+        #expect(moved == .interrupt)
         // Esc twice always stops everything, even mid-sentence.
         a.speaking(true, at: 5)
         _ = a.observe(ObservedInput(kind: .keyDown, keyCode: Keys.escapeKeyCode, time: 5.1), agentBusy: true)

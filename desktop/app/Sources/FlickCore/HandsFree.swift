@@ -258,6 +258,38 @@ public struct UtteranceDetector: Sendable {
     }
 }
 
+/// The microphone while the Mac is locked or asleep: closed, and back to how
+/// the user left it afterwards. Only the user's switch turns it on or off for
+/// good; this holds it for a while.
+public struct MicPause: Equatable, Sendable {
+    public enum Reason: Hashable, Sendable { case locked, asleep }
+    public private(set) var reasons: Set<Reason> = []
+    /// The microphone was on when the first reason began.
+    public private(set) var resumes = false
+
+    public init() {}
+
+    public var paused: Bool { !reasons.isEmpty }
+
+    /// `reason` began. True: close the microphone now.
+    public mutating func began(_ reason: Reason, micOn: Bool) -> Bool {
+        let first = reasons.isEmpty
+        reasons.insert(reason)
+        if first { resumes = micOn }
+        return first && micOn
+    }
+
+    /// `reason` is over. True: open the microphone again.
+    public mutating func ended(_ reason: Reason) -> Bool {
+        guard reasons.remove(reason) != nil, reasons.isEmpty else { return false }
+        defer { resumes = false }
+        return resumes
+    }
+
+    /// The user used the switch meanwhile: that is how they left it.
+    public mutating func userSwitched() { resumes = false }
+}
+
 /// RMS in 0...1 of PCM16 samples (FlickClient's AudioLevel shares the formula).
 public enum AudioLevelMath {
     public static func rms(_ s: [Int16]) -> Double {

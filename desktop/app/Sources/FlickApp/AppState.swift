@@ -1597,6 +1597,7 @@ final class AppState: ObservableObject {
     /// The utterance is over: the brain transcribes it and runs it, or folds
     /// it into the running task.
     lazy var endUtterance: () -> Void = { [weak self] in self?.session?.endAudio(handsFree: true) }
+    lazy var dropUtterance: () -> Void = { [weak self] in self?.session?.dropAudio() }
 
     /// The microphone's one shortcut: on, and off again.
     var listenShortcut: Shortcut { companion.start }
@@ -1617,7 +1618,29 @@ final class AppState: ObservableObject {
 
     /// The start shortcut and the strip's mic button in always listening.
     func toggleHandsFree() {
+        micPause.userSwitched()
         handsFree ? stopHandsFree() : startHandsFree()
+    }
+
+    /// Held while the Mac is locked or asleep (`MicPause`).
+    var micPause = MicPause()
+
+    /// The Mac was locked or goes to sleep: the microphone closes and what
+    /// was half heard is dropped, so nothing said to a locked Mac is acted on.
+    func micPauseBegan(_ reason: MicPause.Reason) {
+        guard micPause.began(reason, micOn: handsFree) else { return }
+        AppLog.write("microphone paused: the Mac is \(reason == .locked ? "locked" : "going to sleep")")
+        stopHandsFree(dropping: true)
+    }
+
+    /// Unlocked or awake again: the microphone is as the user left it, and
+    /// the strip says so.
+    func micPauseEnded(_ reason: MicPause.Reason) {
+        guard micPause.ended(reason) else { return }
+        startHandsFree()
+        guard handsFree else { return }
+        AppLog.write("microphone on again")
+        overlay.model.overheard("Microphone on again")
     }
 
     func startHandsFree() {
@@ -1648,7 +1671,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    func stopHandsFree() {
+    /// `dropping`: what was half heard is forgotten, not sent as a request.
+    func stopHandsFree(dropping: Bool = false) {
         guard handsFree else { return }
         handsFree = false
         mic.stop()
@@ -1660,7 +1684,7 @@ final class AppState: ObservableObject {
         detectorLock.unlock()
         // Words already sent are not left in the brain's buffer, where they
         // would be prepended to the next push to talk.
-        if midUtterance { endUtterance() }
+        if midUtterance { dropping ? dropUtterance() : endUtterance() }
         hearing = false
         overlay.model.setMicLevel(0)
         if overlay.model.state == .listening { overlay.model.set(state: .idle) }
