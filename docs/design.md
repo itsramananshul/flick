@@ -1,6 +1,6 @@
 # Design
 
-This is the specification for how the Mac and Windows apps look and move: black and white, smoked glass, and the curved-sail mark. The Mac app comes first and Windows copies it. Sizes are in points on the Mac and the same number of DIPs on Windows. There are [screenshots of the Mac app](screenshots/mac).
+This is the specification for how the Mac and Windows apps look and move: black and white, smoked glass, and the curved-sail mark. The Mac app comes first and Windows copies it. Sizes are in points on the Mac and the same number of DIPs on Windows.
 
 In the Mac app the values are in `desktop/app/Sources/FlickClient/UI/Theme.swift`, and on Windows in `desktop/clients/windows/src/app/style.rs`. Change them and this page together.
 

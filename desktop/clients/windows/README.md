@@ -81,7 +81,7 @@ A new version is downloaded in the background, at most 1 MB a second, and checke
 - The microphone hears nothing. Sound that goes on for 10 minutes no longer counts.
 - Nobody has used the PC or Flick for 2 minutes.
 
-**Restart now** does it at once. With **Install updates automatically** off, the page offers **Install** instead. Version 0.2.9 and older always need that click.
+**Restart now** does it at once. With **Install updates automatically** off, the page offers **Install** instead.
 
 To restart, Flick starts `flick-updater` and closes. The updater swaps the folders and starts the new version. If that closes within 10 seconds, the updater puts the old one back, and Flick tries that version again only when you click **Install**. The microphone, the mode and the open settings page are restored from `%LOCALAPPDATA%\Flick\update.json`.
 
@@ -100,10 +100,10 @@ To remove Flick, delete `%LOCALAPPDATA%\Flick` and the two shortcuts. Your setti
 From the repository root, with the GitHub CLI signed in:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1 0.2.9 -HostPython python
+powershell -ExecutionPolicy Bypass -File scripts\release-windows.ps1 0.2.10 -HostPython python
 ```
 
-This publishes. It builds the app and its brain, zips them, adds the checksum to the release's `SHA256SUMS.txt` and uploads both to release `v0.2.9`. The zip is uploaded a second time as `Flick-windows.zip`, so the download link on the front page stays the same for every version. It creates the release if there isn't one. Every running copy of Flick is then offered the update.
+This publishes. It builds the app and its brain, zips them, adds the checksum to the release's `SHA256SUMS.txt` and uploads both to release `v0.2.10`. The zip is uploaded a second time as `Flick-windows.zip`, so the download link on the front page stays the same for every version. It creates the release if there isn't one. Every running copy of Flick is then offered the update.
 
 ## The MSI
 

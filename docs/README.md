@@ -1,14 +1,16 @@
 # Flick docs
 
+Everything written about Flick, for using it and for working on it.
+
 ## Using Flick
 
 | Page | What it's for |
 |---|---|
-| [User guide](../README.md) | Install Flick, set it up and use it on a Mac, Windows or Android |
-| [Flick for iPhone](../ios/README.md) | Build the iPhone app, put it on your phone and use it |
+| [User guide](../README.md) | Get Flick, set it up and use it on a Mac or PC |
+| [Flick for Android](../android/README.md) | Install the Android app and use it |
+| [Flick for iPhone](../ios/README.md) | Put Flick on your iPhone and use it |
 | [Flick Link](link.md#set-it-up) | Pair your devices, so you can speak to one and have another do the work |
 | [Security](../desktop/SECURITY.md) | What Flick protects, what it doesn't, and how to report a problem |
-| [Screenshots](screenshots) | What the apps look like |
 
 ## Working on Flick
 
@@ -35,6 +37,7 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 | [Windows and Linux clients](../desktop/clients/README.md) | The Rust workspace and the Linux command-line client |
 | [Where the code is](../desktop/clients/MONOREPO.md) | What each folder holds, and the test command for each part |
 | [Android](../android/ARCHITECTURE.md) | How the Android app works |
+| [iPhone](../ios/DEVELOPMENT.md) | Build, test and debug the iPhone app |
 
 **Contributing**
 
@@ -42,4 +45,4 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 |---|---|
 | [Contributing](../desktop/CONTRIBUTING.md) | Set up, the rules and the checks to run |
 | [Accounts and local files](../desktop/docs/README.md) | How Flick runs the AI apps on your computer, and where it keeps its files |
-| [Benchmarks](../desktop/BENCHMARKS.md) | Speed measurements from 15 and 16 December 2026. Newer ones are in the pages above |
+| [Benchmarks](../desktop/BENCHMARKS.md) | Measured delays, without a model |

@@ -1,73 +1,72 @@
 # Flick Link
 
-Flick Link pairs your devices on your own network, so you can speak to one and
-have the task done on another. Say "on my Mac, open Chrome" to your phone, or
-"on the iPhone, open Notes" to your Mac.
+Pair your devices, so you can speak to one and have the work done on another.
 
-The first part of this page is for setting it up. The rest, from
-[How it works](#how-it-works), describes the protocol and what it protects
-against, for developers. The code is
-in `desktop/src/flick/link/` (desktop nodes, shared by macOS and Windows),
-`android/app/src/main/java/dev/flick/android/link/` and `ios/Flick/Link*.swift`.
+**On this page:** [Set it up](#set-it-up) · [Use it](#2-use-it) · [Remove a device](#3-remove-a-device) · [Away from home](#away-from-home-with-tailscale) · [How it works](#how-it-works), for developers
+
+Say "on my Mac, open Chrome" to your phone, or "on the iPhone, open Notes" to your Mac.
+
+<p align="center"><img src="screenshots/link/mac-settings-link-devices.png" width="640" alt="The Link page in Flick's settings on a Mac, with a PC and two phones paired"></p>
 
 ## Set it up
 
 ### 1. Pair on the same Wi-Fi
 
-Put the devices on the same Wi-Fi, not a guest network. Guest networks often
-keep devices apart.
+Put the devices on the same Wi-Fi, not a guest network. Guest networks often keep devices apart.
 
-1. On the Mac: Settings → Link → turn on **Flick Link**, then **Pair new
-   device**. Flick shows a QR code, the pairing code and its addresses. Allow
-   incoming connections if macOS asks (the brain's Python).
-2. On Windows (no Settings page yet; use the brain's command line while Flick
-   runs). In a terminal, from the Flick install folder:
+**Start on the Mac.** Open **Settings > Link**, turn it on and click **Pair new device**. Flick shows a QR code, a pairing code and the Mac's address. If macOS asks, allow incoming connections.
 
-       brain\python\python.exe -m flick.link on
-       brain\python\python.exe -m flick.link nearby
-       brain\python\python.exe -m flick.link join <Mac address> <CODE>
+**Add an iPhone.** In Flick, open **Settings > Link > Pair with a computer** and allow access to the local network. Pick the Mac under **Nearby**, scan the QR code with the Camera app, or type the address. Then type the code.
 
-   `on` turns Link on for this PC, so your other devices can reach it.
-   `nearby` lists the Mac's address; or use the Mac's Wi-Fi address from its
-   Link page. Mac and Windows are now paired both ways. Allow Flick on
-   **private** networks if Windows Firewall asks. `invite` opens an invitation
-   on Windows, `status` lists paired devices, `remove <id>` forgets one and
-   `default <id>|local` sets the default target. The same commands work on the
-   Mac (`.venv/bin/python -m flick.link …` in `desktop/`).
-3. On the iPhone: Flick → Settings → Link → **Pair with a computer**. Allow
-   Local Network access when iOS asks. Pick the Mac under Nearby, or scan the QR
-   code with the Camera app, or type the address; then type the code.
-4. On Android: Flick → Settings → Link → **Pair with a computer**, the same way.
-5. Pair each phone with Windows too (a new invitation on Windows) if you want
-   to reach it when the Mac is off.
-6. Choose a **default target** on each device, or leave it on "This device".
+**Add an Android phone.** In Flick, open **Settings > Link > Pair with a computer** and do the same.
 
-Each invitation pairs one device. Open a new one for the next device.
+**Add a Windows PC.** While Flick runs, open a terminal in the folder you unzipped it to and type:
+
+```
+brain\python\python.exe -m flick.link on
+brain\python\python.exe -m flick.link join <address of the Mac> <code>
+```
+
+If Windows Firewall asks, allow Flick on **private** networks. The Mac and the PC are now paired both ways. To pair a phone with the PC, open an invitation there with `flick.link invite`.
+
+Each invitation pairs one device. Open a new one for the next. Pair your phones with the PC too if you want to reach it while the Mac is off.
+
+<details>
+<summary><b>All the commands</b></summary>
+<br>
+
+They work on Windows as above, and on a Mac as `.venv/bin/python -m flick.link …` in `desktop/`.
+
+| Command | What it does |
+|---|---|
+| `on` | Lets your other devices reach this computer |
+| `nearby` | Lists devices on the network, with their addresses |
+| `invite` | Opens an invitation |
+| `join <address> <code>` | Accepts one |
+| `status` | Lists paired devices |
+| `default <id>` or `default local` | Sets where requests go that don't name a device |
+| `remove <id>` | Forgets a device |
+
+</details>
 
 ### 2. Use it
 
-- Speak to any device: "On my Mac, open Chrome". "On the iPhone, open Notes and
-  search for groceries". "On Windows, open Notepad". "Open Maps on my phone".
+- Name the device: "On my Mac, open Chrome". "On the iPhone, open Notes and search for groceries". "On Windows, open Notepad".
+- Requests that don't name a device go to the **default device**. Choose it on the Link page, or keep the device you speak to.
 - Say "stop" on any device to stop it.
-- Phones run tasks only while Flick is on (its listening session on iPhone, the
-  Flick strip on Android). A task sent to a phone that is off is refused as offline.
+- A phone takes requests only while Flick is on there.
 
 ### 3. Remove a device
 
-Settings → Link → Paired devices → the device → **Remove**. Do it on both
-devices if one is offline.
+Open **Settings > Link > Paired devices**, choose the device and press **Remove**. If one of the two is offline, remove it on both.
 
 ### Away from home, with Tailscale
 
-Link works on any private address the devices can reach, so Tailscale needs no
-change in Flick. Install Tailscale on each device (Mac App
-Store, tailscale.com/download on Windows, App Store, Google Play), sign in with
-the same account, and turn on MagicDNS in the admin console. Then type a
-device's `100.x.y.z` address or MagicDNS name (`macbook.<tailnet>.ts.net`) when
-pairing, or add it to an already paired device by pairing again. Bonjour does
-not cross Tailscale; the stored address is used instead.
+Link works on any private address the devices can reach. Install [Tailscale](https://tailscale.com/download) on each device, sign in with the same account and turn on MagicDNS in its admin console. Then pair with the device's `100.x.y.z` address or its MagicDNS name (`macbook.<tailnet>.ts.net`). A device that's already paired can be paired again to add that address.
 
 ## How it works
+
+This part is for developers: the protocol and what it protects against. The code is in `desktop/src/flick/link/` (shared by the Mac and Windows apps), `android/app/src/main/java/dev/flick/android/link/` and `ios/Flick/Link*.swift`.
 
 ### Nodes
 

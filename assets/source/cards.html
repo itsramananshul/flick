@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Front page pictures</title>
+<!--
+  The drawn pictures on the front page, one per #scene. Colours and shapes of
+  the strip, the cursor and the question are the ones in docs/design.md, shown
+  larger so they can be read at the size of a picture on a page.
+  cards.mjs turns them into files. draw(scene, theme, t) sets one moment.
+-->
+<style>
+  :root { --ink: #0b0b0c; --blue: #4c82f7; --ui: -apple-system, "SF Pro Text", system-ui; --head: "Helvetica Neue", Helvetica; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: transparent; }
+  #card { position: relative; width: 820px; height: 680px; overflow: hidden; border-radius: 32px; background: #f3f2ec; color: var(--ink); font-family: var(--ui); -webkit-font-smoothing: antialiased; }
+  #card.dark { background: #17171a; color: #f5f5f7; }
+  #card.social { width: 1280px; height: 640px; border-radius: 0; background: #f7f6f0; }
+  h2 { position: absolute; left: 44px; top: 38px; font: 700 52px/1 var(--head); letter-spacing: -.035em; white-space: nowrap; }
+  #screen { position: absolute; left: 40px; right: 40px; top: 128px; height: 640px; border-radius: 26px; overflow: hidden; background: #dcdbd6; box-shadow: 0 0 0 1px rgba(0,0,0,.10), 0 18px 50px rgba(0,0,0,.14); }
+  .dark #screen { background: #2b2b2e; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
+  .arc { position: absolute; width: 620px; height: 620px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, #55565a 0, #8b8b8d 38%, #cfcec9 62%, #f4f3ee 70%); box-shadow: -10px -4px 34px rgba(0,0,0,.14); }
+  .dark .arc { background: radial-gradient(circle at 50% 50%, #0c0c0e 0, #1b1b1d 40%, #3c3c40 62%, #77777b 70.5%); box-shadow: -10px -4px 34px rgba(0,0,0,.45); }
+
+  /* the strip, open, in the notch */
+  #isle { position: absolute; left: 50%; top: 0; width: 620px; height: 124px; margin-left: -310px; border-radius: 0 0 30px 30px; background: linear-gradient(#1c1c1e, #0b0b0c); color: #f5f5f7; box-shadow: 0 16px 34px rgba(0,0,0,.30), inset 0 -1px 0 rgba(255,255,255,.10); z-index: 9; }
+  #isle .notch { position: absolute; left: 50%; top: 0; width: 236px; height: 44px; margin-left: -118px; border-radius: 0 0 16px 16px; background: #000; }
+  #isle .m { position: absolute; left: 24px; top: 12px; width: 25px; height: 25px; }
+  #isle .r { position: absolute; right: 18px; top: 9px; }
+  .stop { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 15px; border-radius: 17px; font: 600 18px var(--ui); background: rgba(255,255,255,.09); box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
+  .stop i { width: 11px; height: 11px; border-radius: 2.5px; background: #e5484d; }
+  #isle .line { position: absolute; left: 26px; right: 26px; top: 56px; height: 52px; display: flex; align-items: center; gap: 16px; font: 500 25px var(--ui); letter-spacing: -.012em; white-space: nowrap; }
+  .words { flex: 1; overflow: hidden; }
+  .caret { display: inline-block; width: 2px; height: 28px; margin-left: 4px; vertical-align: -5px; background: #f5f5f7; }
+  .bars { display: flex; gap: 3.5px; align-items: center; width: 66px; height: 34px; flex: none; }
+  .bars i { width: 3.6px; border-radius: 2px; background: #f5f5f7; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #f5f5f7; flex: none; margin: 0 6px; }
+  .ring { position: relative; width: 38px; height: 38px; flex: none; display: grid; place-items: center; font: 600 15px ui-monospace, "SF Mono", monospace; }
+  .ring svg { position: absolute; inset: 0; }
+  .quiet { color: #a1a1a6; font-weight: 600; font-size: 23px; }
+
+  /* app windows */
+  .win { position: absolute; border-radius: 18px; background: #fff; color: #18181a; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,0,0,.08), 0 22px 50px rgba(0,0,0,.26); }
+  .win.black { background: #1d1d1f; color: #f5f5f7; box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 22px 50px rgba(0,0,0,.34); }
+  .bar { height: 46px; display: flex; align-items: center; gap: 9px; padding: 0 18px; font: 600 19px var(--ui); }
+  .bar i { width: 14px; height: 14px; border-radius: 50%; background: #d3d3d6; }
+  .black .bar i { background: #4a4a4d; }
+  .bar span { flex: 1; text-align: center; margin-right: 60px; color: #6e6e73; }
+  .field { display: flex; align-items: center; height: 58px; padding: 0 20px; border-radius: 13px; background: #f2f2f3; font: 500 26px var(--ui); }
+  .field.on { background: #fff; box-shadow: 0 0 0 3px var(--blue); }
+  .label { font: 500 20px var(--ui); color: #6e6e73; margin: 0 0 8px 3px; }
+  .pill { display: inline-grid; place-items: center; height: 50px; padding: 0 28px; border-radius: 25px; font: 600 23px var(--ui); }
+  .ink { background: #0b0b0c; color: #fff; }
+
+  .cap { position: absolute; z-index: 8; display: flex; align-items: center; gap: 14px; height: 78px; padding: 0 15px 0 20px; border-radius: 39px; background: linear-gradient(#333336, #111113); color: #f5f5f7; font: 600 24px var(--ui); letter-spacing: -.015em; white-space: nowrap; box-shadow: 0 10px 26px rgba(0,0,0,.34), inset 0 0 0 1px rgba(255,255,255,.12); }
+  .cap .pill { height: 48px; padding: 0 23px; }
+  .cap .yes { background: #f5f5f7; color: #0b0b0c; }
+  .cap .no { background: rgba(255,255,255,.10); box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
+
+  #cur { position: absolute; z-index: 10; width: 52px; height: 52px; margin: -7.3px 0 0 -12.5px; filter: drop-shadow(0 4px 5px rgba(0,0,0,.30)); }
+  #hit { position: absolute; z-index: 9; width: 78px; height: 78px; margin: -39px 0 0 -39px; border-radius: 50%; border: 3px solid var(--blue); }
+</style>
+<div id="card"></div>
+<script>
+const MARK = 'M24,14 C50,26 70,40 82,56 C70,56 62,58 56,62 C52,70 48,78 44,88 C36,64 30,40 24,14 Z'
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+const ease = u => u < .5 ? 4 * u ** 3 : 1 - (-2 * u + 2) ** 3 / 2
+const at = (t, a, b) => ease(clamp((t - a) / (b - a)))
+const mark = (fill, o = 1) => `<svg class="m" viewBox="0 0 100 100" opacity="${o}"><path d="${MARK}" fill="${fill}" stroke="${fill}" stroke-width="6" stroke-linejoin="round"/></svg>`
+const bars = t => `<div class="bars">${[...Array(10)].map((_, i) => `<i style="height:${(7 + 25 * Math.abs(Math.sin(t * 5.1 + i * 1.7) * Math.sin(t * 2.3 + i * .6 + 1))).toFixed(1)}px"></i>`).join('')}</div>`
+const ring = n => `<div class="ring"><svg viewBox="0 0 38 38"><circle cx="19" cy="19" r="16.6" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="3.6"/><circle cx="19" cy="19" r="16.6" fill="none" stroke="#4c82f7" stroke-width="3.6" stroke-linecap="round" pathLength="10" stroke-dasharray="${n} 10" transform="rotate(-90 19 19)"/></svg>${n}</div>`
+const stop = '<div class="r"><span class="stop"><i></i>Stop</span></div>'
+const cursor = (x, y) => `<svg id="cur" viewBox="0 0 100 100" style="left:${x}px;top:${y}px;overflow:visible"><path d="${MARK}" fill="#fff" stroke="#fff" stroke-width="18" stroke-linejoin="round"/><path d="${MARK}" fill="#0b0b0c" stroke="#0b0b0c" stroke-width="6" stroke-linejoin="round"/></svg>`
+const hit = (x, y, u = .55) => u <= 0 || u >= 1 ? '' : `<div id="hit" style="left:${x}px;top:${y}px;transform:scale(${.35 + .9 * (1 - (1 - u) ** 2)});opacity:${.95 * (1 - u)}"></div>`
+const isle = (line, { out = false, right = '' } = {}) => `<div id="isle"><div class="notch"></div>${mark('#f5f5f7', out ? .28 : 1)}${right}<div class="line">${line}</div></div>`
+const heard = (words, t) => `${bars(t)}<div class="words"><span>${words}<b class="caret"></b></span></div>`
+const working = (title, t) => `<b class="dot" style="opacity:${(.72 + .28 * Math.sin(t * 4)).toFixed(2)}"></b><div class="words">${title}</div>`
+const done = text => `<svg width="30" height="30" viewBox="0 0 30 30"><path d="M6 16l6.5 7L24 8" fill="none" stroke="#34c46a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div class="words">${text}</div>`
+const bar = title => `<div class="bar"><i></i><i></i><i></i><span>${title}</span></div>`
+const ARCS = [[-170, 330], [20, 300], [210, 330], [400, 390]].map(([x, y]) => `<div class="arc" style="left:${x}px;top:${y}px"></div>`).join('')
+const card = (head, inner) => `<h2>${head}</h2><div id="screen">${ARCS}${inner}</div>`
+
+// A list is written: heard, done, checked off. One loop is LOOP seconds.
+const LOOP = 8
+const SAID = 'Open Notes and write milk, eggs and bread'.split(' ')
+const LINES = ['Shopping list', 'Milk', 'Eggs', 'Bread']
+function list(t) {
+  const n = Math.round(clamp((t - .25) / 2.15) * SAID.length)
+  const words = SAID.slice(0, Math.max(n, 0)).join(' ')
+  const open = at(t, 1.15, 1.75) * (1 - at(t, 7.55, 8))
+  const typed = clamp((t - 3.5) / 2.1) * LINES.join('').length
+  let left = typed, rows = ''
+  LINES.forEach((l, i) => {
+    const s = l.slice(0, Math.max(0, Math.floor(left))), now = left > 0 && left <= l.length
+    left -= l.length
+    const caret = now || (i === 0 && typed === 0) ? '<b class="caret" style="background:#4c82f7;height:34px;width:3px"></b>' : ''
+    rows += i ? `<div style="height:56px;font:500 29px var(--ui);display:flex;align-items:center;gap:15px">${s || caret ? '<i style="width:24px;height:24px;border-radius:50%;border:2.5px solid #c4c4c8"></i>' : ''}<span>${s}${caret}</span></div>`
+              : `<div style="height:66px;font:700 38px var(--ui);letter-spacing:-.02em">${s}${caret}</div>`
+  })
+  const win = `<div class="win" style="left:96px;top:168px;width:548px;height:420px;opacity:${open};transform:translateY(${(1 - open) * 60}px)">${bar('Notes')}<div style="padding:16px 34px">${rows}</div></div>`
+  // out of the strip, onto the page, and home again
+  const home = [174, 24], spot = [262, 262], rest = [452, 330]
+  let p = home, o = 0
+  if (t > 2.55) { const u = at(t, 2.55, 3.3), v = at(t, 3.6, 4.1), w = at(t, 6.2, 6.9)
+    p = [0, 1].map(k => home[k] + (spot[k] - home[k]) * u + (rest[k] - spot[k]) * v + (home[k] - rest[k]) * w)
+    p[0] += 60 * Math.sin(Math.PI * u) * (1 - v); o = clamp((t - 2.55) / .12) * (1 - clamp((t - 6.75) / .15)) }
+  const line = t < .2 ? heard('', t) : t < 2.55 ? heard(words, t) : t < 6.2 ? working('Write a shopping list in Notes', t)
+             : t < 7.6 ? done('Done: the list is in Notes.') : heard('', t)
+  return card('Say it, and Flick does it.', isle(line, { out: o > .4, right: t >= 2.55 && t < 6.2 ? stop : '' }) + win + hit(...spot, (t - 3.3) / .6) + (o > 0 ? `<div style="opacity:${o}">${cursor(...p)}</div>` : ''))
+}
+
+const change = t => card('Change your mind halfway.', isle(heard('No, make it twenty', t)) +
+  `<div class="win" style="left:96px;top:168px;width:548px;height:420px">${bar('Book a table')}<div style="padding:14px 34px">
+    <div class="label">Day</div><div class="field">Friday, 18:30</div>
+    <div class="label" style="margin-top:22px">Guests</div><div class="field on"><s style="color:#a1a1a6;text-decoration-thickness:2.5px;margin-right:16px">12</s>20<b class="caret" style="background:#4c82f7;height:32px"></b></div>
+    <div class="pill ink" style="margin-top:28px">Book</div></div></div>` + cursor(404, 428))
+
+const key = (k, op) => `<b style="display:grid;place-items:center;background:${op ? '#77777a' : '#3a3a3d'};font:400 32px var(--ui)">${k}</b>`
+const anywhere = t => card('Works in the apps you have.', isle(working('Fill in the form for Sam in Rome', t), { out: true, right: stop }) +
+  `<div class="win black" style="left:30px;top:172px;width:330px;height:420px">${bar('Music')}<div style="margin:6px 24px;height:210px;border-radius:12px;background:#e9e8e3;position:relative;overflow:hidden"><b style="position:absolute;left:54px;top:34px;width:176px;height:176px;border-radius:50%;background:#0b0b0c"></b><b style="position:absolute;left:104px;top:18px;width:176px;height:176px;border-radius:50%;background:#e9e8e3"></b></div></div>
+   <div class="win black" style="left:470px;top:196px;width:246px;height:420px"><div class="bar"><i></i><i></i><i></i></div><div style="font:300 58px var(--ui);text-align:right;padding:0 20px 12px">85</div><div style="display:grid;grid-template-columns:repeat(4,1fr);grid-auto-rows:62px;gap:1px">${['7','8','9','×','4','5','6','−','1','2','3','+','0','.','%','='].map((k, i) => key(k, i % 4 === 3)).join('')}</div></div>
+   <div class="win" style="left:150px;top:232px;width:402px;height:400px">${bar('Sign up')}<div style="padding:6px 30px">
+    <div class="label">Name</div><div class="field">Sam</div>
+    <div class="label" style="margin-top:18px">City</div><div class="field on">Rome<b class="caret" style="background:#4c82f7;height:32px"></b></div></div></div>` + cursor(404, 470))
+
+const asks = t => card('Asks first. Or doesn’t.', isle(`${ring(3)}<div class="words">Send the email to Sam Lee?</div><span class="quiet">Cancel</span>`, { out: true, right: stop }) +
+  `<div class="win" style="left:96px;top:168px;width:548px;height:420px">${bar('New message')}<div style="padding:4px 34px;font:500 25px var(--ui)">
+    <div style="height:52px;display:flex;align-items:center;border-bottom:1.5px solid #ececee"><span style="color:#8a8a90;margin-right:12px">To</span>Sam Lee</div>
+    <div style="height:52px;display:flex;align-items:center;border-bottom:1.5px solid #ececee"><span style="color:#8a8a90;margin-right:12px">Subject</span>Friday</div>
+    <div style="padding-top:16px">Friday at six works. See you there!</div>
+    <div class="pill ink" style="position:absolute;left:34px;top:214px;width:128px">Send</div></div></div>` +
+  hit(232, 410) + cursor(232, 410) + `<div class="cap" style="left:104px;top:456px">${ring(3)}Send the email to Sam Lee?<span class="pill yes">Cancel</span><span class="pill no">Do it</span></div>`)
+
+const social = () => `<div style="position:absolute;inset:0;overflow:hidden">${[[560, 300], [740, 250], [920, 270], [1090, 340]].map(([x, y]) => `<div class="arc" style="left:${x}px;top:${y}px;width:760px;height:760px"></div>`).join('')}</div>
+  <svg style="position:absolute;left:72px;top:150px" width="120" height="120" viewBox="0 0 100 100"><path d="${MARK}" fill="#0b0b0c" stroke="#0b0b0c" stroke-width="6" stroke-linejoin="round"/></svg>
+  <div style="position:absolute;left:198px;top:140px;font:700 138px/1 var(--head);letter-spacing:-.045em">Flick</div>
+  <div style="position:absolute;left:90px;top:312px;font:700 50px/1.12 var(--head);letter-spacing:-.03em">Tell your computer<br>what to do.</div>
+  <div style="position:absolute;left:92px;top:452px;font:500 27px/1.3 var(--head)">Mac, Windows, Android and iPhone</div>
+  <div style="position:absolute;left:92px;top:500px;font:500 27px/1.3 var(--head);color:#6e6e73">Free and open source</div>
+  <div style="position:absolute;right:64px;top:0;width:560px;height:640px">
+    <div style="transform:scale(.9);transform-origin:50% 0;position:absolute;left:0;width:560px;height:700px">${isle(heard('Make it twenty', 1.2))}
+    <div class="win" style="left:20px;top:178px;width:520px;height:404px">${bar('Book a table')}<div style="padding:14px 34px"><div class="label">Day</div><div class="field">Friday, 18:30</div><div class="label" style="margin-top:22px">Guests</div><div class="field on">20<b class="caret" style="background:#4c82f7;height:32px"></b></div><div class="pill ink" style="margin-top:26px">Book</div></div></div>${cursor(330, 440)}</div></div>`
+
+const SCENES = { say: list, change, anywhere, asks, social }
+function draw(scene, theme, t = 1.2) {
+  const c = document.getElementById('card')
+  c.className = theme + (scene === 'social' ? ' social' : '')
+  c.innerHTML = SCENES[scene](t)
+}
+const [scene = 'say', theme = 'light', t = 5] = location.hash.slice(1).split(',')
+draw(scene, theme, +t)
+</script>

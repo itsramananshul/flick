@@ -32,7 +32,7 @@ One task runs like this:
 | `tests` | Tests for the brain |
 | `scripts`, `benchmarks` | Packaging, CI checks and benchmarks |
 
-The Android and iPhone apps don't use this brain. They have their own: [android](../android/ARCHITECTURE.md), [ios](../ios/README.md).
+The Android and iPhone apps don't use this brain. They have their own: [android](../android/ARCHITECTURE.md), [ios](../ios/DEVELOPMENT.md).
 
 ## Build from source
 

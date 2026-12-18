@@ -33,7 +33,7 @@ import org.robolectric.annotation.GraphicsMode
  * Draws Settings → Link and the home chip to PNG, no device needed. Runs only when
  * FLICK_SHOTS_DIR is set, so an ordinary `gradle test` skips it:
  *
- *   FLICK_SHOTS_DIR=../docs/screenshots/link ./gradlew --no-daemon :app:testDebugUnitTest --tests '*LinkShotsTest'
+ *   FLICK_SHOTS_DIR=../shots/link ./gradlew --no-daemon :app:testDebugUnitTest --tests '*LinkShotsTest'
  *
  * Sample desktops only (the phone pairs with computers); nothing is paired for real.
  */

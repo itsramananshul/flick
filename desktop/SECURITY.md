@@ -2,6 +2,8 @@
 
 Flick sees your screen and can use your mouse and keyboard. This page says what it protects, what it doesn't, and how to report a problem.
 
+**On this page:** [Report a problem](#report-a-problem) · [What Flick does to protect you](#what-flick-does-to-protect-you) · [What you should know](#what-you-should-know)
+
 ## Report a problem
 
 Don't put the details of a vulnerability in a public issue. Open the repository's [Security tab](https://github.com/itsramananshul/flick/security) and choose **Report a vulnerability**. Only you and the maintainer can see the report.
@@ -34,7 +36,7 @@ Don't put the details of a vulnerability in a public issue. Open the repository'
 
 **Paired devices are authenticated.** [docs/link.md](../docs/link.md) describes pairing and what a paired device may do.
 
-**Downloads are checked.** Dependencies have exact versions, and speech models are checked with SHA-256. Both apps compare an update with the checksum in the same GitHub release. The Mac app also requires the same signing certificate as the copy you're running. The Windows app has no signature to check, so there the checksum catches a damaged download but not a release someone has tampered with. Apple and Microsoft don't vouch for either app.
+**Downloads are checked.** Dependencies have exact versions, and speech models are checked with SHA-256. Both apps compare an update with the checksum in the same GitHub release. The Mac app also requires the same signing certificate as the copy you're running. The Windows app has no signature to check, so there the checksum catches a damaged download but not a release someone has tampered with.
 
 ## What you should know
 
