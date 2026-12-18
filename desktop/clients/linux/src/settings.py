@@ -102,7 +102,18 @@ def inspect_cli(item):
         if args:
             result = run(args)
             out = result.stdout.lower()
-            if vendor == "claude-code":
+            if vendor == "chatgpt":
+                # Match the brain's plan check. A successful CLI exit alone
+                # doesn't tell us which account type is active.
+                if result.returncode or "not logged in" in out:
+                    state = "Not signed in"
+                elif "chatgpt" in out:
+                    state = "Signed in"
+                elif "api key" in out:
+                    state = "API key only"
+                else:
+                    state = "Sign-in unknown"
+            elif vendor == "claude-code":
                 signed = json.loads(result.stdout).get("loggedIn")
                 state = {True: "Signed in", False: "Not signed in"}.get(signed, "Sign-in unknown")
             elif vendor == "opencode":
@@ -371,7 +382,9 @@ class Preferences(Gtk.Window):
         if not state:
             return "Checking " + name + "…"
         missing = state == "Not installed"
-        if not missing and "Not signed in" not in state and "API key only" not in state:
+        if key == "chatgpt" and not missing and "Signed in" not in state:
+            return "Run codex login in Terminal, sign in with ChatGPT and scan again."
+        if not missing and not any(issue in state for issue in ("Not signed in", "API key only", "Not configured")):
             return ""
         if key == "chatgpt":
             return ("Install Codex, then run " if missing else "Run ") + "codex login in Terminal, sign in with ChatGPT and scan again."
