@@ -77,6 +77,19 @@ import Testing
         #expect(FastModel.modelsRequest(base: base, key: nil).value(forHTTPHeaderField: "Authorization") == nil)
     }
 
+    @Test func noTwoTestsSendTheSameTextAndACachedReplyIsNotATime() throws {
+        let base = try #require(set.baseURL)
+        let a = FastModel.testRequest(base: base, model: "m", key: nil)
+        let b = FastModel.testRequest(base: base, model: "m", key: nil)
+        #expect(a.httpBody != b.httpBody)  // a proxy that caches by the text cannot answer the second from the first
+        let fixed = FastModel.testRequest(base: base, model: "m", key: nil, id: "abc")
+        #expect(String(data: try #require(fixed.httpBody), encoding: .utf8)?.contains("[request abc") == true)
+        #expect(FastModel.fromCache(headers: ["x-litellm-cache-key": "9f2c"]))
+        #expect(FastModel.fromCache(headers: ["X-LiteLLM-Cache-Key": "9f2c"]))
+        #expect(!FastModel.fromCache(headers: ["x-litellm-cache-key": ""]))
+        #expect(!FastModel.fromCache(headers: ["x-litellm-call-id": "1", "Content-Type": "text/event-stream"]))
+    }
+
     @Test func theFirstReplyIsTheFirstLineWithText() {
         #expect(!FastModel.isFirstReply(line: #"data: {"choices":[{"delta":{"role":"assistant"}}]}"#))
         #expect(!FastModel.isFirstReply(line: #"data: {"choices":[{"delta":{"content":""}}]}"#))

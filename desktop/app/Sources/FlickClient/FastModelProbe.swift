@@ -45,6 +45,9 @@ public enum FastModelProbe {
             let (bytes, response) = try await (session ?? Self.session()).bytes(for: FastModel.testRequest(base: base, model: name, key: key))
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else { return .failed(FastModel.failure(status: status, host: host, listing: false)) }
+            if FastModel.fromCache(headers: (response as? HTTPURLResponse)?.allHeaderFields ?? [:]) {
+                return .failed("\(host) answered from its cache, not from the model, so there is no time to show. Test again.")
+            }
             for try await line in bytes.lines where FastModel.isFirstReply(line: line) {
                 return .firstReply(seconds: Date().timeIntervalSince(started))
             }

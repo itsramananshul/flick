@@ -117,15 +117,28 @@ public struct FastModel: Equatable, Sendable {
 
     /// The smallest streamed request: one word asked, a few tokens allowed.
     /// Nothing of the screen or the user is in it.
-    public static func testRequest(base: URL, model: String, key: String?) -> URLRequest {
+    /// `id` makes every test a text of its own: a proxy that caches answers
+    /// gave the second press of Test the first one's reply in a tenth of a second.
+    public static func testRequest(base: URL, model: String, key: String?,
+                                   id: String = UUID().uuidString) -> URLRequest {
         var r = URLRequest(url: base.appendingPathComponent("chat/completions"), timeoutInterval: 20)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let key, !key.isEmpty { r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         let body: [String: Any] = ["model": model, "stream": true, "max_tokens": 8,
-                                   "messages": [["role": "user", "content": "Reply with the word ok."]]]
+                                   "messages": [["role": "user", "content": "Reply with the word ok. [request \(id): an id for this test only]"]]]
         r.httpBody = try? JSONSerialization.data(withJSONObject: body)
         return r
+    }
+
+    /// True when the answer came from the server's cache, not from the model
+    /// (LiteLLM names the cache entry in `x-litellm-cache-key`): its time
+    /// says nothing about the model.
+    public static func fromCache(headers: [AnyHashable: Any]) -> Bool {
+        headers.contains { key, value in
+            guard let name = (key as? String)?.lowercased() else { return false }
+            return name == "x-litellm-cache-key" && !"\(value)".trimmingCharacters(in: .whitespaces).isEmpty
+        }
     }
 
     /// True for a streamed line that carries the first piece of an answer.
