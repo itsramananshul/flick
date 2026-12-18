@@ -1,6 +1,23 @@
 # Contributing
 
-Run every command on this page from `desktop/`. [README.md](README.md) explains how the parts fit together.
+Thanks for helping. You don't need to write code to be useful.
+
+- **Something went wrong?** [Open an issue](https://github.com/itsramananshul/flick/issues/new) with what you said, what Flick did, and your system version. Check screenshots and logs for private details first.
+- **An idea or a question?** Post it in [Discussions](https://github.com/itsramananshul/flick/discussions).
+- **A security problem?** Don't open an issue. Follow [Security](SECURITY.md).
+- **A small fix,** such as a typo or a clear bug? Send a pull request.
+- **A bigger change?** Open an issue first, so nobody does the work twice.
+
+## Send a change
+
+1. Fork the repository and make a branch.
+2. Make one change per pull request, with a test when it changes what Flick does.
+3. Run the checks that match your change (see [The merge gate](#the-merge-gate)).
+4. In the pull request, say what changed, why, and on which system you tried it. Add a picture if it changes how something looks.
+
+Your change is published under the [MIT licence](LICENSE), like the rest of Flick.
+
+The rest of this page is about the Mac and Windows apps and the brain they share. Run its commands from `desktop/`. The [developer guide](desktop/README.md) explains how the parts fit together. For the phone apps, see [Android](android/README.md#build-it-yourself) and [iPhone](ios/README.md).
 
 ## Set up
 
@@ -30,7 +47,7 @@ Keep the checkout path short on Windows. The Rust build fails when a path is lon
 5. **No telemetry or analytics.** Logs stay on the computer.
 6. **Pin exact versions** of dependencies, and say why a new one is needed.
 7. **No secrets** in code, tests, fixtures or git history. Use made-up names and addresses in examples.
-8. **Nothing written for one app.** Flick has to work in apps it has never seen, so don't add names, positions or steps for a single app. See [docs/any-app.md](../docs/any-app.md).
+8. **Nothing written for one app.** Flick has to work in apps it has never seen, so don't add names, positions or steps for a single app. See [docs/any-app.md](docs/any-app.md).
 
 ## The merge gate
 
@@ -64,13 +81,13 @@ A test that can't pass on Windows is skipped by name in `tests/conftest.py`, wit
 
 **Add a decider.** Create `src/flick/decide/<name>.py` with `create(spec_rest, config)`, following `Decider` in `decide/base.py`. Register it in `decide/__init__.py` and test it with a mocked transport.
 
-**Change the protocol.** Edit [protocol/flick-protocol.v1.json](protocol/flick-protocol.v1.json) first, then the brain and each client. See [protocol/README.md](protocol/README.md).
+**Change the protocol.** Edit [protocol/flick-protocol.v1.json](desktop/protocol/flick-protocol.v1.json) first, then the brain and each client. See [protocol/README.md](desktop/protocol/README.md).
 
 **Change the safety gate or the command grammar.** Parts of both also exist in Rust. Run `make test-gate-parity` or `make test-lines-parity` to see where they differ.
 
-**Change how the apps look.** Follow [docs/design.md](../docs/design.md).
+**Change how the apps look.** Follow [docs/design.md](docs/design.md).
 
-**Change a benchmark.** [BENCHMARKS.md](BENCHMARKS.md) is generated from `benchmarks/*.json`. Run `make bench-report` instead of editing it.
+**Change a benchmark.** [BENCHMARKS.md](desktop/BENCHMARKS.md) is generated from `benchmarks/*.json`. Run `make bench-report` instead of editing it.
 
 ## Style
 
