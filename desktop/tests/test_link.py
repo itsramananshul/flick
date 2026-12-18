@@ -210,6 +210,26 @@ def test_an_unused_link_writes_nothing(tmp_path):
 
 
 # ------------------------------------------------------------------ pairing
+def test_joining_turns_link_on_here_and_says_so(tmp_path, monkeypatch, capsys):
+    import json
+
+    from flick.link import __main__ as cli
+
+    async def joined(home, host, code, *, port, pin=None):
+        return dict(id="peer", name="Mac", hosts=[host], port=port)
+
+    home = Home(tmp_path / "pc", MemoryVault())
+    monkeypatch.setattr(cli, "Home", lambda: home)
+    monkeypatch.setattr(cli, "join", joined)
+    assert home.load()["enabled"] is False
+    assert cli.main(["join", "192.168.1.5", "ABCD-EFGH"]) == 0
+    assert home.load()["enabled"] is True
+    assert "Link is on here now" in capsys.readouterr().out
+    assert cli.main(["off"]) == 0
+    assert cli.main(["--json", "join", "192.168.1.5", "ABCD-EFGH"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["enabled"] is True
+
+
 def test_two_desktops_pair_both_ways(tmp_path):
     async def run():
         a, b = await Node(tmp_path, "Mac").start(), await Node(tmp_path, "Studio PC", "windows").start()

@@ -23,17 +23,16 @@ keep devices apart.
 2. On Windows (no Settings page yet; use the brain's command line while Flick
    runs). In a terminal, from the Flick install folder:
 
-       brain\python\python.exe -m flick.link on
        brain\python\python.exe -m flick.link nearby
        brain\python\python.exe -m flick.link join <Mac address> <CODE>
 
-   `on` turns Link on for this PC, so your other devices can reach it.
    `nearby` lists the Mac's address; or use the Mac's Wi-Fi address from its
-   Link page. Mac and Windows are now paired both ways. Allow Flick on
-   **private** networks if Windows Firewall asks. `invite` opens an invitation
-   on Windows, `status` lists paired devices, `remove <id>` forgets one and
-   `default <id>|local` sets the default target. The same commands work on the
-   Mac (`.venv/bin/python -m flick.link …` in `desktop/`).
+   Link page. `join` also turns Link on for this PC, so your other devices can
+   reach it; `on` and `off` change that later. Mac and Windows are now paired
+   both ways. Allow Flick on **private** networks if Windows Firewall asks.
+   `invite` opens an invitation on Windows, `status` lists paired devices,
+   `remove <id>` forgets one and `default <id>|local` sets the default target.
+   The same commands work on the Mac (`.venv/bin/python -m flick.link …` in `desktop/`).
 3. On the iPhone: Flick → Settings → Link → **Pair with a computer**. Allow
    Local Network access when iOS asks. Pick the Mac under Nearby, or scan the QR
    code with the Camera app, or type the address; then type the code.
