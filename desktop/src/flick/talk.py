@@ -159,7 +159,9 @@ def early_clause(text: str) -> tuple[str, str] | None:
     rest = _JOIN.sub("", tail).strip()
     if not said(rest) or _TAKES_BACK.match(said(tail)) or _TAKES_BACK.match(said(rest)):
         return None
-    if not is_command(rest):
+    # A second verb after an explicit command need not be a good wake
+    # word on its own. Keep idle conversation and corrections out of this.
+    if not is_command(rest) and not re.match(r"^(?:add|subtract|multiply|divide|enter|insert|draw|format|resize)\b", said(rest)):
         return None  # "open Safari and Chrome": what follows is no request by itself
     if is_stop(head) or continues(head):
         return None
@@ -301,10 +303,18 @@ def go_on(text: str) -> bool:
     return bool(_GO_ON.match(said(without_name(text) if addressed(text) else text)))
 
 
+# Only a complete reference to a visible object, while following up on work.
+_SCREEN_EDIT = re.compile(
+    r"(?:add|insert|rotate|crop|duplicate|resize|align|group|flip|copy) "
+    r"(?:this|that|these|those) (?:pictures?|images?|photos?|shapes?|layers?|objects?|box(?:es)?|text|slides?|clips?)"
+)
+
+
 def sort_idle(
     text: str,
     *,
     awaiting: bool = False,
+    recent_task: bool = False,
     since_talk: float | None = None,
     knows=lambda text: False,
     playing: bool = False,
@@ -347,6 +357,8 @@ def sort_idle(
         # "After that, open Mail", said as the task ended: nothing to wait for.
         body = body[m.end() :].strip(" ,.;")
     request = resolve(body)
+    if recent_task and _SCREEN_EDIT.fullmatch(said(request)):
+        return Sorted("start", request, "a follow-up about the screen")
     if knows(body) or knows(request) or is_request(request):
         return Sorted("start", request, "a request")
     return Sorted("ignore", why="no request")

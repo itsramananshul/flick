@@ -109,6 +109,7 @@ public struct InputArbiter: Sendable {
     /// Without locations on the events the count alone decides.
     public var minTravel = PointerTolerance.standard.minTravel
     private var moves: [(time: Double, x: Double?, y: Double?)] = []
+    private var pointer: (x: Double, y: Double)?
     /// Flick's own shortcuts: their keys are the user talking to Flick.
     public var ownShortcuts: Set<Shortcut> = []
     /// Input before this time (session clock) is the user talking to Flick.
@@ -162,6 +163,22 @@ public struct InputArbiter: Sendable {
     }
 
     public mutating func observe(_ e: ObservedInput, agentBusy: Bool) -> Decision {
+        switch e.kind {
+        case .mouseMove, .mouseDown, .mouseDrag, .mouseUp:
+            if let x = e.x, let y = e.y {
+                if e.isOurs, let before = pointer {
+                    // Translate the samples by our displacement. A resting hand
+                    // stays still, while real travel on either side still adds up.
+                    let dx = x - before.x, dy = y - before.y
+                    for i in moves.indices {
+                        moves[i].x? += dx
+                        moves[i].y? += dy
+                    }
+                }
+                pointer = (x, y)
+            }
+        default: break
+        }
         if e.isOurs { return .ignore }
         if e.kind == .flagsChanged {
             // Still activity (idleFor) when the state really changed.

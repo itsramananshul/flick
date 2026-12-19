@@ -18,6 +18,9 @@ public enum EventType {
     public static let liveStop = "live.stop"
     public static let axResult = "ax.result"
     public static let axElements = "ax.elements"
+    public static let contextResult = "context.result"
+    public static let menusResult = "menus.result"
+    public static let videoResult = "video.result"
     /// The user's local memory as short planner context ("" = none).
     public static let memorySet = "memory.set"
     public static let routinesSet = "routines.set"
@@ -30,6 +33,9 @@ public enum EventType {
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
     public static let axQuery = "ax.query"
+    public static let contextQuery = "context.query"
+    public static let menusQuery = "menus.query"
+    public static let videoQuery = "video.query"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
     public static let commands = "computer.commands"
@@ -262,6 +268,140 @@ public struct AXQuery: Codable, Equatable, Sendable {
     public var app: String?
     /// [x, y] in pixels of the newest frame: answer only the element a click there would press (`ax.hit`).
     public var at: [Int]?
+}
+
+/// `context.query`: what is selected and at hand, for a request that points at something ("add this picture").
+public struct ContextQuery: Codable, Equatable, Sendable {
+    public var query_id: String
+}
+
+/// `context.result`. Everything the client could not tell is left out.
+public struct ContextResult: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var app: String?
+    public var window: String?
+    /// The file the window shows, the home folder written as "~".
+    public var document: String?
+    public var selection: ContextSelection?
+    /// Files selected in the app in front or in the file manager.
+    public var files: ContextFiles?
+    /// What kind of thing is on the clipboard: "picture", "files", "text" or "other". Never its contents.
+    public var clipboard: String?
+
+    public init(query_id: String) { self.query_id = query_id }
+}
+
+/// The selected text, or the names of the selected entries, of the element with keyboard focus.
+public struct ContextSelection: Codable, Equatable, Sendable {
+    public var role: String?
+    public var text: String?
+    public var items: [String]?
+
+    public init(role: String?, text: String? = nil, items: [String]? = nil) {
+        self.role = role
+        self.text = text
+        self.items = items
+    }
+}
+
+public struct ContextFiles: Codable, Equatable, Sendable {
+    public var app: String?
+    public var paths: [String]
+
+    public init(app: String?, paths: [String]) {
+        self.app = app
+        self.paths = paths
+    }
+}
+
+/// `menus.query`: the commands in the menus of the app in front.
+public struct MenusQuery: Codable, Equatable, Sendable {
+    public var query_id: String
+
+    public init(query_id: String) { self.query_id = query_id }
+}
+
+public struct MenusResult: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var app: String?
+    public var entries: [MenuEntryInfo]
+    public var truncated: Bool?
+    public var version: String?
+
+    public init(query_id: String, app: String? = nil, entries: [MenuEntryInfo], truncated: Bool? = nil, version: String? = nil) {
+        self.version = version
+        self.query_id = query_id
+        self.app = app
+        self.entries = entries
+        self.truncated = truncated
+    }
+}
+
+/// `video.query`: pictures out of a video file this client named before in `context.result`.
+public struct VideoQuery: Codable, Equatable, Sendable {
+    public var query_id: String
+    public var path: String
+    /// Seconds; the whole video when left out.
+    public var start: Double?
+    public var end: Double?
+    public var count: Int
+    /// Longest edge of a picture in pixels.
+    public var edge: Int?
+    /// The moments that show the most (the start of every scene), not an even spread.
+    public var distinct: Bool?
+    /// The sound of start..end instead of pictures, at most `VideoTimes.maxSound` seconds.
+    public var sound: Bool?
+
+    public init(query_id: String, path: String, start: Double? = nil, end: Double? = nil, count: Int, edge: Int? = nil,
+                distinct: Bool? = nil, sound: Bool? = nil) {
+        self.sound = sound
+        self.query_id = query_id
+        self.path = path
+        self.start = start
+        self.end = end
+        self.count = count
+        self.edge = edge
+        self.distinct = distinct
+    }
+}
+
+public struct VideoResult: Codable, Equatable, Sendable {
+    public var query_id: String
+    /// not_the_users_file, not_a_video or cannot_read.
+    public var error: String?
+    public var duration: Double?
+    public var fps: Double?
+    public var frames: [VideoFrame]
+    /// PCM16 mono at 16 kHz, base64; "" for a video without sound.
+    public var sound: String?
+
+    public init(query_id: String, error: String? = nil) {
+        self.query_id = query_id
+        self.error = error
+        self.frames = []
+    }
+}
+
+public struct VideoFrame: Codable, Equatable, Sendable {
+    /// Seconds from the start of the video.
+    public var t: Double
+    public var jpeg: String
+
+    public init(t: Double, jpeg: String) {
+        self.t = t
+        self.jpeg = jpeg
+    }
+}
+
+/// One menu entry that does something; run with `menu "File > Export…"`.
+public struct MenuEntryInfo: Codable, Equatable, Sendable {
+    public var path: [String]
+    /// false when the app does not offer it now (omitted otherwise).
+    public var enabled: Bool?
+    public var checked: Bool?
+    public var key: String?
+    /// true for the user's own things in a menu: a window, a page visited, a recent file (omitted for a command).
+    public var data: Bool?
 }
 
 /// One actionable element, frame in screenshot pixels of the latest frame.
@@ -754,7 +894,7 @@ public enum Flick {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"]
+    public static let capabilities = ["ax.query", "ax.elements", "ax.hit", "context", "menus", "set", "media", "video", "live", "voice.out", "talk.transcript", "talk.continuous", "talk.hint"]
     /// Instant commands that need no model or key (src/flick/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

@@ -146,10 +146,11 @@ final class FakeInputs: AudioInputListing {
         let s = ClientSession(config: SessionConfig())
         var sent: [Envelope] = []
         s.connection.sentTap = { sent.append($0) }
-        s.setMemory("Recent tasks (newest first): open mail")
+        s.setMemory("Recent tasks (newest first): open mail", on: true)
         s.setMemory("")
         #expect(sent.map(\.type) == [EventType.memorySet, EventType.memorySet])
         #expect(sent.map { $0.data["text"]?.string } == ["Recent tasks (newest first): open mail", ""])
+        #expect(sent.map { $0.data["on"]?.bool } == [true, false])
         // Never over the brain's MAX_MEMORY_CHARS, counted in scalars.
         s.setMemory(String(repeating: "👨‍👩‍👧‍👦", count: 400))
         #expect(sent.last?.data["text"]?.string?.unicodeScalars.count == WireLimits.memoryChars)

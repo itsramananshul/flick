@@ -31,7 +31,7 @@ final class FakeSink: PCMSink {
         .double(x: 5, y: 5), .drag(x1: 1, y1: 1, x2: 9, y2: 9), .scroll(x: 5, y: 5, dx: 0, dy: 40), .type(text: "hello"),
         .press(keys: ["return"]), .press(keys: ["cmd", "a"]), .hold(key: "shift"), .release(key: "shift"), .release(key: "all"),
         .holdMouse(button: .left), .releaseMouse, .pressElement(n: 1), .typeElement(n: 1, text: "Jev"), .focusElement(n: 1),
-        .open(target: "Safari"),
+        .setElement(n: 1, value: "5"), .media(play: false, any: false), .open(target: "Safari"),
     ]
     let m = Mapping(shotW: 1000, shotH: 500, display: DisplayGeometry(id: 1, x: 100, y: 50, widthPt: 500, heightPt: 250, scale: 2))
 
@@ -46,7 +46,7 @@ final class FakeSink: PCMSink {
         }
         // Element lines are refused before any target lookup or AX read.
         let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: 1)
-        for c: Command in [.pressElement(n: 1), .typeElement(n: 1, text: "x"), .focusElement(n: 1)] {
+        for c: Command in [.pressElement(n: 1), .typeElement(n: 1, text: "x"), .focusElement(n: 1), .setElement(n: 1, value: "5")] {
             let out = ex.executeElement(c, node: AXNode.application(pid: 1), expected: snap, mapping: m)
             #expect(!out.ok && out.error == Executor.guideRefusal, "\(c)")
         }
@@ -181,6 +181,22 @@ final class FakeSink: PCMSink {
         tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, userData: Flick.eventTag, time: 3))
         tap.handle(ObservedInput(kind: .keyDown, keyCode: 0, userData: 0, time: 5))
         #expect(escapes == 1)
+    }
+
+    @MainActor @Test func escapeAnswersAnOpenQuestionNoAndTwiceStillStops() {
+        let overlay = OverlayController()
+        let s = ClientSession(config: SessionConfig(), overlay: overlay)
+        var answers: [Bool] = []
+        overlay.model.onConfirm = { answers.append($1) }
+        overlay.model.requestConfirm(id: "c1", summary: "Press Send", countdown: 10)
+        s.userEscaped()
+        #expect(overlay.model.confirm == nil && answers == [false])
+        s.userEscaped()  // no question: nothing to answer
+        #expect(answers == [false] && !s.stopped)
+        // The tap decides Esc twice on its own, question or not.
+        let tap = UserInputTap(clock: SessionClock())
+        #expect(tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, userData: 0, time: 1)) == .ignore)
+        #expect(tap.handle(ObservedInput(kind: .keyDown, keyCode: 53, userData: 0, time: 1.5)) == .killAll)
     }
 
     // MARK: Spoken replies

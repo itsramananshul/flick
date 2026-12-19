@@ -284,7 +284,7 @@ def test_the_picture_goes_along_when_the_turn_needs_to_see():
     assert Brain._picture(brain(extra_images=[b"zoom"]), rich())
     assert Brain._picture(brain(cfg=BrainConfig(guide=True)), rich())
     assert Brain._picture(brain(cfg=BrainConfig(picture="always")), rich())
-    for task in ("play 2048 for 30 moves", "swipe the carousel", "what colour is the logo", "open a YouTube video"):
+    for task in ("make it blue", "flip the board", "rotate the 3D view", "play 2048 for 30 moves", "swipe the carousel", "what colour is the logo", "open a YouTube video"):
         assert Brain._picture(brain(task), rich()), task
     for task in ("open calculator and compute 8+7", "search for cats", "lower the volume", "close Safari"):
         assert not Brain._picture(brain(task), rich()), task

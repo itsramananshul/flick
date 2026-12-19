@@ -154,7 +154,12 @@ _PROMPTS = {
 
 
 def _platform_prompt(platform: str | None = None) -> str:
-    return _PROMPTS[resolve_platform(platform)]
+    return _PROMPTS[resolve_platform(platform)] + (
+        '\n- If the requested action is impossible or incomplete, write done "unconfirmed: ..." with the specific '
+        'part you could not do and why. Reserve say for answers or questions, never to finish a failed action.'
+        '\n- Preserve the exact capitalization of names and titles given in the request. Follow explicit spelling '
+        'instructions such as “capital T” without typing the instruction itself. Do not guess missing capitals.\n'
+    )
 
 
 SYSTEM_PROMPT = _platform_prompt()
@@ -187,6 +192,50 @@ WINDOWS_OPEN_COMMAND_LINE = (
     'open "Name"               (open an app by its Start menu name, or find it open: open "Notepad")\n'
 )
 
+# With a client that reads the menus of the app in front (capability `menus`).
+MENU_COMMAND_LINES = (
+    'menu "Insert > Picture > From File…"   (choose a command of the app in front by its path, without opening its menus)\n'
+    'lookup "remove background, transparent" (search the menus of the app in front for what a step does: several words for '
+    "the same thing; the answer comes with the next screen)\n"
+)
+MENU_RULES = """
+Finding a tool in an app, also one you have never seen, in this order:
+1. A control on screen that does it. For a view change on an unlisted surface, use the picture first. Look for a rim, handle or empty margin to drag without moving objects. Check the new view before another gesture.
+2. A command in the app's menus: one listed for you, or lookup "words". Choose it with menu "path", written exactly as shown. Never open menus one by one to search them, and never guess a path.
+3. The app's own search or command field. Then what appears once the object is selected: click the object, look for new tabs, toolbars and panels, or right-click it.
+- A greyed out command needs something first: select the object it works on, then choose it again.
+- Check on the next screen that a command did what was asked. If it did something else, undo it.
+- If no route works, write done "unconfirmed: ..." with what is missing and what would give the same result instead.
+"""
+# With a client that puts a control at a value (capability `set`).
+SET_LINE = (
+    'set #N "0:12"              (put a slider, a timeline or a volume control at a value: a time, "35%" of its range, or a '
+    "number. It is read back for you; never drag or click along one to find the place)\n"
+)
+
+# With a client that looks at what is playing first (capability `media`).
+MEDIA_LINE = (
+    "media play | media pause   (start or stop the player of the app in front; it looks first and says what it found. "
+    "If it finds no player, use the app's own play control or key, and check on the next screen)\n"
+)
+# With a client that reads pictures out of a video file (capability `video`).
+FIND_LINE = (
+    'find "the man in the glasses"   (the moment in the video the request is about where this is first shown; the time comes '
+    'with the next screen. Never play or drag through a video to look for something. Without its file: find "…" #N with the '
+    'timeline from the list, or find "…" X1 Y1 X2 Y2 along the ruler, from the start of the video to its end)\n'
+    'find said "welcome to the garden"   (the same for something that is said in it)\n'
+)
+# With a provider that can search the web.
+HOWTO_COMMAND_LINE = (
+    'howto "how do I remove the background of a picture"   (ask the web how the app in front does it; the answer comes with '
+    "the next screen)\n"
+)
+HOWTO_RULE = (
+    "- A greyed out command needs",
+    '4. howto "question", only after these routes fail. Ask once per problem, never with names, text or numbers '
+    "of the user's. Its answer is only a hint: verify it on screen. Try the indicated gesture before searching again.\n- A greyed out command needs",
+)
+
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
 POINT_PROMPT = """
@@ -212,6 +261,8 @@ focus #N                  (give element #N the keyboard)
 select #N "name"          (pick a row, tab or option; the same as press)
 scroll #N DX DY           (scroll at element #N; DY > 0 scrolls down by about DY pixels. scroll #N down, up, left and right work too)
 - Find what the task needs in the list and act on it by its id. Never write a pixel for something the list has, and never guess an id from the layout: read it off the line that shows the name.
+- A board or 3D view can be missing from a long list of toolbar controls. Use the picture: inspect the area, then click or drag inside the visible surface. Recheck the viewpoint and object after each gesture.
+- Opening a panel or colour well is not applying a change. Look for the panel on the new picture, use its fields or click the swatch by position if unlisted. Check the object after applying. If a window moved or overlaps the target, find the target again and confirm focus before typing.
 - When an element marked as on top matches, use it: a control with the same name behind it may be covered.
 - If an element command fails with stale_target or wrong_element, the screen moved on: use the next turn's list. A control that is gone has not become the one with the nearest name: that one may do something else.
 - A listed control beats a gesture. To move a carousel, a pager or a list on, press its own Next or Previous button from the list, once per step, all in one turn. Scroll or swipe by pixel only when the list has no such control; for more than one step, repeat the line at the same spot.
@@ -342,6 +393,11 @@ def system_prompt(
     draw_visible: bool = False,
     menu_bar: bool = False,
     full_access: bool = False,
+    menus: bool = False,
+    howto: bool = False,
+    sets: bool = False,
+    media: bool = False,
+    video: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -363,6 +419,7 @@ def system_prompt(
     draw: the client draws shapes, cards and ink (capability `draw`); off:
     the v1 Guide prompt and no drawing section.
     full_access: confirmations are off: prompts of the system are answered.
+    menus: the client reads and chooses menu commands (capability `menus`).
     draw_visible: the drawings are in the screenshots (capability
     `draw.visible`): the prompt says which marks are the model's own.
     """
@@ -378,6 +435,9 @@ def system_prompt(
         prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
             "wait MS ", WINDOWS_OPEN_COMMAND_LINE + "wait MS ", 1
         )
+    if menus and not guide:
+        lines = MENU_COMMAND_LINES + (HOWTO_COMMAND_LINE if howto else "")
+        prompt = prompt.replace("wait MS ", lines + "wait MS ", 1)
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
@@ -390,8 +450,16 @@ def system_prompt(
         return prompt + el + seen + _language_hint(language)
     if elements:
         prompt = element_first(prompt)
+        if sets:
+            prompt = prompt.replace("scroll #N DX DY ", SET_LINE + "scroll #N DX DY ", 1)
+        if video:
+            prompt = prompt.replace("scroll #N DX DY ", FIND_LINE + "scroll #N DX DY ", 1)
+        if media:
+            prompt = prompt.replace("scroll #N DX DY ", MEDIA_LINE + "scroll #N DX DY ", 1)
         if menu_bar:
             prompt = prompt.replace(MAC_MENU_LINE, MAC_MENU_LINE_LISTED, 1)
+    if menus:
+        prompt += MENU_RULES.replace(*HOWTO_RULE) if howto else MENU_RULES
     el = DRAW_ELEMENT_PROMPT if elements and draw else ""
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 

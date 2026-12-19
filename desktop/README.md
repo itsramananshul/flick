@@ -175,6 +175,7 @@ Any setting outside a table also works as `FLICK_` plus its name in capitals, fo
 | `picture` | `auto` | `always` sends a screenshot every turn, even when the list of controls is enough |
 | `max_edge`, `fps` | `1280`, `4` | Screenshot size and rate for `flick run` |
 | `app_notes` | `true` | Send notes for the app in use |
+| `web_howto` | `true` | Ask the web how an app does something when its menus do not show it (ChatGPT plan only) |
 | `allowed_providers`, `allowed_deciders` | none | Other models an MCP caller may pick |
 | `data_dir` | `~/.flick` | Where the brain keeps its files |
 
@@ -367,6 +368,8 @@ Common commands that don't need a model send nothing to the planner. With a plan
 In **Private mode** Flick sees one app. Everything else in the picture is black, and only that app's controls are read.
 
 The apps look for updates on GitHub. There is no analytics.
+
+Each request also carries your last few tasks and the steps Flick took, for up to 30 minutes, so "undo that" means something. That list lives in the running app and is never written to disk, with Memory on or off.
 
 These files stay on your computer: `~/.flick/logs/heard.log` (what Flick heard, up to 2 MB), `~/.flick/app-notes.json`, `~/.flick/memory.json` (recent tasks and preferences, Mac app), and `runs/` from the command line.
 

@@ -194,7 +194,12 @@ import Testing
         #expect(ctx.contains("Stated preferences: I use Arc for work"))
         #expect(ctx.contains("Recent tasks (newest first): open my calendar"))
 
+        // The brain's file beside it (src/flick/ways.py) is shown and cleared with it.
+        try Data(#"{"version": 1, "apps": {"Slides": [{"for": ["remove", "background"], "steps": ["click the object it is about", "menu \"Image > Cut Out\""], "at": 1}]}}"#.utf8).write(to: again.waysURL)
+        #expect(again.ways() == [.init(app: "Slides", request: "remove background", steps: #"click the object it is about, then menu "Image > Cut Out""#)])
+
         try again.clear()
+        #expect(again.ways().isEmpty && !FileManager.default.fileExists(atPath: again.waysURL.path))
         #expect(!FileManager.default.fileExists(atPath: again.url.path))
         #expect(again.context() == "")
         #expect(MemoryStore(directory: dir).contents.isEmpty)

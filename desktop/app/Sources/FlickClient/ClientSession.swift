@@ -147,6 +147,8 @@ public final class ClientSession {
     var spots = TurnSpots()
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
+    /// Files told to the brain in `context.result`: the only ones `video.query` may read.
+    var filesNamed: Set<String> = []
     /// Runs dry-run commands. Internal so tests can read what it recorded.
     let simulation = Executor(mode: .dryRun)
     /// Changes on every stop. A command checks it on the executor queue right
@@ -271,6 +273,14 @@ public final class ClientSession {
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
     public func stopSpeaking() { speaker?.stop() }
 
+    /// One Esc from the user, whichever app is in front: what is on screen
+    /// goes away, and an open question is answered no. Esc twice still stops
+    /// everything (InputArbiter).
+    func userEscaped() {
+        escapePressed()
+        overlay?.model.answerConfirm(false, source: .key)
+    }
+
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
     func escapePressed() {
@@ -313,7 +323,7 @@ public final class ClientSession {
                 DispatchQueue.main.async { self?.userInput(d) }
             }
             t.onEscape = { [weak self] in
-                DispatchQueue.main.async { self?.escapePressed() }
+                DispatchQueue.main.async { self?.userEscaped() }
             }
             if !t.start() {
                 if config.mode == .drive {
@@ -355,6 +365,7 @@ public final class ClientSession {
         if capturer != nil { SecureFieldMask.restoreManualAccessibility() }
         tap?.stop()
         stateTimer?.invalidate()
+        SoundWatch.shared.rest()  // nobody reads it now: nothing is measured
         blankTimer?.invalidate()
         connection.close()
     }
@@ -565,8 +576,10 @@ public final class ClientSession {
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
 
     /// Planner context from the local memory ("" clears it on the brain).
-    public func setMemory(_ text: String) {
-        send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
+    /// `on`: Memory is on, so the brain may keep and use ways that worked (`ways.json`).
+    public func setMemory(_ text: String, on: Bool = false) {
+        struct Memory: Encodable { let text: String, on: Bool }
+        send(EventType.memorySet, Memory(text: text.prefixScalars(WireLimits.memoryChars), on: on))  // the brain refuses longer
     }
 
     /// Ask the brain to type `text` into the focused field. It runs as a
@@ -641,6 +654,41 @@ public final class ClientSession {
                 found = read(CGPoint(x: g.x, y: g.y), m, app.processIdentifier)
             }
             DispatchQueue.main.async { answer(found, m) }
+        }
+    }
+
+    /// `menus.query`: the target app's menus, or those of the app in front.
+    func answerMenus(_ q: MenusQuery) {
+        let bound = config.isPrivate ? capturer?.bound : nil
+        if config.isPrivate && bound == nil { return send(EventType.menusResult, MenusResult(query_id: q.query_id, entries: [])) }
+        let target = config.targetApp
+        hitWork.async { [weak self] in
+            let answer = MenuReader.read(q, app: AXSearch.app(target: target, bound: bound))
+            DispatchQueue.main.async { self?.send(EventType.menusResult, answer) }
+        }
+    }
+
+    /// `context.query`: about the target app only when the session has one.
+    func answerContext(_ q: ContextQuery) {
+        let target = config.targetApp
+        let bound = config.isPrivate ? capturer?.bound : nil
+        let targeted = target != nil || config.isPrivate
+        if config.isPrivate && bound == nil { return send(EventType.contextResult, ContextResult(query_id: q.query_id)) }
+        hitWork.async { [weak self] in
+            let answer = ContextReader.read(q, app: AXSearch.app(target: target, bound: bound), targeted: targeted)
+            DispatchQueue.main.async {
+                for path in (answer.files?.paths ?? []) + [answer.document].compactMap({ $0 }) { self?.filesNamed.insert(path) }
+                self?.send(EventType.contextResult, answer)
+            }
+        }
+    }
+
+    /// `video.query`: only a file named to the brain in this session.
+    func answerVideo(_ q: VideoQuery) {
+        let known = filesNamed
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let answer = await VideoReader.answer(q, known: known)
+            DispatchQueue.main.async { self?.send(EventType.videoResult, answer) }
         }
     }
 
@@ -943,7 +991,7 @@ public final class ClientSession {
         // while another app is in front. Only yes or no leaves the Mac.
         s.front_is_browser = executor.targetPID(at: nil).flatMap { NSRunningApplication(processIdentifier: $0) }
             .flatMap { Browsers.shared.isBrowser($0.bundleIdentifier) }
-        s.sound_playing = SoundWatch.shared.playing(ownVoice: speaker?.isSpeaking ?? false)
+        s.sound_playing = SoundWatch.shared.playing(ownVoice: speaker?.isSpeaking ?? false, sharing: capturing)
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         if let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
@@ -1029,6 +1077,12 @@ public final class ClientSession {
             }
         case EventType.axQuery:
             if let q = try? env.payload(AXQuery.self) { answerAX(q) }
+        case EventType.contextQuery:
+            if let q = try? env.payload(ContextQuery.self) { answerContext(q) }
+        case EventType.videoQuery:
+            if let q = try? env.payload(VideoQuery.self) { answerVideo(q) }
+        case EventType.menusQuery:
+            if let q = try? env.payload(MenusQuery.self) { answerMenus(q) }
         case EventType.liveState:
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil

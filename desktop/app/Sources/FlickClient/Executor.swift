@@ -328,6 +328,8 @@ public final class Executor {
         }
         if case .open(let name) = cmd { return open(name) }
         if case .quit(let name) = cmd { return quit(name) }
+        if case .menu(let path) = cmd { return menu(path) }
+        if case .media(let play, let any) = cmd { return media(play: play, any: any, mapping: mapping) }
         if let out = mediaKey(cmd) { return out }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
@@ -362,7 +364,15 @@ public final class Executor {
                 guard let stack = windowStack() else {
                     return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
                 }
-                if let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) {
+                // A transparent overlay can appear above the entire shared
+                // window. Require a positive hit on this same live process.
+                let off = CaptureSource.offTarget(planned, stack: stack, pointer: pointerLocation()) { x, y in
+                    guard let target = boundTarget(), frontmostPID() == target.pid else { return false }
+                    let point = CGPoint(x: x, y: y)
+                    let reaches = hitCheck?(target.pid, point) ?? Self.reachesThroughCover(target.pid, at: point)
+                    return reaches && targetAlive(target) && frontmostPID() == target.pid
+                }
+                if let off {
                     let msg = Self.offTarget(app: targetApp ?? "the target app", blocker: off.blocker)
                     var out = ExecOutcome(ok: false, error: msg.error, via: "none", planned: planned, cursor: cursor)
                     out.localNote = msg.localNote
@@ -898,6 +908,33 @@ public final class Executor {
         } catch { return false }
     }
 
+    // MARK: - menu "A > B"
+
+    /// Chooses a menu entry. Replaceable in tests.
+    var chooseMenu: ([String], NSRunningApplication) -> MenuReader.Choice = { MenuReader.choose($0, in: $1) }
+
+    /// `menu "Insert > Picture…"`: in the target app, or in the app in front.
+    func menu(_ path: [String]) -> ExecOutcome {
+        func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
+        if mode == .guide { return fail(Self.guideRefusal) }
+        let found = targetApp.map { Apps.find($0) } ?? Apps.frontmost
+        guard let app = found, app.processIdentifier != ownPID else { return fail("no_target_app") }
+        let observed = ["menu": path.joined(separator: " > ")]
+        if mode == .dryRun { return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: observed) }
+        if !held.isEmpty { return fail("keys_held") }
+        let t = clock.now()
+        switch chooseMenu(path, app) {
+        case .done: return ExecOutcome(ok: true, via: "ax-menu", postedAt: t, observed: observed)
+        case .notFound: return fail("menu_not_found")
+        case .disabled: return fail("menu_disabled")
+        case .failed: return fail("menu_failed")
+        }
+    }
+
+    /// What has sound going out, and the player in front (Playback.swift). Replaceable in tests.
+    var soundingApps: () -> Set<SoundingApp> = { SoundWatch.sounding() }
+    var findPlayer: (() -> Player?)?
+
     // MARK: - copy X Y W H
 
     /// Largest picture accepted for the clipboard (a full 1280 px frame as PNG is well under this).
@@ -1031,6 +1068,8 @@ public final class Executor {
         case .focusElement:
             if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
+        case .setElement(_, let value):
+            return setValue(value, of: node, frame: now.frame, mapping: mapping, clicks: true)
         case .typeElement(_, let text):
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
                                       axInsert: { self.axType(text, app: app, planned: []) },

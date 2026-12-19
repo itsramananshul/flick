@@ -8,10 +8,10 @@ from contextlib import suppress
 from io import BytesIO
 
 from PIL import Image
-from .. import draw
+from .. import draw, ways
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.loop import GAVE_UP, STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
@@ -19,6 +19,7 @@ from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import CLOSE_REASON, MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
+from . import context, howto, moments, seek
 
 
 def target(cmd, frame):
@@ -79,6 +80,20 @@ def crop_png(frame, a):
 # brain crops inspect's zoom from it before the client runs the line): a
 # screen that changed since cannot make them act on the wrong thing.
 READS_ITS_FRAME = frozenset({"inspect"})
+
+
+def changed_surface(cmd, frame, latest):
+    """A panel opened or the shared region moved while the line was being planned.
+    Keys may go to a different field even when the pointer has not moved.
+    Listed elements are resolved again by the client. Always allow releases.
+    """
+    if cmd.verb not in {"type", "press", "click", "double", "drag", "scroll", "hold"}:
+        return False
+    if frame is None or latest is None or latest is frame:
+        return False
+    return (frame.width, frame.height, frame.meta.get("display")) != (
+        latest.width, latest.height, latest.meta.get("display")
+    )
 
 
 def stale(cmd, frame, latest, now):
@@ -298,6 +313,8 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
+        if cmd.verb in ("lookup", "howto", "find"):
+            return ExecResult(cmd)  # answered here (SessionBrain); no client knows the line
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
@@ -379,7 +396,7 @@ class WireSink(Executor):
             display = observed.get("opened_app")
             if isinstance(display, str) and display.isprintable() and len(display) <= 256:
                 result.opened_app = display
-        if cmd.verb in ("type", "el_type") and isinstance(observed, dict):
+        if cmd.verb in ("type", "el_type", "el_set") and isinstance(observed, dict):
             value = observed.get("field_value")
             if isinstance(value, str) and len(value) <= MAX_FIELD_VALUE:
                 result.field_value = value
@@ -404,8 +421,18 @@ RECOVERY_HINTS = {
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
+    "off_target_window": "the point was blocked or outside the shared window. Nothing was clicked. "
+    "Check the new picture and use a listed control or a visible point inside the target. Confirm focus before "
+    "typing. If covered, ask the user to uncover it.",
     "covered_target": "another window covers that element, so nothing was clicked. Bring its app or window to the "
     "front first (press its Dock or taskbar item, or open it by name), then use the next list.",
+    "menu_not_found": "the app in front has no such entry now. Lookup what the step does, and write the path as shown.",
+    "set_no_range": "it has no value that can be set. Press it, drag it, or use the keyboard shortcuts of the app.",
+    "set_out_of_range": "it does not reach that value. Write a percentage, or a value within its range.",
+    "set_failed": "it did not move. Drag it, click at the place, or use the keyboard shortcuts of the app.",
+    "no_player": "no control here says play or pause. Use the app's own play control or key, and check on the next screen.",
+    "media_failed": "the player did not follow. Look at it, and use its own control.",
+    "menu_disabled": "it is greyed out. Select the object it works on first, then choose it again.",
     # The one refusal after a key went out: cmd+l, which only moves focus.
     "address_bar_missed": "the page still has the keyboard, not the address bar, so nothing after it was typed. "
     'Click the address bar, or go straight to an address with open "https://...".',
@@ -447,12 +474,18 @@ def client_to_session(at, frame):
 
 class SessionBrain(Brain):
     recording: Recording | None = None
+    _last_question: str | None = None
     _recoveries = 0
     _refusals: frozenset = frozenset()  # (error code, line) refusals reported to the planner this task
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._menus_shown: set[str] = set()
+        self._searched_menus = False
+        self._howtos = 0
+        self._ran: list[tuple[str, Command]] = []  # (app in front, line) of every acting line that ran
+        self._ways_shown: dict[str, list[dict]] = {}  # per app: the remembered ways this task was told
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -583,6 +616,26 @@ class SessionBrain(Brain):
             if assessment:
                 assessment.cancel()
             return
+        if not self._releasing and s.mode == "drive" and changed_surface(cmd, frame, s.ring.newest()):
+            # An unknown-focus confirmation is too late to repair the plan.
+            # Discard the rest of this turn before posting any of its keys.
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            timing.dispatched_t = self.clock.now()
+            timing.extra["skipped"] = "surface_changed"
+            self._finish_timing(timing)
+            self._done_summary = None
+            self._refused_turn = self._want_picture = True
+            self.interrupt("command rejected")
+            self.feedback.append(
+                "The window layout changed. The last line was not sent. Look at the new picture for a panel "
+                "or dialog and its controls. Check focus before typing. Do not repeat the step that opened it."
+            )
+            if self._recoveries >= MAX_RECOVERIES:
+                self.killswitch.trigger("window layout kept changing")
+            self._recoveries += 1
+            return
         if self.refuses_draw(cmd, timing, assessment):
             return  # over a limit or not drawable on this client: no command id, the run goes on
         if self.skips_past_stroke_limit(cmd, timing, assessment):
@@ -681,6 +734,10 @@ class SessionBrain(Brain):
                 # the planner did not take the hint.
                 self._recoveries += 1
                 self._refusals = self._refusals | {refusal}
+                if refusal[0] == "menu_not_found" and self.menus is not None:
+                    hint = self.menus.instead(self.notes_app() or "", cmd.args["text"]) or hint
+                if refusal[0].startswith("set_") and (there := _clean_text(error.partition(":")[2].strip())):
+                    hint = f"{there[:160]}. {hint}"
                 self.feedback.append(f"{cmd.raw} did not run ({refusal[0]}): {hint}")
             else:
                 self.killswitch.trigger("command failed or denied")
@@ -688,6 +745,11 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            app = self.notes_app() or ""
+            self._ran.append((app, cmd))
+            if cmd.verb == "press" and self.menus is not None and self._searched_menus:
+                if told := self.menus.no_shortcut(app, cmd.args.get("keys") or []):
+                    self.feedback.append(told)
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -749,12 +811,135 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    menus = None  # Menus of this session, with a client that reads them
+
+    async def _lookup(self, text):
+        if self.menus is None:
+            return await super()._lookup(text)
+        self._searched_menus = True
+        return await self.menus.lookup(self.notes_app() or "", text, self.task)
+
+    look_up = None  # async (question, instructions) -> str: the provider's web search, when it has one
+    hand = None  # the client's context.result for this task, when it was asked
+
+    async def _howto(self, text):
+        """The web, last: after the menus, with a question that holds nothing of the user's."""
+        if self.look_up is None:
+            return await super()._howto(text)
+        if self.menus is not None and not self._searched_menus:
+            return 'Look in the app first: lookup "words". howto is for when its menus do not have it.'
+        if self._howtos >= howto.MAX_PER_TASK:
+            return "howto was used enough for this task: go on with what is known, or say that this app has no such tool."
+        app = self.notes_app() or ""
+        menus = self.menus.vocabulary(app) if self.menus is not None else ""
+        version = self.menus.version(app) if self.menus is not None else ""
+        typed = " ".join(str(c.args["text"]) for _, c in self._ran if c.verb in ("type", "el_type"))
+        platform = resolve_platform(self.cfg.platform)
+        system = {"macos": "Mac", "windows": "Windows"}.get(platform, platform)
+        asked = howto.question(app, version, system, text, f"{context.own_words(self.hand)} {typed}", menus) if app else None
+        if asked is None:
+            return "howto needs a general question in plain words, without names, quotes or anything of the user's."
+        if asked == self._last_question:
+            return "That question was already answered. Check the hint on screen or try another route."
+        self._howtos += 1
+        await self.executor.s.emit("say", text="Looking up how to do this", ack=True)
+        self._log("howto", question=asked)
+        job = asyncio.ensure_future(self.look_up(asked, howto.INSTRUCTIONS))
+        until = self.clock.now() + howto.TIMEOUT_S
+        try:
+            while not job.done() and self.clock.now() < until and not self._stopping():
+                await asyncio.wait({job}, timeout=0.1)
+            answer = job.result() if job.done() else ""
+        except Exception as exc:  # a search that fails is no reason to fail the task
+            self._log("howto_failed", error=type(exc).__name__)
+            answer = ""
+        finally:
+            job.cancel()
+        if not answer:
+            return "The web search gave no answer. Go on without it, or say what was tried."
+        self._last_question = asked
+        return howto.answer_hint(asked, answer)
+
+    video_file = None  # async () -> the path of the video file the request is about, or None
+    read_video = None  # async (**fields) -> the client's video.result
+    found_in_file = None  # what the last `find` looked for in the file
+
+    async def _find(self, cmd):
+        """A moment in a video by what can be seen in it (seek.py)."""
+        if self.video_file is None:
+            return await super()._find(cmd)
+        await self.executor.s.emit("say", text="Looking through the video", ack=True)
+        path = await self.video_file()
+        job = asyncio.ensure_future(seek.find(self, cmd, path, self.read_video))
+        until, t0 = self.clock.now() + moments.TIMEOUT_S, self.clock.now()
+        try:
+            while not job.done() and self.clock.now() < until and not self._stopping():
+                await asyncio.wait({job}, timeout=0.1)
+            answer = job.result() if job.done() else "Looking through the video took too long. Look for the place yourself, or say so."
+        except Exception as exc:  # the model or the file: no reason to fail the task
+            self._log("find_failed", error=type(exc).__name__)
+            answer = f"Looking through the video failed ({type(exc).__name__}). Look for the place yourself, or say so."
+        finally:
+            job.cancel()
+        self._log("find", ms=round((self.clock.now() - t0) * 1000), in_file=path is not None)
+        return answer
+
+    async def _fitting_commands(self):
+        """Once for each app the task gets to: its menu commands that share words with the request."""
+        app = self.notes_app()
+        if self.ways is not None and app and app not in self._ways_shown:
+            self._ways_shown[app] = known = self.ways.find(app, self.task) if self._remembers_in_front() else []
+            if known:
+                hint = ways.hint(app, known)
+                self.hints.append(hint)
+                self.private_hints.append(hint)  # in the prompt, never in the run log
+        if self.menus is None or not app or app in self._menus_shown:
+            return
+        hint = await self.menus.fitting(app, self.task)
+        if hint is not None:
+            self._menus_shown.add(app)
+            if hint:
+                self.hints.append(hint)
+
     async def _turn(self, turn):
+        await self._fitting_commands()
         result = await super()._turn(turn)
         await self.report_updates()
         return result
 
+    ways = None  # Ways (ways.py), only while the user has Memory on
+
+    def _remembers_in_front(self) -> bool:
+        """Not in a web browser: its controls are the page's."""
+        return self.executor.s.state.get("front_is_browser") is not True
+
+    def learn(self, result) -> None:
+        """After a task: keep the way that worked, drop one that did not."""
+        if self.ways is None:
+            return
+        summary = result.summary or " ".join(self.said[-1:])
+        failed = bool(GAVE_UP.search(summary)) or summary.casefold().startswith("unconfirmed")
+        if result.status == "done" and not failed:
+            apps = {app for app, cmd in self._ran if cmd.verb != "open"}
+            if len(apps) != 1 or not (app := apps.pop()) or not self._remembers_in_front():
+                return
+            ran = [cmd for _, cmd in self._ran if cmd.verb != "open" and not any(cmd is c for c in self.no_effect)]
+            if self.menus is not None and any(cmd.verb == "menu" and self.menus.is_data(app, cmd.args["path"]) for cmd in ran):
+                return
+            typed = " ".join(str(cmd.args["text"]) for cmd in ran if cmd.verb in ("type", "el_type"))
+            version = self.menus.version(app) if self.menus is not None else ""
+            self.ways.keep(app, version, self.task, ways.steps(ran, typed), typed)
+        elif failed or result.status in ("unverified", "stuck", "max_turns"):
+            for app, known in self._ways_shown.items():
+                if known:
+                    self.ways.drop(app, known)
+
+    at_hand = None  # async (request) -> a hint with what is selected and at hand (Session.at_hand)
+
     async def run(self, task):
+        if self.at_hand is not None and (hint := await self.at_hand(task)):
+            self.hints.append(hint)
+            self.private_hints.append(hint)  # in the prompt, never in the run log
         result = await super().run(task)
         await self.report_updates()
         return result

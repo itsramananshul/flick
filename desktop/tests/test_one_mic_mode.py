@@ -44,6 +44,8 @@ def test_one_clause_is_not_cut(text):
     [
         "open Safari, search for",  # the next clause has begun
         "open Safari and search",
+        "open Ledger and add 47 and 38",
+        "open Canvas and draw a line",
         "Open Safari. Search for mechanical",
     ],
 )

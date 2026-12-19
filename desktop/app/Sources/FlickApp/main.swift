@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
+    private var questionEscape: QuestionEscape?
     /// The listening shortcut when it is modifier keys alone (⌃⌘).
     var chordMonitor: ChordMonitor?
     lazy var strip = StripController(state: state)
@@ -84,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lockWatch: LockWatch?
 
     func watchLockAndSleep() {
+        SoundLevel.shared.onLog = { AppLog.write($0) }
         if AppState.store !== UserDefaults.standard, ProcessInfo.processInfo.environment["FLICK_TEST_SOUND"] == "heard" {
             SoundWatch.everyOutputHeard = true  // tests only, with settings of their own
         }
@@ -119,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         strip.openSettings = { [weak self] in self?.show("settings") }
         strip.openHistory = { [weak self] in self?.show("history") }
         strip.show()
+        questionEscape = QuestionEscape(model: state.overlay.model)
         watchLockAndSleep()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$handsFree)

@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import FlickCore
@@ -12,6 +13,10 @@ public final class UserInputTap {
     public var onEscape: (() -> Void)?
     /// Whether the session is planning or running a command the user can interrupt.
     public var agentBusy: () -> Bool = { false }
+    // Installed with the main-run-loop tap. Tests can supply window ownership
+    // without installing a global tap or posting events.
+    var ownsKeyboard: () -> Bool = { false }
+    var ownsPoint: (CGPoint) -> Bool = { _ in false }
     public private(set) var arbiter = InputArbiter()
     public private(set) var error: String?
     let clock: SessionClock
@@ -64,7 +69,16 @@ public final class UserInputTap {
     /// Feed one event through the arbiter (also used by tests).
     @discardableResult
     public func handle(_ input: ObservedInput) -> InputArbiter.Decision {
-        if input.kind == .keyDown, input.keyCode == 53, !input.isOurs { onEscape?() }
+        if !input.isOurs {
+            switch input.kind {
+            case .keyDown:
+                if input.keyCode == Keys.escapeKeyCode { onEscape?() }
+                else if ownsKeyboard() { return .ignore }
+            case .mouseDown, .scroll:
+                if let x = input.x, let y = input.y, ownsPoint(CGPoint(x: x, y: y)) { return .ignore }
+            default: break
+            }
+        }
         let d = arbiter.observe(input, agentBusy: agentBusy())
         if d != .ignore { onDecision?(d, input) }
         return d
@@ -81,10 +95,35 @@ public final class UserInputTap {
         set { arbiter.ownShortcuts = newValue }
     }
 
+    func useAppWindows() {
+        // The strip is a nonactivating panel. It can have the keyboard
+        // while a different application is still frontmost.
+        ownsKeyboard = {
+            MainActor.assumeIsolated {
+                NSApp?.windows.contains { $0.isKeyWindow && $0.isVisible } == true
+            }
+        }
+        ownsPoint = { point in
+            MainActor.assumeIsolated {
+                guard let app = NSApp else { return false }
+                // Quartz counts down from the primary display's top edge.
+                let at = NSPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).height - point.y)
+                let number = NSWindow.windowNumber(at: at, belowWindowWithWindowNumber: 0)
+                guard number > 0, let window = app.window(withWindowNumber: number),
+                      window.isVisible, !window.ignoresMouseEvents else { return false }
+                if let strip = window as? StripPanel {
+                    return StripPanel.takesMouse(pointer: point, hitRect: strip.hitRect, flickPosting: OwnWindows.passThrough)
+                }
+                return true
+            }
+        }
+    }
+
     /// Install on the main run loop. Needs Accessibility or Input Monitoring;
     /// returns false (and sets `error`) when the system refuses.
     @discardableResult
     public func start() -> Bool {
+        useAppWindows()
         let ref = Unmanaged.passUnretained(self).toOpaque()
         let cb: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }

@@ -144,7 +144,7 @@ def test_missing_speech_key_still_names_the_vendor(monkeypatch):
         stt=_Raises(stt_mod.MissingSTTKey("deepseek:asr")),
     )
     assert err["message"] == "No DeepSeek speech key. See Settings."
-    assert last_error.startswith("No key for DeepSeek speech to text. Add it in Settings > Models")
+    assert last_error.startswith("No key for DeepSeek speech to text. Add it in Settings > Agent")
 
 
 def test_task_start_and_stop_failures_fit(monkeypatch):

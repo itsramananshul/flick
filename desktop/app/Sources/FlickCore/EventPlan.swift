@@ -186,10 +186,14 @@ public enum EventPlanner {
             return [OSEvent(.sleep, ms: ms)]
         case .inspect, .say, .done, .note, .taskAdd, .taskActivate, .taskDone:
             return []
-        case .pressElement, .typeElement, .focusElement:
+        case .pressElement, .typeElement, .focusElement, .setElement:
             return []  // acted on through accessibility, not planned as OS events
         case .open, .quit:
             return []  // done through NSWorkspace, not OS input events
+        case .media:
+            return []  // the executor presses the player's control or posts the media key
+        case .menu:
+            return []  // chosen through Accessibility, not OS input events
         case .copyRegion:
             return []  // writes the clipboard, not OS input events
         case .pointAt, .pointElement, .draw, .clearInk:

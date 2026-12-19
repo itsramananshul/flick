@@ -159,14 +159,19 @@ public enum Disclosure {
     /// nothing said is sent anywhere, and the microphone hears nothing.
     public static func speech(voiceLocal: Bool, service: String?) -> String {
         if voiceLocal {
-            return "While the microphone is on, what you say is turned into text on this Mac. The sound never leaves it."
+            return "While the microphone is on, what you say is turned into text on this Mac. The sound never leaves it. " + otherSound
         }
         guard let service else {
             return "The microphone needs the speech model on this Mac: download it in Settings > Voice. Until then nothing you say is sent anywhere."
         }
         return "While the microphone is on, the sound of what you say is sent to \(service), which turns it into text. "
-            + "To keep it on this Mac, download the speech model in Settings > Voice."
+            + "To keep it on this Mac, download the speech model in Settings > Voice. " + otherSound
     }
+
+    /// The loudness of other apps' sound, measured while the microphone is
+    /// on (SoundLevel.swift). Said wherever the microphone is described.
+    public static let otherSound = "While the microphone is on and another app plays sound, Flick measures how loud that sound is, "
+        + "so it does not take a video's voice for yours. Only the loudness is used: the sound is not recorded and does not leave this Mac."
 
     /// Who receives per-app notes: the planner only (they go into its prompt),
     /// named as in `recipients`; for the Local model, its server when that is
@@ -188,6 +193,37 @@ public enum Disclosure {
     public static let memorySent = "Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this Mac in ~/.flick."
     /// Memory with a model on this Mac: nothing leaves it.
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.flick."
+
+    /// Earlier tasks go along with the next one, with Memory on or off.
+    public static func followUps(remote: Bool) -> String {
+        (remote ? "Each request also carries your last few tasks and the steps Flick took, for up to 30 minutes"
+                : "Flick keeps your last few tasks and the steps it took for up to 30 minutes")
+            + ", so you can say \u{201C}undo that\u{201D} or \u{201C}make it bigger\u{201D}. This list is not saved to disk."
+    }
+
+    /// What "this" means and the menus of the app in use (`context.query`, `menus.query`).
+    public static func atHand(remote: Bool) -> String {
+        (remote ? "When a request points at something (\u{201C}add this picture\u{201D}), it also carries"
+                : "When a request points at something (\u{201C}add this picture\u{201D}), Flick looks up")
+            + " the text you have selected, the names and folders of the files selected in Finder, and what kind of thing is on the "
+            + "clipboard, not what it says. "
+            + (remote ? "The names of commands in the app\u{2019}s menus go along" : "It reads the names of commands in the app\u{2019}s menus")
+            + " when a task may need one; your bookmarks, history, recent files and windows there are left out unless you name one."
+    }
+
+    /// Looking for a moment in a video (`find`, src/flick/server/seek.py).
+    public static func inVideos(remote: Bool) -> String {
+        "When you ask for a moment in a video, Flick reads that one file on this Mac, and no other. "
+            + (remote ? "A few dozen small pictures of it and one or two large ones go to the model. " : "The pictures it looks at stay on this Mac. ")
+            + "What is said in it is turned into text on this Mac" + (remote ? "; the text goes along only when your words alone do not find the place." : ".")
+    }
+
+    /// The web lookup (`howto`, src/flick/server/howto.py): only with a provider that can search.
+    public static func webLookUp(provider: String) -> String? {
+        guard BrainLaunch.provider(named: provider).vendor == "chatgpt" else { return nil }
+        return "When neither an app nor its menus show how to do something, Flick asks the web through your ChatGPT plan: the app\u{2019}s name, "
+            + "its version and a general question such as \u{201C}how do I remove the background of a picture\u{201D}. No picture, and no names or text from your documents."
+    }
 
     /// The first-run screen for the current setup. The Live model's company
     /// is named only while Live is on: with Live off nothing goes to it, so

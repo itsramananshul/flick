@@ -369,7 +369,9 @@ final class AppState: ObservableObject {
     @Published var draft = ""
     /// Always listening is on: the microphone stays open and each utterance
     /// (voice activity detection) is the next instruction.
-    @Published var handsFree = false
+    @Published var handsFree = false {
+        didSet { SoundWatch.shared.micOn = handsFree }  // loudness is measured only with the microphone on
+    }
     /// Always listening heard speech start and the utterance is not over yet.
     @Published var hearing = false
     @Published var live = false
@@ -1627,7 +1629,7 @@ final class AppState: ObservableObject {
 
     func sendMemory() {
         guard status == .connected else { return }
-        session?.setMemory(memoryContext)
+        session?.setMemory(memoryContext, on: companion.memoryEnabled)
     }
 
     func clearMemory() {
@@ -1686,8 +1688,11 @@ extension Step {
         case .pressElement: return "Pressed"
         case .typeElement(_, let t): return "Typed \"\(t)\""
         case .focusElement: return "Focused"
+        case .setElement(_, let v): return "Set to \(v)"
         case .open(let name): return "Opened \(name)"
         case .quit(let name): return "Quit \(name)"
+        case .media(let play, _): return play ? "Playing" : "Paused"
+        case .menu(let path): return "Chose \(path.joined(separator: " > "))"
         case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
         case .draw(let d): return DrawWords.done(d)
         case .clearInk: return "Cleared the drawings"

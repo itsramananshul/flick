@@ -420,6 +420,21 @@ class Model:
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 
+    def words(self, pcm: bytes) -> list[tuple[float, str]]:
+        """Every word of 16 kHz PCM16 with the second it begins at."""
+        wave = self.np.frombuffer(pcm[: len(pcm) // 2 * 2], self.np.int16).astype(self.np.float32) / 32768
+        if self.timed is None or len(wave) < RATE // 10:
+            return []
+        heard = self.timed.recognize(wave, sample_rate=RATE, **self.options)
+        out: list[tuple[float, str]] = []
+        for token, at in zip(getattr(heard, "tokens", None) or [], getattr(heard, "timestamps", None) or []):
+            if token[:1] in (" ", "\u2581") or not out:
+                out.append((float(at), token.strip(" \u2581")))
+            else:
+                out[-1] = (out[-1][0], out[-1][1] + token)
+        return [(at, w) for at, w in out if w]
+
+
 _model: Model | None = None
 # The last utterance's confidence (mean token probability), when the model gave one.
 last_confidence: float | None = None

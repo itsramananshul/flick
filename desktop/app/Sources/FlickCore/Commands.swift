@@ -47,12 +47,21 @@ public enum Command: Equatable, Sendable {
     case pressElement(n: Int)
     case typeElement(n: Int, text: String)
     case focusElement(n: Int)
+    /// Put a slider, a timeline or a volume control at a value (`Position`).
+    case setElement(n: Int, value: String)
     /// Open (or bring forward) an app, or open a folder, by name. No OS events,
     /// but it acts: refused in Guide.
     case open(target: String)
     /// Quit a running app by name the way its Quit menu does (never forced).
     /// No OS events, but it acts: refused in Guide.
     case quit(target: String)
+    /// Choose an entry of the menus of the app in front, by its path, without
+    /// opening them. No OS events, but it acts: refused in Guide.
+    case menu(path: [String])
+    /// Make what is playing stop, or the player in front play: looked up first,
+    /// never a blind toggle. `any`: without one in front, the app the system
+    /// counts as playing. Acts: refused in Guide.
+    case media(play: Bool, any: Bool)
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -67,7 +76,7 @@ public enum Command: Equatable, Sendable {
     /// The element id for element commands.
     public var element: Int? {
         switch self {
-        case .pressElement(let n), .typeElement(let n, _), .focusElement(let n), .pointElement(let n, _): return n
+        case .pressElement(let n), .typeElement(let n, _), .focusElement(let n), .pointElement(let n, _), .setElement(let n, _): return n
         case .draw(let d): return d.element
         default: return nil
         }
@@ -114,8 +123,11 @@ public enum Command: Equatable, Sendable {
         case .pressElement: return "press"
         case .typeElement: return "type"
         case .focusElement: return "focus"
+        case .setElement: return "set"
         case .open: return "open"
         case .quit: return "quit"
+        case .menu: return "menu"
+        case .media: return "media"
         case .copyRegion: return "copy"
         case .pointAt, .pointElement: return "point"
         case .draw(let d): return d.shape.rawValue
@@ -124,7 +136,7 @@ public enum Command: Equatable, Sendable {
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
+    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy", "menu", "media", "set"].contains(verb) }
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -156,7 +168,7 @@ public enum CommandParser {
     static let inkVerbs: Set<String> = DrawParser.verbs
     static let verbs: Set<String> = Set([
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "quit", "point", "ink", "copy",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "quit", "menu", "media", "point", "ink", "copy", "set",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
@@ -167,7 +179,7 @@ public enum CommandParser {
         "key": "press", "hotkey": "press", "keypress": "press", "sleep": "wait",
         "finish": "done", "write": "type",
     ].merging(DrawParser.aliases) { a, _ in a }
-    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open", "quit"]
+    static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open", "quit", "menu"]
 
     static func unquote(_ text: String) -> String {
         let s = text.trimmingCharacters(in: .whitespaces)
@@ -262,7 +274,7 @@ public enum CommandParser {
             rest = String(rest[sr.upperBound...]).trimmingCharacters(in: .whitespaces)
         }
 
-        if verb == "focus" || (["press", "click", "type", "point"].contains(verb) && rest.hasPrefix("#")) {
+        if verb == "focus" || (["press", "click", "type", "point", "set"].contains(verb) && rest.hasPrefix("#")) {
             return element(verb: verb, verbRaw: verbRaw, verbWord: verbWord, rest: rest, ok: ok, bad: bad)
         }
 
@@ -310,6 +322,12 @@ public enum CommandParser {
                     return bad("quit needs an app name (1-\(maxOpenChars) printable chars)")
                 }
                 return ok(.quit(target: text))
+            case "menu":
+                let path = MenuCommands.path(text)
+                guard path.count > 1, text.count <= MenuCommands.maxPathChars else {
+                    return bad("menu needs a path like \"File > Export…\"")
+                }
+                return ok(.menu(path: path))
             case "say": return ok(.say(text: text))
             case "done": return ok(.done(text: text))
             default: return ok(.note(text: text))
@@ -345,6 +363,12 @@ public enum CommandParser {
             guard let v = nums(tokens, 4) else { return bad("drag needs X1 Y1 X2 Y2") }
             if !(inBounds(v[0], v[1]) && inBounds(v[2], v[3])) { return bad("drag point outside screenshot") }
             return ok(.drag(x1: v[0], y1: v[1], x2: v[2], y2: v[3]))
+        case "media":
+            let words = tokens.map { $0.lowercased() }
+            guard let first = words.first, ["play", "pause"].contains(first), words.count == 1 || words == ["play", "any"] else {
+                return bad("media needs play or pause")
+            }
+            return ok(.media(play: first == "play", any: words.count == 2))
         case "scroll":
             guard let v = nums(tokens, 4) else { return bad("scroll needs X Y DX DY") }
             if !inBounds(v[0], v[1]) { return bad("scroll point outside screenshot") }
@@ -435,6 +459,10 @@ extension CommandParser {
             return ok(.pressElement(n: n))
         case "focus":
             return tail.isEmpty ? ok(.focusElement(n: n)) : bad("focus #N takes no options")
+        case "set":
+            let value = tail.count >= 2 && tail.first == "\"" && tail.last == "\"" ? unquote(tail) : tail
+            guard Position(value) != nil else { return bad("set #N needs a value: set #N \"35%\", set #N \"0:12\", set #N \"7\"") }
+            return ok(.setElement(n: n, value: value))
         default:
             if tail.hasPrefix(":") { tail = String(tail.dropFirst()).trimmingCharacters(in: .whitespaces) }
             let quoted = tail.count >= 2 && (tail.first == "\"" || tail.first == "'") && tail.last == tail.first

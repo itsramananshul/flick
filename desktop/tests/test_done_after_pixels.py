@@ -76,27 +76,28 @@ def test_giving_up_aloud_is_tried_another_way_first():
     no = 'say "I couldn\'t make it red."\n'
     brain, provider = live(["click 9 9\n", no, "click 5 5\n", no], early_done_threshold=None)
     result = asyncio.run(brain.run("make it red"))
-    assert (result.status, brain.said) == ("asked", ["I couldn't make it red."])
+    assert (result.status, brain.said) == ("unverified", ["I couldn't make it red."])
     assert "One way that failed is not the end" in provider.calls[2]["messages"][1].content
     brain, provider = live([no])
-    assert asyncio.run(brain.run("make it red")).status == "asked", "nothing tried: it is an answer"
+    assert asyncio.run(brain.run("make it red")).status == "unverified"
     assert len(provider.calls) == 1
 
 
 def test_what_is_not_there_is_tried_another_way():
     unsure = 'done "unconfirmed: the date is not on the page"\n'
-    brain, _ = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "ok"\n', 'done "there"\n'])
+    brain, provider = live(['click 9 9\ntype "May 1"\ndone "ok"\n', unsure, "drag 1 1 9 9\n", 'done "there"\n'])
     result = asyncio.run(brain.run("insert the date"))
     assert (result.status, result.summary) == ("done", "there")
+    assert len(provider.calls) == 4 and provider.calls[-1]["images"] == 2
 
 
 def test_a_replaced_title_is_put_back_and_looked_at_again():
     brain, provider = live(
-        ['press cmd+v\n', 'done "added"\n', "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n', 'done "added"\n']
+        ['press cmd+v\n', "press cmd+z\nclick 5 5\npress cmd+v\n", 'done "added"\n']
     )
     result = asyncio.run(brain.run("add it"))
     assert result.status == "done"
-    assert [c["images"] for c in provider.calls] == [1, 1, 2, 1, 2]
+    assert [c["images"] for c in provider.calls] == [1, 2, 2]
 
 
 def test_clicks_on_the_fields_of_a_form_are_not_an_edit_of_a_document():
@@ -308,3 +309,234 @@ def test_resume_after_acting_and_an_ordinary_answer_need_no_extra_turn():
     brain, provider = live(['done "The title is Spring."\n'])
     assert asyncio.run(brain.run("Read the title")).status == "done"
     assert len(provider.calls) == 1
+
+
+def test_no_entry_numeric_claim_needs_screen_evidence_only_once():
+    brain, provider = live(['done "The total is 87."\n', 'done "The total is 87."\n'])
+    result = asyncio.run(brain.run("Work out 56 plus 31"))
+    assert result.status == "done" and len(provider.calls) == 2
+    assert "No input was entered" in provider.calls[1]["messages"][1].content
+    assert provider.calls[1]["images"]
+
+
+def test_playback_looks_again_after_a_claim_with_no_last_click():
+    brain, provider = live(['say "It is playing."\ndone "Started."\n', 'done "The requested content is playing."\n'])
+    result = asyncio.run(brain.run("Play the first video"))
+    assert result.summary == "The requested content is playing." and not brain.said
+    assert "spinner" in provider.calls[1]["messages"][1].content
+    assert provider.calls[1]["images"]
+
+
+@pytest.mark.parametrize("role, name", [("AXButton", "Skip ad"), ("status", "Buffering"), ("progressbar", "Loading video")])
+def test_playback_does_not_pass_while_the_player_is_busy(role, name):
+    brain, _ = live([])
+    brain._checking_playback = True
+    brain.table = SimpleNamespace(elements={1: {"role": role, "title": name}})
+    assert brain._playback_pending("Done")
+    brain.table.elements[1]["role"] = "link"
+    assert not brain._playback_pending("Done")
+    brain.table.elements[1] = {"role": "button", "title": "Pause"}
+    assert not brain._playback_pending("Playing")
+
+
+def test_open_waits_for_a_fresh_control_after_the_menu_bar_appears():
+    from flick.elements import ElementStore, ElementTable
+
+    async def run():
+        brain, _ = live([])
+        brain._opened_app = True
+        brain._opened = "Editor"
+        brain._seq_at_mutation = brain.ring.newest().seq
+        brain.elements = ElementStore()
+        brain.ring.push(Frame(b"new", 1280, 831, brain.clock.now(), display=DISPLAY))
+        seq = brain.ring.newest().seq
+        button = {"role": "AXButton", "title": "New"}
+        brain.elements.put(ElementTable("first", seq, 1280, 831, {1: dict(button, layer="menubar")}))
+        pending = asyncio.create_task(brain._wait_for_controls())
+        await asyncio.sleep(0.05)
+        assert not pending.done()
+        brain.elements.put(ElementTable("ready", seq, 1280, 831, {1: button}))
+        await asyncio.wait_for(pending, 0.3)
+
+    asyncio.run(run())
+
+
+def test_a_player_stuck_loading_cannot_confirm_even_a_repeated_claim():
+    from flick.elements import ElementTable
+
+    brain, _ = live(['say "It is playing."\n'] + ['done "It is playing."\n'] * 4, early_done_threshold=None)
+
+    async def table(seq, width, height, **kwargs):
+        spinner = {"role": "AXProgressIndicator", "title": "Loading…", "x": 2, "y": 5, "w": 12, "h": 12}
+        return ElementTable(str(seq), seq, width, height, {1: spinner})
+
+    brain.elements = SimpleNamespace(wait_for=table)
+    result = asyncio.run(brain.run("Play the recording"))
+    assert result.status == "unverified"
+    assert not brain.said
+
+def test_started_without_the_word_playing_also_checks_for_ad_breaks():
+    brain, _ = live([])
+    brain.task = "Play the city tour video"
+    assert brain._playback_pending("Started the city tour video.")
+    brain._checking_playback = True
+    brain.table = SimpleNamespace(elements={1: {"role": "AXStaticText", "value": "Ad 1 of 2"}})
+    assert brain._playback_pending("Started.")
+    brain.table.elements[1]["value"] = "City tour"
+    assert not brain._playback_pending("Started.")
+
+
+def test_number_keys_trace_the_result_on_the_first_observation():
+    brain, provider = live(['press 2\npress return\n', 'done "The total is 83."\n'])
+    result = asyncio.run(brain.run("Enter 2 and tell me the total"))
+    assert result.summary == "The total is 83." and len(provider.calls) == 2
+    assert "lead to it" in provider.calls[1]["messages"][1].content
+    assert provider.calls[1]["images"] == 2
+
+
+def test_new_input_invalidates_the_first_result_look():
+    brain, provider = live(['press 2\npress return\n', 'press 3\ndone "The total is 83."\n', 'done "It is 84."\n', 'done "It is 84."\n'])
+    result = asyncio.run(brain.run("Enter 2 and tell me the total"))
+    assert "lead to it" in provider.calls[2]["messages"][1].content
+    assert result.summary == "It is 84."
+
+
+@pytest.mark.parametrize("read", ['find "entrance"', 'lookup "timeline"', 'howto "jump to time"'])
+def test_search_does_not_move_the_playhead(read):
+    brain, provider = live([read + '\n', 'say "Stopped there."\ndone "Stopped there."\n',
+                            'press right\ndone "Moved."\n', 'done "Verified."\n'])
+    result = asyncio.run(brain.run("Find the entrance and stop there"))
+    assert (result.status, result.summary) == ("done", "Verified.")
+    assert brain.said == []
+    assert "search did not perform" in provider.calls[2]["messages"][1].content
+    assert "actual playhead position" in provider.calls[3]["messages"][1].content
+
+
+def test_repeated_claim_after_search_is_unverified():
+    brain, _ = live(['lookup "selection"\n'] + ['say "Selected it."\n'] * 5)
+    result = asyncio.run(brain.run("Select the title"))
+    assert result.status == "unverified"
+    assert brain.said == []
+
+
+def test_a_lookup_can_answer_a_question():
+    brain, _ = live(['lookup "selection"\n', 'done "Under Edit"\n'])
+    assert asyncio.run(brain.run("Where is Select All?")).status == "done"
+
+
+@pytest.mark.parametrize("value", ["ello", "Hello".lower(), "Hell"])
+def test_partial_insertion_needs_a_picture_before_success(value):
+    brain, provider = live(['type "Hello"\nsay "Added."\ndone "Added."\n', 'done "Checked."\n'])
+    run = brain.executor.execute
+
+    async def execute(cmd, frame):
+        res = await run(cmd, frame)
+        if cmd.verb == "type":
+            res.field_value = value
+        return res
+
+    brain.executor.execute = execute
+    assert asyncio.run(brain.run("Write Hello")).summary == "Checked."
+    assert brain.said == []
+    assert "first and last characters" in provider.calls[1]["messages"][1].content
+
+
+def test_explaining_a_failed_edit_is_not_completing_it():
+    failed = 'done "I could not set the colour."\n'
+    brain, _ = live(["press tab\n", failed, failed], early_done_threshold=None)
+    assert asyncio.run(brain.run("Make it blue")).status == "unverified"
+
+
+@pytest.mark.parametrize("key", ["cmd+z", "ctrl+z"])
+def test_undo_checks_which_change_was_reversed_before_the_next(key):
+    brain, provider = live([f'press {key}\npress {key}\ndone "Undid both"\n', 'done "Checked"\n', 'done "Checked"\n'],
+                           early_done_threshold=None)
+    asyncio.run(brain.run("Undo the last two changes"))
+    assert "Only one Undo ran" in provider.calls[1]["messages"][1].content
+    assert sum(line.startswith(f"press {key} (ok)") for line in brain.confirmed) == 1
+
+
+@pytest.mark.parametrize("ending", ["say", "done", "claim"])
+def test_unavailable_action_is_not_a_success_or_a_question(ending):
+    from flick.server.session import failure_message, failure_note
+
+    reason = "This editor doesn't offer a separate volume control."
+    line = f'{ending if ending != "claim" else "say"} "{reason}"\n'
+    if ending == "claim":
+        line += 'done "Checked the settings."\n'
+    brain, _ = live(["click 9 9\n", line, line], early_done_threshold=None)
+    result = asyncio.run(brain.run("Make the track quieter"))
+    assert (result.status, result.summary) == ("unverified", reason)
+    assert reason in failure_message(result)
+    assert reason in failure_note(result, failure_message(result))
+
+
+@pytest.mark.parametrize(("task", "reply"), [
+    ("Does it support layers?", "It doesn't support layers."),
+    ("Change the balance", "I can't see that control. Which track?"),
+])
+def test_capability_answers_and_questions_are_still_spoken(task, reply):
+    brain, _ = live([f'say "{reply}"\n'])
+    assert asyncio.run(brain.run(task)).status == "asked"
+    assert brain.said == [reply]
+
+
+def test_first_observation_after_drag_compares_both_screens_once():
+    brain, provider = live(["drag 5 5 90 90\n", 'done "Moved it."\n'])
+    assert asyncio.run(brain.run("Move the shape")).status == "done"
+    assert [c["images"] for c in provider.calls] == [1, 2]
+    assert "gone, replaced or changed" in provider.calls[1]["messages"][1].content
+
+
+def test_another_drag_during_comparison_needs_a_fresh_check():
+    brain, provider = live(["drag 5 5 90 90\n", 'drag 90 90 25 25\ndone "Moved it."\n', 'done "Corrected."\n'])
+    result = asyncio.run(brain.run("Move the shape"))
+    assert (result.status, result.summary) == ("done", "Corrected.")
+    assert [c["images"] for c in provider.calls] == [1, 2, 2]
+
+
+def test_playing_a_role_is_not_a_media_claim():
+    brain, _ = live([])
+    brain.task = "Start a new game"
+    assert not brain._playback_pending("Started with you playing the second side.")
+    assert not brain._playback_pending("You're playing as the visitor.")
+    assert brain._playback_pending("The recording is playing.")
+    brain.task = "Play the video"
+    assert brain._playback_pending("You're playing the first one.")
+
+
+@pytest.mark.parametrize("key", ["/", "h", "right"])
+def test_key_after_dismissing_a_panel_needs_result_evidence(key):
+    brain, provider = live([f'press escape\npress {key}\ndone "Changed."\n', 'done "Checked."\n'])
+    result = asyncio.run(brain.run("Change the selection"))
+    assert (result.status, result.summary) == ("done", "Checked.")
+    assert "nobody has seen" in provider.calls[1]["messages"][1].content
+
+
+@pytest.mark.parametrize("key", ["cmd+z", "ctrl+z"])
+def test_multiple_undos_check_the_results_independently(key):
+    brain, provider = live(
+        [f"press {key}\n", f"press {key}\n", 'done "Undid both."\n',
+         'done "unconfirmed: the view did not change"\n', 'done "unconfirmed: the view did not change"\n'],
+        early_done_threshold=None,
+    )
+    result = asyncio.run(brain.run("Undo the last two changes"))
+    assert result.status == "unverified"
+    assert "requested reversal" in provider.calls[3]["messages"][1].content
+    assert provider.calls[3]["images"] == 2
+
+
+def test_a_report_does_not_wait_again_for_previous_input(monkeypatch):
+    brain, _ = live(["press tab\n", "press right\n", 'done "Selected."\n'], early_done_threshold=None)
+    brain.cfg.verify_done = True
+    waits = []
+
+    async def wait(t, timeout, **kwargs):
+        if "client_t" in kwargs:  # exclude the independent latency watcher
+            waits.append(t)
+        return None
+
+    monkeypatch.setattr(brain.ring, "wait_change_after", wait)
+    asyncio.run(brain.run("Select the next item"))
+    assert len(waits) == 2
+    assert waits[-1] == brain._last_dispatch_t

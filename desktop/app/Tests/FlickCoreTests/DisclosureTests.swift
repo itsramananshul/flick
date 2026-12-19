@@ -84,6 +84,16 @@ import Testing
         #expect(local.contains("stay on this Mac"))
     }
 
+    /// Follow-ups work with Memory off, so Settings says so whatever Memory is.
+    @Test func followUpsSayWhatGoesAlongAndThatNothingIsSaved() {
+        #expect(Disclosure.followUps(remote: true).hasPrefix("Each request also carries your last few tasks"))
+        #expect(!Disclosure.followUps(remote: false).contains("carries"))
+        #expect(Disclosure.webLookUp(provider: "gemini") == nil && Disclosure.webLookUp(provider: ChatGPTPlan.providerName)?.contains("general question") == true)
+        #expect(Disclosure.atHand(remote: true).contains("also carries") && !Disclosure.atHand(remote: false).contains("carries"))
+        #expect(Disclosure.inVideos(remote: true).contains("go to the model") && !Disclosure.inVideos(remote: false).contains("model"))
+        for remote in [true, false] { #expect(Disclosure.followUps(remote: remote).contains("not saved to disk")) }
+    }
+
     @Test func recipientsAreEveryCompanyThatGetsData() {
         // Planner, Live model and OpenAI (speech-to-text, safety check), once each.
         #expect(Disclosure.recipients(provider: "OpenAI", liveProvider: "openai-realtime:gpt-realtime", openAIKey: true) == ["OpenAI"])
@@ -290,4 +300,9 @@ import Testing
     // No speech model here and no service accepted: nothing goes anywhere.
     let none = Disclosure.speech(voiceLocal: false, service: nil)
     #expect(none.contains("nothing you say is sent anywhere") && !none.contains("sent to"))
+    // Wherever the microphone can be on: the loudness of other apps' sound is measured, and stays here.
+    for text in [here, sent] {
+        #expect(text.contains("measures how loud that sound is") && text.hasSuffix("does not leave this Mac."))
+    }
+    #expect(!none.contains("how loud"), "no microphone, nothing measured")
 }

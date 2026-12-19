@@ -36,3 +36,18 @@ def test_a_scroll_is_stale_when_the_screen_size_changed():
     old = Frame(jpeg("white"), 400, 300, 8.36, seq=5)
     new = Frame(jpeg("white", (500, 300)), 500, 300, 12.5, seq=9)
     assert stale(parse_line("scroll 250 120 0 825"), old, new, 13.68)
+
+
+def test_new_panel_invalidates_keys_and_pointer_but_not_releases_or_listed_fields():
+    from flick.server.dispatch import changed_surface
+
+    before = Frame(b"before", 800, 720, 1, seq=1)
+    panel = Frame(b"after", 1133, 891, 1.1, seq=2)
+    same = Frame(b"other", 800, 720, 1.1, seq=3)
+    for line in ('type "Garden"', "press space", "press return", "click 20 20", "drag 50 80 20 20"):
+        assert changed_surface(parse_line(line), before, panel)
+        assert not changed_surface(parse_line(line), before, same)
+    for line in ("release mouse", "done", "inspect 10 10 60 60"):
+        assert not changed_surface(parse_line(line), before, panel)
+    field = {1: {"n": 1, "role": "AXTextField", "title": "Title"}}
+    assert not changed_surface(parse_line('type #1 "Garden"', elements=field), before, panel)

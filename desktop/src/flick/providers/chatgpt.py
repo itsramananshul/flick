@@ -20,7 +20,8 @@ What Flick does and does not do here:
   image tools, sub-agents and web search are off, every configured MCP server
   is disabled for this process (the list must be read in full, and the running
   app-server must then report no MCP server on, or the provider stops), the sandbox is read-only, approvals are never
-  granted, threads are ephemeral (not saved) and the working directory is an
+  granted (a question about how an app works may search the web, in a thread
+  of its own: `look_up`), threads are ephemeral (not saved) and the working directory is an
   empty folder. The model gets exactly one tool, `flick_commands`, which
   hands Flick command lines back.
 - Lines from that tool are yielded as plain text, so they go through the same
@@ -142,6 +143,8 @@ REQUIRED_DISABLED = ("shell_tool",)
 # Thread items a Flick turn may contain. Anything else means Codex used a
 # tool it should not have: the turn is interrupted and the step fails.
 ALLOWED_ITEMS = {"userMessage", "agentMessage", "reasoning", "plan", "dynamicToolCall", "contextCompaction"}
+# What a web search may contain (`look_up`), and no tool call of any kind.
+SEARCH_ITEMS = {"userMessage", "agentMessage", "reasoning", "plan", "webSearch"}
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 _V1_APPROVALS = {"execCommandApproval", "applyPatchApproval"}
 _V2_APPROVALS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
@@ -1349,6 +1352,47 @@ class ChatGPTProvider:
         if self.effort:
             p["effort"] = self.effort
         return p
+
+    async def look_up(self, question: str, instructions: str) -> str:
+        """The answer to a general question, from a web search: a thread of
+        its own with Codex's search and nothing else. No picture, no screen
+        text and no command tool go with it, and the threads that plan keep
+        the search off."""
+        client = await self._client()
+        await self._settle(client)
+        params = self._thread_params(instructions)
+        del params["dynamicTools"]
+        params["config"] = {"web_search": "live"}
+        started = await client.request("thread/start", params) or {}
+        thread_id = str((started.get("thread") or {}).get("id") or "")
+        if not thread_id:
+            raise ProviderError("Codex thread/start returned no thread id")
+        queue = client.subscribe(thread_id)
+        turn_id, over, said = "", False, ""
+        try:
+            turn = await client.request(
+                "turn/start", self._turn_params(thread_id, [{"type": "text", "text": question, "text_elements": []}])
+            )
+            turn_id = str(((turn or {}).get("turn") or {}).get("id") or "")
+            while not over:
+                msg = await queue.get()
+                if msg is None or (msg.get("method") == "error" and not (msg.get("params") or {}).get("willRetry")):
+                    over = True
+                    raise ProviderError("the web search ended without an answer")
+                if "id" in msg:
+                    await self._deny(client, msg)
+                    raise _NotAllowed(f"Codex asked for {msg.get('method')}, which Flick does not allow; the search was stopped")
+                item = (msg.get("params") or {}).get("item") or {}
+                if msg.get("method") == "item/started" and item.get("type") not in SEARCH_ITEMS:
+                    raise _NotAllowed(f"Codex started a {item.get('type')} step, which Flick does not allow; the search was stopped")
+                if msg.get("method") == "item/completed" and item.get("type") == "agentMessage":
+                    said = str(item.get("text") or said)
+                over = msg.get("method") == "turn/completed"
+            return said.strip()
+        finally:
+            client.unsubscribe(thread_id)
+            if not over and turn_id:
+                client.stop_turn(thread_id, turn_id)
 
     async def _turn(
         self, client: CodexClient, messages: list[Message], images: Sequence[Frame], task: PlanTask | None = None

@@ -341,6 +341,15 @@ struct SettingsView: View {
                      ? "Every window on the display you are using streams to the model while Flick runs, plus your voice and the text of the app you are using."
                      : "Only that app's windows are sent; everything else is blacked out, and Flick reads and acts in that app only.")
                     .font(T.callout).foregroundStyle(P.ink2)
+                Text(Disclosure.followUps(remote: !state.shownRecipients.isEmpty))
+                    .font(T.callout).foregroundStyle(P.ink2)
+                Text(Disclosure.atHand(remote: !state.shownRecipients.isEmpty))
+                    .font(T.callout).foregroundStyle(P.ink2)
+                Text(Disclosure.inVideos(remote: !state.shownRecipients.isEmpty))
+                    .font(T.callout).foregroundStyle(P.ink2)
+                if let line = Disclosure.webLookUp(provider: state.provider) {
+                    Text(line).font(T.callout).foregroundStyle(P.ink2)
+                }
                 if state.companion.memoryEnabled {
                     Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
                         .font(T.callout).foregroundStyle(P.ink2)
@@ -426,7 +435,7 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Microphone on and off, in Flick") { Keycap(text: "⌘D") }
-                LabeledContent("Cancel a confirmation") { Text("Click Cancel, or click the strip and press Esc").foregroundStyle(P.ink2) }
+                LabeledContent("Cancel a confirmation") { Keycap(text: "Esc") }
                 Text("Do it is a click only: no key confirms a risky step.").font(T.callout).foregroundStyle(P.ink2)
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
@@ -537,17 +546,18 @@ struct SettingsView: View {
     }
 
     @ViewState var memoryContents = MemoryStore.Contents()
+    @ViewState var memoryWays: [MemoryStore.Way] = []
 
     var memorySection: some View {
         Section(header: FormHeader("Memory")) {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.flick/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
+                    Text("Kept only on this Mac in ~/.flick/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Flick also keeps which buttons and menu commands did a request in an app, so it is quicker the next time (~/.flick/ways.json): never what you typed or what is in your documents, and nothing from websites. Nothing else leaves the Mac.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            if memoryContents.isEmpty {
+            if memoryContents.isEmpty && memoryWays.isEmpty {
                 Text("Nothing remembered yet.").font(T.callout).foregroundStyle(P.ink3)
             } else {
                 ForEach(memoryContents.preferences) { e in
@@ -557,13 +567,23 @@ struct SettingsView: View {
                     LabeledContent("Task") { Text(e.text).font(T.callout).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
                 }
             }
+            ForEach(Array(memoryWays.prefix(12).enumerated()), id: \.offset) { _, w in
+                LabeledContent("In \(w.app)") {
+                    Text("\(w.request): \(w.steps)").font(T.callout).lineLimit(2).textSelection(.enabled)
+                }
+            }
+            if memoryWays.count > 12 { Text("and \(memoryWays.count - 12) more").font(T.callout).foregroundStyle(P.ink3) }
             Button("Clear memory") {
                 state.clearMemory()
                 memoryContents = state.memory.load()
+                memoryWays = state.memory.ways()
             }
-            .disabled(memoryContents.isEmpty)
+            .disabled(memoryContents.isEmpty && memoryWays.isEmpty)
         }
-        .onAppear { memoryContents = state.memory.load() }
+        .onAppear {
+            memoryContents = state.memory.load()
+            memoryWays = state.memory.ways()
+        }
     }
 
     /// Per-app notes (#143): the brain keeps them and sends an app's notes

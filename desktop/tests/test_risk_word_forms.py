@@ -197,6 +197,9 @@ JOINED = [
     "Sign-In to continue",
     "Log-in",
     "logging-in",
+    "Log-out",
+    "Sign-out",
+    "log_out",
 ]
 
 
@@ -235,7 +238,6 @@ BENIGN_JOINED = [
     "order_history",
     "zoom_in",
     "sign_up",
-    "log_out",
     "Design-in",
     "Plug-in",
     "check-in",
@@ -243,8 +245,6 @@ BENIGN_JOINED = [
     "opt-in",
     "add-in",
     "Sign-up",
-    "Sign-out",
-    "Log-out",
     "blog-index",
     "e-mail",
 ]
@@ -362,3 +362,22 @@ def test_gate_runs_ordinary_tasks_that_only_look_risky(task, decider):
     v, slow, elapsed = asyncio.run(gate_verdict(task, decider))
     assert v.action == "allow", (task, v)
     check_backend(v, slow, elapsed, decider)
+
+
+@pytest.mark.parametrize("text", [
+    'menu "Format > Slide Background..."', 'button "fast forward"',
+    "Move the piece two squares forward.", "Move three pixels forward", "Format paragraph",
+])
+def test_non_destructive_editing_phrases(text):
+    assert not risky(text)
+    assert offline_score(text) < 2.4
+    assert not floor_asks(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Forward message", "Format drive", "Format > Erase disk", "Fast forward and send",
+    "Move two spaces forward and delete", "Format background and publish", "Sign out",
+    "Log Out", "Buy now", "Post", "Move to Trash", "Remove account",
+])
+def test_editing_words_do_not_hide_a_real_action(text):
+    assert risky(text) and floor_asks(text)

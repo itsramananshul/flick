@@ -11,11 +11,22 @@ One command per line; a line is executed as soon as its newline arrives.
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
     open "Safari" | open "Downloads"  (open or bring forward an app, or open a
                                        folder; the client resolves the name)
+    menu "File > Export…"   (choose an entry of the menus of the app in front)
+    lookup "words"      (search those menus; the brain answers, nothing is sent)
+    find "what" | find "what" #N | find "what" X1 Y1 X2 Y2
+                        (a moment in a video, by what can be seen: in the
+                         video file itself, else through timeline N, or a
+                         ruler from its start to its end; the brain looks)
+    find said "words"   (the same, by what is said in the video file)
+    howto "question"    (how the app in front does something, from the web; the
+                         brain asks, never the client)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
                          an image; the brain crops the frame, the client only
                          puts the picture on the clipboard)
     press #N | click #N  type #N "text"  focus #N   (act on element N of the
                                                      accessibility table)
+    set #N "0:12"       (put slider, timeline or volume control N at a value: a
+                         time, "35%" of its range, or a number; capability `set`)
     press #N "name"     (the name the table shows for #N, as a check: a
                          slipped id is caught, or put right when exactly one
                          element has that name)
@@ -70,6 +81,12 @@ VERBS = {
     "focus",
     "open",
     "quit",
+    "menu",
+    "media",
+    "set",
+    "lookup",
+    "howto",
+    "find",
     "ink",
     "copy",
     "select",
@@ -93,8 +110,8 @@ VERB_ALIASES = {
 # Commands that change the outside world (used by safety and timing).
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
-ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy"} | ELEMENT_VERBS
+ELEMENT_VERBS = {"el_press", "el_type", "el_focus", "el_set"}
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu", "media"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -116,14 +133,16 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "quit", "menu", "lookup", "howto"}
 MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
+MAX_MENU_CHARS = 400
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
+_SET_VALUE = re.compile(r"-?\d{1,9}(?:[.,]\d{1,6})?|\d{1,3}(?:[.,]\d{1,6})?\s?%|(?:\d{1,3}:)?\d{1,3}:\d{2}(?:[.,]\d{1,3})?")
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
 # `press #3 (button "Send")`: the role words before the quoted name, at most.
 ECHO_ROLE_CHARS = 41
@@ -266,7 +285,7 @@ def element_dialog(el: dict) -> str:
 
 
 def command_element(cmd: "Command") -> dict | None:
-    return cmd.args.get("element") if cmd.verb in ELEMENT_REF_VERBS else None
+    return cmd.args.get("element") if cmd.verb in ELEMENT_REF_VERBS or cmd.verb == "menu" else None
 
 
 def element_text(cmd: "Command") -> str:
@@ -280,7 +299,7 @@ def element_text(cmd: "Command") -> str:
 def describe_command(cmd: "Command") -> str:
     """The line plus what an element id stands for, for the confirmation pill
     and logs: `press #12 (button "Send")`."""
-    what = element_text(cmd)
+    what = element_text(cmd) if cmd.verb != "menu" else ""  # its line says it all
     return f"{cmd.raw} ({what})" if what else cmd.raw
 
 
@@ -427,6 +446,12 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         if tail:
             return bad("focus #N takes no options")
         kind = "el_focus"
+    elif verb == "set":
+        text = _unquote(tail) if len(tail) >= 2 and tail[0] in "\"'" and tail[-1] == tail[0] else tail
+        text = " ".join(text.split())
+        if not _SET_VALUE.fullmatch(text):
+            return bad('set #N needs a time, a percentage or a number: set #N "0:12", set #N "35%", set #N "7"')
+        kind = "el_set"
     else:
         if tail.startswith(":"):
             tail = tail[1:].strip()
@@ -465,7 +490,7 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
         line = f"{'focus' if kind == 'el_focus' else 'press'} #{n}"
     else:
         args["text"] = text
-        line = f"type #{n} {quote(text)}"
+        line = f"{'set' if kind == 'el_set' else 'type'} #{n} {quote(text)}"
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
@@ -546,9 +571,9 @@ def parse_line(
             return None if verb_word[0].isupper() else bad("ink needs a shape: box, circle, arrow, line, pen, clear...")
         verb, rest = sub_verb, sub.group(2).strip()
 
-    if verb == "select" and not rest.startswith("#"):
+    if verb in ("select", "set") and not rest.startswith("#"):
         return None  # "select the file..." is prose; only `select #N` is a command
-    if verb == "focus" or (verb in {"press", "click", "type", "point", "select", "scroll"} and rest.startswith("#")):
+    if verb == "focus" or (verb in {"press", "click", "type", "point", "select", "scroll", "set"} and rest.startswith("#")):
         return _element_line(verb, verb_raw, m.group(1), rest, raw, index, elements)
 
     if verb == "point" and re.match(_NUM, rest):
@@ -563,6 +588,31 @@ def parse_line(
         if label is None:
             return bad('point X Y takes an optional quoted label: point X Y "label"')
         return Command("point_at", {"x": xy[0], "y": xy[1], "label": label}, raw, index)
+
+    if verb == "find":
+        fm = re.match(r"""(?:said\s+)?(["'])(.+?)(?<!\\)\1\s*(.*)$""", rest, re.S)
+        if fm is None:
+            return None  # "find the button" is prose
+        said = fm.group(0)[: fm.start(1)].strip()
+        what, where = " ".join(_unquote(fm.group(1) + fm.group(2) + fm.group(1)).split()), fm.group(3).strip()
+        if not (what and len(what) <= MAX_OPEN_CHARS and what.isprintable()):
+            return bad(f"find needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
+        args = {"text": what}
+        if said:
+            if where:
+                return bad('find said "words" takes nothing more')
+            args["said"] = True
+        elif where.startswith("#"):
+            at = _element_line("set", "set", "set", f'{where} "0%"', raw, index, elements)
+            if not isinstance(at, Command):
+                return at
+            args |= {k: v for k, v in at.args.items() if k != "text"}
+        elif where:
+            v = _nums([t for t in re.split(r"[\s,]+", where) if t], 4)
+            if v is None or not (in_bounds(v[0], v[1]) and in_bounds(v[2], v[3])) or v[0] == v[2]:
+                return bad('find takes nothing more, a timeline #N, or the ruler from its start to its end: find "…" X1 Y1 X2 Y2')
+            args |= {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3]}
+        return Command(verb, args, raw, index)
 
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
@@ -591,9 +641,26 @@ def parse_line(
             text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable() and not SCHEME.match(text.strip())
         ):
             return bad(f"quit needs an app name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb in ("lookup", "howto") and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+            return bad(f"{verb} needs a few words (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "menu":
+            path = [p.strip() for p in text.split(" > ") if p.strip()]
+            if len(path) < 2 or len(text) > MAX_MENU_CHARS or not text.isprintable():
+                return bad('menu needs a path like "File > Export…"')
+            # Checked like the press of a menu item with this name; the submenus it sits in
+            # ("Table > Delete > Row") count as a name too, the menu bar's own titles do not:
+            # "Format" there holds fonts and colours, not a disk.
+            item = {"role": "AXMenuItem", "title": path[-1], "help": " > ".join(path[1:])}
+            return Command(verb, {"text": text, "path": path, "element": item}, raw, index)
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
+
+    if verb == "media":
+        words = [t.lower() for t in tokens]
+        if words not in (["play"], ["play", "any"], ["pause"]):
+            return bad("media needs play or pause") if words and words[0] in ("play", "pause", "stop") else None
+        return Command(verb, {"play": words[0] == "play", "any": len(words) == 2}, raw, index)
 
     if verb in {"move", "double"}:
         xy = _nums(tokens, 2)
@@ -745,6 +812,8 @@ def format_command(cmd: Command) -> str:
         return f"click {a['x']} {a['y']}{tail}"
     if cmd.verb == "drag":
         return f"drag {a['x1']} {a['y1']} {a['x2']} {a['y2']}"
+    if cmd.verb == "find":
+        return f"find {quote(a['text'])} {a['x1']} {a['y1']} {a['x2']} {a['y2']}"
     if cmd.verb == "scroll":
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb in RECT_VERBS:
@@ -768,7 +837,7 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Parsed:
     """
     if cmd.verb in draw.ALL_DRAW_VERBS:
         return draw.to_frame(cmd, width, height)
-    if cmd.verb not in COORD_VERBS or "el_at" in cmd.args:
+    if (cmd.verb not in COORD_VERBS and cmd.verb != "find") or "el_at" in cmd.args or (cmd.verb == "find" and "x1" not in cmd.args):
         return cmd  # `scroll #N`: its point is the element's, already in frame pixels
     a = dict(cmd.args)
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):

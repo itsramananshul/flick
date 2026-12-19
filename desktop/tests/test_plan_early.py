@@ -319,3 +319,23 @@ def test_a_request_that_ends_on_a_number_is_planned_while_it_is_held_for_more(mo
             await s.stop()
 
     asyncio.run(run())
+
+
+def test_early_open_plans_only_the_rest_and_drops_it_on_correction(monkeypatch):
+    model = Asked()
+    setup(monkeypatch, CountingSTT(), model)
+
+    async def run():
+        async with client(capabilities=["talk.continuous"]) as (ws, s):
+            s.early_run = (s.clause_key("open Ledger"), "open Ledger")
+            s.early_ready("Open Ledger and add 47 and 38")
+            await asyncio.sleep(0.1)
+            assert s.spec is not None and s.spec.text == "add 47 and 38"
+            assert len(model.asked_at) == 1 and not ACTING.intersection(await quiet_client(ws))
+            assert await s.claim_spec("add 47 and 39", True) is None
+            s.early_ready("Open Calendar and add a meeting")
+            assert s.spec is None
+            s.early_ready("Open Ledger, no, Calendar")
+            assert s.spec is None
+
+    asyncio.run(run())

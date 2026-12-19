@@ -61,8 +61,27 @@ public final class MemoryStore {
         try? save()
     }
 
+    /// Ways that worked, kept by the brain in the same folder (src/flick/ways.py).
+    public var waysURL: URL { directory.appendingPathComponent("ways.json") }
+
+    public struct Way: Equatable, Sendable {
+        public var app: String, request: String, steps: String
+    }
+
+    /// The brain's ways that worked, for Settings. Unreadable counts as none.
+    public func ways() -> [Way] {
+        struct Row: Decodable { let `for`: [String], steps: [String] }
+        struct File: Decodable { let apps: [String: [Row]] }
+        guard let d = try? Data(contentsOf: waysURL), let f = try? JSONDecoder().decode(File.self, from: d) else { return [] }
+        return f.apps.sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }.flatMap { app, rows in
+            rows.map { Way(app: app, request: $0.for.joined(separator: " "), steps: $0.steps.joined(separator: ", then ")) }
+        }
+    }
+
+    /// Forgets everything: tasks, preferences and the brain's ways that worked.
     public func clear() throws {
         contents = Contents()
+        if FileManager.default.fileExists(atPath: waysURL.path) { try FileManager.default.removeItem(at: waysURL) }
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
     }
 
