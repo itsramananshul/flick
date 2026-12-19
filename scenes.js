@@ -239,7 +239,7 @@
   });
   // Desktop progress follows scroll. Phones advance automatically until a step is chosen.
   const how = $("how"),
-    mobile = matchMedia("(max-width:760px), (max-height:680px)");
+    mobile = matchMedia("(max-width:760px), (max-height:620px)");
   const step = choose(
     "#how .seg",
     (i, b, manual) => {
