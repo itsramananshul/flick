@@ -78,11 +78,11 @@ def test_giving_up_aloud_is_tried_another_way_first():
     result = asyncio.run(brain.run("make it red"))
     assert (result.status, brain.said) == ("unverified", ["I couldn't make it red."])
     assert "One way that failed is not the end" in provider.calls[2]["messages"][1].content
-    brain, provider = live([no])
-    # No action was attempted. The refusal itself was already spoken.
+    brain, provider = live([no, no])
+    # The second refusal is spoken once, with no attempted step to verify.
     result = asyncio.run(brain.run("make it red"))
     assert (result.status, result.reply, brain.said) == ("done", "", ["I couldn't make it red."])
-    assert len(provider.calls) == 1
+    assert len(provider.calls) == 2
 
 
 def test_what_is_not_there_is_tried_another_way():

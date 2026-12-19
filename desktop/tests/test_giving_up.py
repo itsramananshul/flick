@@ -64,22 +64,34 @@ def test_giving_up_asks_for_the_stronger_model():
     assert asked == [1]
 
 
-@pytest.mark.parametrize("reply", [
-    "I can't physically pass you the salt.",
-    "I cannot reach objects in your room.",
-    "The capital of Peru is Lima.",
-])
 @pytest.mark.parametrize("with_say", [True, False])
-def test_answer_without_action_needs_no_second_model(reply, with_say):
-    words = "What is the capital of Peru?" if "Lima" in reply else "Pass me the salt."
+@pytest.mark.parametrize("refusal", [True, False])
+def test_answer_once_after_retrying_only_a_refusal(with_say, refusal):
+    words = "Pass me the salt." if refusal else "What is the capital of Peru?"
+    reply = "I can't physically pass you the salt." if refusal else "The capital of Peru is Lima."
     lines = (f'say "{reply}"\n' if with_say else "") + f'done "{reply}"\n'
-    brain, provider = live([lines])
+    brain, provider = live([lines, lines])
     brain.cfg.verify_done = True
-    brain._stronger = lambda: pytest.fail("no retry for an answer")
+    escalated = []
+    provider.stronger = lambda: escalated.append(True) or True
     result = asyncio.run(brain.run(words))
     assert (result.status, result.summary) == ("done", reply)
-    assert len(provider.calls) == 1
+    assert len(provider.calls) == 1 + int(refusal)
+    assert escalated == ([True] if refusal else [])
     assert brain.said + ([result.reply] if result.reply else []) == [reply]
+
+
+def test_stronger_model_can_act_after_an_unattempted_rename():
+    reply = "I can't rename this file."
+    brain, provider = live([f'say "{reply}"\ndone "{reply}"\n',
+                            'press f2\ntype "notes"\npress return\ndone "Renamed to notes."\n',
+                            'done "Renamed to notes."\n'], early_done_threshold=None)
+    escalated = []
+    provider.stronger = lambda: escalated.append(True) or True
+    result = asyncio.run(brain.run("Rename this file to notes"))
+    assert escalated == [True] and brain._tried
+    assert (result.status, result.summary) == ("done", "Renamed to notes.")
+    assert brain.said == [] and not result.reply
 
 
 @pytest.mark.parametrize("claim", ["Opened Mail.", "I sent it.", "The file was deleted.", "I can’t check, but I saved it."])

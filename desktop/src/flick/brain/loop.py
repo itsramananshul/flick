@@ -960,6 +960,7 @@ class Brain:
         self._checking_playback = False
         self._looks = 0  # dones sent back once with the picture of what the turn did
         self._gave_up = False  # a done that said "couldn't" was sent back once
+        self._retried_answer = False  # a refusal with no attempted action got a second opinion
         self._tried = False  # something of this task was carried out
         self._read_pending = False
         self._resume_unseen = False  # no action since a takeover established the result
@@ -2712,7 +2713,8 @@ class Brain:
                             held[2].cancel()
                         self._claim = held[0].args["text"]
                         self._log("claim_held", turn=turn, line=held[0].raw)
-                    elif item is None and (self._read_pending or self._playback_pending(held[0].args["text"])):
+                    elif item is None and (self._read_pending or self._playback_pending(held[0].args["text"])
+                                          or (not self._tried and self._gives_up(held[0].args["text"], turn, tried=False))):
                         # A spoken success claim also needs evidence before
                         # it reaches the user, even without a done line.
                         if held[2] is not None:
@@ -2739,7 +2741,7 @@ class Brain:
                         or self._read_pending
                         or self._changes_content()
                         or self._failure(cmd.args["text"])
-                        or self._gives_up(cmd.args["text"], turn)
+                        or self._gives_up(cmd.args["text"], turn, tried=self.task.rstrip().endswith("?"))
                         or self._playback_pending(cmd.args["text"])
                         or self._new_result(cmd.args["text"], turn)
                     )
@@ -2981,7 +2983,8 @@ class Brain:
 
     def _answer_only(self, summary: str) -> bool:
         """A reply needs no screen verification. Never excuse an attempted action or a claim about one."""
-        if (self.cfg.dry_run or self.cfg.guide or self._tried or self._acting_turns or self._gave_up
+        if (self.cfg.dry_run or self.cfg.guide or self._tried or self._acting_turns
+                or (self._gave_up and not self._retried_answer)
                 or self._read_pending or self._resume_unseen or self._turn_rejected or self._refused_turn
                 or self._turn_verbs - {"say", "done", "note"}):
             return False
@@ -2990,7 +2993,7 @@ class Brain:
         if ACTION_CLAIM.search(words) or UNCONFIRMED.match(summary) or PLAYING_CLAIM.search(words):
             return False
         if GAVE_UP.search(words):
-            return True
+            return self._retried_answer
         if ACTION_REQUEST.search(self.task) or numbers(words) - numbers(self.task):
             return False
         return bool(spoken or self.task.rstrip().endswith("?") or re.match(
@@ -3061,6 +3064,8 @@ class Brain:
     def _another_way(self, unsure: bool = False) -> None:
         """Once per task: one way that failed, or a result that is not there,
         is not the end. The stronger model goes on where there is one."""
+        self._retried_answer = not (unsure or self._tried or self._acting_turns or self._turn_rejected
+                                    or self._read_pending or self._resume_unseen or self._refused_turn)
         self._gave_up = self._looking = self._want_picture = True
         self._stronger()
         self.print("gave up: asked once to try another way")
