@@ -156,6 +156,13 @@ fn working(task: &str) -> View {
 fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut scenes: Vec<(&str, View, Field, Option<f32>)> = Vec::new();
     scenes.push(("island-idle", View::default(), Field::default(), None));
+    let mut notice = super::release_notice::Notice::default();
+    let now = std::time::Instant::now();
+    for (name, seconds, failed) in [("notice", 0, false), ("mark", 21, false), ("failure", 22, true)] {
+        let offer = (flick_windows::update::Version(0, 3, 2), "Choose your own keyboard shortcuts.".into(), failed);
+        let release = notice.display(Some(offer), true, false, (2026, 12, 19), now + std::time::Duration::from_secs(seconds));
+        scenes.push((name, View { release, ..View::default() }, Field::default(), None));
+    }
     scenes.push(("island-ask", View { asking: true, ..View::default() }, Field::default(), None));
     scenes.push(("island-ask-typed", View { asking: true, ..View::default() }, field("Add 47 and 38 in Calculator"), None));
     scenes.push(("island-ask-full-access", View { asking: true, full_access: true, ..View::default() }, Field::default(), None));

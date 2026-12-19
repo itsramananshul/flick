@@ -197,7 +197,7 @@ Change the microphone shortcut in **Settings > Shortcuts**. On a Mac you can als
 
 On Windows, open **Settings > Shortcuts** (Ctrl+6 in Settings). Click a shortcut or use Tab and Enter, then press your new keys. Use Ctrl, Alt or Win with a key, optionally with Shift, or press a function key on its own. Esc cancels recording. **Clear** turns a shortcut off. **Default** restores its original setting. If a shortcut is taken, your old one stays in place.
 
-You can also assign keys to **Pause or go on** and **Stop everything**. Pressing Esc twice always stops Flick. **Start Flick** is off by default. With Flick installed, choose a Ctrl+Alt combination to start it from its Start menu shortcut when it isn't running.
+You can also assign keys to **Pause or continue** and **Stop everything**. Pressing Esc twice always stops Flick. **Start Flick** is off by default. With Flick installed, choose a Ctrl+Alt combination to start it from its Start menu shortcut when it isn't running.
 
 See [Linux shortcuts](docs/linux.md#x11) for X11 and Wayland.
 

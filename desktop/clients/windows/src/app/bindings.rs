@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const ACTIONS: [&str; 5] = [
     "Microphone on or off",
     "Open Flick to type",
-    "Pause or go on",
+    "Pause or continue",
     "Stop everything",
     "Start Flick",
 ];

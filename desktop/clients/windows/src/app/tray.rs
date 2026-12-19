@@ -111,7 +111,7 @@ impl Tray {
             for (id, name, i) in [
                 (ASK, "Ask Flick", 1),
                 (MIC, "Microphone", 0),
-                (PAUSE, "Pause or go on", 2),
+                (PAUSE, "Pause or continue", 2),
                 (STOP, "Stop everything", 3),
             ] {
                 item(m, id, PCWSTR(label(name, i).as_ptr()), id == MIC && mic);

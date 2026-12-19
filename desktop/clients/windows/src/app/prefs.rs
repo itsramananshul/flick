@@ -344,6 +344,9 @@ impl Page {
                     .enumerate()
                 {
                     let id = 3 * i + j;
+                    if !self.show_key_button(id) {
+                        continue;
+                    }
                     let br = Rect::new(left, cy - 18., width, 36.);
                     widgets::button(cv, g, br, text, style::ROW, self.selected == Some(id), p, 8.)?;
                     hits.push((br, Hit::Hotkey(id)));
@@ -579,7 +582,7 @@ impl Page {
                     row(ACTIONS[2], "", Ctl::Binding(2)),
                     row(ACTIONS[3], "Esc twice always stops Flick.", Ctl::Binding(3)),
                     row(ACTIONS[4], "Use Ctrl+Alt with a key to start Flick from its Start menu entry.", Ctl::Binding(4)),
-                    row("", "Use Ctrl, Alt or Win with a key, with or without Shift, or an F key alone. Ctrl+D toggles the microphone while typing. Only a click can approve a risky action.", Ctl::None),
+                    row("", "Use Ctrl, Alt or Win with a key, with or without Shift, or an F key alone. Ctrl+D toggles the microphone while typing.", Ctl::None),
                 ], hits)?;
             }
             UPDATES => {
@@ -766,6 +769,16 @@ impl Page {
         Some(next)
     }
 
+    fn show_key_button(&self, id: usize) -> bool {
+        let i = id / 3;
+        let key = self.d.s.keys()[i];
+        match id % 3 {
+            1 => key != OFF,
+            2 => key != DEFAULTS[i],
+            _ => true,
+        }
+    }
+
     fn binding_label(&self, i: usize) -> String {
         if self.recording == Some(i) {
             "Press keys...".into()
@@ -780,8 +793,9 @@ impl Page {
             self.selected = Some(0);
             return;
         }
+        if !self.show_key_button(id) { return; }
         let i = id / 3;
-        self.selected = Some(id);
+        self.selected = Some(3 * i);
         self.recording = None;
         self.d.message = None;
         match id % 3 {
@@ -824,8 +838,11 @@ impl Page {
                 self.selected = Some(if self.page != 5 {
                     15
                 } else {
-                    self.selected
-                        .map_or(if shift { 14 } else { 0 }, |i| (i + if shift { 14 } else { 1 }) % 15)
+                    let mut i = self.selected.unwrap_or(if shift { 0 } else { 14 });
+                    loop {
+                        i = (i + if shift { 14 } else { 1 }) % 15;
+                        if self.show_key_button(i) { break i; }
+                    }
                 });
                 return Outcome::Nothing;
             }
