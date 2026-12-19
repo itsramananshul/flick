@@ -260,3 +260,44 @@ def test_no_risky_recovered_opening(monkeypatch, raw):
     for s.confirmations in (True, False):
         assert s.as_request(raw) == raw
         assert s.sorted_idle(raw).kind == talk.sort_idle(raw).kind == "ignore"
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("an scroll back to the top", "scroll back to the top"),
+    ("and zoom in on this chart", "zoom in on this chart"),
+    ("ould you zoom in on this", "zoom in on this"),
+    ("could ya search YouTube for toy boats", "search YouTube for toy boats"),
+    ("an translate this page into Spanish", "translate this page into Spanish"),
+    ("oping Chrome and go to the news", "open Chrome and go to the news"),
+    ("you bookmark this page for later", "bookmark this page for later"),
+])
+def test_clear_opening_with_device_context(raw, expected):
+    assert talk.sort_idle(raw).text == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "you search the neighborhood for our dog", "you scroll back to the top every time",
+    "you zoom in on this so often", "you translate books for your friends",
+    "you bookmark everything all the time", "and go back to the top of the mountain",
+    "you search YouTube for funny things when you should be working",
+])
+def test_conversation_with_navigation_words(raw):
+    assert talk.sort_idle(raw).kind == "ignore"
+
+
+@pytest.mark.parametrize("reply,accepted", [
+    ('done "REQUEST"', True), ('say "REQUEST"', True), ('done "IGNORE"', False),
+    ('done "REQUEST"\npress return', False), ('not a request', False), ("", False),
+])
+def test_planner_wrapped_verdict(monkeypatch, reply, accepted):
+    s, _ = make_session(monkeypatch, [])
+    held = []
+    s.hold = lambda text, ended: held.append(text)
+
+    class Model:
+        async def stream(self, messages, **kw):
+            yield reply
+
+    s.decider_model = Model()
+    asyncio.run(s.heard("You scroll down a little bit."))
+    assert held == (["scroll down a little bit."] if accepted else [])

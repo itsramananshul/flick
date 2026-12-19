@@ -209,7 +209,7 @@ _VERBS = _COMMAND_VERBS | set(
     "change move format resize sort add adjust highlight insert rename duplicate edit update "
     "expand collapse pin unpin refresh reload print export import crop rotate enlarge shrink "
     "increase decrease raise lower brighten darken skip rewind jump focus arrange drag toggle "
-    "connect convert replace underline bold center mark organize split merge share".split()
+    "translate bookmark connect convert replace underline bold center mark organize split merge share".split()
 )
 _PHRASAL = re.compile(r"^(?:look (?:up|for|at)|bring up|fill (?:in|out)|pull up|fast forward)\b")
 _POINTING = re.compile(
@@ -270,7 +270,7 @@ def recover_verb(word):
 
     def similarity(verb):
         # A weak initial h or a nasal ending can obscure a vowel onset.
-        if word.startswith("h") and word.endswith("ing") and sound(word[:-1]) == sound(verb):
+        if word.endswith("ing") and word.lstrip("h").startswith(verb[0]) and sound(word[:-1]) == sound(verb):
             return .85
         if word == verb[1:] or word == verb[:-1]:
             return .9
@@ -312,12 +312,16 @@ def extended(text, apps=(), controls=()):
     obj = tail.lower().strip(" .,!?").replace("’", "'")
     if statement(obj):
         return None
-    pointing = verb == "scroll" and re.match(r"(?:up|down|left|right)\b", obj)
+    pointing = (
+        verb == "scroll" and re.match(r"(?:(?:up|down|left|right)\b|(?:back )?to (?:the )?(?:top|bottom)$)", obj)
+        or verb == "zoom" and re.match(r"(?:in|out) (?:on |of )?(?:this|that|here|there)\b", obj)
+    )
     query = verb in ("find", "search", "look", "show", "book", "check", "google") and _QUERY.search(obj)
     control = verb in ("click", "press", "select") and any(
         n and len(n) >= 3 and obj.removeprefix("the ") == n.lower() for n in controls
     )
-    if not (pointing or control or query or named_object(obj, apps)):
+    destination = obj.partition(" for ")[0] if verb == "search" else obj
+    if not (pointing or control or query or named_object(obj, apps) or (destination != obj and named_object(destination, apps))):
         if not _DEVICE.search(obj):
             return None
         if prefix and prefix[0].strip(" ,").lower() in ("you", "ya", "u") and not _POINTING.search(obj):

@@ -1162,6 +1162,7 @@ class Session:
         model = self.decider()
         frame = self.ring.newest()
         decision = ""
+        reason = "no decider" if not model else "screen held"
         if model and not self.guard_tripped() and not self.frame_hold():
             context = dict(
                 heard=raw, app=self.state.get("frontmost_app"),
@@ -1185,15 +1186,24 @@ class Session:
                 async with asyncio.timeout(DECIDE_S):
                     async for part in model.stream([Message("user", prompt)], images=images, max_tokens=40):
                         decision += part
-            except Exception:
+                reason = "unrecognized reply" if decision.strip() else "empty reply"
+            except Exception as exc:
+                reason = type(exc).__name__
                 decision = ""
         text = decision.strip().lower().rstrip(".")
+        # A planner can return its verdict in a single completion line.
+        # Never execute model output or accept text following that line.
+        if wrapper := re.fullmatch(r'(?:done|say) "([^"\n]+)"', text):
+            text = wrapper[1].strip().rstrip(".")
         if candidate:
             if text == "request" and not (self.guard_tripped() or self.frame_hold() or self.turn_busy()):
+                self.sorted_event("start", "model", ended, "recovered opening")
                 self.speech_hint = (candidate, raw, time.monotonic())
                 await self.show_heard(candidate, True, "start")
                 self.hold(candidate, ended)
             else:
+                reason = {"request": "screen held or busy", "ignore": "conversation"}.get(text, reason)
+                self.sorted_event("ignore", "model", ended, reason)
                 await self.show_heard(raw, True, "ignore")
             return
         if (
