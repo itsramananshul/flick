@@ -193,7 +193,12 @@ public final class Executor {
     struct TargetLeftFront: Error {}
     /// Keys refused before they are posted; `message` is the outcome's error.
     struct RefusedKeys: Error { let message: String }
-    var ownsKeyboard: () -> Bool = { OwnWindows.ownsKeyboard }
+    // A nonactivating panel takes keyboard focus without changing the
+    // frontmost app. Ask the system at the point of posting, since window
+    // notifications can lag behind a change of application.
+    var ownsKeyboard: () -> Bool = {
+        AXNode.systemWide.node(kAXFocusedApplicationAttribute)?.pid == ProcessInfo.processInfo.processIdentifier
+    }
     static let keyboardInFlick = "Flick has keyboard focus. Return focus to the target before retrying."
 
     /// One of Flick's own windows still took clicks at the point (`ownWindowClear`).
@@ -460,10 +465,15 @@ public final class Executor {
     /// `keysTo`: where key and unicode events go instead of `target`
     /// (Private Drive: the shared app's pid).
     func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
+        let initialCount = postedCount
         do {
             for e in evs {
                 if e.kind == .keyDown || e.kind == .unicode {
-                    if mode == .drive, ownsKeyboard() { throw RefusedKeys(message: Self.keyboardInFlick) }
+                    if mode == .drive, ownsKeyboard() {
+                        // Only a completely unposted command is safe to retry.
+                        let prefix = postedCount == initialCount ? "no_target_app: " : ""
+                        throw RefusedKeys(message: prefix + Self.keyboardInFlick)
+                    }
                     if let beforeKey, !beforeKey() { throw TargetLeftFront() }
                 }
                 // Lock, log out and Force Quit chords reach loginwindow even when

@@ -189,7 +189,7 @@ import Testing
         e.ownsKeyboard = { true }
         for command in [Command.press(keys: ["cmd", "a"]), .type(text: "hello")] {
             let result = e.execute(command, mapping: nil)
-            #expect(!result.ok && result.error == Executor.keyboardInFlick)
+            #expect(!result.ok && result.error?.hasPrefix("no_target_app:") == true)
             #expect(poster.log.isEmpty && e.held.isEmpty)
         }
         e.ownsKeyboard = { false }

@@ -201,12 +201,6 @@ final class StripController {
             .sink { [weak self] on in self?.panel?.setVisibleToCapture(on) }
             .store(in: &bag)
         let center = NotificationCenter.default
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
-                guard let window = note.object as? NSWindow else { return }
-                OwnWindows.setKey(ObjectIdentifier(window), active: note.name == NSWindow.didBecomeKeyNotification)
-            })
-        }
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
                                             queue: .main) { [weak self] _ in self?.place() })
         if let p = panel {
