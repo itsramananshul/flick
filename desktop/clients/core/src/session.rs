@@ -629,6 +629,10 @@ impl<T: Transport> Client<T> {
             // Sent before the brain heard that the user took over.
             BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_) if self.taken_over => {}
             BrainEvent::Commands(c) => {
+                if self.cfg.platform.as_deref() == Some("linux") {
+                    // A spoken approval can arrive before a button click.
+                    self.pending_confirm = None;
+                }
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
             }
@@ -740,6 +744,11 @@ impl<T: Transport> Client<T> {
     pub fn answer_confirmation(&mut self, id: &str, approved: bool) -> Result<(), String> {
         if self.pending_confirm.as_deref() != Some(id) {
             return Err("Expired confirmation".into());
+        }
+        // Consume the answering click while the question still owns pointer input.
+        // Do not mute events for a timer after approval. The next click is takeover.
+        if self.cfg.platform.as_deref() == Some("linux") {
+            self.poll_user()?;
         }
         self.pending_confirm = None;
         self.confirm_reply(id.into(), approved && !self.stopped)
@@ -1211,7 +1220,15 @@ impl<T: Transport> Client<T> {
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let working = self.planning || !self.queue.is_empty() || !self.b.input.held().is_empty();
-        let busy = interrupts && working && !self.taken_over && !self.stopped;
+        let answering = self.cfg.platform.as_deref() == Some("linux")
+            && self.pending_confirm.is_some()
+            && matches!(
+                e.kind,
+                safety::UserEventKind::MouseDown
+                    | safety::UserEventKind::MouseMove
+                    | safety::UserEventKind::MouseMoveTo { .. }
+            );
+        let busy = interrupts && working && !answering && !self.taken_over && !self.stopped;
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
             Decision::Ignore => return Ok(d),

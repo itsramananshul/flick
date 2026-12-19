@@ -871,6 +871,26 @@ fn takeover_hides_late_questions_and_accepts_an_instant_retry_after_listening() 
 }
 
 #[test]
+fn approval_click_is_drained_before_resuming_but_next_click_pauses() {
+    let (mut c, mut brain, _) = drive_session();
+    c.cfg.platform = Some("linux".into());
+    c.enable_interactive_confirmations();
+    label(&mut brain, &mut c, "Thinking");
+    brain.say(
+        "confirm.request",
+        json!({"confirm_id":"yes","summary":"Continue?","countdown_s":60}),
+    );
+    c.pump(Duration::from_secs(1)).unwrap();
+    c.set_user_monitor(monitor(vec![
+        vec![moved(1, 0.1), moved(21, 0.12), moved(45, 0.14), CLICK],
+        vec![CLICK],
+    ]));
+    c.answer_confirmation("yes", true).unwrap();
+    assert_eq!(brain.expect("confirm.reply")["approved"], true);
+    assert_eq!(c.poll_user().unwrap(), Decision::Interrupt);
+}
+
+#[test]
 fn small_bumps_and_flicks_own_input_never_pause_a_planning_task() {
     let (mut c, mut brain, _h) = drive_session();
     label(&mut brain, &mut c, "Thinking");

@@ -579,12 +579,6 @@ impl Capture for X11Capture {
         windows::private_infos(&owned, self.target, |frame| tracked && paint.painted(frame))
     }
 
-    fn focus(&self) -> Option<flick_client_core::protocol::brain::AxFocus> {
-        if self.x.front() != self.mask.front {
-            return None;
-        }
-        self.mask.focus.clone()
-    }
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         self.mask.front = self.x.front().filter(|t| self.target.is_none_or(|target| target == *t));
         let fields = self.mask.passwords(self.target)?;
@@ -864,14 +858,12 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
             loop {
                 let Ok(event) = x.conn.wait_for_event() else { return };
                 let t = start.elapsed().as_secs_f64();
-                if let Event::XinputRawButtonPress(r) = &event
-                    && r.detail == 1
-                {
-                    LEFT_PRESS.store(
-                        if xtest.contains(&r.sourceid) { 0 } else { r.time },
-                        std::sync::atomic::Ordering::Release,
-                    );
-                }
+                let press = match &event {
+                    Event::XinputRawButtonPress(r) if r.detail == 1 => {
+                        Some(if xtest.contains(&r.sourceid) { 0 } else { r.time })
+                    }
+                    _ => None,
+                };
                 let raw = match event {
                     Event::XinputRawKeyPress(r) | Event::XinputRawKeyRelease(r) => {
                         Some((r.event_type, r.detail, r.sourceid))
@@ -898,6 +890,10 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
                     if tx.send(monitor::Signal::User(u)).is_err() {
                         return; // the session ended
                     }
+                }
+                // A matching timestamp means the monitor can already drain this press.
+                if let Some(stamp) = press {
+                    LEFT_PRESS.store(stamp, std::sync::atomic::Ordering::Release);
                 }
             }
         })
