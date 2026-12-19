@@ -40,6 +40,7 @@ private func watchState(_ mic: FakeMic) -> AppState {
     s.captureMode = .screen
     s.voiceOn = true
     s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
+    store.set(true, forKey: "acceptedAllSpeechNotice")
     s.startAudioWatch = { _ in { } }  // no timer in tests: tests call the check directly
     s.session = ClientSession(config: SessionConfig())
     s.status = .connected

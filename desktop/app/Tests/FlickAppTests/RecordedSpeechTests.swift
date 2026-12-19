@@ -20,6 +20,7 @@ private func rig(mic: any MicrophoneStreaming) -> AppState {
     s.model = "gpt-6-luna"
     s.captureMode = .screen
     s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
+    store.set(true, forKey: "acceptedAllSpeechNotice")
     s.startAudioWatch = { _ in { } }
     s.session = ClientSession(config: SessionConfig())
     s.status = .connected

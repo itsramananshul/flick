@@ -74,6 +74,7 @@ private final class Rig {
         s.model = "gpt-6-luna"
         s.captureMode = .screen
         s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
+        store.set(true, forKey: "acceptedAllSpeechNotice")
         s.startAudioWatch = { _ in { } }
         s.session = ClientSession(config: SessionConfig())
         s.session?.speaker = voice
@@ -357,4 +358,22 @@ private final class Rig {
     r.mic.say(tone(500, dbfs: -15))
     #expect(r.state.hearing)
     #expect(r.state.reply == nil)
+}
+
+@MainActor @Test func upgradedMicrophoneWaitsForNoticeThenStartsOnce() {
+    let r = Rig()
+    r.state.defaults.removeObject(forKey: "acceptedAllSpeechNotice")
+    var requests = 0
+    r.state.showDisclosure = { requests += 1 }
+    r.state.toggleHandsFree()
+    #expect(requests == 1 && r.state.wantsMicrophone)
+    #expect(!r.state.microphoneOpen && r.mic.starts == 0)
+    #expect(r.state.speechText.contains(Listening.notice))
+    r.state.acceptDisclosure()
+    #expect(r.state.microphoneOpen && r.mic.starts == 1)
+    #expect(!r.state.wantsMicrophone)
+    r.state.toggleHandsFree()
+    r.state.toggleHandsFree()
+    #expect(requests == 1 && r.mic.starts == 2)
+    r.state.stopHandsFree()
 }
