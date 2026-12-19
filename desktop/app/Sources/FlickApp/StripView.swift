@@ -54,6 +54,8 @@ struct StripView: View {
     @ObservedObject var updater: Updater = .shared
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 13.5
     @FocusState private var askFocused: Bool
     @ViewState private var rightWingWidth: CGFloat = 0
 
@@ -137,6 +139,9 @@ struct StripView: View {
 
     var islandWidth: CGFloat {
         if showNotice { return 532 }
+        if let reply = visibleReply {
+            return ReplyLayout.width(reply, fontSize: replySize, screen: strip.screenSize.width)
+        }
         return island == .details ? StripMetrics.cardWidth : StripMetrics.islandWidth
     }
 
@@ -181,8 +186,9 @@ struct StripView: View {
             }
         }
         .contentShape(outline)
-        .animation(Theme.Motion.morph, value: island)
-        .animation(Theme.Motion.snappy, value: model.state)
+        .animation(reduceMotion ? nil : Theme.Motion.snappy, value: visibleReply)
+        .animation(reduceMotion ? nil : Theme.Motion.morph, value: island)
+        .animation(reduceMotion ? nil : Theme.Motion.snappy, value: model.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(open ? "Flick" : "Flick, \(stripWord)")
     }
@@ -321,21 +327,28 @@ struct StripView: View {
         return r
     }
 
+    var visibleReply: String? {
+        switch island {
+        case .ask, .listen: return shownReply
+        case .done where model.state != .error: return shownReply
+        default: return nil
+        }
+    }
+
     func replyRow(_ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "text.bubble.fill").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.Strip.signal)
-                .frame(width: 14)
-            Text(text).font(.system(size: 13.5, weight: .medium)).foregroundStyle(Theme.Strip.text)
-                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 6)
+                .frame(width: 14).padding(.top, 2)
+            ReplyText(text: text, size: islandWidth > StripMetrics.islandWidth ? replySize + 1 : replySize,
+                      limit: ReplyLayout.height(screen: strip.screenSize.height, header: notch.present ? notch.height : 0),
+                      scrolled: state.replyScrolled)
             if !notch.present { trailingControls }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
         .frame(minHeight: 34)
         .transition(.opacity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Flick says: \(text)")
+        .accessibilityElement(children: .contain)
     }
 
     /// The user's words, as a request. Never words that were only overheard.
@@ -870,8 +883,8 @@ struct StripView: View {
                 .buttonStyle(HoverCircle())
                 .accessibilityLabel("Dismiss")
             }
-            Text(text).font(.system(size: 13.5)).foregroundStyle(Theme.Strip.text).lineSpacing(2)
-                .lineLimit(10).textSelection(.enabled)
+            Text(verbatim: text).font(.system(size: 13.5)).foregroundStyle(Theme.Strip.text).lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Button("Copy") { state.copyAnswer() }.buttonStyle(CardButtonStyle(kind: .secondary, height: 28)).fixedSize()
@@ -1216,6 +1229,7 @@ final class StripPresenter: ObservableObject {
     @Published var shapeFrame: CGRect = .null
     @Published var markFrame: CGRect = .null
     /// The screen's notch (none: the Strip hangs under the menu bar).
+    @Published var screenSize = CGSize(width: 1440, height: 900)
     @Published var notch = NotchGeometry.none
     @Published var hovering = false
     @Published private var minimizedKey: String?

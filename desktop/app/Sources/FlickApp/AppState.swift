@@ -353,6 +353,11 @@ final class AppState: ObservableObject {
     private var replyIsAck = false
     private var replySawTask = false
     private var replyTimer: Timer?
+    var readingReply: () -> Bool = { false }
+
+    func replyScrolled() {
+        if reply != nil { replyLastSpoke = replyClock() }
+    }
     @Published var answerNote: String?
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
@@ -1027,6 +1032,7 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        endReply()
         forgetHeardWords()
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
@@ -1532,7 +1538,7 @@ final class AppState: ObservableObject {
                 return endReply()
             }
         }
-        if session?.speaker?.isSpeaking == true {
+        if readingReply() || session?.speaker?.isSpeaking == true {
             replyLastSpoke = now
             return
         }

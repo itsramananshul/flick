@@ -22,9 +22,11 @@ final class StripController {
     /// The Card was opened by the user (click, shortcut), not by an event.
     private var openedByUser = false
     private var previousApp: NSRunningApplication?
+    private var replyMonitors: [Any] = []
 
     init(state: AppState) {
         self.state = state
+        state.readingReply = { [weak self] in self?.presenter.hovering == true }
         state.returnStripKeyboard = { [weak self] in self?.returnKeyboard() }
         state.prepareStripKeys = { [weak self] in
             guard let self else { return false }
@@ -69,6 +71,7 @@ final class StripController {
     func place() {
         guard let p = panel, let screen = NSScreen.screens.first else { return }
         let size = StripMetrics.panelSize
+        presenter.screenSize = screen.visibleFrame.size
         if presenter.notch != .none { presenter.notch = .none }
         let top = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
         p.setFrame(NSRect(x: (screen.frame.midX - size.width / 2).rounded(), y: top - size.height,
@@ -158,6 +161,27 @@ final class StripController {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    // Observe only while a reply is visible. The original event always
+    // reaches its window, including clicks outside the strip.
+    private func watchReply(_ shown: Bool) {
+        replyMonitors.forEach(NSEvent.removeMonitor)
+        replyMonitors.removeAll()
+        guard shown else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .otherMouseDown, .rightMouseDown, .keyDown]
+        let see: (NSEvent) -> Void = { [weak self] event in
+            guard let self, self.state.reply != nil, self.model.confirm == nil else { return }
+            if event.type == .keyDown {
+                guard event.keyCode == 53 else { return }
+            } else if let panel = self.panel, event.window === panel { return }
+            self.state.endReply()
+            if !self.model.state.busy { self.collapse() }
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: see) { replyMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { see($0); return $0 }) {
+            replyMonitors.append(local)
+        }
+    }
+
     // MARK: - Events
 
     private func observe() {
@@ -201,6 +225,7 @@ final class StripController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] shown in
                 guard let self else { return }
+                self.watchReply(shown)
                 if shown { self.expand(focus: false, byUser: false) } else if !self.openedByUser { self.collapseLater(1.5) }
             }
             .store(in: &bag)

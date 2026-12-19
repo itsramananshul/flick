@@ -377,3 +377,31 @@ private final class Rig {
     #expect(requests == 1 && r.mic.starts == 2)
     r.state.stopHandsFree()
 }
+
+@MainActor @Test func aReaderCanPauseAndScrollEvenAfterTheReadingTime() {
+    let r = Rig()
+    var now: TimeInterval = 100
+    r.state.replyClock = { now }
+    r.state.showReply("A reply to read")
+    r.state.readingReply = { true }
+    now += 60
+    r.state.checkReply()
+    #expect(r.state.reply != nil)
+    r.state.readingReply = { false }
+    now += 2
+    r.state.replyScrolled()
+    now += 2
+    r.state.checkReply()
+    #expect(r.state.reply != nil)
+    now += AppState.replyLinger
+    r.state.checkReply()
+    #expect(r.state.reply == nil)
+}
+
+@Test func answerWidthAndHeightFollowTheTextAndDisplay() {
+    #expect(ReplyLayout.width("Hi!", fontSize: 13.5, screen: 1440) == 420)
+    #expect(ReplyLayout.width("First\nSecond", fontSize: 13.5, screen: 1440) == 560)
+    #expect(ReplyLayout.width(String(repeating: "text ", count: 40), fontSize: 22, screen: 520) == 496)
+    #expect(ReplyLayout.height(screen: 600, header: 30) + 30 < 600 * 0.45)
+    #expect(ReplyLayout.height(screen: 2160, header: 0) < 740)
+}
