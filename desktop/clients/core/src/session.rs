@@ -639,7 +639,7 @@ impl<T: Transport> Client<T> {
             BrainEvent::MenusQuery(q) => {
                 let mut result = self.b.ax.menus(self.binding(), &q["path"]);
                 result["query_id"] = q["query_id"].clone();
-                self.send("menus.result", &result)?;
+                self.send(ev::MENUS_RESULT, &result)?;
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).

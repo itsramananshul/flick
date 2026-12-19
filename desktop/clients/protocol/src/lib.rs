@@ -58,7 +58,6 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
-    /// `menus` and `context` capabilities, which this client does not have yet.
     pub const MENUS_QUERY: &str = "menus.query";
     pub const CONTEXT_QUERY: &str = "context.query";
     pub const VIDEO_QUERY: &str = "video.query";
@@ -518,7 +517,7 @@ impl BrainEvent {
             ev::CONFIRM_REQUEST => BrainEvent::ConfirmRequest(data(&env)?),
             ev::SAY => BrainEvent::Say(data(&env)?),
             ev::ERROR => BrainEvent::Error(data(&env)?),
-            "menus.query" => BrainEvent::MenusQuery(env.data),
+            ev::MENUS_QUERY => BrainEvent::MenusQuery(env.data),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
             ev::LIVE_TRANSCRIPT => BrainEvent::Transcript(data(&env)?),

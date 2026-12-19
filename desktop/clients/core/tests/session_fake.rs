@@ -1727,3 +1727,21 @@ fn resize_rejects_old_input_but_allows_release_and_new_frame() {
     assert_eq!(r[2]["ok"], true);
     assert_eq!(r[3]["ok"], true);
 }
+
+#[test]
+fn menu_query_keeps_its_id_and_new_commands_respect_dry_run() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    brain.say("menus.query", json!({"query_id":"q", "path":["Home"]}));
+    c.pump(T).unwrap();
+    let answer = brain.expect("menus.result");
+    assert_eq!(answer["query_id"], "q");
+    assert_eq!(answer["complete"], false);
+    let results = command(&mut brain, &mut c, json!([
+        {"cmd_id":"m","line":"menu \"Tools > Mark\"","mode":"dry-run"},
+        {"cmd_id":"p","line":"media play","mode":"dry-run"},
+        {"cmd_id":"s","line":"media stop","mode":"dry-run"}
+    ]));
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(|r| r["observed"]["via"] == "dry-run"));
+    assert!(h.posted.borrow().is_empty());
+}

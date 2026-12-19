@@ -242,8 +242,11 @@ impl WinInput {
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
             &keys::held_vks(&self.held),
         )?;
-        if let Some(t) = target {
-            front::bring(t)?;
+        // Activation can itself post Alt. Once attempted, a refusal must
+        // not be presented to the planner as proof that no input was sent.
+        let activating = target.is_some_and(|t| !front::in_front(t));
+        if let Some(t) = target && activating {
+            front::bring(t).map_err(|_| "target_changed")?;
         }
         let mut cursor = POINT::default();
         // SAFETY: plain query. Never assume an unknown cursor is at the origin.
@@ -258,7 +261,7 @@ impl WinInput {
             };
             keys::require_on_target(events, start, &on_target, front::in_front(t))
         };
-        check()?;
+        check().map_err(|e| if activating { "target_changed".to_string() } else { e })?;
         // As a hand does it: the pointer glides, a drag moves in steps, the
         // wheel turns a notch at a time; a typed line goes in checked chunks.
         let dragging = self.held.names().iter().any(|n| n.starts_with("mouse_"));
@@ -266,7 +269,7 @@ impl WinInput {
         // Recheck the original endpoints after each glide or drag pause.
         // Intermediate glide points need not be inside the destination window.
         if let Some(t) = target {
-            let mut sent = false;
+            let mut sent = activating;
             for batch in events.split_inclusive(|e| matches!(e, PlannedEvent::Sleep { .. })) {
                 if acts(batch) && check().is_err() {
                     return Err(if sent { "target_changed" } else { "off_target_window" }.into());

@@ -88,7 +88,7 @@ fn classic(menu: HMENU, path: &mut Vec<String>, enabled: bool, out: &mut Vec<Ent
         }
         let mut complete = true;
         for i in 0..count {
-            if out.len() >= 4096 {
+            if out.len() >= 2500 {
                 return false;
             }
             let mut buf = [0u16; 1024];
@@ -132,7 +132,8 @@ fn classic(menu: HMENU, path: &mut Vec<String>, enabled: bool, out: &mut Vec<Ent
 // A tab elsewhere in the window (such as a document tab) must never
 // give its name to unrelated buttons.
 fn visible_commands(e: &UiaElement, tab: Option<&str>, wanted: Option<&str>, pid: Option<u32>, out: &mut Vec<Entry>) {
-    if e.is_password || e.offscreen {
+    // A window title bar's system menu is not an application command.
+    if e.is_password || e.offscreen || e.control_type == 50037 || out.len() >= 2500 {
         return;
     }
     let name = label(&e.name);
@@ -264,7 +265,13 @@ impl WinAx {
                 (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
             })
             .collect();
-        let rows:Vec<_>=entries.iter().map(|e|json!({"path":e.path,"key":e.key,"enabled":e.enabled,"checked":e.checked,"data":e.path.iter().any(|s|personal(s,&titles))})).collect();
+        let rows: Vec<_> = entries.iter().map(|e| json!({
+            "path": e.path,
+            "key": e.key.to_lowercase(),
+            "enabled": e.enabled,
+            "checked": e.checked,
+            "data": e.path.iter().any(|s| personal(s, &titles))
+        })).collect();
         Ok(json!({"entries":rows,"complete":complete}))
     }
 }
@@ -409,10 +416,10 @@ impl WinAx {
                     p.SetValue(wanted).map_err(|_| "set_failed")?;
                     match p.CurrentValue() {
                         Ok(actual) if (actual - wanted).abs() <= 1e-8 * wanted.abs().max(1.0) => {
-                            Ok(json!({"via":"range","field_value":format!("{actual} ({min} to {max})")}))
+                            Ok(json!({"via":"ax-set","field_value":format!("{actual} ({min} to {max})")}))
                         }
                         Ok(_) => Err("set_failed".into()),
-                        Err(_) => Ok(json!({"via":"range","read_back":"not readable"})),
+                        Err(_) => Ok(json!({"via":"ax-set","read_back":"not readable"})),
                     }
                 }
             }
