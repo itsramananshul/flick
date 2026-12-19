@@ -38,6 +38,7 @@ from ..audio.utterance import (
     is_stray_word,
 )
 from ..brain import BrainConfig
+from ..brain.loop import ACTION_CLAIM
 from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
@@ -297,6 +298,7 @@ HANDS_FREE_WAIT_S = 20.0
 # One microphone mode: how long the model may take to sort an utterance said
 # over a task. Past it the words join the current task.
 DECIDE_S = 4.0
+QUICK_REPLY_S = 7.0
 # A correction this soon after a request that already ran is of that request.
 CORRECT_S = 8.0
 # Sound the computer played up to this long before an utterance began still
@@ -1136,13 +1138,16 @@ class Session:
         )
         response = ""
         try:
-            async with asyncio.timeout(DECIDE_S):
+            async with asyncio.timeout(QUICK_REPLY_S):
                 async for part in model.stream([Message("user", prompt)], max_tokens=96):
                     response += part
+        except TimeoutError:
+            log("Text-only reply timed out")
+            return False
         except Exception:
             return False
         match = re.fullmatch(r'(?:done|say) "([^"\n]{1,300})"', response.strip())
-        if not match or match[1].strip().upper() == "SCREEN":
+        if not match or match[1].strip().upper() == "SCREEN" or ACTION_CLAIM.search(match[1]):
             return False
         await self.emit("say", text=match[1])
         return True
@@ -2653,6 +2658,8 @@ class Session:
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
             if result.status in ("done", "asked"):
+                if result.reply:
+                    await self.emit("say", text=result.reply)
                 self.asked_at = time.monotonic() if result.status == "asked" else None
                 self.tasks.note(result.summary or result.status, t.id)
                 if getattr(b, "recording", None) is not None:

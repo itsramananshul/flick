@@ -62,3 +62,30 @@ def test_giving_up_asks_for_the_stronger_model():
     provider.stronger = lambda: asked.append(1) or True
     asyncio.run(brain.run("make it blue"))
     assert asked == [1]
+
+
+@pytest.mark.parametrize("reply", [
+    "I can't physically pass you the salt.",
+    "I cannot reach objects in your room.",
+    "The capital of Peru is Lima.",
+])
+@pytest.mark.parametrize("with_say", [True, False])
+def test_answer_without_action_needs_no_second_model(reply, with_say):
+    words = "What is the capital of Peru?" if "Lima" in reply else "Pass me the salt."
+    lines = (f'say "{reply}"\n' if with_say else "") + f'done "{reply}"\n'
+    brain, provider = live([lines])
+    brain.cfg.verify_done = True
+    brain._stronger = lambda: pytest.fail("no retry for an answer")
+    result = asyncio.run(brain.run(words))
+    assert (result.status, result.summary) == ("done", reply)
+    assert len(provider.calls) == 1
+    assert brain.said + ([result.reply] if result.reply else []) == [reply]
+
+
+@pytest.mark.parametrize("claim", ["Opened Mail.", "I sent it.", "The file was deleted.", "I can’t check, but I saved it."])
+def test_claim_without_action_still_requires_verification(claim):
+    from test_brain import make
+    brain, *_ = make(f'say "{claim}"\ndone "{claim}"\n', dry_run=False, max_turns=1,
+                     decider=FakeDecider({"risk": 0, "step_done": 0.1}))
+    result = asyncio.run(brain.run("Did you handle this?"))
+    assert result.status == "unverified" and not result.reply

@@ -79,7 +79,9 @@ def test_giving_up_aloud_is_tried_another_way_first():
     assert (result.status, brain.said) == ("unverified", ["I couldn't make it red."])
     assert "One way that failed is not the end" in provider.calls[2]["messages"][1].content
     brain, provider = live([no])
-    assert asyncio.run(brain.run("make it red")).status == "unverified"
+    # No action was attempted. The refusal itself was already spoken.
+    result = asyncio.run(brain.run("make it red"))
+    assert (result.status, result.reply, brain.said) == ("done", "", ["I couldn't make it red."])
     assert len(provider.calls) == 1
 
 

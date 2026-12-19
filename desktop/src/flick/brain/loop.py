@@ -380,6 +380,17 @@ GAVE_UP = re.compile(
     r"|(?:is|are)(?:n't|n’t| not) (?:available|supported)|there(?:'s|’s| is) no (?:way|option|control) to)\b",
     re.I,
 )
+# A spoken answer cannot stand in for evidence that the computer changed.
+ACTION_CLAIM = re.compile(
+    r"\b(?:opened|sent|deleted|closed|quit|signed out|paid|bought|posted|submitted|saved|"
+    r"changed|moved|clicked|pressed|selected|typed|entered|created|removed|updated|installed|"
+    r"switched|added|played|started|finished|completed|applied|renamed|copied|pasted|"
+    r"purchased|logged out|wrote|drew|turned|made|hid|replaced|uploaded|downloaded|"
+    r"forwarded|launched|replied|scheduled|booked|increased|decreased|reset|cleared|"
+    r"(?:is|are|it's|it’s) (?:now )?(?:open|playing|running|ready)|all set|done)\b", re.I,
+)
+
+
 # The operating system's own settings app, by the names it opens under: what
 # is changed there changes the whole computer, not the app the user is in.
 SYSTEM_SETTINGS = {
@@ -684,6 +695,7 @@ class RunResult:
     # call itself failed (bad key, rate limit, network, a reply that could not
     # be read); "" for any other failure.
     failed_model: str = ""
+    reply: str = ""  # a direct answer that has not already gone out as a say line
 
 
 class Printer:
@@ -2967,6 +2979,24 @@ class Brain:
         # The dispatcher may have stopped after the provider's last chunk.
         return n_cmds, stopped or self.killswitch.stopped
 
+    def _answer_only(self, summary: str) -> bool:
+        """A reply needs no screen verification. Never excuse an attempted action or a claim about one."""
+        if (self.cfg.dry_run or self.cfg.guide or self._tried or self._acting_turns or self._gave_up
+                or self._read_pending or self._resume_unseen or self._turn_rejected or self._refused_turn
+                or self._turn_verbs - {"say", "done", "note"}):
+            return False
+        spoken = self._claim or (self.said[-1] if "say" in self._turn_verbs and self.said else "")
+        words = spoken if spoken and summary.lower() == "done" else f"{spoken} {summary}"
+        if ACTION_CLAIM.search(words) or UNCONFIRMED.match(summary) or PLAYING_CLAIM.search(words):
+            return False
+        if GAVE_UP.search(words):
+            return True
+        if ACTION_REQUEST.search(self.task) or numbers(words) - numbers(self.task):
+            return False
+        return bool(spoken or self.task.rstrip().endswith("?") or re.match(
+            r"^(?:what|who|where|when|why|how|which|explain|tell me)\b", self.task, re.I
+        ))
+
     def _failure(self, text: str) -> bool:
         """An explanation of a failed action, as opposed to a question or an answer about capabilities."""
         if self.cfg.guide or text.rstrip().endswith("?"):
@@ -3968,6 +3998,9 @@ class Brain:
                 # turn would only ask again on the same screen; the user
                 # answers with a new request.
                 if self._failure(self.said[-1]):
+                    if self._answer_only(self.said[-1]):
+                        result.status, result.summary = "done", self.said[-1]
+                        break
                     result.status = "unverified"
                     result.summary = result.error = self.said[-1]
                     break
@@ -4022,6 +4055,11 @@ class Brain:
                         continue
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
+                    break
+                if self._answer_only(summary):
+                    result.status, result.summary = "done", self._claim or summary
+                    if "say" not in self._turn_verbs:
+                        result.reply = result.summary
                     break
                 unsure = UNCONFIRMED.match(summary)
                 if (unsure and self._looks and not self._gave_up and turn < self.cfg.max_turns) or self._gives_up(

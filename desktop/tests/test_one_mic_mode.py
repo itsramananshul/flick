@@ -1429,3 +1429,19 @@ def test_answer_without_screen_or_fall_back_to_planning(monkeypatch, response, a
             await session.close()
 
     asyncio.run(asyncio.wait_for(run(), 3))
+
+
+def test_text_reply_timeout_is_separate_and_logs_no_transcript(monkeypatch):
+    async def run():
+        session, _, _ = talking(monkeypatch)
+        session.decider_model = Decider("SCREEN", delay=1)
+        assert session_module.QUICK_REPLY_S == 7 and session_module.DECIDE_S == 4
+        monkeypatch.setattr(session_module, "QUICK_REPLY_S", 0.01)
+        messages = []
+        monkeypatch.setattr(session_module, "log", messages.append)
+        try:
+            assert not await session.quick_reply("Pass me a private note.")
+            assert len(messages) == 1 and "timed out" in messages[0] and "private" not in messages[0]
+        finally:
+            await session.close()
+    asyncio.run(run())

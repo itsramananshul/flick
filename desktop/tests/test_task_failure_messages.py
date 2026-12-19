@@ -12,7 +12,7 @@ from flick.config import Config
 from flick.server.session import Session, failure_message
 
 
-def finish(result=None, raises=None, monkeypatch=None):
+def finish(result=None, raises=None, monkeypatch=None, replies=None):
     async def run():
         session = Session(Config())
         session.emit = AsyncMock()
@@ -26,6 +26,8 @@ def finish(result=None, raises=None, monkeypatch=None):
 
         try:
             await session.plan(SimpleNamespace(run=fake_run, cfg=SimpleNamespace(guide=False), said=[], worked_on=lambda: "", learn=lambda _: None), task)
+            if replies is not None:
+                replies.extend(c.kwargs["text"] for c in session.emit.await_args_list if c.args == ("say",))
             errors = [c.kwargs for c in session.emit.await_args_list if c.args == ("error",)]
             return errors, session.tasks.notes(task.id), session.describe(session.tasks.get(task.id))["state"]
         finally:
@@ -140,3 +142,12 @@ def test_timeout_is_logged(capsys):
     errors, notes, _ = finish(raises=TimeoutError())
     assert errors == [{"code": "timeout", "message": "Task exceeded its time limit"}]
     assert "timeout: Task exceeded its time limit" in capsys.readouterr().err
+
+
+def test_only_an_unspoken_answer_goes_to_the_strip():
+    text = "I can't physically pass you the salt."
+    for pending in (text, ""):
+        replies = []
+        errors, _, _ = finish(RunResult("done", summary=text, reply=pending), replies=replies)
+        assert errors == []
+        assert replies == ([text] if pending else [])
