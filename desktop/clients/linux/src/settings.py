@@ -331,7 +331,11 @@ class Preferences(Gtk.Window):
         self.always = Gtk.CheckButton(label="Always listen on this computer")
         self.always.set_active(prefs.get("always", False))
         self.voice_note = label("Parakeet v3 runs on this computer. Download once (670 MB).", "hint")
-        pack(self.voice, self.mic, self.always, self.voice_note, action("Download speech model", self.install))
+        pack(self.voice, self.mic, self.always,
+             label("While the microphone is on, Flick treats everything said nearby as a request "
+                   "and sends the text to the AI service you chose. Turn the microphone off when you talk to others.",
+                   width=62),
+             self.voice_note, action("Download speech model", self.install))
         if not initial:
             pack(self.add_page("Shortcuts"), label("Use the microphone button on Wayland" if wayland else "Ctrl+Alt+Space    Turn the microphone on or off"),
                  label("Ctrl+D    Microphone while typing"), label("Portal stop shortcut · requested Ctrl+Alt+." if wayland else "Esc twice    Stop everything"),
@@ -518,7 +522,7 @@ class Preferences(Gtk.Window):
             self.voice_note.set_text("No PulseAudio or PipeWire Pulse server. Check your sound settings.")
             return
         if speech_ready():
-            self.voice_note.set_text("Parakeet v3 is installed. Say “Flick” before commands while other audio plays.")
+            self.voice_note.set_text("Parakeet v3 is installed and runs on this computer.")
 
     def install(self):
         self.voice_note.set_text("Preparing the download…")
