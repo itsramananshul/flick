@@ -78,3 +78,80 @@ def test_clarification_waits_for_user(monkeypatch):
     asyncio.run(s.resolve_speech("click Prynt", ("click Print", "click Pront"), None))
     assert events[-1]["type"] == "say"
     assert events[-1]["data"]["text"] == "Did you mean click Print or click Pront?"
+
+
+@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
+def test_repaired_close_still_reaches_auto_confirmation(monkeypatch, platform):
+    from brain_host import as_brain_host
+    from flick.commands import parse_line
+    from flick.decide.fake import FakeDecider
+    from flick.safety.gate import SafetyGate
+
+    as_brain_host(monkeypatch, platform)
+    s, _ = make_session(monkeypatch, [])
+    text = s.as_request("close this tap")
+    intent = instant.match(text, platform=platform, browser=True)
+    line, = instant.plan(intent, 400, 300)
+    gate = SafetyGate(FakeDecider({"risk": 0}), platform=platform)
+    assert asyncio.run(gate.check(parse_line(line))).action == "confirm"
+    s.confirmations = False
+    assert instant.match(s.as_request("close this tap"), platform=platform, browser=True) is None
+
+
+def test_decision_uses_the_current_screen_and_recent_requests(monkeypatch):
+    from test_server import frame
+
+    s, _ = make_session(monkeypatch, [])
+    s.media(frame())
+    s.state["frontmost_app"] = "Document viewer"
+    s._history.append((s.clock.now(), s.mode, "show the diagrams", "shown", True, ""))
+    observations = []
+    held = []
+
+    class Model:
+        supports_images = True
+
+        async def stream(self, messages, *, images, max_tokens):
+            observations.append((messages[0].content, images))
+            yield "scroll up"
+
+    s.decider_model = Model()
+    s.hold = lambda text, ended: held.append(text)
+    asyncio.run(s.heard("scroll uhpm"))
+    (prompt, images), = observations
+    assert "Document viewer" in prompt and "show the diagrams" in prompt and "scroll uhpm" in prompt
+    assert images == [s.ring.newest()] and held == ["scroll up"]
+
+
+def test_strip_shows_repair_and_correction_replaces_the_name(monkeypatch):
+    import time
+
+    s, events = make_session(monkeypatch, [])
+    s.capabilities.update({"talk.continuous", "talk.transcript"})
+    held = []
+    s.hold = lambda text, ended: held.append(text)
+    asyncio.run(s.heard("u open safari"))
+    assert held == ["open Safari"] and events[-1]["data"]["text"] == held[0]
+    s.last_said = (held[0], time.monotonic())
+    asyncio.run(s.heard("no, Chrome"))
+    assert held[-1] == "open Chrome"
+
+
+def test_control_choices_are_current_and_wait_for_an_answer(monkeypatch):
+    from test_gate_bypasses import el
+    from test_server import frame
+
+    s, events = make_session(monkeypatch, [])
+    s.capture_mode = "screen"
+    s.media(frame())
+    controls = [el(1, "AXButton", "Print"), el(2, "AXButton", "Pront", 30, 30)]
+    s.elements.receive(dict(table="two", frame_seq=17, frame=[128, 96], elements=controls))
+    held = []
+    s.hold = lambda text, ended: held.append(text)
+    asyncio.run(s.heard("click Prynt"))
+    assert not held and events[-1]["type"] == "say"
+    asyncio.run(s.heard("Print"))
+    assert held == ["click Print"]
+    assert s.element_intent(held[0]).text == 'press #1 "Print"'
+    s.elements.receive(dict(table="one", frame_seq=18, frame=[128, 96], elements=controls[:1]))
+    assert s.as_request("click Prynt") == "click Print"
