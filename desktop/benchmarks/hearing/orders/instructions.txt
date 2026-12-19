@@ -1,0 +1,35 @@
+Bold the selected words|Italicize this heading
+Align these objects on the left|Center the title above the chart
+Indent the last line|Underline each occurrence of September
+Replace the highlighted text with River|Correct the spelling in the third sentence
+Summarise the article in three bullets|Explain this error in simple terms
+Translate the selected sentence into German|Shorten this draft to one paragraph
+Make the chart wider|Convert this PDF to plain text
+Sort the rows by date|Freeze the first column
+Calculate the total of column C|Multiply the selected cells by 3
+Filter the list to show overdue items|Group these entries by author
+Merge the two selected cells|Split this column at the comma
+Autofill the rest of this form|Fill in my address on this form
+Choose the second radio button|Tick the last checkbox
+Set the dial to 65|You increase this slider by ten percent
+You reduce the counter by five|You raise the volume to fifty
+Decrease the value by 2|Increment this number three times
+Enable the dark theme|Disable the microphone for this app
+Restore the default font size|Reset this timer to zero
+Drag the circle onto the square|Move the green block two spaces right
+Rotate this picture by ninety degrees|Crop the image to a square
+Brighten the selected photo|Blur the background in this picture
+Export this drawing as a PNG|Duplicate the active layer
+Draw a blue triangle in the middle|Connect the two nodes with a line
+Resize this window to half the screen|Tile the windows side by side
+Pin the current tab|Bookmark the visible article
+Navigate back to the home page|Refresh the dashboard
+Rewind the clip ten seconds|Skip to the next track
+Shuffle these songs|Loop the selected section
+Extract this archive here|Rename the folder to Archive
+Compress the selected files|Attach that document to the draft
+Schedule a meeting for Tuesday at four|Remind me to call Lee at noon
+Fix the failing test in this file|Run this script in the terminal
+Solve the equation on screen|Complete this crossword
+You change the text size to fourteen|An you move this panel down
+Generate a chart from this table|Compare these documents and list the differences
