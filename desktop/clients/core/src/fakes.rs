@@ -16,6 +16,7 @@ pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
 pub const FIXTURE_SIZE: [u32; 2] = [1280, 800];
 
 pub struct FakeCapture {
+    pub size: Rc<RefCell<[u32; 2]>>,
     pub display: DisplayInfo,
     pub windows: Vec<WindowInfo>,
     /// The owner the next frames report (Private mode). None = full screen.
@@ -28,6 +29,7 @@ pub struct FakeCapture {
 impl FakeCapture {
     pub fn new() -> Self {
         FakeCapture {
+            size: Rc::new(RefCell::new(FIXTURE_SIZE)),
             display: DisplayInfo {
                 id: 1,
                 width_pt: 1280.0,
@@ -77,8 +79,8 @@ impl Capture for FakeCapture {
         let owner = if plan.keep.is_some() { self.owner } else { None };
         Ok(Frame {
             jpeg: FIXTURE_JPEG.to_vec(),
-            width: FIXTURE_SIZE[0],
-            height: FIXTURE_SIZE[1],
+            width: self.size.borrow()[0],
+            height: self.size.borrow()[1],
             owner,
         })
     }
@@ -102,9 +104,14 @@ pub struct FakeAccessibility {
     pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
     /// The page keeps the keyboard after ctrl+l.
     pub address_missed: Rc<RefCell<bool>>,
+    pub focus: Rc<RefCell<Option<crate::protocol::AxFocus>>>,
 }
 
 impl Accessibility for FakeAccessibility {
+    fn focus(&self, _target: TargetBinding) -> Option<crate::protocol::AxFocus> {
+        self.focus.borrow().clone()
+    }
+
     fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().clone())
@@ -280,6 +287,7 @@ impl Launcher for FakeLauncher {
 }
 
 pub struct FakeHandles {
+    pub size: Rc<RefCell<[u32; 2]>>,
     pub grabs: Rc<RefCell<u32>>,
     pub picture_held: Rc<RefCell<Option<&'static str>>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
@@ -292,6 +300,7 @@ pub struct FakeHandles {
     pub at: Rc<RefCell<Option<AxElement>>>,
     pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
     pub address_missed: Rc<RefCell<bool>>,
+    pub focus: Rc<RefCell<Option<crate::protocol::AxFocus>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -323,6 +332,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let launcher = FakeLauncher::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
+        size: capture.size.clone(),
         picture_held: capture.held.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
@@ -334,6 +344,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         at: ax.at.clone(),
         asked_at: ax.asked_at.clone(),
         address_missed: ax.address_missed.clone(),
+        focus: ax.focus.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

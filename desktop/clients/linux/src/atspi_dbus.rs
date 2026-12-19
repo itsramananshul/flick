@@ -29,9 +29,11 @@ fn e<E: std::fmt::Display>(err: E) -> String {
     format!("at-spi: {err}")
 }
 
+#[derive(Clone)]
 pub struct DbusSource {
+    pub focused_object: Option<ObjRef>,
     conn: Connection,
-    pub focus: Option<flick_client_core::protocol::brain::AxFocus>,
+    pub focus: Option<flick_client_core::protocol::AxFocus>,
     pub front: Option<crate::TargetBinding>,
     editor: Option<(crate::TargetBinding, bool)>,
 }
@@ -71,6 +73,7 @@ impl DbusSource {
         Ok(DbusSource {
             conn,
             focus: None,
+            focused_object: None,
             front: None,
             editor: None,
         })
@@ -243,6 +246,7 @@ impl DbusSource {
     pub fn passwords(&mut self, target: Option<crate::TargetBinding>) -> Result<Vec<[i32; 4]>, String> {
         use crate::atspi::{ROLE_PASSWORD_TEXT, has_state, state};
         self.focus = None;
+        self.focused_object = None;
         let mut multiple = false;
         let mut stack = Vec::new();
         for app in self.apps()? {
@@ -311,10 +315,11 @@ impl DbusSource {
                             kind,
                             "field" | "document" | "button" | "checkbox" | "combobox" | "radio" | "menuitem"
                         ) {
-                            self.focus = Some(flick_client_core::protocol::brain::AxFocus {
+                            self.focused_object = Some(o.clone());
+                            self.focus = Some(flick_client_core::protocol::AxFocus {
                                 role: kind.into(),
                                 title: title.chars().take(160).collect(),
-                                context: None,
+                                context: dialog.then(|| "dialog".into()),
                                 after_cmd: None,
                             });
                         }

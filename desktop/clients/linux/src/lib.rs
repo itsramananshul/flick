@@ -311,7 +311,7 @@ mod linux {
     }
 
     /// Full screen: no target, so no app's tree is ever read.
-    struct NoAccessibility;
+    pub(crate) struct NoAccessibility;
 
     impl Accessibility for NoAccessibility {
         fn tree(&mut self, _t: TargetBinding, _r: [f64; 4], _f: [u32; 2]) -> Result<Vec<AxNode>, String> {

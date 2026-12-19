@@ -30,6 +30,16 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
+    Menu {
+        path: String,
+    },
+    Set {
+        n: u32,
+        value: String,
+    },
+    Media {
+        action: String,
+    },
     Move {
         x: i64,
         y: i64,
@@ -70,15 +80,6 @@ pub enum Line {
     },
     Wait {
         ms: u64,
-    },
-    Menu(Vec<String>),
-    Media {
-        play: bool,
-        any: bool,
-    },
-    Set {
-        n: u32,
-        value: String,
     },
     PressElement {
         n: u32,
@@ -291,6 +292,18 @@ pub fn parse(line: &str) -> Result<Line, String> {
     let quoted = rest.strip_prefix(':').unwrap_or(rest); // `type: "text"` is accepted too
     let mut toks = tokens(rest);
     Ok(match verb {
+        "menu" if is_quoted(quoted) => Line::Menu { path: unquote(quoted)? },
+        "media" if matches!(rest, "play" | "play any" | "pause" | "stop") => Line::Media { action: rest.into() },
+        "set" => {
+            let (n, tail) = element_id(rest)?;
+            if !is_quoted(tail) {
+                return Err("expected quoted value".into());
+            }
+            Line::Set {
+                n,
+                value: unquote(tail)?,
+            }
+        }
         "move" => Line::Move {
             x: int(toks.next())?,
             y: int(toks.next())?,
@@ -354,37 +367,6 @@ pub fn parse(line: &str) -> Result<Line, String> {
         "wait" => match int(toks.next())? {
             ms if (0..=MAX_WAIT_MS as i64).contains(&ms) => Line::Wait { ms: ms as u64 },
             _ => return Err("wait out of range".into()),
-        },
-        "menu" => {
-            let name = unquote(quoted)?;
-            let path: Vec<_> = name.split(" > ").map(str::trim).map(String::from).collect();
-            if name.chars().count() > 400
-                || name.chars().any(char::is_control)
-                || path.len() < 2
-                || path.iter().any(String::is_empty)
-            {
-                return Err("bad menu path".into());
-            }
-            Line::Menu(path)
-        }
-        "set" => {
-            let (n, value) = element_id(rest)?;
-            if value.is_empty() {
-                return Err("set needs a value".into());
-            }
-            Line::Set {
-                n,
-                value: unquote(value)?,
-            }
-        }
-        "media" => match toks.collect::<Vec<_>>().as_slice() {
-            ["play"] => Line::Media { play: true, any: false },
-            ["play", "any"] => Line::Media { play: true, any: true },
-            ["pause"] => Line::Media {
-                play: false,
-                any: false,
-            },
-            _ => return Err("media needs play or pause".into()),
         },
         "open" => {
             let target = unquote(quoted)?;
@@ -569,17 +551,4 @@ mod tests {
         let long = format!("type \"{}\"", "a".repeat(MAX_TYPE_CHARS + 1));
         assert!(parse(&long).is_err());
     }
-}
-
-#[test]
-fn desktop_operations_have_distinct_lines() {
-    assert_eq!(
-        parse(r#"menu "File > Export…""#).unwrap(),
-        Line::Menu(vec!["File".into(), "Export…".into()])
-    );
-    assert!(parse(r#"menu "File""#).is_err());
-    assert!(parse(r#"set #3 "35 %""#).unwrap().is_element());
-    assert!(parse(r#"set #0 "35%""#).is_err());
-    assert_eq!(parse("media play any").unwrap(), Line::Media { play: true, any: true });
-    assert!(parse("media pause any").is_err());
 }

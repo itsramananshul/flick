@@ -156,6 +156,7 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    resized_at: u32,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
@@ -203,8 +204,8 @@ pub struct Client<T: Transport> {
     pub sound_playing: Option<bool>,
     /// Report the state again after this long, also when it is the same.
     pub state_every: Option<Duration>,
-    focus: Option<crate::protocol::brain::AxFocus>,
     state_sent: Instant,
+    last_ran: Option<String>,
     front: Option<TargetBinding>,
     /// An app `open` started, until it is seen in front: its name, whether
     /// it was open already, and when.
@@ -231,6 +232,7 @@ impl<T: Transport> Client<T> {
             session: None,
             seq: 0,
             frames: VecDeque::new(),
+            resized_at: 0,
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -256,8 +258,8 @@ impl<T: Transport> Client<T> {
             hold: None,
             sound_playing: None,
             state_every: None,
-            focus: None,
             state_sent: Instant::now(),
+            last_ran: None,
             front: None,
             opening: None,
             opened: None,
@@ -282,22 +284,13 @@ impl<T: Transport> Client<T> {
         self.t.send_text(text)
     }
 
-    fn binding(&self) -> Option<TargetBinding> {
-        self.cfg.scope.binding()
-    }
-
-    fn native_controls(&self) -> bool {
-        self.cfg.mode == Mode::Drive
-            && self.screen_tables
-            && self.binding().is_none()
-            && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
-            && self.b.ax.native_controls()
-    }
-
-    /// Do not reuse another application's table after a foreground change.
     pub fn invalidate_screen_table(&mut self) {
         self.last_table = None;
         self.tables.clear();
+    }
+
+    fn binding(&self) -> Option<TargetBinding> {
+        self.cfg.scope.binding()
     }
 
     /// Send `session.create` and wait for `session.created`.
@@ -311,19 +304,17 @@ impl<T: Transport> Client<T> {
             CaptureScope::FullScreen { .. } => None,
         };
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
-        if target_app.is_some() || self.native_controls() {
-            capabilities.push(CAPABILITIES[1].to_string());
+        if target_app.is_some() {
+            capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
-        capabilities.push(CAPABILITIES[2].to_string()); // ax.hit: the element under a click
-        if self.native_controls() {
-            capabilities.extend(["menus", "set"].map(String::from));
-        }
+        capabilities.extend(self.b.ax.capabilities().iter().map(|s| s.to_string()));
         if self.cfg.mode == Mode::Drive
             && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
             && self.b.launcher.supports_media()
         {
             capabilities.push("media".into());
         }
+        capabilities.push(CAPABILITIES[2].to_string()); // ax.hit: the element under a click
         if self.cfg.talk {
             capabilities.extend(TALK_CAPABILITIES.map(String::from));
         }
@@ -456,11 +447,7 @@ impl<T: Transport> Client<T> {
             }
             (Err(e), None) => return Err(e),
         };
-        if self
-            .hold
-            .take()
-            .is_some_and(|(_, since)| captured - since >= HOLD_REPORTED)
-        {
+        if self.hold.take().is_some_and(|(_, since)| captured - since >= HOLD_REPORTED) {
             self.log.push("frames flow again".into());
         }
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
@@ -468,10 +455,6 @@ impl<T: Transport> Client<T> {
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
             return Ok(false);
         }
-        self.focus = self.b.capture.focus().map(|mut focus| {
-            focus.after_cmd = self.results.last().map(|r| r.cmd_id.clone());
-            focus
-        });
         self.seq += 1;
         let seq = self.seq;
         let size = [frame.width, frame.height];
@@ -493,6 +476,9 @@ impl<T: Transport> Client<T> {
             captured: Some(captured),
         };
         self.send(ev::FRAME_META, &meta)?;
+        if self.frames.back().is_some_and(|(_, m)| m.frame != size) {
+            self.resized_at = seq;
+        }
         self.frames.push_back((
             seq,
             Mapping {
@@ -577,7 +563,9 @@ impl<T: Transport> Client<T> {
         seq: u32,
         size: [u32; 2],
     ) -> Result<(), String> {
-        if self.last_table.as_ref() == Some(&(elements.clone(), size)) && !self.tables.is_empty() {
+        let details: Vec<_> = elements.iter().map(|e| self.b.ax.describe(e)).collect();
+        if details.iter().all(Option::is_none)
+            && self.last_table.as_ref() == Some(&(elements.clone(), size)) && !self.tables.is_empty() {
             return self.send_unchanged(seq, size);
         }
         self.table_serial += 1;
@@ -587,17 +575,21 @@ impl<T: Transport> Client<T> {
             self.tables.pop_front();
         }
         self.last_table = Some((elements.clone(), size));
-        self.send(
-            ev::AX_ELEMENTS,
-            &AxElements {
-                table,
-                frame_seq: seq,
-                frame: size,
-                elements: Some(elements),
-                truncated: truncated.then_some(true),
-                unchanged: None,
-            },
-        )
+        let mut data = serde_json::to_value(AxElements {
+            table,
+            frame_seq: seq,
+            frame: size,
+            elements: Some(elements),
+            truncated: truncated.then_some(true),
+            unchanged: None,
+        })
+        .map_err(|e| e.to_string())?;
+        for (index, detail) in details.into_iter().enumerate() {
+            if let Some(Value::Object(fields)) = detail {
+                data["elements"][index].as_object_mut().unwrap().extend(fields);
+            }
+        }
+        self.send(ev::AX_ELEMENTS, &data)
     }
 
     /// Receive and handle at most one message, and carry on after a `wait`
@@ -613,11 +605,6 @@ impl<T: Transport> Client<T> {
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
-        // The strip also consumes pump's return value. A late question
-        // must never appear there after the user has taken over.
-        if self.taken_over && matches!(event, BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_)) {
-            return Ok(None);
-        }
         self.handle(&event)?;
         Ok(Some(event))
     }
@@ -639,6 +626,8 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::Say(s) => self.said.push(s.text.clone()),
             BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
+            // Sent before the brain heard that the user took over.
+            BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_) if self.taken_over => {}
             BrainEvent::Commands(c) => {
                 self.queue.extend(c.cmds.iter().cloned());
                 self.run_queue()?;
@@ -661,12 +650,9 @@ impl<T: Transport> Client<T> {
                 )?;
             }
             BrainEvent::MenusQuery(q) => {
-                let entries = if self.native_controls() {
-                    self.front.map(|f| self.b.ax.menus(f)).unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                self.send(ev::MENUS_RESULT, &json!({"query_id":q.query_id,"entries":entries}))?;
+                let mut result = self.b.ax.menus(self.binding(), &q["path"]);
+                result["query_id"] = q["query_id"].clone();
+                self.send(ev::MENUS_RESULT, &result)?;
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
@@ -728,6 +714,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.last_ran = Some(c.cmd_id.clone());
             self.commanded = Some(Instant::now());
             self.finished.push(result);
             self.queue.pop_front();
@@ -834,24 +821,28 @@ impl<T: Transport> Client<T> {
         }
         let target = self.binding();
         safety::check_mode(self.cfg.mode, c.mode, target.is_some())?;
-        match &line {
-            Line::Menu(path) if self.native_controls() => {
-                self.b.ax.menu(self.front.ok_or("menu_not_found")?, path)?;
-                return Ok(json!({"via":"ax-menu"}));
+        if !matches!(line, Line::Release { .. } | Line::Open { .. })
+            && c.frame_seq.or(c.seq).is_some_and(|seq| seq < self.resized_at)
+        {
+            return Err("no_frame_mapping".into());
+        }
+        if matches!(line, Line::Menu { .. } | Line::Media { .. }) {
+            if self.cfg.mode == Mode::DryRun {
+                return Ok(json!({"via":"dry-run"}));
             }
-            Line::Set { .. } if self.native_controls() => return self.run_screen_element(c, &line),
-            Line::Media { play, any }
-                if self.cfg.mode == Mode::Drive
-                    && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
-                    && self.b.launcher.supports_media() =>
+            if self.cfg.mode != Mode::Drive {
+                return Err("bad_command".into());
+            }
+            if let Line::Media { action } = &line
+                && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+                && self.b.launcher.supports_media()
             {
-                self.b.launcher.media(self.front, *play, *any)?;
+                self.b
+                    .launcher
+                    .media(self.front, action.starts_with("play"), action == "play any")?;
                 return Ok(json!({"via":"media"}));
             }
-            Line::Menu(_) | Line::Set { .. } | Line::Media { .. } => {
-                return Err("bad_command: unavailable in this mode".into());
-            }
-            _ => {}
+            return self.b.ax.command(target, &line, None);
         }
         if line.is_element() {
             return self.run_element(c, &line);
@@ -866,6 +857,12 @@ impl<T: Transport> Client<T> {
         }
         if let Line::Open { target } = &line {
             return self.open(target);
+        }
+        if let Some(title) = &c.typed_focus
+            && !matches!(line, Line::Release { .. })
+            && !self.b.ax.still_typing(title)
+        {
+            return Err("stale_target".into());
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let named = self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m);
@@ -888,7 +885,9 @@ impl<T: Transport> Client<T> {
         }
         match self.b.input.post(&events, self.cfg.mode, target) {
             Ok(via) => {
-                if matches!(&line, Line::Press { keys } if is_address_chord(keys)) && !self.b.ax.address_field_ready() {
+                if matches!(&line, Line::Press { keys } if is_address_chord(keys))
+                    && !self.b.ax.address_field_ready()
+                {
                     // Refused, so a `type` and Return after it never reach the page.
                     return Err(ADDRESS_BAR_MISSED.into());
                 }
@@ -1046,12 +1045,8 @@ impl<T: Transport> Client<T> {
         if current.enabled == Some(false) && !matches!(line, Line::FocusElement { .. }) {
             return Err("element_disabled".into());
         }
-        if let Line::Set { value, .. } = line {
-            let actual = self
-                .b
-                .ax
-                .set_value(self.front.ok_or("stale_target")?, &current, value)?;
-            return Ok(json!({"via":"ax-set","field_value":actual}));
+        if matches!(line, Line::Set { .. }) {
+            return self.set_range(line, &current);
         }
         let bad = |e| format!("bad_command: {e}");
         let (x, y) = (current.x + current.w / 2, current.y + current.h / 2);
@@ -1090,6 +1085,9 @@ impl<T: Transport> Client<T> {
         match posted {
             Ok(via) => {
                 let mut observed = json!({ "via": via, "element": read_back });
+                if matches!(line, Line::TypeElement { .. }) {
+                    self.b.ax.typed_on_screen(&current);
+                }
                 // As for a bound `type`: what the field holds now, not an older frame.
                 if let Line::TypeElement { text, .. } = line
                     && let Some(value) = self.b.ax.read_back_focused(text)
@@ -1108,13 +1106,23 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    fn set_range(&mut self, line: &Line, element: &AxElement) -> Result<Value, String> {
+        match self.cfg.mode {
+            Mode::DryRun => Ok(json!({"via":"dry-run"})),
+            Mode::Drive => self.b.ax.command(self.binding(), line, Some(element)),
+            _ => Err("bad_command".into()),
+        }
+    }
+
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
         let Some(target) = self.binding() else {
             return self.run_screen_element(c, line);
         };
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
-            Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
+            Line::Set { n, .. } | Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => {
+                *n
+            }
             _ => unreachable!(),
         };
         if n != r.n {
@@ -1145,6 +1153,9 @@ impl<T: Transport> Client<T> {
                 && (e.h - el.h).abs() <= 1
         };
         let current = now.into_iter().find(same).ok_or("stale_target")?;
+        if matches!(line, Line::Set { .. }) {
+            return self.set_range(line, &current);
+        }
         let action = match line {
             Line::PressElement { .. } => AxAction::Press,
             Line::FocusElement { .. } => AxAction::Focus,
@@ -1242,8 +1253,10 @@ impl<T: Transport> Client<T> {
     /// opened by: the Start menu's "Outlook (classic)" calls itself
     /// "Microsoft Outlook", and the brain compares the two.
     pub fn report_front(&mut self, front: Option<FrontApp>, pointer: Point) -> Result<(), String> {
+        let mut refresh = false;
         if let (Some((name, already, at)), Some(f)) = (&self.opening, &front) {
             if *already || Some(f.binding) != self.front {
+                refresh = true;
                 self.opened = Some((f.binding, name.clone()));
                 self.opening = None;
             } else if at.elapsed() > OPENED_FRONT_WAIT {
@@ -1263,16 +1276,18 @@ impl<T: Transport> Client<T> {
             privacy::frontmost_for_wire(front.as_ref(), &self.cfg.scope),
             self.b.input.held(),
             self.sound_playing,
-            self.frames_held()
-                .filter(|(_, s)| *s >= HOLD_REPORTED)
-                .map(|(why, _)| why),
+            self.frames_held().filter(|(_, s)| *s >= HOLD_REPORTED).map(|(why, _)| why),
         );
         let due = self.state_every.is_some_and(|every| self.state_sent.elapsed() >= every);
-        if self.reported.as_ref() == Some(&now) && !due {
+        if !refresh && self.reported.as_ref() == Some(&now) && !due {
             return Ok(());
         }
         self.send_state(now.1.clone(), pointer, front.as_ref())?;
         self.reported = Some(now);
+        if refresh {
+            self.last_table = None;
+            self.capture_once()?;
+        }
         Ok(())
     }
 
@@ -1280,8 +1295,17 @@ impl<T: Transport> Client<T> {
     /// front; what of it is sent is `privacy::frontmost_for_wire`'s choice.
     pub fn send_state(&mut self, held: Vec<String>, pointer: Point, front: Option<&FrontApp>) -> Result<(), String> {
         let hold = self.hold.filter(|(_, since)| self.now() - since >= HOLD_REPORTED);
+        let ax_focus = front
+            .filter(|f| {
+                self.hold.is_none() && self.binding().map_or(self.screen_tables, |t| t == f.binding)
+            })
+            .and_then(|f| self.b.ax.focus(f.binding))
+            .map(|mut focus| {
+                focus.after_cmd = self.last_ran.clone();
+                focus
+            });
         let state = ClientState {
-            ax_focus: self.focus.clone(),
+            ax_focus,
             held,
             frontmost_app: privacy::frontmost_for_wire(front, &self.cfg.scope),
             pointer,

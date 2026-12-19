@@ -526,7 +526,7 @@ impl Plan {
             }
             sound.listen(ear.wanted());
             c.sound_playing = sound.playing();
-            c.state_every = ear.wanted().then_some(STATE_EVERY);
+            c.state_every = Some(STATE_EVERY);
             c.report_front(front.now(), pointer_now())?;
             // The user: typed text, the microphone, answers, stop.
             for cmd in cmds.try_iter() {

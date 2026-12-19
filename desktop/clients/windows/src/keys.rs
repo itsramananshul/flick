@@ -384,6 +384,14 @@ pub fn require_on_target(
 ) -> Result<(), String> {
     let mut at = cursor;
     for e in events {
+        if !keys_on_target
+            && !matches!(
+                e,
+                PlannedEvent::Sleep { .. } | PlannedEvent::KeyUp { .. } | PlannedEvent::MouseUp { .. }
+            )
+        {
+            return Err("off_target_window".into());
+        }
         match e {
             PlannedEvent::MouseMove { x, y } => {
                 at = (*x, *y);
@@ -393,9 +401,6 @@ pub fn require_on_target(
             }
             PlannedEvent::MouseDown { .. } | PlannedEvent::Scroll { .. } if !on_target(at.0, at.1) => {
                 return Err("off_target_window".into());
-            }
-            PlannedEvent::KeyDown { .. } | PlannedEvent::Unicode { .. } if !keys_on_target => {
-                return Err("off_target_window: the target app is not in front".into());
             }
             _ => {}
         }
@@ -1172,6 +1177,7 @@ mod tests {
             ]
         };
         assert!(require_on_target(&click(100.0), (900.0, 0.0), &on, true).is_ok());
+        assert!(require_on_target(&click(100.0), (900.0, 0.0), &on, false).is_err());
         assert_eq!(
             require_on_target(&click(800.0), (100.0, 0.0), &on, true),
             Err("off_target_window".into())

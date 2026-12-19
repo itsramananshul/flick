@@ -22,10 +22,6 @@ pub trait Capture {
     /// coordinates (X11) or cannot change (portal snapshots). The session
     /// calls this at the top of every capture cycle.
     fn refresh(&mut self) {}
-    /// Focus read during the last grab. Never includes a field value.
-    fn focus(&self) -> Option<crate::protocol::brain::AxFocus> {
-        None
-    }
     fn displays(&self) -> Vec<DisplayInfo>;
     /// `[x, y, w, h]` of a display in global points.
     fn display_bounds(&self, display: u32) -> Option<[f64; 4]>;
@@ -54,18 +50,33 @@ pub enum AxAction {
 }
 
 pub trait Accessibility {
-    /// Optional whole-screen operations on the foreground application.
-    fn native_controls(&self) -> bool {
+    /// Current keyboard target, without field values.
+    fn focus(&self, _target: TargetBinding) -> Option<crate::protocol::AxFocus> {
+        None
+    }
+    /// Track the live element for a whole-screen insertion by keys.
+    fn typed_on_screen(&mut self, _element: &AxElement) {}
+    /// Revalidate the exact field that received the preceding insertion.
+    fn still_typing(&mut self, _title: &str) -> bool {
         false
     }
-    fn menus(&mut self, _front: TargetBinding) -> Vec<crate::protocol::brain::MenuEntry> {
-        Vec::new()
+
+    fn capabilities(&self) -> &'static [&'static str] {
+        &[]
     }
-    fn menu(&mut self, _front: TargetBinding, _path: &[String]) -> Result<(), String> {
-        Err("menu_not_found".into())
+    fn menus(&mut self, _target: Option<TargetBinding>, _path: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"entries":[],"complete":false})
     }
-    fn set_value(&mut self, _front: TargetBinding, _element: &AxElement, _value: &str) -> Result<String, String> {
-        Err("set_no_range".into())
+    fn command(
+        &mut self,
+        _target: Option<TargetBinding>,
+        _line: &crate::lines::Line,
+        _element: Option<&AxElement>,
+    ) -> Result<serde_json::Value, String> {
+        Err("bad_command".into())
+    }
+    fn describe(&self, _element: &AxElement) -> Option<serde_json::Value> {
+        None
     }
 
     /// The bound target's accessibility tree, rects in pixels of the frame
@@ -204,7 +215,6 @@ pub trait Launcher {
     fn media(&mut self, _front: Option<TargetBinding>, _play: bool, _any: bool) -> Result<(), String> {
         Err("no_player".into())
     }
-
     /// Start the app called `name`, or find it open, and wait until it shows
     /// a window. With `target` (Private mode) the app must be that process:
     /// when it has a window nothing is started. The app comes to the front.

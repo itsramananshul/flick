@@ -1074,6 +1074,29 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     return True
 
 
+def new_list_entry(entry: tuple[str, str], targets: Sequence[dict]) -> str | None:
+    """Only the requested literal in a dedicated new-item field. The client
+    must also recheck the identity of the field just typed into before Return."""
+    task, text = entry
+    if not text.strip() or not text.isprintable() or not targets:
+        return None
+    if not re.fullmatch(
+        r"(?:add|create) (?:a |an )?(?:new )?(?:task|to-?do|list item)(?: called| named)? "
+        + re.escape(text) + r"[.!]?", task.strip(), re.I,
+    ):
+        return None
+    title = targets[0].get("title") or ""
+    if not re.fullmatch(r"(?:new|add) (?:task|to-?do|list item)(?: input| title| name)?", title, re.I):
+        return None
+    if any(
+        el.get("role") != "field" or el.get("title") != title or element_dialog(el)
+        or el.get("system") or el.get("layer") == "dialog"
+        for el in targets
+    ):
+        return None
+    return title
+
+
 def return_may_send(el: object, app: str | None = None) -> bool:
     """A text input whose Return can send or submit: every text input but a
     single-line search or address field and, with `app` (the bundle id of the
@@ -1687,6 +1710,7 @@ class SafetyGate:
         held: Iterable[str] = (),
         allow_fast: bool = True,
         app: str | None = None,
+        list_entry: tuple[str, str] | None = None,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -1751,6 +1775,10 @@ class SafetyGate:
                     )
 
                 field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor) and not newline(el)), None)
+                if field is not None and list_entry and self.platform in ("windows", "linux"):
+                    if title := new_list_entry(list_entry, targets):
+                        cmd.args["typed_focus"] = title
+                        field = None
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"

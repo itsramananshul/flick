@@ -58,7 +58,6 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
-    /// `menus` and `context` capabilities, which this client does not have yet.
     pub const MENUS_QUERY: &str = "menus.query";
     pub const CONTEXT_QUERY: &str = "context.query";
     pub const VIDEO_QUERY: &str = "video.query";
@@ -286,9 +285,19 @@ pub struct Point {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AxFocus {
+    pub role: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_cmd: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ClientState {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ax_focus: Option<brain::AxFocus>,
+    pub ax_focus: Option<AxFocus>,
     pub held: Vec<String>,
     /// The target's name when it is frontmost, else null: never another app's name.
     pub frontmost_app: Option<String>,
@@ -419,6 +428,8 @@ pub struct ElementRef {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct WireCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_focus: Option<String>,
     pub cmd_id: String,
     pub line: String,
     #[serde(default)]
@@ -490,8 +501,8 @@ pub enum BrainEvent {
     ConfirmRequest(ConfirmRequest),
     Say(Say),
     Error(ErrorEvent),
+    MenusQuery(Value),
     AxQuery(AxQuery),
-    MenusQuery(AxQuery),
     TaskUpdated(TaskUpdated),
     Transcript(brain::LiveTranscript),
     Other(String),
@@ -520,7 +531,7 @@ impl BrainEvent {
             ev::CONFIRM_REQUEST => BrainEvent::ConfirmRequest(data(&env)?),
             ev::SAY => BrainEvent::Say(data(&env)?),
             ev::ERROR => BrainEvent::Error(data(&env)?),
-            ev::MENUS_QUERY => BrainEvent::MenusQuery(data(&env)?),
+            ev::MENUS_QUERY => BrainEvent::MenusQuery(env.data),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
             ev::LIVE_TRANSCRIPT => BrainEvent::Transcript(data(&env)?),

@@ -9,6 +9,7 @@ Everything written about Flick, for using it and for working on it.
 | [User guide](../README.md) | Get Flick, set it up and use it on a Mac or PC |
 | [Flick for Android](../android/README.md) | Install the Android app and use it |
 | [Flick for iPhone](../ios/README.md) | Put Flick on your iPhone and use it |
+| [Flick for Linux (beta)](linux.md) | Install the Linux beta and use it |
 | [Flick Link](link.md#set-it-up) | Pair your devices, so you can speak to one and have another do the work |
 | [Security](../SECURITY.md) | What Flick protects, what it doesn't, and how to report a problem |
 
@@ -35,6 +36,7 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 |---|---|
 | [Windows](../desktop/clients/windows/README.md) | Build, test and package the Windows app |
 | [Windows and Linux clients](../desktop/clients/README.md) | The Rust workspace and the Linux command-line client |
+| [Linux (beta)](linux.md) | Install, permissions, and limits |
 | [Where the code is](../desktop/clients/MONOREPO.md) | What each folder holds, and the test command for each part |
 | [Android](../android/ARCHITECTURE.md) | How the Android app works |
 | [iPhone](../ios/DEVELOPMENT.md) | Build, test and debug the iPhone app |

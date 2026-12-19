@@ -2,6 +2,7 @@
 
 import json
 import stat
+import sys
 from types import SimpleNamespace
 
 from flick.brain.loop import RunResult
@@ -46,16 +47,38 @@ def test_a_wrong_way_that_was_undone_is_not_kept():
     assert steps([line('menu "Image > Flip"'), line("press cmd+z"), *CUT]) == [CLICK, 'menu "Image > Cut Out Subject"']
 
 
+def assert_private(path):
+    if sys.platform != "win32":
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        return
+
+    # Windows stat reports the read-only attribute, not who has access.
+    # Inspect the final file after the atomic rename, including inherited grants.
+    import win32security as security
+
+    flags = security.OWNER_SECURITY_INFORMATION | security.DACL_SECURITY_INFORMATION
+    descriptor = security.GetFileSecurity(str(path), flags)
+    owner = security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner())
+    allowed = {owner, "S-1-3-4", "S-1-5-18", "S-1-5-32-544"}  # owner rights, SYSTEM, administrators
+    acl = descriptor.GetSecurityDescriptorDacl()
+    assert acl is not None
+    for i in range(acl.GetAceCount()):
+        header, mask, sid = acl.GetAce(i)
+        if header[0] == security.ACCESS_ALLOWED_ACE_TYPE and mask & 0x90000001:  # generic read/all or read data
+            assert security.ConvertSidToStringSid(sid) in allowed
+
+
 def test_kept_found_replaced_and_dropped(tmp_path):
-    w = Ways.in_data_dir(tmp_path)
+    w = Ways.in_data_dir(tmp_path / "private")
     ask = "remove the background from this picture"
     assert w.find("Slides", ask) == []
     assert w.keep("Slides", "3.1", ask, steps(CUT))
-    assert stat.S_IMODE(w.path.stat().st_mode) == 0o600
+    assert_private(w.path)
     (known,) = w.find("slides.app", "please remove this picture's background")
     assert known["version"] == "3.1" and 'menu "Image > Cut Out Subject"' in hint("Slides", [known])
     assert w.find("Slides", "make the background black") == [] and w.find("Other", ask) == []
     w.keep("Slides", "4", ask, ["press cmd+k"])
+    assert_private(w.path)
     assert [k["steps"] for k in w.find("Slides", ask)] == [["press cmd+k"]]
     w.drop("Slides", w.find("Slides", ask))
     assert w.find("Slides", ask) == [] and not w.path.exists()

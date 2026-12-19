@@ -52,6 +52,8 @@ pub fn role(control_type: i32) -> &'static str {
         RADIO_BUTTON => "radio",
         COMBO_BOX => "combobox",
         SLIDER | SPINNER => "slider",
+        50012 => "progressbar",
+        50017 => "status",
         TEXT => "text",
         IMAGE => "image",
         WINDOW => "window",

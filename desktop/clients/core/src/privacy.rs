@@ -220,7 +220,7 @@ const CONTROLS: [&str; 13] = [
     "button", "field", "link", "tab", "menuitem", "cell", "row", "checkbox", "radio", "combobox", "slider", "document",
     "terminal",
 ];
-const CONTENT: [&str; 2] = ["text", "image"];
+const CONTENT: [&str; 4] = ["text", "image", "progressbar", "status"];
 
 /// Build the numbered element table of the bound target: enabled controls,
 /// then disabled ones, then text and images, each in reading order; at most

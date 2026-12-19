@@ -540,3 +540,19 @@ def test_a_report_does_not_wait_again_for_previous_input(monkeypatch):
     asyncio.run(brain.run("Select the next item"))
     assert len(waits) == 2
     assert waits[-1] == brain._last_dispatch_t
+
+
+def test_repeating_an_undo_count_does_not_prove_the_view_was_restored():
+    brain, _ = live(["press cmd+z\n", "press cmd+z\n", 'done "Undid both."\n',
+                     'done "Undid the last two changes."\n'], early_done_threshold=None)
+    result = asyncio.run(brain.run("Undo the last two things"))
+    assert result.status == "unverified" and "which changes" in result.summary
+
+
+def test_a_line_still_visible_after_a_panel_shortcut_is_not_hidden():
+    failed = 'done "unconfirmed: the line is still visible"\n'
+    brain, provider = live(['press escape\npress /\ndone "Hid the line."\n', failed, failed], early_done_threshold=None)
+    result = asyncio.run(brain.run("Hide the line without removing it"))
+    assert result.status == "unverified"
+    assert provider.calls[1]["images"] == 2
+    assert "object itself after the panel closed" in provider.calls[1]["messages"][1].content

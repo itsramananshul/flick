@@ -57,6 +57,7 @@ async def replay(
     decider_fails=False,
     fail_after_refusal=False,
     platform="macos",
+    typed_focus=False,
 ):
     """Run `task` with the fake planner writing `script`. Risk questions score
     0.1, or the decider raises (`decider_fails`) so the offline check
@@ -81,6 +82,8 @@ async def replay(
     state = dict(held=[], frontmost_app="FixtureApp", pointer=dict(x=1, y=1))
     as_brain_host(monkeypatch, platform)
     async with client(decider="fake", platform=platform) as (ws, s):
+        if typed_focus:
+            s.capabilities.add("ax.typed_focus")
         if elements:
             await send(ws, "ax.elements", **payload(*elements))
         if focus is not None and not focus_late:
@@ -93,6 +96,8 @@ async def replay(
                 kind, data = event["type"], event["data"]
                 if kind == "computer.commands":
                     for c in data["cmds"]:
+                        if typed_focus and c["line"] == "press return":
+                            assert c["typed_focus"] == elements[0]["title"]
                         ran.append(c["line"])
                         ok = not (fail_after_refusal and asked)
                         await send(
@@ -307,3 +312,52 @@ def test_the_focus_name_stays_out_of_the_planner_prompt(monkeypatch):
     prompt = "\n".join(m.content for m in planner.calls[0]["messages"] if isinstance(m.content, str))
     assert "Client state (untrusted)" in prompt
     assert "Secret focus name" not in prompt and "Secret dialog text" not in prompt
+
+
+@pytest.mark.parametrize("title", ["New Todo Input", "Add list item", "New Task Title"])
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+def test_list_entry_requires_live_recheck(monkeypatch, title, platform):
+    ran, asked, _ = run(
+        monkeypatch, [el(9, "field", title)], 'type #9 "Pick up pears"\npress return\ndone "added"\n',
+        task="Add a task called Pick up pears.", platform=platform, typed_focus=True,
+    )
+    assert not asked and "press return" in ran
+
+
+@pytest.mark.parametrize("title", ["Chat", "Message", "Mail", "Payment", "Sign in", "New task message"])
+def test_windows_return_in_composer_still_asks(monkeypatch, title):
+    ran, asked, _ = run(
+        monkeypatch, [el(9, "field", title)], 'type #9 "Pick up pears"\npress return\ndone "added"\n',
+        task="Add a task called Pick up pears.", platform="windows", typed_focus=True,
+    )
+    assert asked and "press return" not in ran
+
+
+@pytest.mark.parametrize("title", ["Send", "Delete", "Sign out", "Buy", "Quit", "Close"])
+def test_windows_reported_risky_focus_asks(monkeypatch, title):
+    ran, asked, _ = run(
+        monkeypatch, [], 'press return\ndone "ok"\n', platform="windows", focus=dict(role="button", title=title),
+    )
+    assert asked and "press return" not in ran
+
+
+@pytest.mark.parametrize("task,guard", [("Add a task called Pick up pears.", False), ("Type a draft.", True)])
+def test_list_field_name_alone_is_not_enough(monkeypatch, task, guard):
+    ran, asked, _ = run(
+        monkeypatch, [el(9, "field", "New Todo Input")], 'type #9 "Pick up pears"\npress return\ndone "ok"\n',
+        platform="windows", task=task, typed_focus=guard,
+    )
+    assert asked and "press return" not in ran
+
+
+@pytest.mark.parametrize("task,role,title", [
+    ("On a new line calculate 17 squared.", "button", "Enter"),
+    ("On a new line calculate 12 percent of 250.", "button", "Enter"),
+    ("On a new line calculate 14 times 23.", "button", "Enter"),
+    ("Use the View menu to show the playlist.", "menuitem", "Playlist Ctrl+L"),
+])
+def test_windows_named_control_instead_of_blind_return(monkeypatch, task, role, title):
+    ran, asked, _ = run(
+        monkeypatch, [el(13, role, title)], 'press #13\ndone "ok"\n', platform="windows", task=task,
+    )
+    assert not asked and "press #13" in ran

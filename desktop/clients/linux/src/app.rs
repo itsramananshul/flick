@@ -236,6 +236,9 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
     let mut cfg = ClientConfig::new(CLIENT_NAME);
     cfg.mode = mode;
     cfg.screen_elements = options["controls"] != false;
+    if !cfg.screen_elements {
+        real.backends.ax = Box::new(crate::linux::NoAccessibility);
+    }
     cfg.talk = true;
     cfg.owner = Some(owner);
     cfg.confirmations = cmd[2] != true;

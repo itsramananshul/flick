@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use flick_client_core::backend::{Accessibility, AxAction, Hit};
 use flick_client_core::privacy::{AxNode, ScreenPart, TASKBAR_LAYER, TargetBinding};
-use flick_client_core::protocol::AxElement;
+use flick_client_core::protocol::{AxElement, AxFocus};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationElement9,
@@ -113,9 +113,50 @@ pub struct WinAx {
     parts: Vec<(Option<&'static str>, Vec<u32>)>,
     /// Windows whose page never came: not waited for again.
     pageless: Vec<isize>,
+    typed: Option<(TargetBinding, IUIAutomationElement)>,
 }
 
 impl WinAx {
+    fn keyboard_target(&self, target: TargetBinding) -> Option<(AxFocus, IUIAutomationElement)> {
+        if !super::front::in_front(target) || probe::start_time(target.pid) != Some(target.start_time) {
+            return None;
+        }
+        // SAFETY: live UIA reads. Check ownership and password ancestry before
+        // reading a name. A focused container does not identify a default action.
+        unsafe {
+            let e = self.uia.GetFocusedElement().ok()?;
+            let walker = self.uia.ControlViewWalker().ok()?;
+            let root = self.uia.GetRootElement().ok()?;
+            let mut at = e.clone();
+            let mut dialog = None;
+            for _ in 0..MAX_DEPTH {
+                if at.CurrentProcessId().ok()? as u32 != target.pid || at.CurrentIsPassword().ok()?.as_bool() {
+                    return None;
+                }
+                if at.cast::<IUIAutomationElement9>().and_then(|d| d.CurrentIsDialog()).is_ok_and(|b| b.as_bool()) {
+                    dialog = Some(at.clone());
+                }
+                at = walker.GetParentElement(&at).ok()?;
+                if self.uia.CompareElements(&at, &root).ok()?.as_bool() {
+                    let role = uia::role(e.CurrentControlType().ok()?.0);
+                    if !matches!(role, "field" | "button" | "menuitem" | "checkbox" | "radio" | "link")
+                        || !e.CurrentHasKeyboardFocus().ok()?.as_bool()
+                        || !super::front::in_front(target)
+                    {
+                        return None;
+                    }
+                    let title = e.CurrentName().ok()?.to_string();
+                    if title.trim().is_empty() || title.chars().count() > 256 {
+                        return None;
+                    }
+                    let context = dialog.as_ref().map(Self::dialog_name);
+                    return Some((AxFocus { role: role.into(), title, context, after_cmd: None }, e));
+                }
+            }
+            None
+        }
+    }
+
     pub fn new() -> Result<WinAx, String> {
         // SAFETY: COM is initialized (MTA) by win::init.
         unsafe {
@@ -139,6 +180,7 @@ impl WinAx {
                 last: Vec::new(),
                 parts: Vec::new(),
                 pageless: Vec::new(),
+                typed: None,
             })
         }
     }
@@ -522,7 +564,57 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+fn after_focus(error: String) -> String {
+    if error.starts_with("off_target_window") {
+        "target_changed".into()
+    } else {
+        error
+    }
+}
+
+mod commands;
 impl Accessibility for WinAx {
+    fn focus(&self, target: TargetBinding) -> Option<AxFocus> {
+        self.keyboard_target(target).map(|(focus, _)| focus)
+    }
+
+    fn typed_on_screen(&mut self, element: &AxElement) {
+        let start = probe::memo_start_time();
+        self.typed = uia::locate_any(&self.last, element, &start).and_then(|e| {
+            let pid = e.process_id;
+            let target = TargetBinding { pid, start_time: start(pid)? };
+            Some((target, self.store.get(e.handle)?.clone()))
+        });
+    }
+
+    fn still_typing(&mut self, title: &str) -> bool {
+        let Some((target, typed)) = self.typed.take() else { return false };
+        let Some((focus, live)) = self.keyboard_target(target) else { return false };
+        focus.role == "field" && focus.title == title && focus.context.is_none()
+            // SAFETY: compare live UIA identities, never names alone.
+            && unsafe { self.uia.CompareElements(&typed, &live) }.is_ok_and(|same| same.as_bool())
+            && super::front::in_front(target)
+    }
+
+    fn capabilities(&self) -> &'static [&'static str] {
+        &["menus", "set", "media", "ax.typed_focus"]
+    }
+    fn menus(&mut self, target: Option<TargetBinding>, path: &serde_json::Value) -> serde_json::Value {
+        self.menu_list(target, path, None)
+            .unwrap_or_else(|_| serde_json::json!({"entries":[],"complete":false}))
+    }
+    fn command(
+        &mut self,
+        target: Option<TargetBinding>,
+        line: &flick_client_core::lines::Line,
+        element: Option<&AxElement>,
+    ) -> Result<serde_json::Value, String> {
+        self.execute_control(target, line, element)
+    }
+    fn describe(&self, element: &AxElement) -> Option<serde_json::Value> {
+        self.describe_control(element)
+    }
+
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.store.clear();
         self.last.clear();
@@ -733,6 +825,7 @@ impl Accessibility for WinAx {
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {
         let start = probe::memo_start_time();
+        self.typed = None;
         let found = uia::locate(&self.last, element, &start, target)
             .ok_or("stale_target")?
             .clone();
@@ -760,13 +853,14 @@ impl Accessibility for WinAx {
             // SAFETY: SetFocus on a live element of the bound target.
             unsafe { live.SetFocus() }.map_err(err("focus"))?;
             if !super::front::in_front(target) {
-                return Err("off_target_window: the target app is not in front".into());
+                return Err("target_changed".into());
             }
             if element.role == "field" {
                 // A one-line field: the text replaces what it held.
-                super::input::select_all(target)?;
+                super::input::select_all(target).map_err(after_focus)?;
             }
-            super::input::type_burst(text, target)?;
+            super::input::type_burst(text, target).map_err(after_focus)?;
+            self.typed = Some((target, live));
             return Ok(act.via());
         }
         Self::perform(&live, &act)?;

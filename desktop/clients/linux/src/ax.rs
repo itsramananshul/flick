@@ -113,6 +113,7 @@ mod tests {
 
 #[cfg(target_os = "linux")]
 pub struct FrontAx {
+    typed: Option<(TargetBinding, crate::atspi::ObjRef)>,
     x: crate::x11::X11,
     ax: AtspiAx<crate::atspi_dbus::DbusSource>,
 }
@@ -120,6 +121,7 @@ pub struct FrontAx {
 impl FrontAx {
     pub fn new() -> Result<Self, String> {
         Ok(Self {
+            typed: None,
             x: crate::x11::X11::connect()?,
             ax: AtspiAx::new(
                 crate::atspi_dbus::DbusSource::connect()?,
@@ -129,11 +131,23 @@ impl FrontAx {
     }
 }
 #[cfg(target_os = "linux")]
-impl Accessibility for FrontAx {
-    fn native_controls(&self) -> bool {
-        true
+impl FrontAx {
+    fn keyboard_target(
+        &self,
+        t: TargetBinding,
+    ) -> Option<(flick_client_core::protocol::AxFocus, crate::atspi::ObjRef)> {
+        if self.x.front() != Some(t) {
+            return None;
+        }
+        let mut bus = self.ax.src.clone();
+        bus.front = Some(t);
+        bus.passwords(Some(t)).ok()?;
+        if self.x.front() != Some(t) {
+            return None;
+        }
+        Some((bus.focus?, bus.focused_object?))
     }
-    fn menus(&mut self, t: TargetBinding) -> Vec<flick_client_core::protocol::brain::MenuEntry> {
+    fn entries(&mut self, t: TargetBinding) -> Vec<flick_client_core::protocol::brain::MenuEntry> {
         if self.x.front() != Some(t) {
             return vec![];
         }
@@ -182,7 +196,63 @@ impl Accessibility for FrontAx {
         }
         self.ax.src.set_range(&item.obj, value)
     }
+}
 
+#[cfg(target_os = "linux")]
+impl Accessibility for FrontAx {
+    fn focus(&self, t: TargetBinding) -> Option<flick_client_core::protocol::AxFocus> {
+        self.keyboard_target(t).map(|(focus, _)| focus)
+    }
+    fn typed_on_screen(&mut self, e: &AxElement) {
+        self.typed = self.ax.last_target.and_then(|t| {
+            let item = atspi::find(
+                &self.ax.listed,
+                &e.role,
+                e.title.as_ref(),
+                e.label.as_ref(),
+                [e.x, e.y, e.w, e.h],
+            )?;
+            let (focus, live) = self.keyboard_target(t)?;
+            (live == item.obj && focus.role == "field" && focus.context.is_none()).then_some((t, live))
+        });
+    }
+    fn still_typing(&mut self, title: &str) -> bool {
+        let Some((t, typed)) = self.typed.take() else {
+            return false;
+        };
+        self.keyboard_target(t)
+            .is_some_and(|(f, obj)| obj == typed && f.role == "field" && f.title == title && f.context.is_none())
+    }
+    fn capabilities(&self) -> &'static [&'static str] {
+        &["menus", "set", "ax.typed_focus"]
+    }
+    fn menus(&mut self, _: Option<TargetBinding>, _: &serde_json::Value) -> serde_json::Value {
+        let entries = self.x.front().map(|t| self.entries(t)).unwrap_or_default();
+        serde_json::json!({"entries":entries,"complete":false})
+    }
+    fn command(
+        &mut self,
+        _: Option<TargetBinding>,
+        line: &flick_client_core::lines::Line,
+        element: Option<&AxElement>,
+    ) -> Result<serde_json::Value, String> {
+        use flick_client_core::lines::Line;
+        let t = self.x.front().ok_or("stale_target")?;
+        if self.ax.last_target != Some(t) {
+            return Err("stale_target".into());
+        }
+        match line {
+            Line::Menu { path } => {
+                self.menu(t, &path.split('>').map(|s| s.trim().to_owned()).collect::<Vec<_>>())?;
+                Ok(serde_json::json!({"via":"ax-menu"}))
+            }
+            Line::Set { value, .. } => {
+                let actual = self.set_value(t, element.ok_or("stale_target")?, value)?;
+                Ok(serde_json::json!({"via":"ax-set","field_value":actual}))
+            }
+            _ => Err("bad_command".into()),
+        }
+    }
     fn tree(&mut self, t: TargetBinding, r: [f64; 4], f: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.ax.tree(t, r, f)
     }

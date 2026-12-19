@@ -1113,6 +1113,27 @@ fn ctrl_l_fails_when_the_page_keeps_the_keyboard() {
 }
 
 #[test]
+fn private_focus_is_scoped_and_names_the_last_command() {
+    let (mut c, mut brain, h) = session(Mode::Drive, true);
+    *h.focus.borrow_mut() = Some(flick_client_core::protocol::AxFocus {
+        role: "menuitem".into(),
+        title: "Playlist".into(),
+        context: None,
+        after_cmd: None,
+    });
+    c.report_front(front(TargetBinding { pid: 7, start_time: 7 }, "Other"), AT).unwrap();
+    assert!(brain.expect("client.state").get("ax_focus").is_none());
+    let r = command(&mut brain, &mut c, json!([{
+        "cmd_id":"c_1", "line":"press return", "frame_seq":1, "typed_focus":"New Task"
+    }]));
+    assert_eq!(r[0]["error"], "stale_target");
+    assert!(h.posted.borrow().is_empty());
+    c.report_front(front(APP, "fixture"), AT).unwrap();
+    assert_eq!(brain.expect("client.state")["ax_focus"],
+        json!({"role":"menuitem", "title":"Playlist", "after_cmd":"c_1"}));
+}
+
+#[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };
@@ -1167,9 +1188,15 @@ fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert!(brain.idle(), "not in front yet");
+    *h.screen.borrow_mut() = Some(vec![]);
     c.report_front(front(APP, "calc-host"), AT).unwrap();
     let state = brain.expect("client.state");
     assert_eq!(state["frontmost_app"], json!("Calculator"));
+    let frame = brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!(table["frame_seq"], frame["seq"]);
+    assert!(table["elements"].is_array());
     assert_eq!(state["front_is_browser"], json!(false));
     c.report_front(None, AT).unwrap();
     let state = brain.expect("client.state");
@@ -1719,4 +1746,47 @@ fn a_held_picture_is_not_sent_and_reported_once_it_lasts() {
     while !brain.idle() {}
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert_eq!(brain.expect("client.state").get("frames_held"), None, "they flow again");
+}
+
+#[test]
+fn resize_rejects_old_input_but_allows_release_and_new_frame() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    for size in [[1200, 800], [900, 800]] {
+        *h.size.borrow_mut() = size;
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+    }
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id":"1","line":"click 10 10","frame_seq":1,"mode":"dry-run"},
+            {"cmd_id":"2","line":"press left","frame_seq":1,"mode":"dry-run"},
+            {"cmd_id":"3","line":"release all","frame_seq":1,"mode":"dry-run"},
+            {"cmd_id":"4","line":"click 10 10","frame_seq":2,"mode":"dry-run"}
+        ]),
+    );
+    assert_eq!(r[0]["error"], "no_frame_mapping");
+    assert_eq!(r[1]["error"], "no_frame_mapping");
+    assert_eq!(r[2]["ok"], true);
+    assert_eq!(r[3]["ok"], true);
+}
+
+#[test]
+fn menu_query_keeps_its_id_and_new_commands_respect_dry_run() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    brain.say("menus.query", json!({"query_id":"q", "path":["Home"]}));
+    c.pump(T).unwrap();
+    let answer = brain.expect("menus.result");
+    assert_eq!(answer["query_id"], "q");
+    assert_eq!(answer["complete"], false);
+    let results = command(&mut brain, &mut c, json!([
+        {"cmd_id":"m","line":"menu \"Tools > Mark\"","mode":"dry-run"},
+        {"cmd_id":"p","line":"media play","mode":"dry-run"},
+        {"cmd_id":"s","line":"media stop","mode":"dry-run"}
+    ]));
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(|r| r["observed"]["via"] == "dry-run"));
+    assert!(h.posted.borrow().is_empty());
 }
