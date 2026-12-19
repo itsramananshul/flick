@@ -405,3 +405,11 @@ private final class Rig {
     #expect(ReplyLayout.height(screen: 600) + 30 < 600 * 0.45)
     #expect(ReplyLayout.height(screen: 2160) < 740)
 }
+
+@Test func emptySiblingCannotEraseTheReplyHitArea() {
+    let answer = CGRect(x: 30, y: 60, width: 540, height: 330)
+    var area = CGRect.null
+    ReplyFrameKey.reduce(value: &area) { answer }
+    ReplyFrameKey.reduce(value: &area) { .null }
+    #expect(area == answer)
+}

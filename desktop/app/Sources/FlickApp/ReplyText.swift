@@ -4,7 +4,11 @@ import SwiftUI
 
 struct ReplyFrameKey: PreferenceKey {
     static var defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        // The spacer below the reply contributes the default rectangle.
+        let next = nextValue()
+        if !next.isNull { value = next }
+    }
 }
 
 enum ReplyLayout {
