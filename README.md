@@ -8,11 +8,11 @@
 <p align="center">Say it or type it, and Flick does the clicking and typing in the apps you already use.<br>Free and open source.</p>
 
 <p align="center">
-  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-mac.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-mac-dark.svg"><img src="assets/front-page/download-mac-light.svg" width="156" alt="Download for Mac"></picture></a>
-  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-windows-dark.svg"><img src="assets/front-page/download-windows-light.svg" width="156" alt="Download for Windows"></picture></a>
-  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-android-dark.svg"><img src="assets/front-page/download-android-light.svg" width="156" alt="Download for Android"></picture></a>
-  <a href="ios/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-iphone-dark.svg"><img src="assets/front-page/download-iphone-light.svg" width="156" alt="Guide for iPhone"></picture></a>
-  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage">Download for Linux (beta)</a>
+  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-mac.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-mac-dark.svg"><img src="assets/front-page/download-mac-light.svg" width="144" alt="Download for Mac"></picture></a>
+  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-windows-dark.svg"><img src="assets/front-page/download-windows-light.svg" width="144" alt="Download for Windows"></picture></a>
+  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-linux-dark.svg"><img src="assets/front-page/download-linux-light.svg" width="144" alt="Download for Linux (beta)"></picture></a>
+  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-android-dark.svg"><img src="assets/front-page/download-android-light.svg" width="144" alt="Download for Android"></picture></a>
+  <a href="ios/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-iphone-dark.svg"><img src="assets/front-page/download-iphone-light.svg" width="144" alt="Guide for iPhone"></picture></a>
 </p>
 
 <p align="center">
