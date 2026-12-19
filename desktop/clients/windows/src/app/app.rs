@@ -1003,7 +1003,7 @@ impl App {
                 if ack {
                     self.view.ack(&s);
                 } else if self.view.answer(&s) {
-                    self.heard_until = Some(Instant::now() + Duration::from_secs_f32(view::ANSWER_STAY));
+                    self.heard_until = Some(Instant::now() + Duration::from_secs_f32(self.view.reading_time(view::ANSWER_STAY)));
                 } else {
                     self.view.say(Who::Flick, &s);
                 }
@@ -1082,6 +1082,7 @@ impl App {
                 log(&format!("task done: {r:?}"));
                 let stay = if r.is_ok() { style::LINGER } else { style::LINGER_ERROR };
                 self.view.finish(r);
+                let stay = self.view.reading_time(stay);
                 self.capsule.hide();
                 self.pointer.go_home(self.island.home());
                 self.linger = Some(Instant::now() + Duration::from_secs_f32(stay));
@@ -1155,6 +1156,11 @@ impl App {
                 wnd::activate(self.island.hwnd);
                 if hit == Hit::Field {
                     self.island.click_field(&self.g, x);
+                }
+            }
+            Hit::CopyAnswer => {
+                if let Some(text) = self.view.reading() {
+                    wnd::copy(self.island.hwnd, text);
                 }
             }
             Hit::UpdateNow | Hit::Later => {
@@ -1332,8 +1338,16 @@ impl App {
         }
         if msg.hwnd == self.island.hwnd {
             match msg.message {
+                WM_MOUSEWHEEL if self.view.reading().is_some() => {
+                    let delta = (msg.wParam.0 >> 16) as i16 as f32 / 120.;
+                    self.view.answer_scroll = (self.view.answer_scroll - delta * 48.).clamp(0., self.island.scroll_limit);
+                    return true;
+                }
                 WM_LBUTTONDOWN => {
                     if let Some((hit, x)) = self.island.hit(msg) {
+                        if hit == Hit::Island && self.view.reading().is_some() {
+                            return true;
+                        }
                         if hit == Hit::Island && self.view.release.as_ref().is_some_and(|r| r.2) {
                             self.release_notice.reopen();
                         } else {
@@ -1407,7 +1421,19 @@ impl App {
                 self.view.asking = false;
             }
         }
+        self.island.poll_through();
+        let reading = self.view.reading().is_some();
+        let hover = reading && self.island.hovered();
+        self.view.answer_hover = hover;
+        if reading {
+            // Read only dismissal keys. Never consume the other app's click or Esc.
+            let down = |vk| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) < 0 };
+            if down(27) || (!hover && (down(1) || down(2) || down(4))) {
+                self.view.dismiss_answer();
+            }
+        }
         if let Some(t) = self.linger
+            && !hover
             && now >= t
             && !matches!(self.view.phase, Phase::Working | Phase::Waiting)
             && self.view.sheet.is_none()
@@ -1415,7 +1441,7 @@ impl App {
             self.linger = None;
             self.view.rest();
         }
-        if !self.view.hearing && self.heard_until.is_some_and(|t| now >= t) {
+        if !hover && !self.view.hearing && self.heard_until.is_some_and(|t| now >= t) {
             self.heard_until = None;
             self.view.heard = None;
         }
@@ -1438,7 +1464,6 @@ impl App {
             // SAFETY: ends this thread's loop.
             unsafe { PostQuitMessage(0) };
         }
-        self.island.poll_through();
         let offer = self.updates.offer();
         self.view.release = if offer.is_some() {
             let idle = self.view.phase == Phase::Ready && !self.view.asking && !self.view.listening()

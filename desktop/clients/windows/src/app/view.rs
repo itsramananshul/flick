@@ -111,6 +111,9 @@ pub struct View {
     /// The island holds a one-line text field (typed asks).
     pub asking: bool,
     pub transcript: Vec<Line>,
+    pub answer_scroll: f32,
+    pub answer_hover: bool,
+    pub answer_hidden: bool,
     pub steps: Vec<String>,
     /// Whether the last step is still running.
     pub step_running: bool,
@@ -138,6 +141,9 @@ impl Default for View {
             phase: Phase::Ready,
             asking: false,
             transcript: Vec::new(),
+            answer_scroll: 0.,
+            answer_hover: false,
+            answer_hidden: false,
             steps: Vec::new(),
             step_running: false,
             sheet: None,
@@ -233,11 +239,40 @@ impl View {
         if !std::mem::take(&mut self.answering) || text.trim().is_empty() {
             return false;
         }
+        self.answer_hidden = false;
+        self.answer_scroll = 0.;
         self.heard = Some(Heard { text: text.trim().to_string(), flick: true, hint: None });
         true
     }
 
+    pub fn reading(&self) -> Option<&str> {
+        if self.asking || self.sheet.is_some() || self.notice.is_some() || self.answer_hidden {
+            return None;
+        }
+        if let Some(h) = &self.heard {
+            return h.flick.then_some(h.text.as_str());
+        }
+        if self.phase == Phase::Done || (self.phase == Phase::Working && !self.step_running) {
+            return self.transcript.last().filter(|l| l.who == Who::Flick && !l.ack).map(|l| l.text.as_str());
+        }
+        None
+    }
+
+    pub fn reading_time(&self, floor: f32) -> f32 {
+        self.reading().map_or(floor, |s| floor.max(2. + s.split_whitespace().count() as f32 / 3.))
+    }
+
+    pub fn dismiss_answer(&mut self) {
+        if self.reading().is_none() { return; }
+        self.answer_scroll = 0.;
+        self.answer_hidden = true;
+        self.heard = None;
+        if self.phase == Phase::Done { self.rest(); }
+    }
+
     pub fn begin_task(&mut self, said: Option<&str>) {
+        self.answer_scroll = 0.;
+        self.answer_hidden = false;
         self.phase = Phase::Working;
         self.steps.clear();
         self.step_running = false;
@@ -265,6 +300,9 @@ impl View {
         let text = text.trim();
         if text.is_empty() || self.transcript.last().is_some_and(|l| l.who == who && l.text == text) {
             return;
+        }
+        if who == Who::Flick && !ack {
+            self.answer_hidden = false;
         }
         self.transcript.push(Line {
             who,
@@ -616,6 +654,40 @@ mod tests {
         v.words("Yes.", Some(Decision::Answer), None);
         v.finish(Ok(()));
         assert_eq!((v.phase, v.heard), (Phase::Done, None));
+    }
+
+    #[test]
+    fn answers_use_reading_time_and_steps_do_not_expand() {
+        let mut v = View::default();
+        v.begin_task(Some("Explain"));
+        v.ack("Starting");
+        assert_eq!(v.reading(), None);
+        let text = "word ".repeat(90);
+        v.say(Who::Flick, &text);
+        assert_eq!(v.reading_time(6.), 32.);
+        v.step("Click".into());
+        assert_eq!(v.reading(), None);
+        v.finish(Ok(()));
+        assert_eq!(v.reading(), Some(text.trim()));
+        v.answer_scroll = 80.;
+        v.dismiss_answer();
+        assert_eq!(v.phase, Phase::Ready);
+        assert_eq!(v.reading(), None);
+        v.begin_task(Some("Again"));
+        assert_eq!(v.answer_scroll, 0.);
+        v.say(Who::Flick, "Yes");
+        assert_eq!(v.reading_time(6.), 6.);
+    }
+
+    #[test]
+    fn spoken_answers_dismiss_without_turning_the_mic_off() {
+        let mut v = View { mic: Mic::On, ..View::default() };
+        v.words("Why?", Some(Decision::Answer), None);
+        assert!(v.answer("Because"));
+        assert_eq!(v.reading(), Some("Because"));
+        v.dismiss_answer();
+        assert_eq!(v.mic, Mic::On);
+        assert!(v.reading().is_none());
     }
 
     #[test]
