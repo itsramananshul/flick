@@ -40,37 +40,8 @@ impl Agent {
     }
 }
 
-
-/// The summon key: Space with these modifiers.
-#[derive(Default, Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-pub enum Hotkey {
-    #[default]
-    CtrlAltSpace,
-    CtrlShiftSpace,
-    AltShiftSpace,
-}
-
-impl Hotkey {
-    pub const ALL: [Hotkey; 3] = [Hotkey::CtrlAltSpace, Hotkey::CtrlShiftSpace, Hotkey::AltShiftSpace];
-    pub fn label(self) -> &'static str {
-        match self {
-            Hotkey::CtrlAltSpace => "Ctrl+Alt+Space",
-            Hotkey::CtrlShiftSpace => "Ctrl+Shift+Space",
-            Hotkey::AltShiftSpace => "Alt+Shift+Space",
-        }
-    }
-    /// `MOD_*` flags for `RegisterHotKey` (with Space).
-    pub fn modifiers(self) -> u32 {
-        const ALT: u32 = 1;
-        const CONTROL: u32 = 2;
-        const SHIFT: u32 = 4;
-        match self {
-            Hotkey::CtrlAltSpace => CONTROL | ALT,
-            Hotkey::CtrlShiftSpace => CONTROL | SHIFT,
-            Hotkey::AltShiftSpace => ALT | SHIFT,
-        }
-    }
-}
+use super::bindings::DEFAULTS;
+pub use super::bindings::Hotkey;
 
 /// How fast Flick's cursor flies (docs/design.md: Slow 0.65, Normal 1,
 /// Fast 1.6).
@@ -137,6 +108,10 @@ pub struct Settings {
     /// and the rule that on-screen text is never an instruction still hold.
     pub full_access: bool,
     pub hotkey: Hotkey,
+    pub type_key: Hotkey,
+    pub pause_key: Hotkey,
+    pub stop_key: Hotkey,
+    pub launch_key: Hotkey,
     /// Flick may use the microphone (off: typing only). Whether it is on now
     /// is never a setting: it is off at every start, except when Flick was
     /// restarted for an update while it was on.
@@ -172,7 +147,11 @@ impl Default for Settings {
             model: String::new(),
             encrypted_key: Vec::new(),
             full_access: false,
-            hotkey: Hotkey::default(),
+            hotkey: DEFAULTS[0],
+            type_key: DEFAULTS[1],
+            pause_key: DEFAULTS[2],
+            stop_key: DEFAULTS[3],
+            launch_key: DEFAULTS[4],
             voice: true,
             side: Side::default(),
             cursor_speed: CursorSpeed::default(),
@@ -201,7 +180,8 @@ pub fn agent_model_ok(m: &str) -> bool {
     !b.is_empty()
         && b.len() <= 181
         && b[0].is_ascii_alphanumeric()
-        && b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'/' | b'_' | b':' | b'#' | b'-'))
+        && b.iter()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'/' | b'_' | b':' | b'#' | b'-'))
 }
 
 impl Settings {
@@ -436,9 +416,12 @@ mod tests {
         assert!(old.clone().accept_sharing(false).may_use_voice(false));
         let local = old.accept_sharing(true);
         assert!(local.may_use_voice(true) && !local.may_use_voice(false));
-        assert_eq!(s.clone().accept_sharing(false).voice_accepted, super::super::speech::SERVICE);
-        assert_eq!((s.hotkey, s.side), (Hotkey::CtrlAltSpace, Side::Centre));
-        assert_eq!(Hotkey::CtrlShiftSpace.modifiers(), 2 | 4);
+        assert_eq!(
+            s.clone().accept_sharing(false).voice_accepted,
+            super::super::speech::SERVICE
+        );
+        assert_eq!((s.hotkey, s.side), (DEFAULTS[0], Side::Centre));
+        assert_eq!(Hotkey::try_from("CtrlShiftSpace".to_owned()).unwrap().mods, 2 | 4);
     }
     #[test]
     fn dpapi_round_trip_and_tamper_detection() {

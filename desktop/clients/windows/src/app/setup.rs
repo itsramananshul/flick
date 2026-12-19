@@ -11,7 +11,7 @@ use super::{
     detect::{self, Found, Status},
     field::Field,
     gfx::{Canvas, Gfx, Rect},
-    settings::{Agent, CursorSpeed, Hotkey, Provider, Settings, Side, agent_model_ok, model_name_ok},
+    settings::{Agent, CursorSpeed, Provider, Settings, Side, agent_model_ok, model_name_ok},
     style,
     widgets::{self, Palette},
 };
@@ -262,7 +262,6 @@ impl Draft {
             Hit::FastReplies => self.s.fast_replies = !self.s.fast_replies,
             Hit::Access(on) => self.s.full_access = on,
             Hit::Private(on) => self.s.private_app = on,
-            Hit::Hotkey(i) => self.s.hotkey = Hotkey::ALL[i],
             Hit::Voice => self.s.voice = !self.s.voice,
             Hit::AutoUpdate => self.s.auto_update = !self.s.auto_update,
             Hit::Side(i) => self.s.side = Side::ALL[i],

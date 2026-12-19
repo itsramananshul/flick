@@ -34,6 +34,8 @@ mod pointer;
 #[cfg(windows)]
 mod prefs;
 #[cfg(windows)]
+mod bindings;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod setup;

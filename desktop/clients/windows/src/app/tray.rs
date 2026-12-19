@@ -6,7 +6,10 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, POINT},
         UI::{
-            Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW},
+            Shell::{
+                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICON_VERSION_4,
+                NOTIFYICONDATAW, Shell_NotifyIconW,
+            },
             WindowsAndMessaging::*,
         },
     },
@@ -20,6 +23,8 @@ pub const FULL_ACCESS: usize = 5;
 pub const SETTINGS: usize = 6;
 pub const QUIT: usize = 7;
 pub const MIC: usize = 8;
+pub const PAUSE: usize = 9;
+pub const STOP: usize = 10;
 
 pub struct Tray {
     hwnd: HWND,
@@ -85,8 +90,15 @@ impl Tray {
     }
 
     /// Show the menu at the pointer and return the chosen item (0: none).
-    pub fn menu(&self, mode: Mode, full_access: bool, mic: bool, hotkey: &str) -> usize {
-        let mic_text = HSTRING::from(format!("Microphone\t{hotkey}"));
+    pub fn menu(&self, mode: Mode, full_access: bool, mic: bool, settings: &super::settings::Settings) -> usize {
+        let keys = settings.keys();
+        let label = |name: &str, i: usize| {
+            HSTRING::from(if keys[i] == super::bindings::OFF {
+                name.to_owned()
+            } else {
+                format!("{name}\t{}", keys[i].label())
+            })
+        };
         let item = |m: HMENU, id: usize, text: PCWSTR, checked: bool| {
             let flags = MF_STRING | if checked { MF_CHECKED } else { MF_UNCHECKED };
             // SAFETY: a live menu of this thread.
@@ -96,8 +108,14 @@ impl Tray {
         // window in front so the menu closes on an outside click.
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return 0 };
-            item(m, ASK, w!("Ask Flick"), false);
-            item(m, MIC, PCWSTR(mic_text.as_ptr()), mic);
+            for (id, name, i) in [
+                (ASK, "Ask Flick", 1),
+                (MIC, "Microphone", 0),
+                (PAUSE, "Pause or go on", 2),
+                (STOP, "Stop everything", 3),
+            ] {
+                item(m, id, PCWSTR(label(name, i).as_ptr()), id == MIC && mic);
+            }
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             item(m, GUIDE, w!("Guide: point the way"), mode == Mode::Guide);
             item(m, DRIVE, w!("Drive: use the mouse and keyboard"), mode == Mode::Drive);
