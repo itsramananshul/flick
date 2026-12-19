@@ -15,6 +15,66 @@ use super::probe;
 use crate::keys::{EXTRA_INFO, KEYEVENTF_KEYUP};
 use crate::winlist;
 
+// The UI records the exact window before opening the typing field. A worker
+// may need to retry the transfer before the first key if Windows deferred it.
+#[derive(Clone, Copy)]
+struct ReturnTo {
+    window: isize,
+    pid: u32,
+    started: u64,
+}
+
+static RETURN_TO: std::sync::Mutex<Option<ReturnTo>> = std::sync::Mutex::new(None);
+
+pub fn remember(window: isize) {
+    let pid = probe::pid_of(probe::hwnd(window));
+    let target = probe::start_time(pid).map(|started| ReturnTo { window, pid, started });
+    *RETURN_TO.lock().unwrap_or_else(|e| e.into_inner()) = target;
+}
+
+fn can_restore(target: ReturnTo, pid: u32, started: Option<u64>, ours: bool) -> bool {
+    ours && target.window != 0 && pid == target.pid && Some(target.started) == started
+}
+
+fn ours() -> bool {
+    // SAFETY: query only.
+    probe::pid_of(unsafe { GetForegroundWindow() }) == std::process::id()
+}
+
+pub fn restore() {
+    let Some(target) = *RETURN_TO.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    let hwnd = probe::hwnd(target.window);
+    let pid = probe::pid_of(hwnd);
+    if can_restore(target, pid, probe::start_time(pid), ours()) {
+        // SAFETY: verified handle and process identity. Never fake Alt, raise
+        // a replacement window or force focus if Windows denied the request.
+        unsafe { let _ = SetForegroundWindow(hwnd); }
+    }
+}
+
+pub(super) fn keyboard_ready() -> bool {
+    if ours() {
+        restore();
+    }
+    external_focus()
+}
+
+pub(super) fn external_focus() -> bool {
+    // SAFETY: query only.
+    let pid = probe::pid_of(unsafe { GetForegroundWindow() });
+    pid != 0 && pid != std::process::id()
+}
+
+#[test]
+fn restore_only_the_original_live_window_while_flick_has_focus() {
+    let target = ReturnTo { window: 1, pid: 2, started: 3 };
+    assert!(can_restore(target, 2, Some(3), true));
+    assert!(!can_restore(target, 2, Some(3), false));
+    assert!(!can_restore(target, 0, None, true));
+    assert!(!can_restore(target, 4, Some(3), true));
+    assert!(!can_restore(target, 2, Some(4), true));
+}
+
 /// How long the window gets to come forward.
 const WAIT: Duration = Duration::from_millis(400);
 

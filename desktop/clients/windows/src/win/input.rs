@@ -116,6 +116,12 @@ fn send(records: &[Record]) -> usize {
     if inputs.is_empty() {
         return records.len();
     }
+    // Never send a key down into Flick, even between chunks. Releases pass.
+    if records.iter().any(|r| matches!(r, Record::Key { flags, .. } if flags & keys::KEYEVENTF_KEYUP == 0))
+        && !front::external_focus()
+    {
+        return 0;
+    }
     // SAFETY: a slice of fully initialized INPUT records.
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) as usize }
 }
@@ -242,6 +248,11 @@ impl WinInput {
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
             &keys::held_vks(&self.held),
         )?;
+        if events.iter().any(|e| matches!(e, PlannedEvent::KeyDown { .. } | PlannedEvent::Unicode { .. }))
+            && !front::keyboard_ready()
+        {
+            return Err("target_changed".into());
+        }
         // Activation can itself post Alt. Once attempted, a refusal must
         // not be presented to the planner as proof that no input was sent.
         let activating = target.is_some_and(|t| !front::in_front(t));

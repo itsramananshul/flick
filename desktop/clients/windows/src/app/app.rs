@@ -187,7 +187,6 @@ struct App {
     front: Option<String>,
     /// Its window: it gets the keyboard back once a request is typed, so
     /// Flick's keys never land in the strip.
-    front_window: isize,
     /// A typed request that waits until the sharing text is accepted.
     after_share: Option<String>,
     last_step: String,
@@ -323,7 +322,6 @@ fn run(args: Args) -> Result<(), String> {
         mode: args.mode.unwrap_or(Mode::Drive),
         args: args.clone(),
         front: None,
-        front_window: 0,
         after_share: None,
         last_step: String::new(),
         linger: None,
@@ -870,37 +868,30 @@ impl App {
         // SAFETY: a plain query.
         let h = unsafe { GetForegroundWindow() };
         if flick_windows::win::probe::pid_of(h) != std::process::id() {
-            (self.front, self.front_window) = (wnd::front_app(), h.0 as isize);
+            self.front = wnd::front_app();
+            flick_windows::win::front::remember(h.0 as isize);
         }
     }
 
     fn give_back(&mut self) {
         // SAFETY: plain queries; a stale handle only fails.
-        if unsafe { GetForegroundWindow() } == self.island.hwnd && self.front_window != 0 {
-            flick_windows::win::front::activate(self.front_window);
+        if unsafe { GetForegroundWindow() } == self.island.hwnd {
+            flick_windows::win::front::restore();
         }
     }
 
     /// A click on the strip's microphone, or Ctrl+D while typing.
     fn mic_click(&mut self) {
         let on = !self.mic_wanted;
-        if on && self.voice() {
-            // From typing to talking.
-            self.view.asking = false;
-            self.island.focused = false;
-            self.give_back();
-        }
+        self.view.asking = false;
+        self.island.focused = false;
+        self.give_back();
         self.set_mic(on);
     }
 
     fn hotkey_down(&mut self) {
         self.remember_front();
-        if self.voice() {
-            self.set_mic(!self.mic_wanted);
-        } else {
-            // Voice is off: the hotkey opens the field to type instead.
-            self.on_island(Hit::Island, 0.);
-        }
+        self.mic_click();
     }
 
     fn on_update(&mut self, u: Update) {
@@ -1072,7 +1063,7 @@ impl App {
     fn on_island(&mut self, hit: Hit, x: f32) {
         match hit {
             Hit::Island | Hit::Field => {
-                if !self.view.asking {
+                if !self.island.focused {
                     self.remember_front();
                 }
                 self.view.asking = true;
@@ -1083,6 +1074,7 @@ impl App {
                 }
             }
             Hit::UpdateNow | Hit::Later => {
+                self.give_back();
                 if self.view.release.is_some() && self.busy().is_none() {
                     if hit == Hit::Later {
                         self.release_notice.later(updates::local_day());
@@ -1252,6 +1244,7 @@ impl App {
                             self.submit(text);
                         }
                         Edit::Cancel => {
+                            self.give_back();
                             self.view.asking = false;
                             self.island.focused = false;
                         }
