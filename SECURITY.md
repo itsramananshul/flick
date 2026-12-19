@@ -1,50 +1,58 @@
 # Security
 
-Flick sees your screen and can use your mouse and keyboard. This page says what it protects, what it doesn't, and how to report a problem.
-
-**On this page:** [Report a problem](#report-a-problem) · [What Flick does to protect you](#what-flick-does-to-protect-you) · [What you should know](#what-you-should-know)
+Flick can see your screen and use your mouse and keyboard. Keep private information off screen and watch what Flick does, especially in Full access.
 
 ## Report a problem
 
-Don't put the details of a vulnerability in a public issue. Open the repository's [Security tab](https://github.com/itsramananshul/flick/security) and choose **Report a vulnerability**. Only you and the maintainer can see the report.
+Please report vulnerabilities privately. Open the [Security tab](https://github.com/itsramananshul/flick/security) and choose **Report a vulnerability**. Leave the details out of public issues.
 
-Say what you did, what happened, and which version and system you used (**Settings > About** shows the version). Leave out real passwords and private pictures. Fixes go into the [latest release](https://github.com/itsramananshul/flick/releases/latest), so check that the problem is still there.
+Include your operating system, the Flick version shown in **Settings > About**, what you did and what happened. Remove passwords, keys and private information from examples, screenshots and logs. Mention whether the problem still happens in the [latest release](https://github.com/itsramananshul/flick/releases/latest).
 
-## What Flick does to protect you
+## How to stop Flick
 
-**You see what is shared first.** Setup shows what is sent and to which company before the first picture leaves the computer. **Settings > Privacy** shows it at any time. Private mode limits Flick to one app.
+- **Mac, Windows and Linux with X11.** Press **Esc twice** to stop. Move the mouse or type in another app to pause. On Windows, Flick may miss Esc while a window running as administrator is in front.
+- **GNOME and KDE with Wayland.** Moving the mouse or typing doesn't pause Flick. Click **Stop** or use the shortcut you approved. Flick requests **Ctrl+Alt+Period**. If you can't register a shortcut, use Guide.
+- **Command line.** `flick run` starts in dry-run mode. It can still capture your screen and send it to the model. With `--live`, it needs a working stop monitor before it can click or type.
 
-**You can always stop it.** Esc twice stops everything and releases held keys. The app listens for it, not the brain. On Windows, Esc doesn't reach Flick while a window running as administrator is in front. `flick run --live` won't start if it can't listen for Esc.
+## When Flick asks
 
-**Your input wins.** Moving the mouse or pressing a key while Flick acts pauses it.
+**Auto** asks before steps it recognizes as risky. Examples include sending a message, making a purchase, deleting a file, signing out, closing a window and quitting an app. If the countdown expires, Flick doesn't take the step. These checks use both rules and a model. They can miss a risk.
 
-**Auto asks before steps that are hard to undo.** That covers deleting, sending, posting, paying, signing out, entering passwords, closing windows and quitting apps. Flick shows a countdown, and no answer means no. The check combines fixed rules with a model's opinion, so it can miss something.
+**Full access** skips confirmation. It can accept system prompts on your behalf. Some actions remain blocked, including certain destructive shell commands. Handle passwords, fingerprints and passkeys yourself.
 
-**Full access doesn't ask.** It only keeps the fixed list of refused actions, such as typing a destructive shell command. Use it only when you're watching.
+The planner is told to treat text on screen as content. A web page or email can still mislead a model. Use Auto when working with material you don't trust.
 
-**Text on the screen isn't an instruction.** The planner is told to treat web pages and emails as content. A model can still be fooled, which is another reason to stay in Auto.
+## What your AI receives
 
-**Password fields are never read.** Their contents are left out of the list of controls on every system. Pictures are different:
+The planner receives your request, available controls and screenshots as needed. It can also receive recent task context and instructions you've saved for an app. A separate model may check a step for risk. See [what leaves your computer](desktop/README.md#what-leaves-your-computer).
 
-- The Mac app blacks out the password field you're in. If it can't tell whether the field is a password field, it sends no picture. It hides other password fields when the app or browser reports them to Accessibility.
-- The Windows app (0.2.10 and newer) paints over password fields that the app or browser reports to UI Automation. While it can't place one in the picture, it holds the picture back or paints over the whole window.
-- Custom controls that don't say they are password fields are not hidden on either system. A password you've made visible can be in the picture too.
-- `flick run` doesn't black out anything.
+On Mac and Windows, **Settings > Privacy** shows what Flick shares and lets you limit screen capture to one app. If you use Parakeet, speech becomes text on your computer. A cloud speech service receives your audio.
 
-**Keys aren't kept in plain files.** The Mac app uses the Keychain and the Windows app encrypts them with DPAPI. The command line reads environment variables and never saves them. Logs and error messages leave keys out.
+### Passwords and screenshots
 
-**The brain only listens on this computer.** The MCP server over HTTP also binds to `127.0.0.1` and needs a token of at least 32 characters. Anyone with the token can see your screen through it. Only the app can allow real clicks for an MCP caller.
+Flick leaves text from recognized password fields out of the control list. Screenshot protection depends on the client.
 
-**Only one agent acts at a time.** A second run that would use the mouse is refused.
+- **Mac.** Flick hides the focused password field and other password fields reported through Accessibility. It withholds the picture if it can't determine whether the focused field is a password field.
+- **Windows.** Flick masks password fields reported through UI Automation. If it can't place a field, it hides the window or withholds the picture.
+- **Linux beta.** X11 masks password fields the desktop identifies. On Wayland, Flick asks you to close detected password fields before sharing.
+- **Command line.** `flick run` doesn't mask passwords. On a Mac, use `--exclude-app BUNDLE_ID` to exclude an app from capture. Permissions you grant your terminal can apply to other programs you run there.
 
-**Paired devices are authenticated.** [docs/link.md](docs/link.md) describes pairing and what a paired device may do.
+A custom field that doesn't identify itself as a password field can appear in a screenshot. So can a password you've made visible.
 
-**Downloads are checked.** Dependencies have exact versions, and speech models are checked with SHA-256. Both apps compare an update with the checksum in the same GitHub release. The Mac app also requires the same signing certificate as the copy you're running. The Windows app has no signature to check, so there the checksum catches a damaged download but not a release someone has tampered with.
+## Keys, logs and memory
 
-## What you should know
+The Mac app stores API keys in Keychain. Windows encrypts them with DPAPI. The Linux app uses Secret Service. The command line reads keys from environment variables.
 
-- The AI you choose gets your request, the list of controls on the screen and often a picture of it. Its own privacy terms apply. To keep all of it on your computer, use a local planner and a local speech model.
-- `~/.flick/logs/heard.log` keeps what Flick heard, up to 2 MB. It is never uploaded, and you can delete it.
-- `runs/*.jsonl`, written by `flick run` and by `flick serve --runs-dir`, holds requests, model answers and typed text. Keep it private.
-- `flick run --exclude-app <bundle id>` hides an app, such as a password manager, from pictures on a Mac.
-- For `flick run`, macOS gives the permissions to your terminal, so every program you start there has them too. The Mac app has its own.
+- `~/.flick/logs/heard.log` contains transcripts. Flick trims it when it grows past 2 MB. You can delete it.
+- On Mac, **Settings > Privacy > Memory** lets you review and clear saved tasks, preferences and useful steps.
+- `flick run` writes logs in `runs/`. You can also enable logs with `flick serve --runs-dir DIR`. They can contain requests, model replies and typed text. Keep them private.
+
+## Other programs and devices
+
+The brain listens on `127.0.0.1` by default. The [MCP server](desktop/README.md#use-it-from-other-agents-mcp) over HTTP requires a token of at least 32 characters. Anyone with the token and access to the server can see your screen. Only the app can enable real clicks for an MCP caller.
+
+Only one task can control the mouse and keyboard at a time. [Flick Link](docs/link.md#how-it-works) describes how paired devices authenticate and what they can do.
+
+## Updates
+
+Flick checks downloaded speech models against pinned SHA-256 hashes. The Mac and Windows apps check updates against a checksum in the GitHub release. This detects damaged downloads. It can't protect against someone replacing both the file and its checksum. The Mac app also checks that the update has the same signing certificate as the installed app.

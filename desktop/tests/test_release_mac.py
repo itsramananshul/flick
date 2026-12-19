@@ -73,7 +73,9 @@ def test_the_front_page_links_to_the_names_the_scripts_upload():
     page = README.read_text(encoding="utf-8")
     linked = set(re.findall(r"/flick/releases/latest/download/([\w.-]+)", page))
     assert (
-        {"Flick-mac.zip", "Flick-windows.zip"} <= linked <= {"Flick-mac.zip", "Flick-windows.zip", "Flick-android.apk"}
+        {"Flick-mac.zip", "Flick-windows.zip"}
+        <= linked
+        <= {"Flick-mac.zip", "Flick-windows.zip", "Flick-android.apk", "Flick-linux.AppImage"}
     )
     assert (
         "user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133\n" in page

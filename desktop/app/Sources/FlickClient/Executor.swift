@@ -193,6 +193,14 @@ public final class Executor {
     struct TargetLeftFront: Error {}
     /// Keys refused before they are posted; `message` is the outcome's error.
     struct RefusedKeys: Error { let message: String }
+    // A nonactivating panel takes keyboard focus without changing the
+    // frontmost app. Ask the system at the point of posting, since window
+    // notifications can lag behind a change of application.
+    var ownsKeyboard: () -> Bool = {
+        AXNode.systemWide.node(kAXFocusedApplicationAttribute)?.pid == ProcessInfo.processInfo.processIdentifier
+    }
+    static let keyboardInFlick = "Flick has keyboard focus. Return focus to the target before retrying."
+
     /// One of Flick's own windows still took clicks at the point (`ownWindowClear`).
     struct OwnWindowInTheWay: Error {}
     static let ownWindowInTheWay = "covered_target: Flick's own window did not let the click through; nothing was clicked"
@@ -457,9 +465,17 @@ public final class Executor {
     /// `keysTo`: where key and unicode events go instead of `target`
     /// (Private Drive: the shared app's pid).
     func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
+        let initialCount = postedCount
         do {
             for e in evs {
-                if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
+                if e.kind == .keyDown || e.kind == .unicode {
+                    if mode == .drive, ownsKeyboard() {
+                        // Only a completely unposted command is safe to retry.
+                        let prefix = postedCount == initialCount ? "no_target_app: " : ""
+                        throw RefusedKeys(message: prefix + Self.keyboardInFlick)
+                    }
+                    if let beforeKey, !beforeKey() { throw TargetLeftFront() }
+                }
                 // Lock, log out and Force Quit chords reach loginwindow even when
                 // posted to one process: never, in any acting mode, however the
                 // keys were held. Nor system shortcuts where keys stay in the
