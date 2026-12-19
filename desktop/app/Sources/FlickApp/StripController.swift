@@ -21,9 +21,17 @@ final class StripController {
     private var collapseWork: DispatchWorkItem?
     /// The Card was opened by the user (click, shortcut), not by an event.
     private var openedByUser = false
+    private var previousApp: NSRunningApplication?
 
     init(state: AppState) {
         self.state = state
+        state.returnStripKeyboard = { [weak self] in self?.returnKeyboard() }
+        state.prepareStripKeys = { [weak self] in
+            guard let self else { return false }
+            self.returnKeyboard()
+            defer { self.previousApp = nil }
+            return self.previousApp?.isTerminated != true
+        }
         presenter.submit = { [weak self] in
             guard let self else { return }
             let text = self.state.draft
@@ -91,13 +99,19 @@ final class StripController {
 
     func expand(focus: Bool, byUser: Bool) {
         collapseWork?.cancel()
-        if byUser { openedByUser = true }
+        if byUser {
+            openedByUser = true
+            presenter.resetNotice()
+        }
         if !presenter.expanded {
             withAnimation(Theme.Motion.morph) { presenter.expanded = true }
         }
         if focus, let p = panel {
+            if !p.isKeyWindow {
+                previousApp = NSWorkspace.shared.frontmostApplication
+            }
             p.makeKeyAndOrderFront(nil)
-            DispatchQueue.main.async { self.presenter.focusToken += 1 }
+            DispatchQueue.main.async { if p.isKeyWindow { self.presenter.focusToken += 1 } }
         }
     }
 
@@ -116,6 +130,9 @@ final class StripController {
 
     private func returnKeyboard() {
         if let p = panel, p.isKeyWindow {
+            // A nonactivating panel borrows the keyboard. Ordering it out
+            // releases that grab to the current app without activating a
+            // stale app over one the user has since chosen.
             p.orderOut(nil)
             p.orderFrontRegardless()
         }

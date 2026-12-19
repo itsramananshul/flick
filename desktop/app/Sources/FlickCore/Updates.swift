@@ -240,7 +240,7 @@ public enum Updates {
     fail() { say "update: $*"; printf '%s' "$*" > "$0.failed"; }
     # Only the app goes to the background, with no tie to this script's output.
     start() { cd "$HOME" || return 1; nohup "$1/Contents/MacOS/Flick" >> "$log" 2>&1 < /dev/null & echo $!; }
-    : > "$0.started"
+    echo "$$" > "$0.started"
     i=0
     while kill -0 "$pid" 2>/dev/null; do
       i=$((i + 1)); [ "$i" -gt 600 ] && { say "update: Flick $pid did not quit; nothing changed"; exit 1; }

@@ -116,7 +116,7 @@ import Testing
         let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleShortVersionString": version]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: url.appendingPathComponent("Contents/Info.plist"))
-        let body = crash ? "echo \(version) >> '\(ran.path)'; exit 1" : "echo \(version) >> '\(ran.path)'; sleep 30"
+        let body = crash ? "echo \(version) >> '\(ran.path)'; exit 1" : "echo \(version) >> '\(ran.path)'; echo $$ > '\(ran.path).pid'; exec sleep 30"
         let exe = macos.appendingPathComponent("Flick")
         try "#!/bin/sh\n\(body)\n".write(to: exe, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
@@ -167,12 +167,10 @@ import Testing
     }
 
     func stopStarted(_ ran: URL) {
-        // The fake apps sleep; stop any the helper started.
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        p.arguments = ["-f", ran.deletingLastPathComponent().path]
-        try? p.run()
-        p.waitUntilExit()
+        // Only the fake app that survived startup records its pid.
+        guard let text = try? String(contentsOf: ran.appendingPathExtension("pid"), encoding: .utf8),
+              let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 else { return }
+        kill(pid, SIGTERM)
     }
 
     @Test func theHelperWaitsForFlickToQuitThenSwapsAndStartsTheNewOne() throws {

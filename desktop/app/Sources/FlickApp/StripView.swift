@@ -55,7 +55,6 @@ struct StripView: View {
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
     @FocusState private var askFocused: Bool
-    @ViewState private var hoveringShape = false
     @ViewState private var rightWingWidth: CGFloat = 0
 
     var expanded: Bool { strip.expanded }
@@ -66,13 +65,21 @@ struct StripView: View {
                 .background(GeometryReader { g in
                     Color.clear.preference(key: StripShapeKey.self, value: g.frame(in: .named("strip")))
                 })
-                .onHover { hoveringShape = $0; strip.hovering = $0 }
+                .onHover { strip.hovering = $0 }
+                .task(id: countdownKey) {
+                    guard let key = countdownKey else { return }
+                    while !Task.isCancelled && countdownKey == key {
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                        if countdownKey == key { strip.tickNotice(key) }
+                    }
+                }
             Spacer(minLength: 0)
         }
         .frame(width: StripMetrics.panelSize.width, height: StripMetrics.panelSize.height, alignment: .top)
         .coordinateSpace(name: "strip")
         .onPreferenceChange(StripShapeKey.self) { strip.shapeFrame = $0 }
         .onPreferenceChange(StripMarkKey.self) { strip.markFrame = $0 }
+        .onExitCommand { if model.confirm == nil { strip.collapse() } }
         .onChange(of: strip.focusToken) { _, _ in askFocused = true }
     }
 
@@ -84,15 +91,40 @@ struct StripView: View {
     /// list only when asked for (a click on the line).
     enum Island: Equatable { case idle, ask, listen, step, confirm, done, details, update }
 
+    var quietNotice: Bool {
+        updater.notice != nil && state.onboarded && !state.taskRunning && !state.hearing &&
+        state.reply == nil && !state.flickSpeaking() && state.draft.isEmpty && heardWords.isEmpty && !needsName &&
+        model.confirm == nil && !strip.details && (model.state == .idle || model.state == .listening)
+    }
+
+    private var noticeKey: String {
+        guard let offer = updater.notice else { return "" }
+        return offer.version + (offer.failed ? "-retry" : "")
+    }
+
+    var showNotice: Bool {
+        quietNotice && (strip.hovering || updater.requestedFromStrip || !strip.minimized(noticeKey))
+    }
+
+    var countdownKey: String? {
+        showNotice && !strip.hovering && !updater.requestedFromStrip ? noticeKey : nil
+    }
+
+    func later(_ version: String) {
+        state.returnStripKeyboard()
+        strip.resetNotice()
+        updater.later(version)
+    }
+
+    func updateNow(_ version: String) async {
+        state.returnStripKeyboard()
+        strip.resetNotice()
+        await updater.updateFromStrip(version)
+    }
+
     var island: Island {
         if model.confirm != nil { return .confirm }
-        guard expanded else {
-            if updater.notice != nil, state.onboarded, !state.taskRunning, !state.hearing, !state.live,
-               state.draft.isEmpty, !needsName, model.state == .idle || model.state == .listening {
-                return .update
-            }
-            return .idle
-        }
+        guard expanded else { return showNotice ? .update : .idle }
         if strip.details { return .details }
         if model.state == .listening { return .listen }
         // A request that sound kept from starting: what was heard and how to
@@ -104,7 +136,7 @@ struct StripView: View {
     }
 
     var islandWidth: CGFloat {
-        if island == .update { return 532 }
+        if showNotice { return 532 }
         return island == .details ? StripMetrics.cardWidth : StripMetrics.islandWidth
     }
 
@@ -122,6 +154,8 @@ struct StripView: View {
             } else if open {
                 HStack(spacing: 10) {
                     markView
+                    if island == .update && state.handsFree { LiveDot(hearing: false) }
+                    updateMark
                     islandRow
                 }
                 .padding(.leading, 14).padding(.trailing, 10)
@@ -129,6 +163,7 @@ struct StripView: View {
             } else {
                 plainHeader
             }
+            if expanded && showNotice { updateRow.padding(.horizontal, 12) }
             if island == .ask { notices.padding(.horizontal, 12).padding(.bottom, 10) }
             if island == .details {
                 card.transition(.opacity.combined(with: .offset(y: -6)))
@@ -160,33 +195,37 @@ struct StripView: View {
         case .listen: if let r = shownReply { replyRow(r) } else { listenRow }
         case .step: stepRow
         case .confirm: confirmRow
-        case .update:
-            if let offer = updater.notice {
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Flick \(offer.version) is out")
-                            .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.Strip.text)
-                        Text(verbatim: offer.highlight)
-                            .font(.system(size: 12)).foregroundStyle(Theme.Strip.text2)
-                            .lineLimit(1).help(offer.highlight)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { strip.toggle() }
-                    if updater.requestedFromStrip {
-                        Text(updater.phase == .installing(offer.version) ? "Restarting…" : "Downloading…")
-                            .foregroundStyle(Theme.Strip.text2).padding(.trailing, 8)
-                    } else {
-                        Button("Later") { updater.later(offer.version) }
-                            .buttonStyle(CardButtonStyle(kind: .quiet, height: 30, compact: true))
-                        Button("Update now") { Task { await updater.updateFromStrip(offer.version) } }
-                            .buttonStyle(CardButtonStyle(kind: .primary, height: 30, compact: true))
-                    }
-                }
-                .padding(.vertical, 11)
-            }
+        case .update: updateRow
         case .done: if let r = shownReply, model.state != .error { replyRow(r) } else { doneRow }
         case .details, .idle: EmptyView()
+        }
+    }
+
+    @ViewBuilder var updateRow: some View {
+        if let offer = updater.notice {
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Flick \(offer.version) is out")
+                        .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.Strip.text)
+                    Text(verbatim: offer.highlight)
+                        .font(.system(size: 12)).foregroundStyle(Theme.Strip.text2)
+                        .lineLimit(1).help(offer.highlight)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { strip.toggle() }
+                if updater.requestedFromStrip {
+                    Text(updater.phase == .installing(offer.version) ? "Restarting…" : "Downloading…")
+                        .foregroundStyle(Theme.Strip.text2).padding(.trailing, 8)
+                } else {
+                    Button("Later") { later(offer.version) }.focusable(false)
+                        .buttonStyle(CardButtonStyle(kind: .quiet, height: 30, compact: true))
+                    Button(offer.failed ? "Try again" : "Update now") { Task { await updateNow(offer.version) } }
+                        .focusable(false)
+                        .buttonStyle(CardButtonStyle(kind: .primary, height: 30, compact: true))
+                }
+            }
+            .padding(.vertical, 11)
         }
     }
 
@@ -484,6 +523,14 @@ struct StripView: View {
     }
 
     /// No notch: mark, word, accessory, hanging from under the menu bar.
+    @ViewBuilder var updateMark: some View {
+        if quietNotice && !showNotice {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.system(size: 13)).foregroundStyle(Theme.Strip.text)
+                .accessibilityLabel("Update available")
+        }
+    }
+
     var plainHeader: some View {
         HStack(spacing: 9) {
             markView
@@ -494,6 +541,7 @@ struct StripView: View {
                 .lineLimit(1)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.updatesFrequently)
+            updateMark
             stateAccessory
             // The ask island has its own Auto | Full access chip: show one label, not two.
             if state.fullAccess && island != .ask { FullAccessTag() }
@@ -691,7 +739,6 @@ struct StripView: View {
         }
         .animation(Theme.Motion.soft, value: model.confirm != nil)
         .animation(Theme.Motion.soft, value: state.answer)
-        .onExitCommand { if model.confirm == nil { strip.collapse() } }
     }
 
     /// The task in the Card: the running one, else the last one for a short while after it ended.
@@ -1170,7 +1217,28 @@ final class StripPresenter: ObservableObject {
     @Published var markFrame: CGRect = .null
     /// The screen's notch (none: the Strip hangs under the menu bar).
     @Published var notch = NotchGeometry.none
-    var hovering = false
+    @Published var hovering = false
+    @Published private var minimizedKey: String?
+    private var countingKey: String?
+    private var secondsShown = 0
+
+    func minimized(_ key: String) -> Bool { minimizedKey == key }
+
+    func resetNotice() {
+        minimizedKey = nil
+        countingKey = nil
+        secondsShown = 0
+    }
+
+    func tickNotice(_ key: String) {
+        if countingKey != key {
+            resetNotice()
+            countingKey = key
+        }
+        secondsShown += 1
+        if secondsShown >= 20 { minimizedKey = key }
+    }
+
     var submit: () -> Void = {}
     var onToggle: () -> Void = {}
     var onCollapse: () -> Void = {}

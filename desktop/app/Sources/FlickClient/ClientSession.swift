@@ -127,6 +127,9 @@ public final class ClientSession {
     /// in Settings silences the session that is already open.
     public var speakLive: Bool { didSet { if oldValue, !speakLive { voice.flush() } } }
     public var events = SessionEvents()
+    /// On the main queue, before dispatch to the input queue. The executor
+    /// still checks actual keyboard ownership at each key down.
+    public var prepareKeyboard: () -> Bool = { true }
     public let clock = SessionClock()
     public let executor: Executor
     public let connection: BrainConnection
@@ -1364,6 +1367,16 @@ public final class ClientSession {
             if case .rejected(let r)? = parsed?.result { reason = r }
             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
             return
+        }
+        if cmd.mode == InputMode.drive.rawValue {
+            switch command {
+            case .press, .hold, .type, .typeElement:
+                guard prepareKeyboard() else {
+                    finish(cmd, ExecOutcome(ok: false, error: "no_target_app: The previous keyboard target is gone.", via: "none"))
+                    return
+                }
+            default: break
+            }
         }
         if command.element != nil {
             runElement(cmd, command, backend: backend, ticket: ticket)

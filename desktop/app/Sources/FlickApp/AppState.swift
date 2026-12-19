@@ -937,6 +937,17 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        var lastKeyboardTask: String?
+        var hasKeyboardTarget = true
+        s.prepareKeyboard = { [weak self] in
+            guard let self else { return false }
+            // Later keys must never pull focus away from a typed follow-up.
+            if let id = self.current?.id, id == lastKeyboardTask { return hasKeyboardTarget }
+            guard self.draft.isEmpty else { return true }
+            hasKeyboardTarget = self.prepareStripKeys()
+            lastKeyboardTask = self.current?.id
+            return hasKeyboardTarget
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -1324,6 +1335,10 @@ final class AppState: ObservableObject {
     /// The microphone is open for the user's voice (not Live).
     var micActive: Bool { handsFree }
 
+    // The strip can hold keyboard focus even while another app is frontmost.
+    var returnStripKeyboard: () -> Void = {}
+    var prepareStripKeys: () -> Bool = { true }
+
     /// The strip's mic button (and ⌘D): the microphone on or off. On, Flick
     /// listens until it is turned off, through tasks and after them.
     func micButtonTapped() {
@@ -1332,6 +1347,7 @@ final class AppState: ObservableObject {
 
     /// The start shortcut and the strip's mic button in always listening.
     func toggleHandsFree() {
+        returnStripKeyboard()
         micPause.userSwitched()
         handsFree ? stopHandsFree() : startHandsFree()
     }

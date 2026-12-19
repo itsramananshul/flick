@@ -195,6 +195,7 @@ final class Updater: ObservableObject {
                     idleTimer?.invalidate()
                     staged = nil
                 }
+                stripFailure = nil
                 offer = (v, app, sums)
                 phase = .available(v)
                 if automatic, v != defaults.string(forKey: "updateFailed") { await install(now: false) }
@@ -209,16 +210,22 @@ final class Updater: ObservableObject {
     @Published private var deferred: (version: String, day: Date)?
     @Published private(set) var requestedFromStrip = false
 
-    var notice: (version: String, highlight: String)? {
+    private var stripFailure: (version: String, line: String)?
+
+    var notice: (version: String, highlight: String, failed: Bool)? {
         let version: String
         switch phase {
         case .available(let v), .downloading(let v), .ready(let v), .installing(let v): version = v
+        case .failed:
+            guard let stripFailure else { return nil }
+            version = stripFailure.version
         default: return nil
         }
         guard let release = lastRelease, defaults.string(forKey: "updateFailed") != version else { return nil }
         if let deferred, deferred.version == version,
            Calendar.current.isDate(deferred.day, inSameDayAs: wallClock()) { return nil }
-        return (version, release.highlight)
+        if case .failed = phase, let stripFailure { return (version, stripFailure.line, true) }
+        return (version, release.highlight, false)
     }
 
     func later(_ version: String) {
@@ -228,6 +235,7 @@ final class Updater: ObservableObject {
 
     func updateFromStrip(_ version: String) async {
         guard notice?.version == version, !requestedFromStrip, busy() == nil else { return }
+        stripFailure = nil
         requestedFromStrip = true
         await install(now: true)
     }
@@ -253,6 +261,7 @@ final class Updater: ObservableObject {
                 if let fetchApp { staged = (offer.version, try await fetchApp(offer)) } else { staged = (offer.version, try await download(offer)) }
             } catch {
                 wantsNow = false
+                if requestedFromStrip { stripFailure = (offer.version, "The update didn't download. Try again.") }
                 requestedFromStrip = false
                 phase = .failed("Update not installed: \(Self.describe(error))")
                 return
@@ -356,6 +365,7 @@ final class Updater: ObservableObject {
                 try handOver(stagingDir, appURL, app)
             } catch {
                 restarting = false
+                if requestedFromStrip { stripFailure = (version, "Flick couldn't restart. Try again.") }
                 requestedFromStrip = false
                 log("the restart failed: \(Self.describe(error))")
                 phase = .failed("Flick couldn't restart into version \(version): \(Self.describe(error))")

@@ -122,12 +122,10 @@ func restartNowRestartsWhateverTheLabelSays(_ busy: Updater.Busy?) async throws 
     // No app to swap: the helper says it started, then waits for this test's process.
     try Updater.handOver(staging: staging, current: r.dir.appendingPathComponent("Flick.app"),
                          new: staging.appendingPathComponent("unpacked/Flick.app"))
-    #expect(FileManager.default.fileExists(atPath: staging.appendingPathComponent("swap.sh.started").path))
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-    p.arguments = ["-f", r.dir.lastPathComponent]
-    try p.run()
-    p.waitUntilExit()
+    let marker = staging.appendingPathComponent("swap.sh.started")
+    let pid = try #require(pid_t(String(contentsOf: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+    try #require(pid > 1)
+    #expect(kill(pid, SIGTERM) == 0)
 }
 
 @MainActor @Test func aRolledBackVersionIsShown() throws {
@@ -436,4 +434,119 @@ private final class Feed {
     await f.ready.settle(2)
     #expect(f.fetched == ["9.9.10"])
     #expect(f.ready.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func updateNoticeWaitsForQuietAndPausesOnHover() async throws {
+    let f = try Feed()
+    let state = app("notice-mic")
+    state.onboarded = true
+    state.handsFree = true
+    let controller = StripController(state: state)
+    let strip = controller.presenter
+    let view = StripView(state: state, model: state.overlay.model, strip: strip, updater: f.ready.updater)
+    await f.ready.updater.check()
+    #expect(view.island == .update)
+    state.hearing = true
+    #expect(!view.showNotice && view.countdownKey == nil)
+    state.hearing = false
+    state.reply = "Hello"
+    #expect(!view.showNotice)
+    state.reply = nil
+    state.flickSpeaking = { true }
+    #expect(!view.showNotice)
+    state.flickSpeaking = { false }
+    let key = try #require(view.countdownKey)
+    for _ in 0..<19 { strip.tickNotice(key) }
+    strip.hovering = true
+    #expect(view.countdownKey == nil && view.showNotice)
+    strip.hovering = false
+    strip.tickNotice(key)
+    #expect(view.island == .idle && view.quietNotice)
+    strip.hovering = true
+    #expect(view.island == .update)
+    strip.hovering = false
+    controller.expand(focus: false, byUser: false)
+    #expect(!view.showNotice)
+    controller.expand(focus: false, byUser: true)
+    #expect(view.showNotice && view.island == .ask)
+    state.draft = "typing"
+    #expect(!view.showNotice)
+}
+
+@MainActor @Test func updateNoticeFailureCanRetryAndButtonsReturnKeyboard() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    let state = app("notice-focus")
+    state.onboarded = true
+    var returns = 0
+    state.returnStripKeyboard = { returns += 1 }
+    state.showDisclosure = { #expect(returns == 1) }
+    state.micButtonTapped()
+    #expect(returns == 1)
+    let view = StripView(state: state, model: state.overlay.model, strip: StripPresenter(), updater: u)
+    u.automatic = false
+    f.tag = "v9.9.10"
+    await u.check()
+    let fetch = u.fetchApp
+    u.fetchApp = { _ in throw UpdateError("offline") }
+    await view.updateNow("9.9.10")
+    #expect(returns == 2 && u.notice?.failed == true && !u.requestedFromStrip)
+    #expect(u.notice?.highlight == "The update didn't download. Try again.")
+    u.fetchApp = fetch
+    await view.updateNow("9.9.10")
+    await f.ready.settle(2)
+    #expect(returns == 3 && f.ready.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func updateNoticeLaterAfterFailure() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    let state = app("notice-later")
+    var returned = false
+    state.returnStripKeyboard = { returned = true }
+    u.automatic = false
+    f.tag = "v9.9.10"
+    await u.check()
+    u.fetchApp = { _ in throw UpdateError("offline") }
+    await u.updateFromStrip("9.9.10")
+    let view = StripView(state: state, model: state.overlay.model, strip: StripPresenter(), updater: u)
+    view.later("9.9.10")
+    #expect(returned && u.notice == nil)
+}
+
+@MainActor @Test func updateNoticeRetryAfterRestartFailureUsesTheSameDownload() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    await u.check()
+    f.ready.refuse = "unavailable"
+    await u.updateFromStrip("9.9.9")
+    for _ in 0..<100 where u.requestedFromStrip { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(u.notice?.failed == true && u.canRestart)
+    #expect(u.notice?.highlight == "Flick couldn't restart. Try again.")
+    f.ready.refuse = nil
+    await u.updateFromStrip("9.9.9")
+    await f.ready.settle(2)
+    #expect(f.fetched.isEmpty && f.ready.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func firstKeyReleasesTheStripButNeverTakesItFromAFollowUp() throws {
+    let state = app("first-key")
+    let session = try #require(state.session)
+    var calls = 0
+    state.prepareStripKeys = { calls += 1; return calls != 2 }
+    state.tasks = [record("active", run: "first")]
+    #expect(session.prepareKeyboard())
+    #expect(calls == 1)
+    state.draft = "repeat"
+    #expect(session.prepareKeyboard())
+    state.draft = ""
+    #expect(session.prepareKeyboard())
+    #expect(calls == 1)
+    state.tasks = [record("active", run: "gone")]
+    #expect(!session.prepareKeyboard())
+    #expect(!session.prepareKeyboard())
+    #expect(calls == 2)
+    state.tasks = [record("active", run: "new")]
+    #expect(session.prepareKeyboard())
+    #expect(calls == 3)
 }
