@@ -411,42 +411,36 @@
     );
     replay(one(".preview"));
   });
-  // Keep every example in reading order on small screens and without scripts.
-  const situations = one(".situations");
-  const examples = all(".voice-case", situations);
-  const audience = all("h3", situations);
+  // All examples stay in reading order on phones and without JavaScript.
+  const choices = one(".voice-choices");
+  const cases = all(".voice-case");
+  const caseObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries)
+      entry.target.classList.toggle("in-view", entry.isIntersecting);
+  });
   const wide = matchMedia("(min-width: 761px)");
   let picked = 0;
-  function selectExample(index) {
-    picked = index;
-    examples.forEach((example, i) => {
-      example.hidden = wide.matches && i !== picked;
-      one("button", audience[i])?.setAttribute("aria-pressed", i === picked);
+  function showCase() {
+    choices.hidden = !wide.matches;
+    cases.forEach((item, i) => {
+      item.hidden = wide.matches && i !== picked;
+      choices.children[i].setAttribute("aria-pressed", i === picked);
     });
   }
-  function arrangeExamples() {
-    situations.classList.toggle("picker", wide.matches);
-    audience.forEach((heading, i) => {
-      const button = one("button", heading);
-      if (wide.matches && !button) {
-        const trigger = document.createElement("button");
-        trigger.append(...heading.childNodes);
-        trigger.setAttribute("aria-controls", examples[i].id);
-        const words = one(".heard", examples[i]);
-        const outcome = one("figcaption", examples[i]);
-        words.id = examples[i].id + "-words";
-        outcome.id = examples[i].id + "-outcome";
-        trigger.setAttribute("aria-describedby", words.id + " " + outcome.id);
-        trigger.onclick = () => selectExample(i);
-        heading.append(trigger);
-      } else if (!wide.matches && button) {
-        heading.replaceChildren(...button.childNodes);
-      }
-    });
-    selectExample(picked);
-  }
-  wide.addEventListener("change", arrangeExamples);
-  arrangeExamples();
+  cases.forEach((item, i) => {
+    caseObserver.observe(item);
+    const button = document.createElement("button");
+    button.textContent = item.dataset.choice;
+    button.setAttribute("aria-controls", item.id);
+    button.onclick = () => {
+      picked = i;
+      showCase();
+    };
+    choices.append(button);
+  });
+  wide.addEventListener("change", showCase);
+  showCase();
+  one(".situations").setAttribute("aria-live", "polite");
   const safety = $("safety"),
     gate = one(".gate"),
     send = one(".letter .action");
