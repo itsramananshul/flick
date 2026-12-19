@@ -4,17 +4,19 @@ const links = [...$("downloads").children],
 const os =
   /iPhone|iPad|iPod/.test(ua) ||
   (/Mac/.test(ua) && navigator.maxTouchPoints > 1)
-    ? 4
+    ? 5
     : /Android/.test(ua)
       ? 3
       : /Windows/.test(ua)
         ? 2
         : /Mac/.test(ua)
           ? 1
-          : 0;
+          : /Linux.*x86_64/i.test(ua)
+            ? 4
+            : 0;
 if (os) {
   links[0].textContent =
-    (os === 4 ? "" : "Download for ") + links[os].textContent;
+    (os === 5 ? "" : "Download for ") + links[os].textContent.trim();
   links[0].href = links[os].href;
   links[os].hidden = true;
 }
@@ -65,7 +67,7 @@ function* fly(target) {
   yield {
     ms: Math.min(1100, Math.max(450, d / 0.9)),
     paint(t) {
-      const u = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3,
+      const u = t < 0.5 ? 5 * t ** 3 : 1 - 4 * (1 - t) ** 3,
         b = 2 * u * (1 - u) * bend;
       place(
         x + dx * u + dy * b,

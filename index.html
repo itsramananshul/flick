@@ -4,11 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>
-      Flick — Control your computer by voice | Mac, Windows &amp; Android
+      Flick — Control your computer by voice | Mac, Windows, Linux &amp; Android
     </title>
     <meta
       name="description"
-      content="Flick is a free voice computer use agent for Mac, Windows and Android. An open-source alternative to OpenAI Skydive that clicks and types in your apps."
+      content="Flick is a free voice computer use agent for Mac, Windows, Linux and Android. An open-source alternative to OpenAI Skydive that clicks and types in your apps."
     />
     <link rel="canonical" href="https://itsramananshul.github.io/flick/" />
     <meta property="og:type" content="website" />
@@ -662,7 +662,8 @@ details[open] {
         "@type": "SoftwareApplication",
         "name": "Flick",
         "url": "https://itsramananshul.github.io/flick/",
-        "operatingSystem": "macOS, Windows, Android, iOS",
+        "softwareVersion": "0.3.0",
+        "operatingSystem": "macOS, Windows, Linux, Android, iOS",
         "applicationCategory": "UtilitiesApplication",
         "offers": { "@type": "Offer", "price": 0, "priceCurrency": "USD" }
       }
@@ -709,7 +710,7 @@ details[open] {
             "name": "Can it act without asking?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Auto asks before things that are hard to undo. Full access doesn\u2019t ask. Press Esc twice in either mode to stop everything."
+              "text": "Yes. Auto asks before things that are hard to undo. Full access doesn\u2019t ask. To stop in either mode, press Esc twice on Mac, Windows or X11. On Wayland, use Stop or your approved shortcut."
             }
           },
           {
@@ -717,7 +718,7 @@ details[open] {
             "name": "Is there a Linux download?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "There\u2019s no Linux download yet."
+              "text": "Yes. Download the Linux beta for x86_64 as an AppImage. It works with X11 and with GNOME or KDE on Wayland."
             }
           },
           {
@@ -4493,6 +4494,54 @@ body.stopped #open-source:before {
 @media(prefers-reduced-motion: reduce){
   #interrupt.arrived::before,#open-source.arrived::before {animation:none!important}
 }
+
+.linux .terminal span,
+.linux code {
+  display: block;
+  font: 14px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.linux .terminal span:first-of-type {
+  margin-top: 18px;
+}
+.linux code {
+  margin-top: 6px;
+  user-select: all;
+}
+.linux code span {
+  display: inline-block;
+}
+.linux p {
+  max-width: 530px;
+  margin: 22px auto 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.linux p a {
+  text-decoration: underline;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  #downloads {
+    max-width: 352px;
+    gap: 12px 3vw;
+    font-size: 14px;
+  }
+  #downloads .button {
+    width: min(92%, 270px);
+    margin-inline: calc((100% - min(92%, 270px)) / 2);
+  }
+  #install .seg button {
+    padding: 9px 1.5vw;
+    font-size: clamp(12px, 3.3vw, 14px);
+  }
+  .linux .terminal span {
+    font-size: 10px;
+  }
+  .linux code {
+    font-size: 12px;
+  }
+}
 </style>
   </head>
   <body>
@@ -4535,6 +4584,7 @@ body.stopped #open-source:before {
             href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"
           >
             Android</a>
+          <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage">Linux (beta)</a>
           <a
             href="https://github.com/itsramananshul/flick/blob/main/ios/README.md"
           >
@@ -5684,7 +5734,7 @@ body.stopped #open-source:before {
               <tr>
                 <th>Systems</th>
                 <td>
-                  Apple silicon, macOS 14 or later. Windows, Android and an
+                  Apple silicon, macOS 14 or later. Windows, Linux (beta), Android and an
                   iPhone setup guide.
                 </td>
                 <td>
@@ -5695,7 +5745,7 @@ body.stopped #open-source:before {
               <tr>
                 <th>Stop</th>
                 <td>
-                  Press Esc twice. Moving the mouse or typing pauses Flick.
+                  Press Esc twice on Mac, Windows or X11. On Wayland, use Stop or your approved shortcut.
                 </td>
                 <td>
                   Use Stop. On Mac, double Esc also works outside the text
@@ -5764,6 +5814,11 @@ body.stopped #open-source:before {
           <div class="versions">
             <b>Tags</b>
             <a
+              href="https://github.com/itsramananshul/flick/releases/tag/v0.3.0"
+            >
+              v0.3.0
+            </a>
+            <a
               href="https://github.com/itsramananshul/flick/releases/tag/v0.2.11"
             >
               v0.2.11
@@ -5772,11 +5827,6 @@ body.stopped #open-source:before {
               href="https://github.com/itsramananshul/flick/releases/tag/v0.2.10"
             >
               v0.2.10
-            </a>
-            <a
-              href="https://github.com/itsramananshul/flick/releases/tag/v0.2.9"
-            >
-              v0.2.9
             </a>
           </div>
           <div class="tree">
@@ -5861,6 +5911,7 @@ body.stopped #open-source:before {
           <button>Mac</button>
           <button>Windows</button>
           <button>Android</button>
+          <button>Linux (beta)</button>
           <button>iPhone</button>
         </div>
         <article>
@@ -6030,6 +6081,37 @@ body.stopped #open-source:before {
             Download for Android
           </a>
         </article>
+        <article class="linux">
+          <small>Linux beta · x86_64 · X11 or Wayland</small>
+          <ol>
+            <li>
+              <div class="mini" aria-hidden="true">
+                <div class="bar">Downloads</div>
+                <div class="fileicon"></div>
+                <strong>Flick-linux.AppImage</strong>
+              </div>
+              <div class="howto">Download the AppImage. Open a terminal in the folder where you saved it.</div>
+            </li>
+            <li>
+              <div class="mini terminal" aria-hidden="true">
+                <div class="bar">Terminal</div>
+                <span>$ chmod +x …</span><span>$ ▏</span>
+              </div>
+              <div class="howto">Allow it to run.<code>chmod +x <span>Flick-linux.AppImage</span></code></div>
+            </li>
+            <li>
+              <div class="mini" aria-hidden="true">
+                <div class="bar">Flick</div>
+                <img src="assets/flick-mark.svg" alt="" />
+                <strong>Choose your AI</strong>
+              </div>
+              <div class="howto">Start Flick and choose your AI.<code>./Flick-linux.AppImage</code></div>
+            </li>
+          </ol>
+          <a class="button" href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage">Download for Linux (beta)</a>
+          <p>On GNOME and KDE with Wayland, moving the mouse doesn’t pause Flick.
+            Use Stop or your approved shortcut. <a href="https://github.com/itsramananshul/flick/blob/main/docs/linux.md">Linux guide ↗</a></p>
+        </article>
         <article>
           <small>
             Mac with Xcode · Service address and key for a model that sees
@@ -6123,12 +6205,12 @@ open build.noindex/Flick.app</pre>
             <summary>Can it act without asking?</summary>
             <p>
               Yes. Auto asks before things that are hard to undo. Full access
-              doesn’t ask. Press Esc twice in either mode to stop everything.
+              doesn’t ask. To stop in either mode, press Esc twice on Mac, Windows or X11. On Wayland, use Stop or your approved shortcut.
             </p>
           </details>
           <details>
             <summary>Is there a Linux download?</summary>
-            <p>There’s no Linux download yet.</p>
+            <p>Yes. Download the Linux beta for x86_64 as an AppImage. It works with X11 and with GNOME or KDE on Wayland.</p>
           </details>
           <details>
             <summary>Why does macOS show a warning?</summary>
@@ -6185,6 +6267,7 @@ open build.noindex/Flick.app</pre>
         <a href="#demo">Demo</a>
         <a href="#how">How it works</a>
         <a href="#install">Download</a>
+        <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage">Linux (beta)</a>
         <a href="assets/flick-video.mp4">Animated preview</a>
       </div>
       <div>
@@ -6340,17 +6423,19 @@ const links = [...$("downloads").children],
 const os =
   /iPhone|iPad|iPod/.test(ua) ||
   (/Mac/.test(ua) && navigator.maxTouchPoints > 1)
-    ? 4
+    ? 5
     : /Android/.test(ua)
       ? 3
       : /Windows/.test(ua)
         ? 2
         : /Mac/.test(ua)
           ? 1
-          : 0;
+          : /Linux.*x86_64/i.test(ua)
+            ? 4
+            : 0;
 if (os) {
   links[0].textContent =
-    (os === 4 ? "" : "Download for ") + links[os].textContent;
+    (os === 5 ? "" : "Download for ") + links[os].textContent.trim();
   links[0].href = links[os].href;
   links[os].hidden = true;
 }
@@ -6401,7 +6486,7 @@ function* fly(target) {
   yield {
     ms: Math.min(1100, Math.max(450, d / 0.9)),
     paint(t) {
-      const u = t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3,
+      const u = t < 0.5 ? 5 * t ** 3 : 1 - 4 * (1 - t) ** 3,
         b = 2 * u * (1 - u) * bend;
       place(
         x + dx * u + dy * b,

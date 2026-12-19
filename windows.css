@@ -1737,3 +1737,51 @@ body.stopped #open-source:before {
 @media(prefers-reduced-motion: reduce){
   #interrupt.arrived::before,#open-source.arrived::before {animation:none!important}
 }
+
+.linux .terminal span,
+.linux code {
+  display: block;
+  font: 14px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.linux .terminal span:first-of-type {
+  margin-top: 18px;
+}
+.linux code {
+  margin-top: 6px;
+  user-select: all;
+}
+.linux code span {
+  display: inline-block;
+}
+.linux p {
+  max-width: 530px;
+  margin: 22px auto 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.linux p a {
+  text-decoration: underline;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  #downloads {
+    max-width: 352px;
+    gap: 12px 3vw;
+    font-size: 14px;
+  }
+  #downloads .button {
+    width: min(92%, 270px);
+    margin-inline: calc((100% - min(92%, 270px)) / 2);
+  }
+  #install .seg button {
+    padding: 9px 1.5vw;
+    font-size: clamp(12px, 3.3vw, 14px);
+  }
+  .linux .terminal span {
+    font-size: 10px;
+  }
+  .linux code {
+    font-size: 12px;
+  }
+}
