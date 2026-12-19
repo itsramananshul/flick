@@ -130,7 +130,7 @@ You don't have to wait for Flick to finish:
 - **"After that, open Mail"** queues the next one. Typing it works too.
 - **"What are you doing?"** gets an answer, and Flick keeps going.
 
-Flick can also use an app's menus by name, set a slider to an exact value, and play or pause what's playing. On a Mac, it can find a moment in a video file too: "Pause when the man with the glasses shows up".
+Flick can also use an app's menus by name, set a slider to an exact value, and play or pause what's playing. On a Mac, it can find a moment in a video file too.
 
 ### Stop it or take over
 
