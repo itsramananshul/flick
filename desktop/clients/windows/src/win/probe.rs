@@ -349,3 +349,15 @@ mod tests {
         }
     }
 }
+
+/// Only match media sessions by the identity Windows assigned to this process.
+pub(super) fn app_id(pid: u32) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    let process = open(pid)?;
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: the process handle is live and len is the size in UTF-16 units.
+    unsafe { GetApplicationUserModelId(process.0, &mut len, Some(PWSTR(buf.as_mut_ptr()))) }.ok().ok()?;
+    let id = String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]);
+    (!id.is_empty()).then_some(id)
+}

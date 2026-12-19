@@ -522,7 +522,35 @@ fn map_rects(e: &mut UiaElement, region: [f64; 4], frame: [u32; 2]) {
     }
 }
 
+fn after_focus(error: String) -> String {
+    if error.starts_with("off_target_window") {
+        "target_changed".into()
+    } else {
+        error
+    }
+}
+
+mod commands;
 impl Accessibility for WinAx {
+    fn capabilities(&self) -> &'static [&'static str] {
+        &["menus", "set", "media"]
+    }
+    fn menus(&mut self, target: Option<TargetBinding>, path: &serde_json::Value) -> serde_json::Value {
+        self.menu_list(target, path, None)
+            .unwrap_or_else(|_| serde_json::json!({"entries":[],"complete":false}))
+    }
+    fn command(
+        &mut self,
+        target: Option<TargetBinding>,
+        line: &flick_client_core::lines::Line,
+        element: Option<&AxElement>,
+    ) -> Result<serde_json::Value, String> {
+        self.execute_control(target, line, element)
+    }
+    fn describe(&self, element: &AxElement) -> Option<serde_json::Value> {
+        self.describe_control(element)
+    }
+
     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.store.clear();
         self.last.clear();
@@ -760,13 +788,13 @@ impl Accessibility for WinAx {
             // SAFETY: SetFocus on a live element of the bound target.
             unsafe { live.SetFocus() }.map_err(err("focus"))?;
             if !super::front::in_front(target) {
-                return Err("off_target_window: the target app is not in front".into());
+                return Err("target_changed".into());
             }
             if element.role == "field" {
                 // A one-line field: the text replaces what it held.
-                super::input::select_all(target)?;
+                super::input::select_all(target).map_err(after_focus)?;
             }
-            super::input::type_burst(text, target)?;
+            super::input::type_burst(text, target).map_err(after_focus)?;
             return Ok(act.via());
         }
         Self::perform(&live, &act)?;

@@ -332,15 +332,13 @@ impl Launcher for WinLauncher {
         start(&app)?;
         let deadline = Instant::now() + WINDOW_WAIT;
         while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(50));
             let now = windows_now();
             let appeared = now.iter().any(|(h, _)| !before.contains(h));
             // An app that was running already shows the window it had.
             let front_now = unsafe { GetForegroundWindow() };
             let came_forward = front_now != front && now.iter().any(|(h, _)| *h == front_now.0 as isize);
             if appeared || came_forward || open_window(&app.name, exe.as_deref()).is_some() {
-                // Let the first paint land before the next frame.
-                std::thread::sleep(Duration::from_millis(500));
                 return Ok(Opened {
                     name: app.name,
                     already: false,

@@ -16,6 +16,7 @@ pub const FIXTURE_JPEG: &[u8] = include_bytes!("../fixtures/frame.jpg");
 pub const FIXTURE_SIZE: [u32; 2] = [1280, 800];
 
 pub struct FakeCapture {
+    pub size: Rc<RefCell<[u32; 2]>>,
     pub display: DisplayInfo,
     pub windows: Vec<WindowInfo>,
     /// The owner the next frames report (Private mode). None = full screen.
@@ -28,6 +29,7 @@ pub struct FakeCapture {
 impl FakeCapture {
     pub fn new() -> Self {
         FakeCapture {
+            size: Rc::new(RefCell::new(FIXTURE_SIZE)),
             display: DisplayInfo {
                 id: 1,
                 width_pt: 1280.0,
@@ -77,8 +79,8 @@ impl Capture for FakeCapture {
         let owner = if plan.keep.is_some() { self.owner } else { None };
         Ok(Frame {
             jpeg: FIXTURE_JPEG.to_vec(),
-            width: FIXTURE_SIZE[0],
-            height: FIXTURE_SIZE[1],
+            width: self.size.borrow()[0],
+            height: self.size.borrow()[1],
             owner,
         })
     }
@@ -280,6 +282,7 @@ impl Launcher for FakeLauncher {
 }
 
 pub struct FakeHandles {
+    pub size: Rc<RefCell<[u32; 2]>>,
     pub grabs: Rc<RefCell<u32>>,
     pub picture_held: Rc<RefCell<Option<&'static str>>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
@@ -323,6 +326,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let launcher = FakeLauncher::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
+        size: capture.size.clone(),
         picture_held: capture.held.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),

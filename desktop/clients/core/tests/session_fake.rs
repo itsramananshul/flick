@@ -1143,9 +1143,15 @@ fn a_whole_screen_session_names_the_app_in_front_when_it_changes() {
     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert!(brain.idle(), "not in front yet");
+    *h.screen.borrow_mut() = Some(vec![]);
     c.report_front(front(APP, "calc-host"), AT).unwrap();
     let state = brain.expect("client.state");
     assert_eq!(state["frontmost_app"], json!("Calculator"));
+    let frame = brain.expect("media");
+    brain.expect("media.frame.meta");
+    let table = brain.expect("ax.elements");
+    assert_eq!(table["frame_seq"], frame["seq"]);
+    assert!(table["elements"].is_array());
     assert_eq!(state["front_is_browser"], json!(false));
     c.report_front(None, AT).unwrap();
     let state = brain.expect("client.state");
@@ -1695,4 +1701,29 @@ fn a_held_picture_is_not_sent_and_reported_once_it_lasts() {
     while !brain.idle() {}
     c.report_front(front(chrome, "Google Chrome"), AT).unwrap();
     assert_eq!(brain.expect("client.state").get("frames_held"), None, "they flow again");
+}
+
+#[test]
+fn resize_rejects_old_input_but_allows_release_and_new_frame() {
+    let (mut c, mut brain, h) = session(Mode::DryRun, false);
+    for size in [[1200, 800], [900, 800]] {
+        *h.size.borrow_mut() = size;
+        assert!(c.capture_once().unwrap());
+        brain.expect("media");
+        brain.expect("media.frame.meta");
+    }
+    let r = command(
+        &mut brain,
+        &mut c,
+        json!([
+            {"cmd_id":"1","line":"click 10 10","frame_seq":1,"mode":"dry-run"},
+            {"cmd_id":"2","line":"press left","frame_seq":1,"mode":"dry-run"},
+            {"cmd_id":"3","line":"release all","frame_seq":1,"mode":"dry-run"},
+            {"cmd_id":"4","line":"click 10 10","frame_seq":2,"mode":"dry-run"}
+        ]),
+    );
+    assert_eq!(r[0]["error"], "no_frame_mapping");
+    assert_eq!(r[1]["error"], "no_frame_mapping");
+    assert_eq!(r[2]["ok"], true);
+    assert_eq!(r[3]["ok"], true);
 }

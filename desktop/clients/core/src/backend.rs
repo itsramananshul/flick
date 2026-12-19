@@ -50,6 +50,24 @@ pub enum AxAction {
 }
 
 pub trait Accessibility {
+    fn capabilities(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn menus(&mut self, _target: Option<TargetBinding>, _path: &serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"entries":[],"complete":false})
+    }
+    fn command(
+        &mut self,
+        _target: Option<TargetBinding>,
+        _line: &crate::lines::Line,
+        _element: Option<&AxElement>,
+    ) -> Result<serde_json::Value, String> {
+        Err("bad_command".into())
+    }
+    fn describe(&self, _element: &AxElement) -> Option<serde_json::Value> {
+        None
+    }
+
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.

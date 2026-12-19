@@ -31,6 +31,8 @@ serde_json.workspace = true
 version = "=0.62.2"
 features = [
     "Foundation",
+    "Media_Control",
+    "Win32_Storage_Packaging_Appx",
     "Graphics",
     "Graphics_Capture",
     "Graphics_DirectX",

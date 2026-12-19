@@ -156,6 +156,7 @@ pub struct Client<T: Transport> {
     pub session: Option<String>,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
+    resized_at: u32,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
     last_table: Option<(Vec<AxElement>, [u32; 2])>,
@@ -230,6 +231,7 @@ impl<T: Transport> Client<T> {
             session: None,
             seq: 0,
             frames: VecDeque::new(),
+            resized_at: 0,
             guard,
             tables: VecDeque::new(),
             last_table: None,
@@ -298,6 +300,7 @@ impl<T: Transport> Client<T> {
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
+        capabilities.extend(self.b.ax.capabilities().iter().map(|s| s.to_string()));
         capabilities.push(CAPABILITIES[2].to_string()); // ax.hit: the element under a click
         if self.cfg.talk {
             capabilities.extend(TALK_CAPABILITIES.map(String::from));
@@ -460,6 +463,9 @@ impl<T: Transport> Client<T> {
             captured: Some(captured),
         };
         self.send(ev::FRAME_META, &meta)?;
+        if self.frames.back().is_some_and(|(_, m)| m.frame != size) {
+            self.resized_at = seq;
+        }
         self.frames.push_back((
             seq,
             Mapping {
@@ -544,7 +550,9 @@ impl<T: Transport> Client<T> {
         seq: u32,
         size: [u32; 2],
     ) -> Result<(), String> {
-        if self.last_table.as_ref() == Some(&(elements.clone(), size)) && !self.tables.is_empty() {
+        let details: Vec<_> = elements.iter().map(|e| self.b.ax.describe(e)).collect();
+        if details.iter().all(Option::is_none)
+            && self.last_table.as_ref() == Some(&(elements.clone(), size)) && !self.tables.is_empty() {
             return self.send_unchanged(seq, size);
         }
         self.table_serial += 1;
@@ -554,17 +562,21 @@ impl<T: Transport> Client<T> {
             self.tables.pop_front();
         }
         self.last_table = Some((elements.clone(), size));
-        self.send(
-            ev::AX_ELEMENTS,
-            &AxElements {
-                table,
-                frame_seq: seq,
-                frame: size,
-                elements: Some(elements),
-                truncated: truncated.then_some(true),
-                unchanged: None,
-            },
-        )
+        let mut data = serde_json::to_value(AxElements {
+            table,
+            frame_seq: seq,
+            frame: size,
+            elements: Some(elements),
+            truncated: truncated.then_some(true),
+            unchanged: None,
+        })
+        .map_err(|e| e.to_string())?;
+        for (index, detail) in details.into_iter().enumerate() {
+            if let Some(Value::Object(fields)) = detail {
+                data["elements"][index].as_object_mut().unwrap().extend(fields);
+            }
+        }
+        self.send(ev::AX_ELEMENTS, &data)
     }
 
     /// Receive and handle at most one message, and carry on after a `wait`
@@ -623,6 +635,11 @@ impl<T: Transport> Client<T> {
                         approved,
                     },
                 )?;
+            }
+            BrainEvent::MenusQuery(q) => {
+                let mut result = self.b.ax.menus(self.binding(), &q["path"]);
+                result["query_id"] = q["query_id"].clone();
+                self.send("menus.result", &result)?;
             }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
@@ -790,6 +807,20 @@ impl<T: Transport> Client<T> {
         }
         let target = self.binding();
         safety::check_mode(self.cfg.mode, c.mode, target.is_some())?;
+        if !matches!(line, Line::Release { .. } | Line::Open { .. })
+            && c.frame_seq.or(c.seq).is_some_and(|seq| seq < self.resized_at)
+        {
+            return Err("no_frame_mapping".into());
+        }
+        if matches!(line, Line::Menu { .. } | Line::Media { .. }) {
+            if self.cfg.mode == Mode::DryRun {
+                return Ok(json!({"via":"dry-run"}));
+            }
+            if self.cfg.mode != Mode::Drive {
+                return Err("bad_command".into());
+            }
+            return self.b.ax.command(target, &line, None);
+        }
         if line.is_element() {
             return self.run_element(c, &line);
         }
@@ -968,7 +999,9 @@ impl<T: Transport> Client<T> {
         }
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
-            Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
+            Line::Set { n, .. } | Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => {
+                *n
+            }
             _ => unreachable!(),
         };
         if n != r.n {
@@ -982,6 +1015,9 @@ impl<T: Transport> Client<T> {
         let current = privacy::same_or_moved(&el, &now).ok_or("stale_target")?;
         if current.enabled == Some(false) && !matches!(line, Line::FocusElement { .. }) {
             return Err("element_disabled".into());
+        }
+        if matches!(line, Line::Set { .. }) {
+            return self.set_range(line, &current);
         }
         let bad = |e| format!("bad_command: {e}");
         let (x, y) = (current.x + current.w / 2, current.y + current.h / 2);
@@ -1038,13 +1074,23 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    fn set_range(&mut self, line: &Line, element: &AxElement) -> Result<Value, String> {
+        match self.cfg.mode {
+            Mode::DryRun => Ok(json!({"via":"dry-run"})),
+            Mode::Drive => self.b.ax.command(self.binding(), line, Some(element)),
+            _ => Err("bad_command".into()),
+        }
+    }
+
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
         let Some(target) = self.binding() else {
             return self.run_screen_element(c, line);
         };
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
-            Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
+            Line::Set { n, .. } | Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => {
+                *n
+            }
             _ => unreachable!(),
         };
         if n != r.n {
@@ -1075,6 +1121,9 @@ impl<T: Transport> Client<T> {
                 && (e.h - el.h).abs() <= 1
         };
         let current = now.into_iter().find(same).ok_or("stale_target")?;
+        if matches!(line, Line::Set { .. }) {
+            return self.set_range(line, &current);
+        }
         let action = match line {
             Line::PressElement { .. } => AxAction::Press,
             Line::FocusElement { .. } => AxAction::Focus,
@@ -1172,8 +1221,10 @@ impl<T: Transport> Client<T> {
     /// opened by: the Start menu's "Outlook (classic)" calls itself
     /// "Microsoft Outlook", and the brain compares the two.
     pub fn report_front(&mut self, front: Option<FrontApp>, pointer: Point) -> Result<(), String> {
+        let mut refresh = false;
         if let (Some((name, already, at)), Some(f)) = (&self.opening, &front) {
             if *already || Some(f.binding) != self.front {
+                refresh = true;
                 self.opened = Some((f.binding, name.clone()));
                 self.opening = None;
             } else if at.elapsed() > OPENED_FRONT_WAIT {
@@ -1196,11 +1247,15 @@ impl<T: Transport> Client<T> {
             self.frames_held().filter(|(_, s)| *s >= HOLD_REPORTED).map(|(why, _)| why),
         );
         let due = self.state_every.is_some_and(|every| self.state_sent.elapsed() >= every);
-        if self.reported.as_ref() == Some(&now) && !due {
+        if !refresh && self.reported.as_ref() == Some(&now) && !due {
             return Ok(());
         }
         self.send_state(now.1.clone(), pointer, front.as_ref())?;
         self.reported = Some(now);
+        if refresh {
+            self.last_table = None;
+            self.capture_once()?;
+        }
         Ok(())
     }
 

@@ -189,6 +189,7 @@ fn type_line(text: &str, target: TargetBinding, held: &mut Held) -> Result<(), S
     let layout = layout_fn(layout);
     let reader = caret::CaretReader::new(target);
     let user = monitor::user_input_count();
+    let mut posted = false;
     let mut piece = |p: Piece| {
         if monitor::user_input_count() != user {
             return Err("takeover: you used the keyboard or mouse, so Flick stopped typing".to_string());
@@ -196,7 +197,7 @@ fn type_line(text: &str, target: TargetBinding, held: &mut Held) -> Result<(), S
         // SAFETY: GetAsyncKeyState only reads key state.
         keys::modifier_guard(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0, &keys::held_vks(held))?;
         if !front::in_front(target) {
-            return Err("off_target_window: the target app is not in front".to_string());
+            return Err(if posted { "target_changed" } else { "off_target_window" }.to_string());
         }
         let events: Vec<PlannedEvent> = match p {
             Piece::Text(text) => vec![PlannedEvent::Unicode { text }],
@@ -207,6 +208,7 @@ fn type_line(text: &str, target: TargetBinding, held: &mut Held) -> Result<(), S
                 })
                 .collect(),
         };
+        posted = true;
         keys::drive(&events, screen, &layout, held, &mut send, &mut sleep_ms)
     };
     typing::type_checked(
@@ -231,59 +233,62 @@ fn acts(events: &[PlannedEvent]) -> bool {
 
 impl WinInput {
     fn drive(&mut self, events: &[PlannedEvent], target: Option<TargetBinding>) -> Result<&'static str, String> {
+        if !acts(events) {
+            self.send_events(events)?;
+            return Ok("hid-events");
+        }
         // SAFETY: GetAsyncKeyState only reads key state.
         keys::modifier_guard(
             &|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0,
             &keys::held_vks(&self.held),
         )?;
+        if let Some(t) = target {
+            front::bring(t)?;
+        }
         let mut cursor = POINT::default();
-        // SAFETY: a plain read; on failure the glide starts at 0, 0.
-        unsafe {
-            let _ = GetCursorPos(&mut cursor);
-        }
-        if let Some(target) = target {
-            // Private mode: the bound app comes to the front first, as a
-            // person clicks a window before typing there; then the pointer
-            // and the keys stay on it. Checked before anything is sent.
-            if acts(events) {
-                front::bring(target)?;
-            }
-            // SAFETY: a plain read.
-            let front = unsafe { GetForegroundWindow() };
+        // SAFETY: plain query. Never assume an unknown cursor is at the origin.
+        unsafe { GetCursorPos(&mut cursor) }.map_err(|_| "input: cannot locate pointer")?;
+        let start = (cursor.x as f64, cursor.y as f64);
+        let check = || {
+            let Some(t) = target else { return Ok(()) };
             let on_target = |x: f64, y: f64| {
-                // SAFETY: a plain query; the window is checked against the target.
-                owned_by(
-                    unsafe {
-                        WindowFromPoint(POINT {
-                            x: x.floor() as i32,
-                            y: y.floor() as i32,
-                        })
-                    },
-                    target,
-                )
+                // SAFETY: WindowFromPoint asks the OS which window wins the hit test.
+                let hit = unsafe { WindowFromPoint(POINT { x: x.floor() as i32, y: y.floor() as i32 }) };
+                owned_by(hit, t)
             };
-            keys::require_on_target(
-                events,
-                (cursor.x as f64, cursor.y as f64),
-                &on_target,
-                owned_by(front, target),
-            )?;
-        }
+            keys::require_on_target(events, start, &on_target, front::in_front(t))
+        };
+        check()?;
         // As a hand does it: the pointer glides, a drag moves in steps, the
         // wheel turns a notch at a time; a typed line goes in checked chunks.
         let dragging = self.held.names().iter().any(|n| n.starts_with("mouse_"));
         let events = keys::humanize(events, (cursor.x as f64, cursor.y as f64), dragging);
-        // A typed line into the bound target is checked as it lands; the
-        // events around it go as they are.
-        let mut rest = 0;
-        for (i, e) in events.iter().enumerate() {
-            if let (PlannedEvent::Unicode { text }, Some(target)) = (e, target) {
-                self.send_events(&events[rest..i])?;
-                type_line(text, target, &mut self.held)?;
-                rest = i + 1;
+        // Recheck the original endpoints after each glide or drag pause.
+        // Intermediate glide points need not be inside the destination window.
+        if let Some(t) = target {
+            let mut sent = false;
+            for batch in events.split_inclusive(|e| matches!(e, PlannedEvent::Sleep { .. })) {
+                if acts(batch) && check().is_err() {
+                    return Err(if sent { "target_changed" } else { "off_target_window" }.into());
+                }
+                let mut rest = 0;
+                for (i, e) in batch.iter().enumerate() {
+                    if let PlannedEvent::Unicode { text } = e {
+                        self.send_events(&batch[rest..i])?;
+                        type_line(text, t, &mut self.held).map_err(|e| {
+                            if (sent || i > 0) && e.starts_with("off_target_window") {
+                                "target_changed".into()
+                            } else { e }
+                        })?;
+                        rest = i + 1;
+                    }
+                }
+                self.send_events(&batch[rest..])?;
+                sent |= acts(batch);
             }
+        } else {
+            self.send_events(&events)?;
         }
-        self.send_events(&events[rest..])?;
         Ok("hid-events")
     }
 

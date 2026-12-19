@@ -30,6 +30,16 @@ pub enum Button {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
+    Menu {
+        path: String,
+    },
+    Set {
+        n: u32,
+        value: String,
+    },
+    Media {
+        action: String,
+    },
     Move {
         x: i64,
         y: i64,
@@ -121,7 +131,7 @@ impl Line {
     pub fn is_element(&self) -> bool {
         matches!(
             self,
-            Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. }
+            Line::Set { .. } | Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. }
         )
     }
     /// The frame-pixel point a pointer line acts on (first point for drag).
@@ -282,6 +292,18 @@ pub fn parse(line: &str) -> Result<Line, String> {
     let quoted = rest.strip_prefix(':').unwrap_or(rest); // `type: "text"` is accepted too
     let mut toks = tokens(rest);
     Ok(match verb {
+        "menu" if is_quoted(quoted) => Line::Menu { path: unquote(quoted)? },
+        "media" if matches!(rest, "play" | "play any" | "pause" | "stop") => Line::Media { action: rest.into() },
+        "set" => {
+            let (n, tail) = element_id(rest)?;
+            if !is_quoted(tail) {
+                return Err("expected quoted value".into());
+            }
+            Line::Set {
+                n,
+                value: unquote(tail)?,
+            }
+        }
         "move" => Line::Move {
             x: int(toks.next())?,
             y: int(toks.next())?,
