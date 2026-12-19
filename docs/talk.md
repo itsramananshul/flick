@@ -147,9 +147,17 @@ Full access still never asks; Auto asks where it asked before.
 
 ### While a task runs
 
+A short order to stop interrupts the task even over sound, including from
+the first partial transcript. Fillers and a clipped “top” can count during
+a task. Negations such as “don't stop” and nouns such as “bus stop” do
+not. “Stop and open Safari” stops first. Only the explicit next command
+from the finished utterance can start, under the usual listening rules.
+Speed requests such as “can you go faster” go to the current planner as
+feedback. They never replace the task or change saved cursor settings.
+
 | Said | Decision |
 |---|---|
-| "stop", "wait", "cancel", "hold on" (the whole utterance) | `stop`, at once, from the partial transcript, no model |
+| "alright, stop", "stop playing", "enough", "wait", "cancel", "hold on" | `stop`, at once, from the partial transcript, no model |
 | "no, …", "not that …", "actually …", "I meant …", "instead …" | `change` |
 | "and …", "also …", "then …", "too", a short phrase that is no command ("the second one", "faster") | `add` |
 | "after that …", "afterwards …", "when you are done …", "once that is done …", "later …" | `later` |

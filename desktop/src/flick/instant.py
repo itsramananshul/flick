@@ -312,7 +312,7 @@ BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "close
 # the bare words. "play the second video" or "play some jazz" is a task.
 _MEDIA = re.compile(
     r"^(?:pause|unpause|resume|play|play\s*/?\s*pause|(?:pause|resume)\s+(?:it|that|this)"
-    r"|(?:pause|resume|unpause)\s+(?:the\s+)?(?:video|music|song|playback|audio|podcast))$",
+    r"|(?:pause|resume|unpause|stop)\s+(?:the\s+)?(?:video|music|song|playback|audio|podcast))$",
     re.I,
 )
 # Music and the like play in any app, not only in the one in front.
@@ -458,7 +458,7 @@ def match(
     if _MEDIA.match(low) and resolve_platform(platform) in ("macos", "windows"):
         # These clients post the media key; the Linux client does not have it yet.
         # `text`: what was asked, for a client that looks before it presses (`media`).
-        what = "pause" if low.startswith("pause") else "play" if "/" not in low and "pause" not in low.split() else ""
+        what = "pause" if low.startswith(("pause", "stop")) else "play" if "/" not in low and "pause" not in low.split() else ""
         return Intent("press", keys=("playpause",), text=what + (" any" if what == "play" and _SOUND_ONLY.search(low) else ""))
 
     m = _SEARCH.match(s)

@@ -39,6 +39,7 @@ from .audio.utterance import (
     is_fragment,
     is_stop,
     is_stray_word,
+    task_stop,
 )
 
 # One utterance longer than this, not said to Flick by name: talk.
@@ -251,10 +252,27 @@ def talk(text: str) -> bool:
     return len(said(text).split()) > TALK_WORDS and not addressed(text)
 
 
+def after_stop(text):
+    """Only an explicit new command may follow a spoken interruption."""
+    parts = re.split(r"\s+(?:and(?: then)?|then)\s+", text, maxsplit=1, flags=re.I)
+    if len(parts) == 2 and task_stop(parts[0]) and is_command(parts[1]):
+        return parts[1]
+    return ""
+
+
+def pace(text):
+    return bool(re.fullmatch(
+        r"(?:(?:go|move|work|play) )?(?:(?:a bit|a little|much) )?(?:faster|slower)|speed up|slow down",
+        _LEAD_FILLER.sub("", said(text)).removesuffix(" please"),
+    ))
+
+
 def sort_busy(text: str) -> Sorted:
     """An utterance said while a task runs."""
-    if is_stop(text):
+    if task_stop(text):
         return Sorted("stop", why="stop word")
+    if pace(text):
+        return Sorted("add", text, "speed of the current task")
     if is_fragment(text):
         return Sorted("ignore", why="fragment")
     if talk(text):

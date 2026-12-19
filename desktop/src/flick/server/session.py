@@ -421,7 +421,7 @@ class Session:
         # capability talk.continuous.
         self.early_seen = None  # the first clause as the last partial transcript read it
         self.early_run = None  # (what it does, its words): the clause that ran before the utterance ended
-        self.stop_heard = False  # "stop" acted from a partial: the rest of that utterance is dropped
+        self.stop_heard = False  # "stop" acted from a partial: only an explicit next command may run
         self.speech_choices = None
         self.speech_hint = None
         self.talk_ended = None  # when talk that was ignored last ended (monotonic)
@@ -1007,12 +1007,12 @@ class Session:
         A first clause that is complete and safe starts now, once two
         transcripts in a row read it the same (`paused`: the speaker paused
         after these words, which counts as the second reading)."""
-        if not self.talk_on or self.early is not early or not text:
+        if not self.talk_on or self.early is not early or not text or self.stop_heard:
             return
-        if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))):
+        if talk.task_stop(text):
             if self.turn_busy() or self.sentence or self.later or self.deciding:
-                self.stop_heard = True  # what is left of this utterance is not a request
-                await self.stop_said(text)
+                self.stop_heard = True
+                await self.stop_said(text, partial=True)
             return
         cand = self.early_candidate(text) if whole else None
         if cand is None:
@@ -1036,7 +1036,7 @@ class Session:
             self.early_run = None  # it did not run: the whole sentence is still to do
             log(f"early clause skipped: {type(exc).__name__}")
 
-    async def stop_said(self, text, sound=None):
+    async def stop_said(self, text, sound=None, *, partial=False):
         """ "stop", "wait": at once and without a model, also from words that
         are still being said. `sound`: the computer played sound while they
         were (sound_during)."""
@@ -1044,7 +1044,7 @@ class Session:
         still = self.may_pause(text, self.sound_during(self.speech_began) if sound is None else sound)  # before stop()
         await self.show_heard(text, True, "stop")
         ended = self.resumable(named=True) is not None  # "stop" or "never mind" to a paused task: it is over
-        await self.stop()
+        await self.stop(preserve_audio=partial)
         if ended:
             self.shelved = None
             await self.label("Listening")
@@ -1071,12 +1071,18 @@ class Session:
         if self.sentence_job is None or self.sentence_job.done():
             self.sentence_job = asyncio.create_task(self.act_on_sentence())
 
-    async def heard(self, text, ended=None, echo=False, ran=None, sound=False):
+    async def heard(self, text, ended=None, echo=False, ran=None, sound=False, stopped=False):
         """One microphone mode: a finished utterance, sorted (talk.py), and
         what is done with it. `echo`: the client heard Flick's own voice in
         it, so only a stop word counts. `ran`: its first clause already ran
         while it was being said (early_candidate). `sound`: the computer
         played sound while it was said (sound_during)."""
+        if stopped or (self.turn_busy() and talk.task_stop(text)):
+            if not stopped:
+                await self.stop_said(text, sound)
+            if not echo and (tail := talk.after_stop(text)):
+                await self.heard(tail, ended, sound=sound and not talk.addressed(text))
+            return
         if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))):
             await self.stop_said(text, sound)
             return
@@ -1279,6 +1285,8 @@ class Session:
         match kind:
             case "add" | "change":
                 if not self.join(request, kind):
+                    if talk.pace(request):
+                        return
                     # No planner task to take it: next, when the turn is free.
                     # A correction of an instant command ("open Safari" runs,
                     # "no, Chrome") is that command with the new name.
@@ -1538,7 +1546,7 @@ class Session:
             if self.talk_on and text:
                 # One microphone mode: "stop", or a first clause that may run
                 # now. Then nothing is planned early on the whole sentence.
-                acts = is_stop(text) or self.early_candidate(text) is not None
+                acts = self.stop_heard or talk.task_stop(text) or self.early_candidate(text) is not None
                 job = asyncio.get_running_loop().create_task(self.on_words(text, self.early, paused=True))
                 self._words.add(job)
                 job.add_done_callback(self._words.discard)
@@ -1629,6 +1637,14 @@ class Session:
         instruction, and planning it only asks "What would you like?"."""
         if is_fragment(text):
             return
+        if self.turn_busy() and talk.task_stop(text):
+            await self.stop_said(text)
+            if tail := talk.after_stop(text):
+                await self.hear(tail, ended)
+            return
+        if self.turn_busy() and talk.pace(text):
+            self.join(text, "add")
+            return
         if self.answer_confirm(text):
             return
         if self.task_pause(text):
@@ -1672,6 +1688,11 @@ class Session:
         pressed), so nothing waits for more."""
         # History replays never reach take_over. An explicit control must
         # interrupt the job before its words can be folded into the plan.
+        if self.turn_busy() and talk.task_stop(text):
+            await self.stop_said(text)
+            if tail := talk.after_stop(text):
+                await self.take_over(tail)
+            return
         if is_stop(text) or (talk.addressed(text) and is_stop(talk.without_name(text))) or self.task_pause(text):
             await self.stop_said(text)
             return
@@ -1799,6 +1820,7 @@ class Session:
         """What the user said after the finished task's last turn was planned:
         no turn saw it, so it becomes the next task (after this one ends)."""
         late = b.unheard() if result.status in ("done", "asked") and hasattr(b, "unheard") else []
+        late = [line for line in late if not talk.pace(line)]
         if not late:
             return
         job = asyncio.current_task()
@@ -1811,7 +1833,7 @@ class Session:
 
         self.queue_speech(after)
 
-    async def listen(self, pcm, early=None, hands_free=False, ended=None, echo=False, ran=None, sound=False):
+    async def listen(self, pcm, early=None, hands_free=False, ended=None, echo=False, ran=None, sound=False, stopped=False):
         try:
             failure = None
             text = None
@@ -1850,7 +1872,7 @@ class Session:
                 return
             if hands_free and self.talk_on:
                 failure = "Speech recognized. Task did not start."
-                await self.heard(text, ended, echo=echo, ran=ran, sound=sound)
+                await self.heard(text, ended, echo=echo, ran=ran, sound=sound, stopped=stopped)
                 return
             if not (hands_free and is_fragment(text)):
                 await self.show_heard(text, True)
@@ -1966,11 +1988,10 @@ class Session:
                 echo = d.get("echo", False)
                 if not isinstance(echo, bool):
                     raise ValueError("invalid echo flag")
-                if hands_free and (self.audio_overflow or self.stop_heard):
-                    # Always listening: sound that never paused (a video) is
-                    # dropped without a word; so is the tail of a "stop"
-                    # that already acted.
-                    if self.audio_overflow and self.telemetry:
+                stopped, self.stop_heard = self.stop_heard, False
+                if hands_free and self.audio_overflow:
+                    # Sound that never paused (a video) is dropped without a word.
+                    if self.telemetry:
                         self.telemetry.event("talk_sorted", kind="ignore", by="too long")
                     self.audio_overflow = self.stop_heard = False
                     self.drop_audio()
@@ -1998,7 +2019,7 @@ class Session:
                     ended = time.monotonic()
                     sound = self.sound_during(self.speech_began)
                     self.queue_speech(
-                        lambda: self.listen(pcm, early, hands_free=True, ended=ended, echo=echo, ran=ran, sound=sound)
+                        lambda: self.listen(pcm, early, hands_free=True, ended=ended, echo=echo, ran=ran, sound=sound, stopped=stopped)
                     )
                     return
                 if self.transcription and not self.transcription.done():
@@ -3283,7 +3304,7 @@ class Session:
             b = None
         return {"key": key, "mode": self.mode, "instant": self.instant_running(), "brain": b}
 
-    async def stop(self, notify=True, keep_later=False):
+    async def stop(self, notify=True, keep_later=False, *, preserve_audio=False):
         self.stopping = True
         self.speech_choices = None
         self.speech_hint = None
@@ -3292,8 +3313,9 @@ class Session:
             cancelled = []
             tools = []
             ran = self.early_run  # an utterance being said goes on: its end still knows what ran
-            self.drop_audio()
-            self.audio_overflow = False
+            if not preserve_audio:
+                self.drop_audio()
+                self.audio_overflow = False
             self.sentence.clear()  # "stop" mid-sentence: the words before it go too
             self.early_run, self.early_seen = (ran if keep_later else None), None
             if not keep_later:

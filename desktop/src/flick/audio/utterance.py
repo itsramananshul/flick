@@ -20,7 +20,7 @@
                             Mail"): it replaces that task instead of being
                             folded into it ("and faster", "the second one")
 
-Stop words are whole utterances only, so "stop the timer" stays a task.
+With no running task, stop words stand alone. During a task, task_stop also hears informal interruptions.
 """
 
 from __future__ import annotations
@@ -158,6 +158,54 @@ def is_stop(text: str) -> bool:
     # "stop, stop" / "arrête arrête"
     parts = s.split()
     return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
+
+
+# A false interruption is reversible. Keep the wider boundary strictly
+# inside a running task, especially for the clipped single syllable "top".
+_NEGATED = re.compile(r"\b(?:don't|dont|do not|not|never|shouldn't|shouldnt|won't|wont|can't|cant|without)\b")
+_STOP_CUE = re.compile(r"\b(?:stop+|stob|stahp|enough|cut it out|quit it)\b")
+_STOP_NOUN = re.compile(
+    r"\b(?:a|an|the|my|your|another|next|last|first|nearest|second|final|bus|truck|train|pit|rest|"
+    r"word|non|sign|button|full|each|every|one) +$"
+)
+_MENTION = re.compile(
+    r"^(?:type|write|say|spell|dictate|enter|search|find|look up|go to|select|click|press|read|"
+    r"add|insert|mark|show|copy|paste|print|rename|what|where|is|are|does|did)\b"
+)
+_FILL = (
+    r"alright|all right|okay|ok|well|then|now|hey|hi|yo|oh|no|right|actually|just|please|flick|"
+    r"bro|dude|man|thanks|already|um+|uh+|can you|could you|would you|you can|i said"
+)
+_FILL_START = re.compile(rf"^(?:(?:{_FILL}) +)+")
+_FILL_END = re.compile(rf"(?: +(?:{_FILL}))+$")
+
+
+def task_stop(text: str) -> bool:
+    """A direct interruption, including informal or clipped speech over a task."""
+    if is_stop(text):
+        return True
+    s = _norm(clean_transcript(text))
+    if s == "top":
+        return True
+    if len(s.split()) > 12:
+        return False
+    # Preserve complete stop phrases in any supported language before
+    # interpreting English negation (notably "never mind").
+    body = _FILL_END.sub("", _FILL_START.sub("", s))
+    # Stop can lose its final consonant in recognition. Only accept the
+    # ambiguous sounds as a complete interruption, never as an object.
+    if is_stop(body) or body in {"stuff", "stap", "stup"}:
+        return True
+    cue = _STOP_CUE.search(s)
+    if not cue or _NEGATED.search(s[:cue.start()]) or _MENTION.match(body):
+        return False
+    if _STOP_NOUN.search(s[:cue.start()]):
+        return False
+    if re.match(r" (?:motion|sign|button|menu|watch|word|light|station)\b", s[cue.end():]):
+        return False
+    if cue[0] == "enough":
+        return body in {"enough", "that's enough", "that is enough"}
+    return True
 
 
 # Always listening (the Mac's detector ends an utterance after 0.7 s of quiet):
