@@ -286,6 +286,20 @@ impl<T: Transport> Client<T> {
         self.cfg.scope.binding()
     }
 
+    fn native_controls(&self) -> bool {
+        self.cfg.mode == Mode::Drive
+            && self.screen_tables
+            && self.binding().is_none()
+            && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+            && self.b.ax.native_controls()
+    }
+
+    /// Do not reuse another application's table after a foreground change.
+    pub fn invalidate_screen_table(&mut self) {
+        self.last_table = None;
+        self.tables.clear();
+    }
+
     /// Send `session.create` and wait for `session.created`.
     pub fn start(&mut self, timeout: Duration) -> Result<SessionCreated, String> {
         let mut modes = vec![Mode::DryRun];
@@ -297,10 +311,19 @@ impl<T: Transport> Client<T> {
             CaptureScope::FullScreen { .. } => None,
         };
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
-        if target_app.is_some() {
-            capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        if target_app.is_some() || self.native_controls() {
+            capabilities.push(CAPABILITIES[1].to_string());
         }
         capabilities.push(CAPABILITIES[2].to_string()); // ax.hit: the element under a click
+        if self.native_controls() {
+            capabilities.extend(["menus", "set"].map(String::from));
+        }
+        if self.cfg.mode == Mode::Drive
+            && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+            && self.b.launcher.supports_media()
+        {
+            capabilities.push("media".into());
+        }
         if self.cfg.talk {
             capabilities.extend(TALK_CAPABILITIES.map(String::from));
         }
@@ -433,7 +456,11 @@ impl<T: Transport> Client<T> {
             }
             (Err(e), None) => return Err(e),
         };
-        if self.hold.take().is_some_and(|(_, since)| captured - since >= HOLD_REPORTED) {
+        if self
+            .hold
+            .take()
+            .is_some_and(|(_, since)| captured - since >= HOLD_REPORTED)
+        {
             self.log.push("frames flow again".into());
         }
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
@@ -633,6 +660,14 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
+            BrainEvent::MenusQuery(q) => {
+                let entries = if self.native_controls() {
+                    self.front.map(|f| self.b.ax.menus(f)).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                self.send(ev::MENUS_RESULT, &json!({"query_id":q.query_id,"entries":entries}))?;
+            }
             BrainEvent::AxQuery(q) => {
                 // Only the bound target's elements; without one, nothing (no other app is read).
                 // With `at`: only the element under that point, the bound target's in
@@ -799,6 +834,25 @@ impl<T: Transport> Client<T> {
         }
         let target = self.binding();
         safety::check_mode(self.cfg.mode, c.mode, target.is_some())?;
+        match &line {
+            Line::Menu(path) if self.native_controls() => {
+                self.b.ax.menu(self.front.ok_or("menu_not_found")?, path)?;
+                return Ok(json!({"via":"ax-menu"}));
+            }
+            Line::Set { .. } if self.native_controls() => return self.run_screen_element(c, &line),
+            Line::Media { play, any }
+                if self.cfg.mode == Mode::Drive
+                    && matches!(self.cfg.scope, CaptureScope::FullScreen { .. })
+                    && self.b.launcher.supports_media() =>
+            {
+                self.b.launcher.media(self.front, *play, *any)?;
+                return Ok(json!({"via":"media"}));
+            }
+            Line::Menu(_) | Line::Set { .. } | Line::Media { .. } => {
+                return Err("bad_command: unavailable in this mode".into());
+            }
+            _ => {}
+        }
         if line.is_element() {
             return self.run_element(c, &line);
         }
@@ -834,9 +888,7 @@ impl<T: Transport> Client<T> {
         }
         match self.b.input.post(&events, self.cfg.mode, target) {
             Ok(via) => {
-                if matches!(&line, Line::Press { keys } if is_address_chord(keys))
-                    && !self.b.ax.address_field_ready()
-                {
+                if matches!(&line, Line::Press { keys } if is_address_chord(keys)) && !self.b.ax.address_field_ready() {
                     // Refused, so a `type` and Return after it never reach the page.
                     return Err(ADDRESS_BAR_MISSED.into());
                 }
@@ -977,7 +1029,9 @@ impl<T: Transport> Client<T> {
         }
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
         let n = match line {
-            Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => *n,
+            Line::Set { n, .. } | Line::PressElement { n } | Line::TypeElement { n, .. } | Line::FocusElement { n } => {
+                *n
+            }
             _ => unreachable!(),
         };
         if n != r.n {
@@ -991,6 +1045,13 @@ impl<T: Transport> Client<T> {
         let current = privacy::same_or_moved(&el, &now).ok_or("stale_target")?;
         if current.enabled == Some(false) && !matches!(line, Line::FocusElement { .. }) {
             return Err("element_disabled".into());
+        }
+        if let Line::Set { value, .. } = line {
+            let actual = self
+                .b
+                .ax
+                .set_value(self.front.ok_or("stale_target")?, &current, value)?;
+            return Ok(json!({"via":"ax-set","field_value":actual}));
         }
         let bad = |e| format!("bad_command: {e}");
         let (x, y) = (current.x + current.w / 2, current.y + current.h / 2);
@@ -1202,7 +1263,9 @@ impl<T: Transport> Client<T> {
             privacy::frontmost_for_wire(front.as_ref(), &self.cfg.scope),
             self.b.input.held(),
             self.sound_playing,
-            self.frames_held().filter(|(_, s)| *s >= HOLD_REPORTED).map(|(why, _)| why),
+            self.frames_held()
+                .filter(|(_, s)| *s >= HOLD_REPORTED)
+                .map(|(why, _)| why),
         );
         let due = self.state_every.is_some_and(|every| self.state_sent.elapsed() >= every);
         if self.reported.as_ref() == Some(&now) && !due {

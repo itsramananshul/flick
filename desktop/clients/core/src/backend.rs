@@ -54,6 +54,20 @@ pub enum AxAction {
 }
 
 pub trait Accessibility {
+    /// Optional whole-screen operations on the foreground application.
+    fn native_controls(&self) -> bool {
+        false
+    }
+    fn menus(&mut self, _front: TargetBinding) -> Vec<crate::protocol::brain::MenuEntry> {
+        Vec::new()
+    }
+    fn menu(&mut self, _front: TargetBinding, _path: &[String]) -> Result<(), String> {
+        Err("menu_not_found".into())
+    }
+    fn set_value(&mut self, _front: TargetBinding, _element: &AxElement, _value: &str) -> Result<String, String> {
+        Err("set_no_range".into())
+    }
+
     /// The bound target's accessibility tree, rects in pixels of the frame
     /// that shows `region` at `frame` size. Reads only that process.
     /// Windows: UI Automation. Linux: AT-SPI.
@@ -184,6 +198,13 @@ pub const NO_LAUNCHER: &str = "bad_command: this client cannot open apps or fold
 /// Names only: never a path, a folder or arguments; a web address goes to
 /// [`Launcher::open_link`].
 pub trait Launcher {
+    fn supports_media(&self) -> bool {
+        false
+    }
+    fn media(&mut self, _front: Option<TargetBinding>, _play: bool, _any: bool) -> Result<(), String> {
+        Err("no_player".into())
+    }
+
     /// Start the app called `name`, or find it open, and wait until it shows
     /// a window. With `target` (Private mode) the app must be that process:
     /// when it has a window nothing is started. The app comes to the front.

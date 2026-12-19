@@ -71,6 +71,15 @@ pub enum Line {
     Wait {
         ms: u64,
     },
+    Menu(Vec<String>),
+    Media {
+        play: bool,
+        any: bool,
+    },
+    Set {
+        n: u32,
+        value: String,
+    },
     PressElement {
         n: u32,
     },
@@ -121,7 +130,7 @@ impl Line {
     pub fn is_element(&self) -> bool {
         matches!(
             self,
-            Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. }
+            Line::Set { .. } | Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. }
         )
     }
     /// The frame-pixel point a pointer line acts on (first point for drag).
@@ -346,6 +355,37 @@ pub fn parse(line: &str) -> Result<Line, String> {
             ms if (0..=MAX_WAIT_MS as i64).contains(&ms) => Line::Wait { ms: ms as u64 },
             _ => return Err("wait out of range".into()),
         },
+        "menu" => {
+            let name = unquote(quoted)?;
+            let path: Vec<_> = name.split(" > ").map(str::trim).map(String::from).collect();
+            if name.chars().count() > 400
+                || name.chars().any(char::is_control)
+                || path.len() < 2
+                || path.iter().any(String::is_empty)
+            {
+                return Err("bad menu path".into());
+            }
+            Line::Menu(path)
+        }
+        "set" => {
+            let (n, value) = element_id(rest)?;
+            if value.is_empty() {
+                return Err("set needs a value".into());
+            }
+            Line::Set {
+                n,
+                value: unquote(value)?,
+            }
+        }
+        "media" => match toks.collect::<Vec<_>>().as_slice() {
+            ["play"] => Line::Media { play: true, any: false },
+            ["play", "any"] => Line::Media { play: true, any: true },
+            ["pause"] => Line::Media {
+                play: false,
+                any: false,
+            },
+            _ => return Err("media needs play or pause".into()),
+        },
         "open" => {
             let target = unquote(quoted)?;
             if target.trim().is_empty()
@@ -529,4 +569,17 @@ mod tests {
         let long = format!("type \"{}\"", "a".repeat(MAX_TYPE_CHARS + 1));
         assert!(parse(&long).is_err());
     }
+}
+
+#[test]
+fn desktop_operations_have_distinct_lines() {
+    assert_eq!(
+        parse(r#"menu "File > Export…""#).unwrap(),
+        Line::Menu(vec!["File".into(), "Export…".into()])
+    );
+    assert!(parse(r#"menu "File""#).is_err());
+    assert!(parse(r#"set #3 "35 %""#).unwrap().is_element());
+    assert!(parse(r#"set #0 "35%""#).is_err());
+    assert_eq!(parse("media play any").unwrap(), Line::Media { play: true, any: true });
+    assert!(parse("media pause any").is_err());
 }
