@@ -1637,6 +1637,8 @@ class Session:
         instruction, and planning it only asks "What would you like?"."""
         if is_fragment(text):
             return
+        if self.answer_confirm(text):
+            return
         if self.turn_busy() and talk.task_stop(text):
             await self.stop_said(text)
             if tail := talk.after_stop(text):
@@ -1644,8 +1646,6 @@ class Session:
             return
         if self.turn_busy() and talk.pace(text):
             self.join(text, "add")
-            return
-        if self.answer_confirm(text):
             return
         if self.task_pause(text):
             await self.stop_said(text)

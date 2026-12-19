@@ -281,7 +281,9 @@ def recover_verb(word):
             return .87
         if verb.endswith("y") and word in (verb[:-1] + "te", verb[:-1] + "d"):
             return .8
-        return score(word, verb) if word[0] == verb[0] else 0
+        # A skeleton alone conflates distinct words such as stack and
+        # switch. Require the spelling to agree as well.
+        return _similarity(word, verb) if word[0] == verb[0] else 0
 
     best, second = sorted(((similarity(v), v) for v in _RECOVER), reverse=True)[:2]
     return best[1] if best[0] >= .75 and best[0] - second[0] >= .05 else None
