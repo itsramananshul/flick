@@ -1160,7 +1160,7 @@ footer {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr 1fr;
   align-items: start;
-  padding: 58px max(5%, (100vw - 1100px)/2);
+  padding: 58px max(5%, (100vw/var(--zoom, 1) - 1100px)/2);
   border-color: #333;
 }
 footer div > a,
@@ -1966,7 +1966,7 @@ footer small {
   display: inline-block;
   min-height: 24px;
 }
-@media (max-height: 680px) and (min-width: 761px) {
+@media (max-height: 620px) and (min-width: 761px) {
   .enhanced #how {
     height: auto;
   }

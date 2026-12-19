@@ -269,14 +269,17 @@
   let scrollStep = -1;
   function track() {
     if (frozen || reduced.matches || mobile.matches) return;
-    const r = how.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > innerHeight) return;
+    const r = how.getBoundingClientRect(),
+      zoom = +getComputedStyle(how).getPropertyValue("--zoom") || 1,
+      // Browsers differ on whether a rectangle includes the page's own scale.
+      view = (innerHeight * (r.height / how.offsetHeight || 1)) / zoom;
+    if (r.bottom < 0 || r.top > view) return;
     const i = Math.max(
       0,
       Math.min(
         3,
         Math.floor(
-          ((innerHeight * 0.24 - r.top) / Math.max(1, r.height - innerHeight)) *
+          ((view * 0.24 - r.top) / Math.max(1, r.height - view)) *
             4,
         ),
       ),

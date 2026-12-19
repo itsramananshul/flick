@@ -147,7 +147,7 @@
 /* The heading and the whole film fit on the screen together. */
 .theater {
   margin: auto;
-  max-width: clamp(300px, calc((100svh - 330px) * 16 / 9), 860px);
+  max-width: clamp(300px, calc((100svh/var(--zoom, 1) - 330px) * 16 / 9), 960px);
   position: relative;
   border-radius: 18px;
   overflow: hidden;
@@ -191,7 +191,7 @@
 /* A wide workbench with six separate applications */
 #askmore {
   width: 100%;
-  padding-left: max(4%, (100vw - 1280px)/2);
+  padding-left: max(4%, (100vw/var(--zoom, 1) - 1280px)/2);
   overflow: clip;
 }
 #askmore h2 {
@@ -1728,4 +1728,52 @@ body.stopped #open-source:before {
 #interrupt .flight i,#cinema .flight i,#home .flight i{background:white}
 @media(prefers-reduced-motion: reduce){
   #interrupt.arrived::before,#open-source.arrived::before {animation:none!important}
+}
+/* On a computer the whole page is drawn smaller, so a section fits on one screen. */
+@media (min-width: 761px) {
+  :root {
+    --zoom: 0.8;
+  }
+  html {
+    scroll-padding-top: calc(84px * var(--zoom));
+  }
+  header,
+  main,
+  footer {
+    zoom: var(--zoom);
+  }
+  header,
+  footer,
+  #downloads {
+    font-size: 17px;
+  }
+  .scene {
+    padding-block: 72px;
+  }
+  .scene h2 {
+    margin-bottom: 36px;
+  }
+  .hero h1,
+  #home h2 {
+    font-size: clamp(40px, 6vw, 84px);
+  }
+  #link h2,
+  #safety h2,
+  #interrupt h2,
+  #cinema h2,
+  #states h2,
+  #askmore h2,
+  #privacy h2,
+  #compare h2,
+  #install h2,
+  #questions h2,
+  #how h2,
+  #hands h2 {
+    font-size: clamp(38px, 4.2vw, 60px);
+  }
+}
+@media (min-width: 1900px) and (min-height: 1000px) {
+  :root {
+    --zoom: 0.9;
+  }
 }

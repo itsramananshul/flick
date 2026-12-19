@@ -1917,7 +1917,7 @@ footer {
   display: grid;
   grid-template-columns: 2fr 1fr 1fr 1fr;
   align-items: start;
-  padding: 58px max(5%, (100vw - 1100px)/2);
+  padding: 58px max(5%, (100vw/var(--zoom, 1) - 1100px)/2);
   border-color: #333;
 }
 footer div > a,
@@ -2723,7 +2723,7 @@ footer small {
   display: inline-block;
   min-height: 24px;
 }
-@media (max-height: 680px) and (min-width: 761px) {
+@media (max-height: 620px) and (min-width: 761px) {
   .enhanced #how {
     height: auto;
   }
@@ -2903,7 +2903,7 @@ footer small {
 /* The heading and the whole film fit on the screen together. */
 .theater {
   margin: auto;
-  max-width: clamp(300px, calc((100svh - 330px) * 16 / 9), 860px);
+  max-width: clamp(300px, calc((100svh/var(--zoom, 1) - 330px) * 16 / 9), 960px);
   position: relative;
   border-radius: 18px;
   overflow: hidden;
@@ -2947,7 +2947,7 @@ footer small {
 /* A wide workbench with six separate applications */
 #askmore {
   width: 100%;
-  padding-left: max(4%, (100vw - 1280px)/2);
+  padding-left: max(4%, (100vw/var(--zoom, 1) - 1280px)/2);
   overflow: clip;
 }
 #askmore h2 {
@@ -4485,6 +4485,54 @@ body.stopped #open-source:before {
 @media(prefers-reduced-motion: reduce){
   #interrupt.arrived::before,#open-source.arrived::before {animation:none!important}
 }
+/* On a computer the whole page is drawn smaller, so a section fits on one screen. */
+@media (min-width: 761px) {
+  :root {
+    --zoom: 0.8;
+  }
+  html {
+    scroll-padding-top: calc(84px * var(--zoom));
+  }
+  header,
+  main,
+  footer {
+    zoom: var(--zoom);
+  }
+  header,
+  footer,
+  #downloads {
+    font-size: 17px;
+  }
+  .scene {
+    padding-block: 72px;
+  }
+  .scene h2 {
+    margin-bottom: 36px;
+  }
+  .hero h1,
+  #home h2 {
+    font-size: clamp(40px, 6vw, 84px);
+  }
+  #link h2,
+  #safety h2,
+  #interrupt h2,
+  #cinema h2,
+  #states h2,
+  #askmore h2,
+  #privacy h2,
+  #compare h2,
+  #install h2,
+  #questions h2,
+  #how h2,
+  #hands h2 {
+    font-size: clamp(38px, 4.2vw, 60px);
+  }
+}
+@media (min-width: 1900px) and (min-height: 1000px) {
+  :root {
+    --zoom: 0.9;
+  }
+}
 </style>
   </head>
   <body>
@@ -4624,7 +4672,7 @@ body.stopped #open-source:before {
           </div>
         </div>
         <figcaption>
-          Interactive drawing with made-up data
+          Interactive demo
           <button hidden id="control">Pause</button>
         </figcaption>
         <span class="sr" role="status"></span>
@@ -6211,8 +6259,7 @@ open build.noindex/Flick.app</pre>
         </a>
       </div>
       <small>
-        Made by Anshul Raman · Not affiliated with OpenAI. Names and logos
-        belong to their owners.
+        Made by Anshul Raman
       </small>
     </footer>
 <script data-file="waves.js">
@@ -6376,10 +6423,11 @@ let scene = 0,
   manual = false;
 function point(el, f = 0.5) {
   const r = el.getBoundingClientRect(),
-    bounds = desk.getBoundingClientRect();
+    bounds = desk.getBoundingClientRect(),
+    size = bounds.width / desk.offsetWidth || 1; // The page may be scaled by the style sheet.
   return [
-    r.left - bounds.left + r.width * f,
-    r.top - bounds.top + r.height / 2,
+    (r.left - bounds.left + r.width * f) / size,
+    (r.top - bounds.top + r.height / 2) / size,
   ];
 }
 function place(x, y, scale = 1) {
@@ -6896,14 +6944,17 @@ requestAnimationFrame(frame);
   let scrollStep = -1;
   function track() {
     if (frozen || reduced.matches || mobile.matches) return;
-    const r = how.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > innerHeight) return;
+    const r = how.getBoundingClientRect(),
+      zoom = +getComputedStyle(how).getPropertyValue("--zoom") || 1,
+      // Browsers differ on whether a rectangle includes the page's own scale.
+      view = (innerHeight * (r.height / how.offsetHeight || 1)) / zoom;
+    if (r.bottom < 0 || r.top > view) return;
     const i = Math.max(
       0,
       Math.min(
         3,
         Math.floor(
-          ((innerHeight * 0.24 - r.top) / Math.max(1, r.height - innerHeight)) *
+          ((view * 0.24 - r.top) / Math.max(1, r.height - view)) *
             4,
         ),
       ),
