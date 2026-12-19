@@ -1,0 +1,80 @@
+scroll down|you scroll down|can ya scroll down
+scroll up|an you scroll up|ould you scroll up
+scroll down|school down|scrawl down
+scroll up|crawl up|stroll up
+scroll down|scroll dawn please|scroll town
+scroll up|scroll app|scroll op
+scroll down|lick scroll down|hey flik scroll down
+scroll up|and scroll up|couldja scroll up
+scroll down|scrolldown|s croll down
+scroll up|scrol up|scrollup
+scroll down|scroll don|skrull down
+scroll up|please school up|hey scroll up
+page down|page town|paige down
+page up|page app|pageup
+go back|go bak|goback
+go forward|go for ward|go foward
+zoom in|zoo min|zoomin
+zoom out|zoomout|zum out
+zoom in|you zoom in|and zoom in
+zoom out|lick zoom out|can ya zoom out
+volume up|volume app|volumeup
+volume down|volume town|volum down
+volume up|vol ume up|volume op
+volume down|you volume down|an you volume down
+new tab|new tap|newtab
+next tab|next tap|nextab
+previous tab|previous tap|prevous tab
+close this tab|close this tap|close this tad
+open a new tab|open a new tap|open a newtab
+switch to next tab|switch to next tap|switch to nex tab
+select all|select awl|selectall
+select all|you select all|lick select all
+select everything|select every thing|selec everything
+undo that|un do that|undo thaat
+redo that|re do that|redoo that
+copy that|cop y that|copythat
+paste here|past here|paste hear
+click here|click hear|clik here
+double click|doubleclick|double clik
+right click|right clik|rightclick
+refresh the page|refresh the paige|refresh the pag
+reload this page|reload this paige|re load this page
+go back|you go back|an you go back
+go forward|and go forward|lick go forward
+open Safari|u open safari|an you open Safari
+open Safari|open suffer E|open sa fari
+open Calculator|open calculater|open calcu later
+open Notes|you open notes|lick open notes
+open Chrome|open crome|open krome
+open Firefox|open fire fox|open fire foks
+open Calendar|open calender|open cal endar
+open Messages|open mess ages|open mesages
+open Settings|you open settings|an you open settings
+open Terminal|open term inal|open terminel
+open Spotify|open spot ify|open spotty fy
+open Notepad|open note pad|open notepadd
+open Paint|and open paint|you open paint
+open Mail|lick open mail|u open mail
+open Google Chrome|open google crome|open goo gle chrome
+open File Explorer|open file explor er|open file explorrer
+open Task Manager|open task man ager|open task maneger
+open System Settings|open system set tings|open system setings
+open PowerPoint|open power point|open powerpoynt
+open WhatsApp|open whats app|open what sap
+open Discord|open dis cord|open diskord
+open Microsoft Word|open micro soft word|open microsoft wurd
+go to YouTube|go to you tube|go to youtoob
+open YouTube|open you too|open you tube
+go to Wikipedia|go to wiki pedia|go to wikipidia
+go to GitHub|go to git hub|go to githab
+open Netflix|open net flix|open net flicks
+open Reddit|open red dit|open redd it
+open Google|open goo gle|open googel
+open Google Maps|open google map s|open google mapps
+go to Gmail|go to g mail|go to gee mail
+open Instagram|open insta gram|open instagrem
+open LinkedIn|open linked in|open link din
+open Amazon|open ama zon|open amazun
+open Google Drive|open google dri ve|open googel drive
+open Google Docs|open google docks|open google doc s
