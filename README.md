@@ -12,7 +12,7 @@
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-windows-dark.svg"><img src="assets/front-page/download-windows-light.svg" width="156" alt="Download for Windows"></picture></a>
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-android-dark.svg"><img src="assets/front-page/download-android-light.svg" width="156" alt="Download for Android"></picture></a>
   <a href="ios/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-iphone-dark.svg"><img src="assets/front-page/download-iphone-light.svg" width="156" alt="Guide for iPhone"></picture></a>
-  <a href="docs/linux.md">Linux beta</a>
+  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage">Download for Linux (beta)</a>
 </p>
 
 <p align="center">
@@ -58,7 +58,7 @@ Flick moves itself to your Applications folder.
 
 **What you need:** a 64-bit PC with Windows 11, or Windows 10 version 1903 or newer.
 
-1. Download [Flick for Windows](https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip) and unzip it into a folder of its own, such as `C:\Users\you\Flick`.
+1. Download [Flick for Windows](https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip) and unzip it into a folder of its own.
 2. In that folder, open `bin\flick-windows-app.exe`.
 3. If Windows shows a warning, click **More info**, then **Run anyway**.
 
@@ -72,35 +72,42 @@ Flick moves itself to your Applications folder.
 
 #### iPhone
 
-**What you need:** a Mac with Xcode, and the address and key of a service with a model that can see images.
+**What you need:** an iPhone with iOS 27, a Mac with Xcode 27 and an Apple Account. You also need a service address and key for a model that can see images.
 
 Follow the [iPhone guide](ios/README.md) to put Flick on your phone.
 
 #### Linux (beta)
 
-**What you need:** a 64-bit x86_64 Linux computer, and a signed-in command-line AI or your own OpenAI-compatible endpoint.
+**What you need:** an x86_64 Linux computer with X11 or Wayland. Sign in to a command-line AI or use an OpenAI-compatible server.
 
-Download [Flick for Linux](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and follow the [Linux guide](docs/linux.md) to start it.
+Download [Flick for Linux](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and open a terminal in the download folder.
+
+```sh
+chmod +x Flick-linux.AppImage
+./Flick-linux.AppImage
+```
+
+Follow the [Linux guide](docs/linux.md) to set up your screen and microphone. On GNOME and KDE with Wayland, Flick starts in **Guide**. Choose **Drive** in **Settings > Safety** to let it click and type.
 
 <a name="first-time-setup"></a>
 
 ### 2. Sign in to your AI
 
-On a Mac or PC, Flick plans with an account you already have. Install its command-line app and sign in once:
+On Mac, Windows or Linux, you can use an AI account you already have. Pick one of these options.
 
 - **ChatGPT:** install [Codex CLI](https://github.com/openai/codex), then run `codex login` in a terminal.
 - **Claude:** install [Claude Code](https://docs.claude.com/en/docs/claude-code), then run `claude` and sign in.
 
-Flick finds it when it opens. You can also [choose another AI](#choose-your-ai).
+Open Flick and select the account in **Settings > Agent**. If you just signed in, click **Scan again**. You can also [choose another AI](#choose-your-ai).
 
-The setup then asks for two more things:
+Finish setup on your computer. You can type requests if you prefer.
 
 - **Permissions** (Mac): **Accessibility** to click and type, **Screen Recording** to see the screen, and **Microphone** to hear you.
-- **The speech model** (about 670 MB), which turns your voice into text on your own computer. You can skip it and type instead.
+- **The Parakeet speech model** (about 670 MB), which turns your voice into text on your own computer. You can skip it and type instead.
 
 ### 3. Say something
 
-Press **Control + Command** on a Mac or **Ctrl+Alt+Space** on Windows, and try one of these:
+Click the microphone and try one of these requests. You can also switch the microphone on with **Control + Command** on a Mac or **Ctrl+Alt+Space** on Windows and Linux with X11.
 
 > "Open Calculator and add 47 and 38"
 
@@ -108,17 +115,17 @@ Press **Control + Command** on a Mac or **Ctrl+Alt+Space** on Windows, and try o
 
 > "Flick, fill in this form with my name, Sam, and the city Rome" (with a form in front of you)
 
-Press **Esc twice** at any time to stop.
+To stop, press **Esc twice**. On Wayland, use **Stop** or the shortcut you approved.
 
 ## How to use it
 
-Flick sits in a small strip at the top centre of your screen. On a Mac with a notch, it lives in the notch.
+Look for the Flick strip near the top of your screen. On a Mac with a notch, it lives in the notch.
 
 - **Talk.** Turn the microphone on with the keys above, or click it on the strip. Then just speak. There's nothing to hold and nothing to press when you finish.
 - **Type.** Click the strip, write your request and press Return.
-- **Watch.** Flick has its own cursor, so you see where it's about to click. The strip shows what it's doing.
+- **Watch.** The strip shows what Flick is doing. On desktops that support the cursor overlay, you can see where Flick is about to click.
 
-Before it says it's done, Flick looks at the screen to check the result. If it isn't there, it tries another way.
+Flick checks the result by reading a field back or looking at the screen again. If a step fails, it can try another way.
 
 ### Talk while it works
 
@@ -130,19 +137,17 @@ You don't have to wait for Flick to finish:
 - **"After that, open Mail"** queues the next one. Typing it works too.
 - **"What are you doing?"** gets an answer, and Flick keeps going.
 
-Flick can also use an app's menus by name, set a slider to an exact value, and play or pause what's playing. On a Mac, it can find a moment in a video file too.
-
 ### Stop it or take over
 
-Press **Esc twice** to stop everything, in every mode.
+On Mac, Windows and Linux with X11, press **Esc twice** to stop. To pause instead, move the mouse or type in another app. You can take over even while Flick is thinking. Say or type "go on" to continue.
 
-Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue. This works while it's still thinking too.
+On GNOME and KDE with Wayland, moving the mouse or typing doesn't pause Flick. Click **Stop** or use the shortcut you approved.
 
 ### When to say its name
 
-Flick ignores talk that isn't meant for it. If it doesn't react, start with its name: "Flick, fill in this form".
+Flick tries to tell when you're speaking to it. If it doesn't react, start with its name: "Flick, fill in this form".
 
-While a video or music is playing, always use the name. If you forget, the strip reminds you: **Say "Flick" first**. Saying "stop" while Flick isn't working pauses what's playing.
+When a video or music is playing, start with Flick’s name. If you forget, the strip reminds you: **Say "Flick" first**. On Mac and Windows, say "Flick, stop" while Flick is idle to pause playback.
 
 ## Things to say
 
@@ -153,13 +158,15 @@ Describe the result you want, in your own words:
 - "Make this photo black and white"
 - "What's on my screen?"
 
+On Mac and Windows, Flick can choose menu commands by name, set a slider to an exact value and read it back, or play and pause media. On a Mac, it can also find a moment in a video file by what you see or hear.
+
 It helps to say the name of the app if it isn't in front, and the exact button or field when several look alike. Split a long job into parts with "after that".
 
 <details>
 <summary><b>Short commands that start almost at once</b></summary>
 <br>
 
-These don't need the AI.
+On Mac and Windows, Flick can handle these directly when it can identify the target.
 
 | To do this | Say |
 |---|---|
@@ -184,19 +191,19 @@ These don't need the AI.
 | Microphone, while the text field is open | <kbd>⌘</kbd> <kbd>D</kbd> | <kbd>Ctrl</kbd> <kbd>D</kbd> |
 | Cancel a question | <kbd>Esc</kbd> or click **Cancel** | Click **Cancel** |
 
-Change the microphone key, and on a Mac the one that opens Flick, in **Settings > Shortcuts**.
+Change the microphone shortcut in **Settings > Shortcuts**. On a Mac you can also change the shortcut that opens Flick. See [Linux shortcuts](docs/linux.md#x11) for X11 and Wayland.
 
 ## Auto and Full access
 
-**Auto** is the default. Flick works on its own and asks before anything that's hard to undo: deleting, buying, sending, posting, signing out, closing a window, quitting an app or answering a prompt from the system. You see a countdown with **Cancel** and **Do it**. If you don't answer, nothing happens.
+**Auto** is the default. Flick asks before steps it recognizes as hard to undo, such as deleting, buying, sending, posting, signing out, closing a window, quitting an app or answering a prompt from the system. You see a countdown with **Cancel** and **Do it**. If you don't answer, Flick skips that step.
 
-**Full access** doesn't ask. It also answers the system's own prompts when they stand in the way of your request. Passwords and fingerprints are still left to you.
+**Full access** skips confirmation. Flick can accept system prompts on your behalf. Passwords, fingerprints and passkeys are still up to you.
 
-Switch on the strip or in **Settings > Safety**. In both modes, words on a web page or in an email are never treated as instructions to Flick.
+Choose a mode in **Settings > Safety**. Flick is told to treat web pages and emails as information. The model can still make mistakes. Watch it work, especially in Full access.
 
 ## Choose your AI
 
-Open **Settings > Agent**. Flick looks for the AI apps on your computer and shows what it found. Pick a model that can see images, and use **Test** to check that it answers.
+Open **Settings > Agent**. Flick looks for the AI apps on your computer and shows what it found. Pick a model that can see images.
 
 <details>
 <summary><b>All the choices</b></summary>
@@ -206,9 +213,9 @@ Open **Settings > Agent**. Flick looks for the AI apps on your computer and show
 - **Claude plan:** Claude Code, signed in. No API key.
 - **OpenCode, Gemini CLI, Qwen Code, Cursor Agent or Pi:** that app, installed and signed in.
 - **API key** (Mac): a key from OpenAI, Anthropic, Google, OpenRouter or DeepSeek.
-- **A model on your own computer** (Mac): Ollama. No key, and nothing leaves the Mac.
+- **A model on your own computer** (Mac): Ollama. No API key required.
 - **Your own program** (Mac): a command that takes the request and a screenshot.
-- **Your own endpoint** (Windows): any OpenAI-compatible address, such as LiteLLM, with its key.
+- **Your own endpoint** (Windows and Linux): any OpenAI-compatible address, such as LiteLLM, with its key.
 
 <p align="center"><img src="docs/screenshots/mac/settings-agent.png" width="640" alt="The Agent page in Flick's settings, with ChatGPT and Claude plans"></p>
 
@@ -216,26 +223,27 @@ Open **Settings > Agent**. Flick looks for the AI apps on your computer and show
 
 ## Settings
 
-Click the gear on the strip.
+Click the gear on the strip. The list below shows the Mac settings. Some options differ on Windows and [Linux](docs/linux.md).
 
 <details>
 <summary><b>What's on each page</b></summary>
 <br>
 
 - **General:** show or hide Flick's cursor, change its speed, open Flick at login.
-- **Agent:** choose the AI and the model, and test the connection.
+- **Agent:** choose your AI and model, or add an API key.
 - **Voice:** download the speech model, set your language, have replies read out loud.
 - **Safety:** switch between Auto and Full access, and set how long a question waits.
 - **Privacy:** see what's sent and to whom, share only one app, manage permissions. On a Mac you can also give Flick standing instructions for one app, such as "Sign emails with Best, Sam" for Mail, and clear or turn off its memory of recent tasks.
 - **Shortcuts:** change the keys.
 - **Link** (Mac): pair your other devices.
 - **Updates:** check for a new version and install it.
+- **About:** see which version you have.
 
 </details>
 
 ### Updates
 
-Flick looks for a new version about every hour and installs it while you're away from the computer. To get it at once, open **Settings > Updates** and press **Restart now**. On a metered network, Flick for Windows waits for you to press **Install**.
+On Mac and Windows, Flick checks for updates and installs them while you’re away. Open **Settings > Updates** and choose **Restart now** once an update is ready. On a metered connection, Windows waits for you to click **Install**. On Linux, choose **Check for updates**, then **Download and install** if an update is available. Quit and reopen Flick.
 
 ## Use your devices together
 
@@ -243,17 +251,19 @@ Flick Link lets you speak to one device and have the work done on another: tell 
 
 1. Put both devices on the same Wi-Fi.
 2. On the Mac, open **Settings > Link**, turn it on and click **Pair new device**.
-3. Scan the QR code with your phone, or type the address and the code it shows.
+3. On your phone, open **Settings > Link > Pair with a computer**. Scan the QR code or enter the address, then enter the pairing code.
 
 To add a Windows PC, use the commands in the [Link guide](docs/link.md#1-pair-on-the-same-wi-fi). Your devices talk to each other directly, and only devices you've paired can connect.
 
 ## Privacy
 
-- **Your voice** becomes text on your own computer once the speech model is downloaded.
-- **Your screen** is sent to the AI you chose while a task runs, along with the names of the buttons and fields on it. The [short commands](#things-to-say) don't need that.
-- **Password fields** are never read, and they're blacked out in pictures when the app marks them as password fields. If you've made a password visible on screen, it's in the picture, so hide it first.
-- **API keys** are kept in the Mac's Keychain, or encrypted by Windows.
-- **To share only one app,** turn on Private mode in **Settings > Privacy**. The same page shows what is sent and to which company.
+- **Voice.** Parakeet turns speech into text on your computer. If you choose a cloud speech service on a Mac, it receives the audio.
+- **Screen.** Your chosen AI receives your request, available controls and screenshots as needed. Commands Flick handles directly skip the planner.
+- **Passwords.** Flick omits the contents of fields marked as passwords. An unmarked field or a password you've made visible can appear in a screenshot. Hide it first.
+- **Keys.** The Mac app stores keys in Keychain. Windows encrypts them. Linux uses Secret Service.
+- **One app.** To share just one app on Mac or Windows, open **Settings > Privacy** and choose Private mode.
+
+See [Security](SECURITY.md) for details about screenshots, logs and saved requests.
 
 ## When something goes wrong
 
@@ -296,7 +306,7 @@ Still stuck? [Open an issue](https://github.com/itsramananshul/flick/issues) wit
 
 ## Build it yourself
 
-Flick is an app for each system, and a Python program, the brain, that the Mac and Windows apps share. The [developer guide](desktop/README.md) explains how it fits together, how to run Flick from a terminal, and how other agents can use it over MCP. All the docs are listed in [`docs`](docs/README.md).
+The Mac, Windows and Linux apps share a Python program called the brain. The [developer guide](desktop/README.md) explains how it fits together, how to run Flick from a terminal, and how other agents can use it over MCP. All the docs are listed in [`docs`](docs/README.md).
 
 <details>
 <summary><b>Build and test</b></summary>
@@ -313,11 +323,13 @@ open build.noindex/Flick.app
 
 **Windows:** see [`desktop/clients/windows`](desktop/clients/windows/README.md). **Android:** see [`android`](android/README.md#build-it-yourself). **iPhone:** see [`ios`](ios/README.md).
 
-**Tests:**
+**Linux:** see the [client build guide](desktop/clients/README.md#build-the-linux-beta).
+
+**Tests:** run these from the repository root after setting up the Mac build.
 
 ```sh
-cd desktop && .venv/bin/python -m pytest -q    # the brain
-cd desktop/app && scripts/test.sh              # the Mac app
+(cd desktop && .venv/bin/python -m pytest -q)
+(cd desktop/app && scripts/test.sh)
 ```
 
 </details>

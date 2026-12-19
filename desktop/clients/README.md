@@ -1,49 +1,39 @@
 # Windows and Linux clients
 
-This Rust workspace holds the Windows app and two command-line clients, `flick-windows` and `flick-linux`. The Mac app is in [`../app`](../app).
+For installation, see [Windows](../../README.md#windows) or [Linux (beta)](../../docs/linux.md). To build the Windows app, follow the [Windows developer guide](windows/README.md).
 
-- [Windows](windows/README.md): the app, its command-line client and the installer
-- [MONOREPO.md](MONOREPO.md): what each folder holds, and the build and test commands
+The Rust workspace shares the session and input code in [core](core) between [windows](windows) and [linux](linux). Each client supplies its own screen capture, accessibility and input backends. The [Mac client](../app) uses Swift. All three speak the same [protocol](../protocol/README.md).
 
-## Try a client without touching your computer
+## Try a client with a simulated screen
 
-`--fake` uses a made-up screen and no real input. Run these from `desktop/`:
+Run these commands from `desktop/`. In one terminal, start the brain with a scripted model.
 
 ```sh
-make brain        # in one terminal
-cargo run --manifest-path clients/Cargo.toml -p flick-linux -- --fake --text "show me a dry run"
+make venv
+.venv/bin/flick serve --provider fake:demo --decider local
 ```
 
-The tests use the same fakes (`core/src/fakes.rs`). `make test-clients` also runs each client against the real brain with a scripted model.
+In a second terminal, start the client. The fake backends work on any system and don't touch your screen, mouse or keyboard.
 
-## Linux
-
-Linux has a command-line client only. It plans and points, but doesn't click or type.
-
-```
-flick-linux [--brain URL] [--text TEXT] [--mode dry-run|guide] [--private NAME|pid:N]
+```sh
+cargo run --locked --manifest-path clients/Cargo.toml -p flick-linux -- --fake --text "show me a dry run"
 ```
 
-The code for real input exists, but the command refuses `--mode drive`, because it has no window to ask for your consent in.
+Run `make test-clients` to test the workspace. See [MONOREPO.md](MONOREPO.md) for individual test targets.
 
-`--private NAME` limits it to one app. The name can be the process, the program file, the X11 window class or the accessibility name. If two copies of the app run, use `pid:N`.
+## Build the Linux beta
 
-| Part | X11 | Wayland |
+On x86_64 Linux, run `make appimage-linux` from `desktop/`. The [packaging script](linux/packaging/build-appimage.sh) lists the build dependencies. The AppImage bundles the desktop app and its Python brain. The release download is named `Flick-linux.AppImage`.
+
+| Feature | X11 | Wayland |
 |---|---|---|
-| Whole screen | Root window, with RandR for the monitors | ScreenCast portal and PipeWire (the `pipewire` feature) |
-| One app | The app's own windows, through Composite, on black | ScreenCast portal. You pick the window |
-| Controls | AT-SPI, only for the app in `--private` | The same |
+| Screen capture | Root window and RandR | ScreenCast portal and PipeWire |
 | Input | XTest | RemoteDesktop portal |
-| Esc twice | XInput2 | GlobalShortcuts portal, Super+Esc by default |
+| Stop | Esc twice through XInput2 | A shortcut approved through the GlobalShortcuts portal |
+| Active app controls in the desktop app | AT-SPI | Unavailable |
 
-With the whole screen shared, the Linux client doesn't read controls.
-
-On Wayland the portal doesn't say which program owns the window you pick, so Flick relies on your choice.
-
-### What has been tested
-
-`make e2e-linux` has passed on Ubuntu 24.04 with Xvfb (X11), and `make appimage-linux` has built an AppImage there. The Wayland code compiles against PipeWire, but has not been run on a real Wayland desktop. No Linux build is published.
+Plain Cargo builds omit PipeWire. Use the `pipewire` feature for Wayland capture. To test X11 with a virtual display, see the [test script](linux/scripts/e2e.sh) and run `make e2e-linux`.
 
 ## Dependencies
 
-Versions are exact in `Cargo.toml`, with checksums in `Cargo.lock`. Build with `--locked`. Add a dependency only with a pinned version and a reason.
+Pin exact versions in `Cargo.toml`, include the updated `Cargo.lock` and explain why the dependency is needed. Build with `--locked`.

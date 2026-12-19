@@ -1,12 +1,12 @@
 # Flick docs
 
-Everything written about Flick, for using it and for working on it.
+Start with the [user guide](../README.md) to download Flick and make your first request.
 
 ## Using Flick
 
 | Page | What it's for |
 |---|---|
-| [User guide](../README.md) | Get Flick, set it up and use it on a Mac or PC |
+| [User guide](../README.md) | Choose an AI, try voice commands and learn the shortcuts |
 | [Flick for Android](../android/README.md) | Install the Android app and use it |
 | [Flick for iPhone](../ios/README.md) | Put Flick on your iPhone and use it |
 | [Flick for Linux (beta)](linux.md) | Install the Linux beta and use it |
@@ -22,7 +22,7 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 | Page | What it's for |
 |---|---|
 | [element-first.md](element-first.md) | How Flick reads the controls on the screen and acts on them |
-| [any-app.md](any-app.md) | How it works in apps it has never seen, and what it does when an app has no readable controls |
+| [any-app.md](any-app.md) | How Flick finds menus, sets values and checks its work on Mac and Windows |
 | [talk.md](talk.md) | The microphone: when a sentence is over, whether it was meant for Flick, and talking while it works |
 | [instant.md](instant.md) | Commands that run without a model, and other ways Flick saves time |
 | [chatgpt-plan.md](chatgpt-plan.md) | Planning with a ChatGPT plan through the Codex CLI |
@@ -35,8 +35,8 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 | Page | What it's for |
 |---|---|
 | [Windows](../desktop/clients/windows/README.md) | Build, test and package the Windows app |
-| [Windows and Linux clients](../desktop/clients/README.md) | The Rust workspace and the Linux command-line client |
-| [Linux (beta)](linux.md) | Install, permissions, and limits |
+| [Windows and Linux clients](../desktop/clients/README.md) | Run a simulated client and build the Linux AppImage |
+| [Linux (beta)](linux.md) | Set up X11 or Wayland and learn how to stop Flick |
 | [Where the code is](../desktop/clients/MONOREPO.md) | What each folder holds, and the test command for each part |
 | [Android](../android/ARCHITECTURE.md) | How the Android app works |
 | [iPhone](../ios/DEVELOPMENT.md) | Build, test and debug the iPhone app |
@@ -46,5 +46,5 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 | Page | What it's for |
 |---|---|
 | [Contributing](../CONTRIBUTING.md) | Set up, the rules and the checks to run |
-| [Accounts and local files](../desktop/docs/README.md) | How Flick runs the AI apps on your computer, and where it keeps its files |
+| [Accounts and saved files](../desktop/docs/README.md) | How Flick runs the AI apps on your computer, and where it keeps its files |
 | [Benchmarks](../desktop/BENCHMARKS.md) | Measured delays, without a model |
