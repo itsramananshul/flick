@@ -102,9 +102,14 @@ public final class StripPanel: NSPanel {
     /// the rest of the window lets them through. Drive mode sees the same rect.
     public private(set) var hitRect: CGRect?
 
-    public func setHitRect(_ r: CGRect?) {
+    private var replyRect: CGRect?
+
+    public func setHitRect(_ r: CGRect?, reply: CGRect? = nil) {
         hitRect = r
-        OwnWindows.setTakingClicks(r.map { [$0.insetBy(dx: -2, dy: -2)] } ?? [], source: clickSource)
+        replyRect = reply
+        var areas = r.map { [$0.insetBy(dx: -2, dy: -2)] } ?? []
+        if let reply { areas.append(reply) }
+        OwnWindows.setTakingClicks(areas, source: clickSource)
     }
 
     /// Called at 60 Hz with the pointer: mouse events on only over the
@@ -113,6 +118,7 @@ public final class StripPanel: NSPanel {
     /// pill on and take the click.
     public func track(pointer: CGPoint) {
         let over = Self.takesMouse(pointer: pointer, hitRect: hitRect, flickPosting: OwnWindows.passThrough)
+            || (!OwnWindows.passThrough && replyRect?.contains(pointer) == true)
         if ignoresMouseEvents == over { ignoresMouseEvents = !over }
     }
 
