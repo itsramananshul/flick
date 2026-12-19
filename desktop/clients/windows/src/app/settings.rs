@@ -153,13 +153,14 @@ pub struct Settings {
     /// The sharing text the user accepted (`SHARING_TEXT`); 0: none yet.
     pub sharing_accepted: u32,
     /// The service that text said what they say is sent to, to be turned
-    /// into text (`speech::SERVICE`); empty: it said speech stays on this PC.
+    /// into text (`speech::SERVICE`); empty: audio stays on this PC.
     pub voice_accepted: String,
 }
 
-/// The text on what Flick sends that setup shows now. Raise it when what is
-/// shared changes: the user is asked again before the next session.
-pub const SHARING_TEXT: u32 = 1;
+/// Version 1 still covers screen sharing for typed tasks.
+const SCREEN_TEXT: u32 = 1;
+/// Version 2 also covers sending all nearby speech as requests.
+pub const SHARING_TEXT: u32 = 2;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -206,14 +207,22 @@ pub fn agent_model_ok(m: &str) -> bool {
 impl Settings {
     /// The user read and accepted that the whole screen is shared.
     pub fn may_share_screen(&self) -> bool {
-        self.sharing_accepted >= SHARING_TEXT
+        self.sharing_accepted >= SCREEN_TEXT
+    }
+
+    /// Version 1 covered the screen but did not explain that every nearby
+    /// conversation can be sent as a request, even with local transcription.
+    pub fn may_use_voice(&self, local: bool) -> bool {
+        self.sharing_accepted >= SHARING_TEXT && (local || self.voice_accepted == super::speech::SERVICE)
     }
 
     /// The text on what Flick sends was accepted, as it was shown: with
     /// speech on this PC, or with the service it names.
     pub fn accept_sharing(mut self, local_speech: bool) -> Settings {
         self.sharing_accepted = SHARING_TEXT;
-        if !local_speech {
+        if local_speech {
+            self.voice_accepted.clear();
+        } else {
             self.voice_accepted = super::speech::SERVICE.into();
         }
         self
@@ -416,6 +425,17 @@ mod tests {
         // Speech on this PC says nothing about a service: that is asked then.
         let local = s.clone().accept_sharing(true);
         assert!(local.may_share_screen() && local.voice_accepted.is_empty());
+        let old = Settings {
+            sharing_accepted: 1,
+            voice_accepted: super::super::speech::SERVICE.into(),
+            private_app: true,
+            ..s.clone()
+        };
+        assert!(old.may_share_screen());
+        assert!(!old.may_use_voice(true) && !old.may_use_voice(false));
+        assert!(old.clone().accept_sharing(false).may_use_voice(false));
+        let local = old.accept_sharing(true);
+        assert!(local.may_use_voice(true) && !local.may_use_voice(false));
         assert_eq!(s.clone().accept_sharing(false).voice_accepted, super::super::speech::SERVICE);
         assert_eq!((s.hotkey, s.side), (Hotkey::CtrlAltSpace, Side::Centre));
         assert_eq!(Hotkey::CtrlShiftSpace.modifiers(), 2 | 4);

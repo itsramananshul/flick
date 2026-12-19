@@ -540,10 +540,9 @@ impl App {
         }
     }
 
-    /// What the user says may be turned into text the way this brain does
-    /// it: on this PC, or by the service the text they accepted names.
+    /// The current notice covers both the audio and the transcript.
     fn voice_agreed(&self) -> bool {
-        self.brain_stt || self.settings.voice_accepted == speech::SERVICE
+        self.settings.may_use_voice(self.brain_stt)
     }
 
     fn away(&self) -> bool {
@@ -582,7 +581,10 @@ impl App {
                     p.page.go_to(page);
                 }
             }
-            if h.mic && self.voice() {
+            // Never resume under an older sharing notice after an update.
+            if h.mic && self.voice() && !self.voice_agreed() {
+                self.notice("Microphone off. Turn it on to review what Flick sends.");
+            } else if h.mic && self.voice() {
                 self.mic_wanted = true;
                 self.locked = wnd::locked();
                 if self.away() {
@@ -678,7 +680,10 @@ impl App {
             return;
         }
         log(if was { "microphone on again" } else { "microphone paused: the PC is locked or asleep" });
-        self.listen(was);
+        // Unlocking while the sharing notice is open must not start capture.
+        if !was || self.voice_agreed() {
+            self.listen(was);
+        }
     }
 
     /// The one microphone control: always listening, or off.
@@ -1174,8 +1179,8 @@ impl App {
                     }
                     if let Some(text) = self.after_share.take() {
                         self.submit(text);
-                    } else if self.mic_wanted && self.session.is_none() && !self.start_session(None) {
-                        self.mic_off();
+                    } else if self.mic_wanted && self.voice_agreed() && !self.away() {
+                        self.listen(true);
                     }
                 }
                 Outcome::Closed if self.settings.onboarded => {

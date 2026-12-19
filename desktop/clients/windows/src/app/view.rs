@@ -74,8 +74,6 @@ impl Decision {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
     pub text: String,
-    /// Not meant for Flick: shown dimmed.
-    pub quiet: bool,
     /// Flick's own words: read from their start.
     pub flick: bool,
     /// What to say instead, beside them.
@@ -156,8 +154,6 @@ impl Default for View {
 
 /// How long words stay on the strip once they are complete, in seconds.
 pub const WORDS_STAY: f32 = 2.5;
-/// Words nothing will come of.
-const QUIET_STAY: f32 = 1.5;
 /// The words with a hint beside them.
 const HINT_STAY: f32 = 5.;
 const SAY_FLICK: &str = "Say \u{201C}Flick\u{201D} first";
@@ -213,18 +209,15 @@ impl View {
         if decision.is_some() {
             self.answering = decision == Some(Decision::Answer);
         }
-        let (text, quiet, stay) = match decision {
-            None | Some(Decision::Wait | Decision::Answer) => (text.to_string(), false, WORDS_WAIT),
-            Some(Decision::Stop) => ("Stopped".to_string(), false, WORDS_STAY),
-            Some(Decision::Later) => (format!("Next: {text}"), false, WORDS_STAY),
-            Some(Decision::Ignore) => (text.to_string(), true, QUIET_STAY),
-            Some(Decision::Start | Decision::Add | Decision::Change | Decision::Replace) => {
-                (text.to_string(), false, WORDS_STAY)
-            }
+        let (text, stay) = match decision {
+            None | Some(Decision::Wait | Decision::Answer) => (text.to_string(), WORDS_WAIT),
+            Some(Decision::Stop) => ("Stopped".to_string(), WORDS_STAY),
+            Some(Decision::Later) => (format!("Next: {text}"), WORDS_STAY),
+            Some(_) => (text.to_string(), WORDS_STAY),
         };
         // A request left alone only because the PC plays sound (docs/talk.md).
         let hint = (decision == Some(Decision::Ignore) && hint == Some("name")).then_some(SAY_FLICK);
-        self.heard = Some(Heard { text, quiet, flick: false, hint });
+        self.heard = Some(Heard { text, flick: false, hint });
         Some(if hint.is_some() { HINT_STAY } else { stay })
     }
 
@@ -233,7 +226,7 @@ impl View {
         if !std::mem::take(&mut self.answering) || text.trim().is_empty() {
             return false;
         }
-        self.heard = Some(Heard { text: text.trim().to_string(), quiet: false, flick: true, hint: None });
+        self.heard = Some(Heard { text: text.trim().to_string(), flick: true, hint: None });
         true
     }
 
@@ -564,15 +557,15 @@ mod tests {
             let stay = v.words("open mail", Some(Decision::of(d)), None).unwrap();
             assert_eq!(v.line(), "Add 47 and 38", "{d}: the task goes on");
             let h = v.heard.unwrap();
-            (h.text, h.quiet, stay)
+            (h.text, stay)
         };
         for d in ["start", "add", "change", "replace"] {
-            assert_eq!(shown(d), ("open mail".into(), false, WORDS_STAY), "{d}");
+            assert_eq!(shown(d), ("open mail".into(), WORDS_STAY), "{d}");
         }
         assert_eq!(shown("later").0, "Next: open mail");
         assert_eq!(shown("stop").0, "Stopped");
-        assert_eq!(shown("wait"), ("open mail".into(), false, WORDS_WAIT));
-        assert_eq!(shown("ignore"), ("open mail".into(), true, QUIET_STAY));
+        assert_eq!(shown("wait"), ("open mail".into(), WORDS_WAIT));
+        assert_eq!(shown("ignore"), ("open mail".into(), WORDS_STAY));
         assert_eq!(shown("something new"), shown("ignore"), "an unknown value is ignored");
     }
 
@@ -581,10 +574,10 @@ mod tests {
         let mut v = View { mic: Mic::On, ..View::default() };
         assert_eq!(v.words("open mail", Some(Decision::Ignore), Some("name")), Some(5.));
         let h = v.heard.clone().unwrap();
-        assert_eq!((h.text.as_str(), h.quiet, h.hint), ("open mail", true, Some("Say \u{201C}Flick\u{201D} first")));
+        assert_eq!((h.text.as_str(), h.hint), ("open mail", Some("Say \u{201C}Flick\u{201D} first")));
         assert!(v.listening(), "the strip opens for it");
         // Only with a request that was ignored, and only the hint it knows.
-        assert_eq!(v.words("open mail", Some(Decision::Ignore), Some("louder")), Some(QUIET_STAY));
+        assert_eq!(v.words("open mail", Some(Decision::Ignore), Some("louder")), Some(WORDS_STAY));
         assert_eq!(v.heard.clone().unwrap().hint, None);
         v.words("open mail", Some(Decision::Start), Some("name"));
         assert_eq!(v.heard.unwrap().hint, None);
