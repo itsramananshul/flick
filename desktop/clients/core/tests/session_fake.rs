@@ -1089,6 +1089,27 @@ fn ctrl_l_fails_when_the_page_keeps_the_keyboard() {
 }
 
 #[test]
+fn private_focus_is_scoped_and_names_the_last_command() {
+    let (mut c, mut brain, h) = session(Mode::Drive, true);
+    *h.focus.borrow_mut() = Some(flick_client_core::protocol::AxFocus {
+        role: "menuitem".into(),
+        title: "Playlist".into(),
+        context: None,
+        after_cmd: None,
+    });
+    c.report_front(front(TargetBinding { pid: 7, start_time: 7 }, "Other"), AT).unwrap();
+    assert!(brain.expect("client.state").get("ax_focus").is_none());
+    let r = command(&mut brain, &mut c, json!([{
+        "cmd_id":"c_1", "line":"press return", "frame_seq":1, "typed_focus":"New Task"
+    }]));
+    assert_eq!(r[0]["error"], "stale_target");
+    assert!(h.posted.borrow().is_empty());
+    c.report_front(front(APP, "fixture"), AT).unwrap();
+    assert_eq!(brain.expect("client.state")["ax_focus"],
+        json!({"role":"menuitem", "title":"Playlist", "after_cmd":"c_1"}));
+}
+
+#[test]
 fn client_state_never_names_another_app() {
     let (mut c, mut brain, _) = session(Mode::DryRun, true);
     let other = TargetBinding { pid: 7, start_time: 7 };

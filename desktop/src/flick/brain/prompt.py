@@ -450,6 +450,16 @@ def system_prompt(
         return prompt + el + seen + _language_hint(language)
     if elements:
         prompt = element_first(prompt)
+        if platform == "windows":
+            prompt = prompt.replace(
+                "then the arrow keys and return.",
+                "then read the open menu. Choose the listed menuitem by number with press #N, never Return.",
+            )
+            prompt += (
+                '\n- For a new expression on a calculator keypad, press its listed Enter button by number '
+                '(press #N "Enter"). Do not use press return or type a newline for this. '
+                'For a new list entry, type #N into the named new-item field, then press return.\n'
+            )
         if sets:
             prompt = prompt.replace("scroll #N DX DY ", SET_LINE + "scroll #N DX DY ", 1)
         if video:

@@ -104,9 +104,14 @@ pub struct FakeAccessibility {
     pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
     /// The page keeps the keyboard after ctrl+l.
     pub address_missed: Rc<RefCell<bool>>,
+    pub focus: Rc<RefCell<Option<crate::protocol::AxFocus>>>,
 }
 
 impl Accessibility for FakeAccessibility {
+    fn focus(&self, _target: TargetBinding) -> Option<crate::protocol::AxFocus> {
+        self.focus.borrow().clone()
+    }
+
     fn tree(&mut self, target: TargetBinding, _region: [f64; 4], _frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.reads.borrow_mut().push(target);
         Ok(self.tree.borrow().clone())
@@ -295,6 +300,7 @@ pub struct FakeHandles {
     pub at: Rc<RefCell<Option<AxElement>>>,
     pub asked_at: Rc<RefCell<Vec<((f64, f64), Option<TargetBinding>)>>>,
     pub address_missed: Rc<RefCell<bool>>,
+    pub focus: Rc<RefCell<Option<crate::protocol::AxFocus>>>,
     pub posted: Rc<RefCell<Vec<(Mode, PlannedEvent)>>>,
     pub held: Rc<RefCell<Held>>,
     pub released: Rc<RefCell<Vec<Vec<String>>>>,
@@ -338,6 +344,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
         at: ax.at.clone(),
         asked_at: ax.asked_at.clone(),
         address_missed: ax.address_missed.clone(),
+        focus: ax.focus.clone(),
         posted: input.posted.clone(),
         held: input.held.clone(),
         released: input.released.clone(),

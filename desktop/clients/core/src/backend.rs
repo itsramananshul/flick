@@ -50,6 +50,17 @@ pub enum AxAction {
 }
 
 pub trait Accessibility {
+    /// Current keyboard target, without field values.
+    fn focus(&self, _target: TargetBinding) -> Option<crate::protocol::AxFocus> {
+        None
+    }
+    /// Track the live element for a whole-screen insertion by keys.
+    fn typed_on_screen(&mut self, _element: &AxElement) {}
+    /// Revalidate the exact field that received the preceding insertion.
+    fn still_typing(&mut self, _title: &str) -> bool {
+        false
+    }
+
     fn capabilities(&self) -> &'static [&'static str] {
         &[]
     }

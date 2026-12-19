@@ -337,6 +337,8 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        if cmd.args.get("typed_focus"):
+            item["typed_focus"] = cmd.args["typed_focus"]
         if point := target(cmd, frame):
             item["target"] = point
         if cmd.verb == "copy":
@@ -489,6 +491,19 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+
+    def _plan(self, cmd):
+        plan = super()._plan(cmd)
+        previous = getattr(self, "_last_insert", None)
+        self._last_insert = cmd if cmd.verb == "el_type" else None
+        if (
+            previous and cmd.verb == "press" and not plan["held"]
+            and list(cmd.args["keys"]) == ["return"]
+            and "ax.typed_focus" in getattr(self.executor.s, "capabilities", ())
+            and previous.args.get("element") in plan["targets"]
+        ):
+            plan["list_entry"] = (self.task, previous.args["text"])
+        return plan
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when

@@ -205,6 +205,7 @@ pub struct Client<T: Transport> {
     /// Report the state again after this long, also when it is the same.
     pub state_every: Option<Duration>,
     state_sent: Instant,
+    last_ran: Option<String>,
     front: Option<TargetBinding>,
     /// An app `open` started, until it is seen in front: its name, whether
     /// it was open already, and when.
@@ -258,6 +259,7 @@ impl<T: Transport> Client<T> {
             sound_playing: None,
             state_every: None,
             state_sent: Instant::now(),
+            last_ran: None,
             front: None,
             opening: None,
             opened: None,
@@ -701,6 +703,7 @@ impl<T: Transport> Client<T> {
                 self.wake = None;
             }
             let result = self.execute(&c);
+            self.last_ran = Some(c.cmd_id.clone());
             self.commanded = Some(Instant::now());
             self.finished.push(result);
             self.queue.pop_front();
@@ -834,6 +837,12 @@ impl<T: Transport> Client<T> {
         }
         if let Line::Open { target } = &line {
             return self.open(target);
+        }
+        if let Some(title) = &c.typed_focus
+            && !matches!(line, Line::Release { .. })
+            && !self.b.ax.still_typing(title)
+        {
+            return Err("stale_target".into());
         }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let named = self.frames.iter().find(|(s, _)| *s == seq).map(|(_, m)| *m);
@@ -1056,6 +1065,9 @@ impl<T: Transport> Client<T> {
         match posted {
             Ok(via) => {
                 let mut observed = json!({ "via": via, "element": read_back });
+                if matches!(line, Line::TypeElement { .. }) {
+                    self.b.ax.typed_on_screen(&current);
+                }
                 // As for a bound `type`: what the field holds now, not an older frame.
                 if let Line::TypeElement { text, .. } = line
                     && let Some(value) = self.b.ax.read_back_focused(text)
@@ -1263,7 +1275,17 @@ impl<T: Transport> Client<T> {
     /// front; what of it is sent is `privacy::frontmost_for_wire`'s choice.
     pub fn send_state(&mut self, held: Vec<String>, pointer: Point, front: Option<&FrontApp>) -> Result<(), String> {
         let hold = self.hold.filter(|(_, since)| self.now() - since >= HOLD_REPORTED);
+        let ax_focus = front
+            .filter(|f| {
+                self.hold.is_none() && self.binding().map_or(self.screen_tables, |t| t == f.binding)
+            })
+            .and_then(|f| self.b.ax.focus(f.binding))
+            .map(|mut focus| {
+                focus.after_cmd = self.last_ran.clone();
+                focus
+            });
         let state = ClientState {
+            ax_focus,
             held,
             frontmost_app: privacy::frontmost_for_wire(front, &self.cfg.scope),
             pointer,
