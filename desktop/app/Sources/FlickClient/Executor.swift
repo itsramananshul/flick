@@ -868,17 +868,20 @@ public final class Executor {
                 if targetApp != nil {
                     guard let bound = boundTarget(), targetAlive(bound) else { return fail("off_target_app") }
                     pid = bound.pid
-                } else if let front = frontmostPID(), instances.contains(front) {
-                    pid = front
-                } else if let visible = visibleBrowserPIDs().first(where: instances.contains) {
-                    pid = visible
                 } else {
-                    return fail("open_failed")
+                    // A windowless process can be active after an app launch.
+                    // Only a visible window identifies a usable browser here.
+                    let visible = visibleBrowserPIDs().filter(instances.contains)
+                    guard let first = visible.first else { return fail("open_failed") }
+                    pid = frontmostPID().flatMap { visible.contains($0) ? $0 : nil } ?? first
                 }
                 guard instances.contains(pid) else { return fail("off_target_app") }
                 let sent = sendWebLink(url, pid)
                 if frontmostPID() != pid { raiseBrowser(pid) }
                 if !sent && !openInNewTab(url, pid: pid) { return fail(Self.addressBarMissed) }
+                guard waitFrontmost(pid), visibleBrowserPIDs().contains(pid) else {
+                    return fail("open_failed: the browser is not visible in front")
+                }
                 return ExecOutcome(ok: true, via: sent ? "apple-event" : "pid-events", postedAt: t, observed: ["open": kind])
             }
         }

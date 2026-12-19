@@ -108,6 +108,7 @@ import Testing
         e.activeBrowser = { browser }
         e.browserPIDs = { _ in [17, 42] }
         e.frontmostPID = { 42 }
+        e.visibleBrowserPIDs = { [42] }
         var sent: [pid_t] = []
         e.sendWebLink = { url, pid in
             #expect(url.absoluteString == "https://example.org/search?q=test")
@@ -120,6 +121,29 @@ import Testing
         }
         #expect(e.execute(.open(target: "https://example.org/search?q=test"), mapping: nil).ok)
         #expect(sent == [42] && opens.calls.isEmpty)
+    }
+
+    @Test func anActiveBrowserWithoutAWindowCannotTakeALink() {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        e.activeBrowser = { URL(fileURLWithPath: "/Applications/Fixture Browser.app") }
+        e.browserPIDs = { _ in [17, 42] }
+        e.visibleBrowserPIDs = { [99, 42] }
+        var front: pid_t = 17
+        e.frontmostPID = { front }
+        var sent: [pid_t] = []
+        e.sendWebLink = { _, pid in sent.append(pid); return true }
+        e.raiseBrowser = { front = $0 }
+        let link = Command.open(target: "https://example.org")
+        #expect(e.execute(link, mapping: nil).ok)
+        #expect(sent == [42] && front == 42 && opens.calls.isEmpty)
+
+        // An accepted event alone does not mean the user can see the browser.
+        front = 99
+        e.frontmostWait = 0
+        e.raiseBrowser = { _ in }
+        #expect(!e.execute(link, mapping: nil).ok)
+        #expect(sent == [42, 42])
     }
 
     @Test func ambiguousBrowserNeverFallsBackToAnArbitraryProcess() {
@@ -143,11 +167,12 @@ import Testing
         let browser = URL(fileURLWithPath: "/Applications/Fixture Browser.app")
         e.defaultHandler = { _ in browser }
         e.browserPIDs = { $0 == browser ? [17, 42, 51] : [] }
-        e.frontmostPID = { 99 }
+        var front: pid_t = 99
+        e.frontmostPID = { front }
         e.visibleBrowserPIDs = { [99, 51, 42] }
         var actions: [String] = []
         e.sendWebLink = { _, pid in actions.append("send \(pid)"); return true }
-        e.raiseBrowser = { actions.append("raise \($0)") }
+        e.raiseBrowser = { front = $0; actions.append("raise \($0)") }
         #expect(e.execute(.open(target: "https://example.org"), mapping: nil).ok)
         #expect(actions == ["send 51", "raise 51"])
         #expect(opens.calls.isEmpty)
@@ -184,7 +209,10 @@ import Testing
         let e = executor(.drive, target: "Fixture Browser", opens: opens)
         e.targetBrowser = { URL(fileURLWithPath: "/Applications/Fixture Browser.app") }
         e.browserPIDs = { _ in [17, 42] }
-        e.frontmostPID = { 17 }
+        var front: pid_t = 17
+        e.frontmostPID = { front }
+        e.raiseBrowser = { front = $0 }
+        e.visibleBrowserPIDs = { [17, 42] }
         let link = Command.open(target: "https://example.org")
         #expect(!e.execute(link, mapping: nil).ok)
         e.boundTarget = { ProcessIdentity(pid: 42, startSec: 12, startUsec: 34) }
