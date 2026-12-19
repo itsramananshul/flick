@@ -1044,8 +1044,8 @@ class Brain:
         self.transcript.append(text)
         if kind == "add":
             self.feedback.append(
-                f"The user added while you work: {text!r}. It is one more step of the same task: keep what is "
-                "done, finish what you were doing, then do this too. Do not start over."
+                f"The user said while you work: {text!r}. Keep going if unrelated. Otherwise include this detail "
+                "in the current task, preserving completed work. Do not start over."
             )
             return
         if kind == "change":
@@ -1058,7 +1058,7 @@ class Brain:
             self.feedback.append(
                 f"The user just said: {text!r}. It is their latest instruction and wins over the task line: "
                 "if it asks for something else, drop the old goal and do only this; if it adds or changes a "
-                "step, fold it in. Ignore it only when it is clearly not meant for you."
+                "step, fold it in. If unrelated, continue the current task."
             )
         # Steer: a turn planned before this was said is cancelled (its model
         # call and the lines it has not run yet), and the next turn plans

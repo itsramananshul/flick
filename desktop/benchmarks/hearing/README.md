@@ -18,8 +18,8 @@ The audio step uses two installed Mac voices and local Parakeet v3. It cuts 100,
 Run `python benchmarks/hearing/long_score.py --details` in the same environment.
 The long request file gives the intended verb followed by two transcripts.
 The long talk file gives two conversations per line. Each split has 30 of each.
-The output gives starts, starts with the expected verb and unchanged tail, and
-conversation starts. It measures local routing before the contextual decision.
+The output gives total lines, starts and starts with unchanged words. Both
+requests and conversation should reach Flick when the microphone is on.
 It does not establish whether a planner subsequently completed a task. After
 the first blind score, use the second column of transcripts for regression
 testing only.

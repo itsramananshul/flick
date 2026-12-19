@@ -1,7 +1,6 @@
 # One microphone mode: always talking
 
-The microphone is on or off. While it is on Flick listens the whole time,
-also while it works, and sorts what it hears. Typing stays as it is.
+While the microphone is on, Flick treats everything said nearby as a request and sends the text to the AI service you chose. Turn the microphone off when you talk to others.
 
 This file is the contract between the brain and a client (the Mac app, the
 Windows client). The brain side is in `desktop/src/flick/talk.py` and
@@ -71,7 +70,7 @@ Nothing new on the wire.
 | `replace` | the running task ended and this one started | the words |
 | `answer` | a question about what Flick is doing, answered with a `say`; the task is not touched | the words, then the answer |
 | `stop` | everything stopped | "Stopped" |
-| `ignore` | not meant for Flick: nothing happens | the words, quietly (dimmed, no sound, gone after a moment) |
+| `ignore` | noise, an acknowledgment, echo or playback | the words, quietly (dimmed, no sound, gone after a moment) |
 | `wait` | half a sentence; held until the rest comes | the words |
 
 A client must treat a value it does not know as `ignore`.
@@ -82,7 +81,7 @@ optional `hint` string to its transcript type first): `"name"` means the words w
 that was left alone only because the computer plays sound (below). The
 client shows the words as for any `ignore` and beside them
 `Say “Flick” first`, for 5 s instead of the usual moment, and opens its
-strip for that long if it was closed. No dialog, no sound. Ordinary talk never carries a hint. A client ignores a
+strip for that long if it was closed. No dialog, no sound. A client ignores a
 hint it does not know.
 
 ## What the client shows
@@ -140,10 +139,9 @@ not by its letters. The rest follows as one request, in order. A correction
 of the clause that ran ("no, Chrome") becomes the request it means ("open
 Chrome").
 
-Before the utterance has ended, nothing heard reaches a model unless the
-rules below already call it a request.
-
-Full access still never asks; Auto asks where it asked before.
+When playback is detected, start a new request with “Flick”.
+Auto still asks for confirmation. In any mode, unclear words that might
+mean a risky action call for a repeat before acting.
 
 ### While a task runs
 
@@ -161,56 +159,26 @@ feedback. They never replace the task or change saved cursor settings.
 | "no, …", "not that …", "actually …", "I meant …", "instead …" | `change` |
 | "and …", "also …", "then …", "too", a short phrase that is no command ("the second one", "faster") | `add` |
 | "after that …", "afterwards …", "when you are done …", "once that is done …", "later …" | `later` |
-| a command of its own ("open Mail") over a planner task | by its meaning: `replace`, `later` or `add`; a model call decides, and `replace` if it does not answer in 4 s. No rule can tell "open the report" as a step of the task from a new request, and a wrong `replace` ends the task |
+| a command of its own ("open Mail") over a planner task | by its meaning: `replace`, `later` or `add`; a model call decides, and `add` if it does not answer in 4 s. No rule can tell "open the report" as a step of the task from a new request, and a wrong `replace` ends the task |
 | a command of its own over an instant command ("scroll down" is running) | `replace`, by rule: it starts when the instant command has ended |
 | "no, wikipedia.org" while "open example.com" is still with the model | `change`, of that utterance, not of the task: the model call is dropped and "open wikipedia.org" is sorted in its place. "no" alone drops it |
 | "no, Chrome" while the instant command "open Safari" runs, or up to 8 s after it began | "open Chrome" |
 | "what are you doing", "why …", "how long …" | `answer` |
-| a lone word, a long stretch of talk, talk that is no request | `ignore` |
+| other speech, including single words and long comments | ask the sorter or add to the task. Continue if unrelated |
 
 ### While nothing runs
 
-Started (`start`): a command ("open …", "can you …"), a greeting, a question
-about the screen ("what is this", "what's on my screen"), anything after
-"Flick" or "hey Flick", and an answer in the half minute after Flick asked
-something. Everything else is `ignore`: with Full access a wrong action costs
-more than a missed one. More than 30 words in one utterance, with no "Flick"
-in front, is talk and is ignored too.
+Every finished utterance is a request, regardless of wording or length.
+Flick holds unfinished sentences to join the next part. Empty input, filler
+sounds and a lone “yeah”, “okay” or “thanks” without a question are skipped.
+Flick filters its own echo. While another app plays sound, start with
+“Flick” unless answering a question. Otherwise the strip shows the reminder.
 
-A short command can still count when speech recognition cuts off its
-beginning or splits a word. Flick compares the whole line locally with
-commands, known apps and sites, and named controls on the current screen.
-For example, “you scroll down” can mean “scroll down”. The strip shows
-the interpretation. Say “no, …” to correct it. A sound-alike of “Flick”
-does not count as the name when the computer is playing sound.
-
-For longer requests with a clipped start or a misheard verb, Flick checks
-for a command and a computer-related object on the device first. A file,
-an app name or a control on the current screen can supply that evidence.
-Signs of conversation, like a habit or a comment about the speaker, count
-against it. A line starting with “you” also needs evidence that it points
-to something, like “this file”, a named destination or a scroll direction.
-Flick ignores damaged openings for sensitive actions, including sending,
-deleting, buying, signing out, closing or quitting. Say the request clearly
-instead. Only the opening changes. The rest stays as heard.
-
-Only a line that passes the request rules can go to a model. For a
-recovered opening or a navigation request with an unclear direction, the model can use the raw
-words, front app, recent requests and available screen. If it finds no
-request, the line disappears without a task or reply. Two close matches
-for a name can prompt a short choice. Stop words take priority. Flick
-leaves dictated words alone. Auto still checks risky steps. In Full access
-Flick leaves risky wording for the planner to interpret as heard.
-
-Talk is kept out further by three rules, since a video or a person in the
-room also says sentences that begin with a verb:
-
-- after an ignored utterance of eight words or more, a command needs
-  "Flick" in front for the next 6 s (a conversation or a video goes on);
-- common phrases that begin with a command verb but are talk ("make sure
-  …", "check out …", "take a look …") are not commands;
-- a question is answered only when it is about the screen, or said to
-  "Flick".
+Stop and resume controls still work locally. Flick can correct a misheard
+instant command like “you scroll down” on the device. For other requests the
+planner gets the words as heard and uses the screen, front app and recent
+requests to interpret them. Questions and remarks that need no action get
+a short reply. Some can be answered from the words alone without a screenshot.
 
 What was queued with "after that" outlives a correction: "no, open
 wikipedia instead" changes the running task and the queue stays. "Stop",
@@ -279,8 +247,8 @@ to the planner's provider as a request of its own. Measured on the Mac
 with the ChatGPT plan (one shared app-server process): a sorting turn
 started one second into a planner turn of 4.2 s ended after 1.5 s, inside
 the planner's turn; alone it took 1.9 to 2.9 s. So that provider runs the
-two side by side and neither waits for the other. No answer within 4 s: a
-command replaces the task, anything else is ignored.
+two side by side and neither waits for the other. When the answer is unclear or takes longer than 4 s,
+Flick adds the words to the current task.
 
 ## Checked
 
@@ -299,10 +267,10 @@ new run takes over what the paused one ran, was told and entered, so the
 planner looks at the screen and goes on from where the task stands and a
 result is still traced back to all the steps. "Stop" or "never mind" ends the
 paused task (label `Listening`), a new request starts as usual, and either
-way the pause is over: "go on" is ordinary talk again. While the computer
+way the pause is over: "go on" becomes a new request. While the computer
 plays sound only "Flick, go on" continues, and the strip shows the hint.
 After 10 minutes of `Paused` the label goes back to `Listening` and the line
-goes: "go on" is then talk like any other, said to whoever is in the room.
+goes: "go on" is then a new request.
 "Flick, go on", or "go on" typed, still continues the task until another
 task starts or "stop" is said.
 

@@ -1,5 +1,4 @@
-"""Measure local routing and verb recovery. This does not measure execution."""
-import re
+"""Measure routing and preservation of finished speech. This does not measure execution."""
 import sys
 from pathlib import Path
 
@@ -11,22 +10,15 @@ root = Path(__file__).parent
 
 def measure(rows, details=False):
     for direct in (True, False):
-        started = correct = false = 0
-        for verb, raw in rows:
+        started = unchanged = 0
+        for _, raw in rows:
             result = talk.sort_idle(raw) if direct else session.sorted_idle(session.as_request(raw), playing=False)
             active = result.kind == "start"
-            if verb:
-                tail = re.sub(r"^(?:(?:\w+ )?(?:you|u|ya)|and|lick|couldja|flik|flic|hey|click) ", "", raw, flags=re.I)
-                expected = verb + " " + tail.partition(" ")[2]
-                started += active
-                ok = active and result.text == expected
-                correct += ok
-            else:
-                false += active
-                ok = not active
-            if details and not ok:
-                print(raw, "=>", result.text)
-        print("talk" if direct else "session", started, correct, false)
+            started += active
+            unchanged += active and result.text == raw
+            if details and (not active or result.text != raw):
+                print(raw, "=>", result.kind, result.text)
+        print("talk" if direct else "session", len(rows), started, unchanged)
 
 
 if __name__ == "__main__":

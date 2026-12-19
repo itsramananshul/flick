@@ -25,7 +25,7 @@ public final class FlickModel: ObservableObject {
         public var text: String
         public var style: Style
         public var start: Double
-        /// Heard, and not meant for Flick: shown dimmed for a moment, never
+        /// Filtered speech: shown dimmed for a moment, never
         /// as a request or as what a task was about.
         public var quiet = false
         /// Quiet, and a request Flick left alone because the computer plays
@@ -178,7 +178,7 @@ public final class FlickModel: ObservableObject {
     public func say(_ text: String) { bubble = Utterance(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Utterance(text: text, style: .transcript, start: Self.now) }
 
-    /// How long words that were not meant for Flick stay on the strip.
+    /// How long filtered words stay on the strip.
     public static let overheardFor: TimeInterval = 1.6
 
     /// The same for a request left alone because of sound: long enough to

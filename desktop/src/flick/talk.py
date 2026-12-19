@@ -14,12 +14,9 @@ calls a model or touches the session: server/session.py asks, and acts.
   resolve(text)             the request a sentence with a correction means
   sort_busy(text)           while a task runs: stop, change, add, later, ask
                             (a question about the task), command (a model
-                            decides), unsure (a model decides, else ignored),
-                            ignore
-  sort_idle(text, ...)      while nothing runs: stop, start, ignore, wait
-
-A wrong action costs more than a missed one (the user runs Full access), so
-whatever is not clearly a request is `ignore`.
+                            decides), unsure (a model decides, default add)
+  sort_idle(text, ...)      all speech is addressed to Flick, except playback,
+                            empty sounds and standalone acknowledgments
 """
 
 from __future__ import annotations
@@ -27,7 +24,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .audio.repair import extended, repair, risky_opening
 from .audio.utterance import (
     _ADDITIVE,
     _COMMAND_VERBS,
@@ -36,22 +32,14 @@ from .audio.utterance import (
     clean_transcript,
     confirm_answer,
     continues,
-    is_fragment,
     is_stop,
-    is_stray_word,
+    _FILLER_SOUNDS,
     task_stop,
 )
 
-# One utterance longer than this, not said to Flick by name: talk.
-TALK_WORDS = 30
 # A phrase that is no command, said over a task: this short it is a detail
 # for the task ("the second one", "faster"); longer, a model reads it.
 DETAIL_WORDS = 6
-# After talk that was ignored, a command needs the name for this long: a
-# video or a conversation goes on, and its next sentence is no request.
-TALK_QUIET_S = 6.0
-# An utterance of at least this many words that was ignored counts as talk.
-TALK_MIN_WORDS = 8
 # An answer is expected this long after Flick asked something.
 ANSWER_S = 30.0
 
@@ -114,16 +102,6 @@ def is_command(text: str) -> bool:
     rest = _LEAD_FILLER.sub("", said(text) + " ").strip()
     words = rest.split()
     return bool(words) and words[0] in _COMMAND_VERBS and not _IDIOM.match(rest)
-
-
-def is_request(text: str) -> bool:
-    """A command, or asked of someone: "can you ...", "please ...", "I want you to ..."."""
-    s = said(text)
-    if risky_opening(text):
-        return False
-    if is_command(text) or _ASKED.match(_LEAD_FILLER.sub("", s + " ").strip()) or _ASKED.match(s):
-        return True
-    return repair(text, auto=False).text != text or (not talk(text) and extended(text) is not None)
 
 
 def bare(text: str) -> str:
@@ -229,6 +207,8 @@ def resolve(text: str) -> str:
     cut = first_clause(s)
     if cut is None:
         return s
+    if re.match(r"make (?:it|that)\b", cut[1], re.I) and re.search(r"\b(?:and|then)\s*$", s[:-len(cut[1])], re.I):
+        return s  # "select the title and make it bold" has two steps
     fix = correction(cut[1])
     if fix is None:
         return s
@@ -245,11 +225,6 @@ class Sorted:
     kind: str
     text: str = ""
     why: str = ""
-
-
-def talk(text: str) -> bool:
-    """A long stretch of words not said to Flick by name."""
-    return len(said(text).split()) > TALK_WORDS and not addressed(text)
 
 
 def after_stop(text):
@@ -273,12 +248,10 @@ def sort_busy(text: str) -> Sorted:
         return Sorted("stop", why="stop word")
     if pace(text):
         return Sorted("add", text, "speed of the current task")
-    if is_fragment(text):
-        return Sorted("ignore", why="fragment")
-    if talk(text):
-        return Sorted("ignore", why="long talk")
+    if noise(text):
+        return Sorted("ignore", why="no words")
     named = addressed(text)
-    body = without_name(text) if named else clean_transcript(text).strip()
+    body = (without_name(text) if named else "") or clean_transcript(text).strip()
     if named and is_stop(body):
         return Sorted("stop", why="stop word")
     s = said(body)
@@ -295,15 +268,15 @@ def sort_busy(text: str) -> Sorted:
         return Sorted("change", body, "takes a step back")
     if _ADDITIVE.match(s):
         return Sorted("add", body, "joins the task")
-    if is_stray_word(body) and not named:
-        return Sorted("ignore", why="lone word")
+    if len(s.split()) == 1:
+        return Sorted("add", body, "detail")
     if is_command(body):
         return Sorted("command", body, "a command of its own")
     n = len(s.split())
     if named or _ASKED.match(s):
         return Sorted("unsure", body, "said to Flick")
     if _QUESTION.match(s):
-        return Sorted("ignore", why="a question not put to Flick")
+        return Sorted("unsure", body, "question")
     if n <= DETAIL_WORDS:
         return Sorted("add", body, "a detail for the task")
     return Sorted("unsure", body, "no command")
@@ -313,7 +286,7 @@ def sort_busy(text: str) -> Sorted:
 SOUND_WHY = "the computer is playing sound"
 
 # "Go on", said or typed while a task is paused (the strip says so): the task
-# carries on. With nothing paused these words are ordinary talk.
+# carries on. With nothing paused these words are a new request.
 _GO_ON = re.compile(
     r"^(?:(?:ok|okay|yes|yeah|yep|alright|all right|please|and|now|you can|you may) )*"
     r"(?:go on|go ahead|continue|carry on|keep going|resume)"
@@ -326,83 +299,52 @@ def go_on(text: str) -> bool:
     return bool(_GO_ON.match(said(without_name(text) if addressed(text) else text)))
 
 
-# Only a complete reference to a visible object, while following up on work.
-_SCREEN_EDIT = re.compile(
-    r"(?:add|insert|rotate|crop|duplicate|resize|align|group|flip|copy) "
-    r"(?:this|that|these|those) (?:pictures?|images?|photos?|shapes?|layers?|objects?|box(?:es)?|text|slides?|clips?)"
-)
+def noise(text):
+    words = said(text).split()
+    return not words or all(word in _FILLER_SOUNDS for word in words)
 
 
-def sort_idle(
-    text: str,
-    *,
-    awaiting: bool = False,
-    recent_task: bool = False,
-    since_talk: float | None = None,
-    knows=lambda text: False,
-    playing: bool = False,
-    paused: bool = False,
-    shelved: bool = False,
-    normalize=None,
-    recover=extended,
-) -> Sorted:
-    """An utterance said while nothing runs.
-
-    `awaiting`: Flick asked something in the last half minute. `since_talk`:
-    seconds since talk that was ignored ended (None: none lately).
-    `knows(text)`: Flick has an answer or an action for exactly these words
-    without a model (a greeting, "scroll down", "what's on my screen").
-    `playing`: the computer itself is playing sound, or just was (a video,
-    music, a call): the microphone hears that too, so only "Flick, ..." and
-    an answer to what Flick asked start anything. `paused`: a task is paused
-    and the strip says "go on" continues it: those words do, for as long as
-    it says so (kind "resume"); with sound playing, only with the name.
-    `shelved`: a task was paused so long ago that the strip no longer says
-    so: only "Flick, go on" still continues it."""
+def sort_idle(text: str, *, awaiting=False, playing=False, paused=False, shelved=False) -> Sorted:
+    """With an open microphone the speaker has already addressed Flick."""
     if is_stop(text):
         return Sorted("stop", why="stop word")
+    if noise(text):
+        return Sorted("ignore", why="no words")
     named = addressed(text)
     if go_on(text) and (paused or (shelved and named)):
         return Sorted("resume", why="go on after a pause") if named or not playing else Sorted("ignore", why=SOUND_WHY)
-    if is_fragment(text):
-        return Sorted("ignore", why="fragment")
-    body = without_name(text) if named else clean_transcript(text).strip()
-    if named:
-        return Sorted("start", resolve(body), "said to Flick") if said(body) else Sorted("wait", why="only the name")
-    if talk(text):
-        return Sorted("ignore", why="long talk")
-    if awaiting and (confirm_answer(body) is not None or len(said(body).split()) <= 12):
-        return Sorted("start", body, "an answer to what Flick asked")
-    if playing:
+    body = (without_name(text) if named else "") or clean_transcript(text).strip()
+    if not awaiting and said(body) in {"yeah", "okay", "ok", "thanks"}:
+        return Sorted("ignore", why="acknowledgment")
+    if playing and not named and not (awaiting and (confirm_answer(body) is not None or len(said(body).split()) <= 12)):
         return Sorted("ignore", why=SOUND_WHY)
-    in_talk = since_talk is not None and since_talk < TALK_QUIET_S
-    if in_talk:
-        return Sorted("ignore", why="in the middle of talk")
-    if (m := _LATER.match(body)) is not None and said(body[m.end() :]):
-        # "After that, open Mail", said as the task ended: nothing to wait for.
-        body = body[m.end() :].strip(" ,.;")
-    if risky_opening(body):
-        return Sorted("ignore", why="unclear opening for sensitive action")
-    if (candidate := recover(body)) is not None:
-        return Sorted("start", candidate, "possibly misheard")
-    request = resolve(body)
-    request = normalize(request) if normalize else repair(request, auto=False).text
-    if recent_task and _SCREEN_EDIT.fullmatch(said(request)):
-        return Sorted("start", request, "a follow-up about the screen")
-    if knows(body) or knows(request) or is_request(request):
-        return Sorted("start", request, "a request")
-    return Sorted("ignore", why="no request")
+    if (m := _LATER.match(body)) and said(body[m.end():]):
+        body = body[m.end():].strip(" ,.;")
+    return Sorted("start", resolve(body), "said to Flick" if named else "a request")
 
 
-def counts_as_talk(text: str) -> bool:
-    """An ignored utterance long enough to be a conversation or a video."""
-    return len(said(text).split()) >= TALK_MIN_WORDS
+SPOKEN = (
+    "These words were spoken and transcribed. A word may be misheard. Infer the most likely intent "
+    "using the current screen, front app and recent requests. Keep dictation literal. "
+    "For a question or remark needing no computer action, answer in one short sentence without touching the computer. "
+    "If it cannot be done on a computer, say so briefly. If unclear words could mean a risky action such as "
+    "deleting, sending, buying, signing out, closing or quitting, never guess. Say what you heard and ask for a repeat."
+)
+
+
+def reply_first(text):
+    """Some requests can be answered without sharing the screen. Never discard a request here."""
+    return bool(re.match(
+        r"^(?:(?:pass|hand|bring|give|fetch|get) (?:me|us) |wash |pick up |"
+        r"how are you\b|what (?:is|are) (?:a|an) |who (?:is|was) |why (?:is|does) |tell me a )",
+        _LEAD_FILLER.sub("", said(text)),
+    ))
 
 
 # ------------------------------------------------------------------ the model's part
 DECIDE_PROMPT = (
     "You sort one thing a person said aloud while their computer assistant is busy with a task. "
-    "The microphone is always on, so the words may not be meant for the assistant at all.\n"
+    "The words are addressed to the assistant and may have been transcribed imperfectly.\n"
     "Task running: {task}\n"
     "Last step: {step}\n"
     "Waiting after it: {queue}\n"
@@ -412,11 +354,10 @@ DECIDE_PROMPT = (
     "later    - a new, separate request that should run after the task is done\n"
     "add      - a further step or detail for the running task itself\n"
     "change   - corrects what the running task should do\n"
-    "answer   - a question about the task or its progress; write the short answer after the word\n"
-    "ignore   - not meant for the assistant (talk to someone else, a video, thinking aloud)\n"
-    "When unsure between acting and ignoring, answer ignore."
+    "answer   - a question or remark needing no action; write a short answer after the word\n"
+    "When unsure, answer add. Never guess a risky action from unclear words."
 )
-_VERDICTS = ("replace", "later", "add", "change", "answer", "ignore")
+_VERDICTS = ("replace", "later", "add", "change", "answer")
 
 
 def decide_prompt(heard: str, task: str, step: str = "", queue: tuple[str, ...] | list[str] = ()) -> str:
@@ -437,4 +378,8 @@ def verdict(reply: str) -> tuple[str, str] | None:
     m = re.match(r"([A-Za-z]+)\b[\s:.,-]*(.*)", s, re.S)
     if m is None or m.group(1).lower() not in _VERDICTS:
         return None
-    return m.group(1).lower(), " ".join(m.group(2).split())[:300]
+    kind = m.group(1).lower()
+    answer = " ".join(m.group(2).split())[:300]
+    if kind == "answer" and not answer:
+        return None
+    return kind, answer

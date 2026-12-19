@@ -48,8 +48,8 @@ def test_other_use(text):
 
 
 def test_idle():
-    assert talk.sort_idle("top").kind == "ignore"
-    assert talk.sort_idle("we waited at the bus stop").kind == "ignore"
+    assert talk.sort_idle("top").kind == "start"
+    assert talk.sort_idle("we waited at the bus stop").kind == "start"
     assert instant.match("stop the music", platform="macos") == instant.match("pause the music", platform="macos")
 
 

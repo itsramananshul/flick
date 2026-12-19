@@ -40,7 +40,7 @@ struct ShareConsent: View {
                 Text(Disclosure.privateModeHint).font(T.callout).foregroundStyle(P.ink2).padding(.bottom, 12)
             }
             HStack(spacing: 10) {
-                Button("I understand") {
+                Button(state.wantsMicrophone || state.wantsLive ? "Accept and turn on microphone" : "I understand") {
                     state.acceptDisclosure()
                     accepted()
                 }
@@ -73,7 +73,12 @@ struct DisclosureView: View {
             Spacer(minLength: 0)
         }
         .padding(28)
-        .frame(width: 480, height: 250, alignment: .topLeading)
+        .frame(width: 560, height: 510, alignment: .topLeading)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            guard (event.object as? NSWindow)?.title == "What Flick sends" else { return }
+            state.wantsMicrophone = false
+            state.wantsLive = false
+        }
         .background(P.surface)
     }
 }

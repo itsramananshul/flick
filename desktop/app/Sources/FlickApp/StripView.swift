@@ -270,7 +270,7 @@ struct StripView: View {
         return b.text
     }
 
-    /// Words the open microphone heard that were not meant for Flick.
+    /// Words filtered for echo, playback or acknowledgments.
     var overheardWords: String {
         guard let b = model.bubble, b.style == .transcript, b.quiet else { return "" }
         return b.text

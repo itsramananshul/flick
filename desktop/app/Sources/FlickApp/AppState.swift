@@ -238,6 +238,10 @@ final class AppState: ObservableObject {
     /// Live was asked for, but its company is not accepted yet: the
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
+    @Published var wantsMicrophone = false
+    // Existing recipient consent predates sending all nearby speech.
+    private let microphoneNoticeKey = "acceptedAllSpeechNotice"
+    private var microphoneNoticeAccepted: Bool { defaults.bool(forKey: microphoneNoticeKey) }
     /// Who receives data right now (with the Live model while Live is on or asked for).
     var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
@@ -603,7 +607,7 @@ final class AppState: ObservableObject {
     /// Where speech goes (`Disclosure.speech`): this Mac, or OpenAI when its
     /// key is saved and no speech model runs here.
     var speechText: String {
-        Disclosure.speech(voiceLocal: voiceStaysLocal, service: keyIsSaved("OpenAI") ? "OpenAI" : nil)
+        Listening.notice + " " + Disclosure.speech(voiceLocal: voiceStaysLocal, service: keyIsSaved("OpenAI") ? "OpenAI" : nil)
     }
 
     /// "Next: open Notes": what was said for afterwards and still waits.
@@ -650,11 +654,16 @@ final class AppState: ObservableObject {
     func acceptDisclosure() {
         let wanted = needsDisclosure  // something tried to connect before
         let liveWanted = wantsLive
+        let microphoneWanted = wantsMicrophone
+        defaults.set(true, forKey: microphoneNoticeKey)
+        wantsMicrophone = false
         consent.accept(shownRecipients)
         needsDisclosure = false
         wantsLive = false
         if liveWanted {
             setLive(true)  // connects too when needed
+        } else if microphoneWanted {
+            startHandsFree()
         } else if wanted || !pendingText.isEmpty || demo == .running {
             connect()
         }
@@ -1214,7 +1223,7 @@ final class AppState: ObservableObject {
         }
         // The Live model's company must be in what the user accepted; if it
         // is new, ask first (accepting turns Live on). No audio or frame before.
-        guard consent.covers(recipients(includeLive: true)) else {
+        guard microphoneNoticeAccepted, consent.covers(recipients(includeLive: true)) else {
             wantsLive = true
             needsDisclosure = true
             showDisclosure()
@@ -1354,7 +1363,12 @@ final class AppState: ObservableObject {
             overlay.model.showError("Live is on: it is already listening")
             return
         }
-        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
+        guard disclosureAccepted, microphoneNoticeAccepted else {
+            wantsMicrophone = true
+            needsDisclosure = true
+            showDisclosure()
+            return
+        }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
         detectorLock.lock()

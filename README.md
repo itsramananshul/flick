@@ -107,6 +107,8 @@ Finish setup on your computer. You can type requests if you prefer.
 
 ### 3. Say something
 
+While the microphone is on, Flick treats everything said nearby as a request and sends the text to the AI service you chose. Turn the microphone off when you talk to others.
+
 Click the microphone and try one of these requests. You can also switch the microphone on with **Control + Command** on a Mac or **Ctrl+Alt+Space** on Windows and Linux with X11.
 
 > "Open Calculator and add 47 and 38"

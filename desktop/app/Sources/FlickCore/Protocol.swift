@@ -247,7 +247,7 @@ public struct LiveTranscript: Codable, Equatable, Sendable {
     /// "Flick" in front, it starts.
     public var hint: String?
 
-    /// The words were not meant for Flick, or the brain did nothing with them.
+    /// The brain filtered noise, an acknowledgment, echo or playback.
     public var ignored: Bool {
         guard final == true, let d = decision else { return false }
         return !["start", "add", "change", "later", "replace", "answer", "stop", "wait"].contains(d)

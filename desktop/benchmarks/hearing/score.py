@@ -33,7 +33,7 @@ def score(rows, details=False):
         started += active
         ok = active and action(expected, True) is not None and action(result.text) == action(expected, True)
         correct += ok
-        if details and ((expected and not ok) or (not expected and active)):
+        if details and ((expected and not ok) or (not expected and not active)):
             print(heard, "=>", result.text, "expected", expected)
     print(count, started, correct, round(1000 * (time.perf_counter() - start) / count, 3), "ms")
 

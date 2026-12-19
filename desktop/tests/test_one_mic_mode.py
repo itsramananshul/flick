@@ -1,6 +1,6 @@
 """One microphone mode (docs/talk.md): the first clause starts while the
-user still speaks and never runs twice, every utterance is sorted, talk that
-is not for Flick starts nothing, and listening never waits for the planner."""
+user still speaks and never runs twice, every utterance is sorted,
+and listening never waits for the planner."""
 
 import asyncio
 import json
@@ -141,12 +141,12 @@ def test_a_sentence_with_a_correction_in_it():
         ("what are you doing", "ask", "what are you doing"),
         ("are you done", "ask", "are you done"),
         ("how long will this take", "ask", "how long will this take"),
-        ("Click.", "ignore", ""),
+        ("Click.", "add", "Click."),
         ("uh", "ignore", ""),
-        ("is that what he said", "ignore", ""),
+        ("is that what he said", "unsure", None),
         ("Flick, hurry up", "unsure", "hurry up"),
         ("I think the meeting went well and nobody complained about it", "unsure", None),
-        (" ".join(["word"] * 40), "ignore", ""),
+        (" ".join(["word"] * 40), "unsure", None),
     ],
 )
 def test_said_while_a_task_runs(text, kind, carries):
@@ -177,7 +177,7 @@ def test_a_request_starts_when_nothing_runs(text, carries):
 def test_after_that_with_nothing_running_is_the_request():
     """Live: the task ended while "After that, open Chess." was being said."""
     assert talk.sort_idle("After that, open Chess.") == talk.Sorted("start", "open Chess", "a request")
-    assert talk.sort_idle("After that we went home and nobody said a word.").kind == "ignore"
+    assert talk.sort_idle("After that we went home and nobody said a word.").kind == "start"
 
 
 @pytest.mark.parametrize(
@@ -195,28 +195,19 @@ def test_after_that_with_nothing_running_is_the_request():
         " ".join(["open"] + ["word"] * 40),  # a long stretch of talk, even verb first
     ],
 )
-def test_talk_starts_nothing(text):
+def test_every_utterance_starts(text):
+    assert talk.sort_idle(text).kind == "start"
+
+
+@pytest.mark.parametrize("text", ["yeah", "Okay.", "thanks", "OK"])
+def test_acknowledgment_only_counts_after_a_question(text):
     assert talk.sort_idle(text).kind == "ignore"
+    assert talk.sort_idle(text, awaiting=True).kind == "start"
 
 
-def test_a_command_in_the_middle_of_talk_needs_the_name():
-    assert talk.sort_idle("open the door", since_talk=2.0).kind == "ignore"
-    assert talk.sort_idle("Flick, open Safari", since_talk=2.0).kind == "start"
-    assert talk.sort_idle("open Safari", since_talk=talk.TALK_QUIET_S + 1).kind == "start"
-
-
-def test_an_answer_counts_after_flick_asked():
-    assert talk.sort_idle("the second one").kind == "ignore"
-    assert talk.sort_idle("the second one", awaiting=True).kind == "start"
-
-
-def test_what_flick_knows_without_a_model_starts():
-    assert talk.sort_idle("good morning", knows=lambda t: True).kind == "start"
-    assert talk.sort_idle("good morning").kind == "ignore"
-
-
-def test_the_name_alone_waits():
-    assert talk.sort_idle("hey Flick").kind == "wait"
+def test_the_name_alone_is_a_greeting():
+    assert talk.sort_idle("hey Flick").kind == "start"
+    assert talk.sort_busy("Flick").text == "Flick"
 
 
 @pytest.mark.parametrize(
@@ -224,7 +215,7 @@ def test_the_name_alone_waits():
     [
         ("later", "later", ""),
         ("Replace.", "replace", ""),
-        ("**ignore**", "ignore", ""),
+        ("**add**", "add", ""),
         ('done "later"', "later", ""),  # wrapped as a planner line
         ('say "answer: still typing the query"', "answer", "still typing the query"),
         ("answer: on the second step, about a minute", "answer", "on the second step, about a minute"),
@@ -372,7 +363,7 @@ def test_nothing_starts_early_over_a_running_task_or_for_an_older_client(monkeyp
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_a_minute_of_talk_starts_nothing(monkeypatch):
+def test_even_a_minute_of_talk_reaches_the_planner(monkeypatch):
     talk_heard = [
         "so I was telling him about the game last night and he would not believe it",
         "yeah exactly that is what I said",
@@ -391,10 +382,9 @@ def test_a_minute_of_talk_starts_nothing(monkeypatch):
         try:
             for text in talk_heard:
                 await session.heard(text)
-            await settle(session)
-            assert started == []
-            assert not session.sentence and not session.tasks.list()
-            assert {d for _, d in finals(events)} == {"ignore"}
+                await settle(session)
+            assert started == [line for line in talk_heard if line != "okay"]
+            assert [d for _, d in finals(events)].count("ignore") == 1
         finally:
             await session.close()
 
@@ -405,8 +395,8 @@ def test_while_the_computer_plays_sound_only_the_name_starts_something():
     """A video says sentences too, and Flick cannot tell that voice from the
     user's: with sound playing, an idle Flick wants its name."""
     for words in ["open Safari", "Open the door.", "scroll down", "can you search for shoes", "hello"]:
-        assert talk.sort_idle(words, playing=True, knows=lambda t: True).kind == "ignore", words
-        assert talk.sort_idle(words, knows=lambda t: True).kind == "start", "a quiet room is as before: " + words
+        assert talk.sort_idle(words, playing=True).kind == "ignore", words
+        assert talk.sort_idle(words).kind == "start", "without playback: " + words
     assert talk.sort_idle("Flick, open Safari", playing=True) == talk.Sorted("start", "open Safari", "said to Flick")
     assert talk.sort_idle("stop", playing=True).kind == "stop"
     assert talk.sort_idle("yes", playing=True, awaiting=True).kind == "start"
@@ -436,7 +426,6 @@ def test_a_video_playing_starts_nothing_and_stop_and_the_name_still_work(monkeyp
             assert job.cancelled()
             # Quiet again: as before.
             session.state.pop("sound_playing")
-            session.talk_ended = None  # and long enough after the talk that was ignored
             await session.heard("open Mail")
             await settle(session)
             assert started[-1] == "open Mail"
@@ -466,12 +455,11 @@ def test_a_clear_request_left_alone_for_sound_is_shown_with_how_to_say_it(monkey
             await session.heard("Flick, open Chess.")
             await settle(session)
             assert started == ["open Chess."]
-            # Only the request: nothing for talk, and nothing once it starts.
-            assert hints(events) == ["name", None, None, None]
+            # Both utterances would start in quiet surroundings.
+            assert hints(events) == ["name", "name", None, None]
             assert [d for _, d in finals(events)][:3] == ["ignore"] * 3
             # With no sound nothing is left alone, so nothing is hinted.
             session.state.pop("sound_playing")
-            session.talk_ended = None
             await session.heard("Open Mail.")
             await session.heard("He never called back, did he, after all that talk about the house.")
             assert hints(events)[4:] == [None, None]
@@ -499,7 +487,6 @@ def test_sound_while_the_words_were_said_counts_though_it_has_stopped(monkeypatc
             # An alert that ended well before he spoke holds nothing up.
             session.sound_at = now - 3.0
             assert not session.sound_during(now - 2.0)
-            session.talk_ended = None
             await session.heard("Open Safari.", sound=session.sound_during(now - 2.0))
             await settle(session)
             assert started == ["Open Safari."]
@@ -558,8 +545,9 @@ def test_said_over_a_task_by_rule(monkeypatch):
             await session.heard("no, the blue one")
             await session.heard("Click.")
             await session.heard("that is what I told her on the phone")
-            await decided(session)  # no rule settles it and no model answers: ignored
-            assert joined == [("add", "and pick the lo-fi one"), ("change", "no, the blue one")]
+            await decided(session)  # no model answer defaults to add
+            assert joined == [("add", "and pick the lo-fi one"), ("change", "no, the blue one"),
+                              ("add", "Click."), ("add", "that is what I told her on the phone")]
             await session.heard("after that, open Mail")
             queued = [t for t in session.tasks.list() if t.status == "queued"]
             assert [t.title for t in queued] == ["open Mail"] and session.later == [queued[0].id]
@@ -568,7 +556,7 @@ def test_said_over_a_task_by_rule(monkeypatch):
             assert said == ["Still working on: search for X."]
             assert not job.done() and session.current == task.id, "the task was never held up or replaced"
             assert started == []
-            assert [d for _, d in finals(events)] == ["add", "change", "ignore", "ignore", "later", "answer"]
+            assert [d for _, d in finals(events)] == ["add", "change", "add", "add", "later", "answer"]
         finally:
             job.cancel()
             await session.close()
@@ -650,7 +638,7 @@ def test_a_command_over_a_task_is_sorted_by_a_model_beside_it(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_a_command_replaces_the_task_when_the_model_does_not_answer(monkeypatch):
+def test_a_command_joins_the_task_when_the_model_does_not_answer(monkeypatch):
     async def run():
         monkeypatch.setattr(session_module, "DECIDE_S", 0.1)
         session, events, started = talking(monkeypatch)
@@ -662,9 +650,8 @@ def test_a_command_replaces_the_task_when_the_model_does_not_answer(monkeypatch)
             await session.heard("open Mail")
             await decided(session)
             await settle(session)
-            assert job.cancelled()
-            assert started == ["open Mail"]
-            assert finals(events)[-1] == ("open Mail", "replace")
+            assert not job.done() and started == []
+            assert finals(events)[-1] == ("open Mail", "add")
         finally:
             await session.close()
 
@@ -755,7 +742,7 @@ def test_a_correction_just_after_the_request_ran(monkeypatch):
             monkeypatch.setattr(session_module, "CORRECT_S", 0.0)
             await session.heard("No, Firefox.")
             await settle(session)
-            assert started == ["open Safari", "open Chrome"], "long after, it corrects nothing"
+            assert started == ["open Safari", "open Chrome", "No, Firefox."]
         finally:
             await session.close()
 
@@ -795,19 +782,19 @@ def test_the_status_line_ends_in_one_full_stop(monkeypatch):
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_talk_the_model_cannot_place_is_ignored(monkeypatch):
+def test_unresolved_speech_reaches_the_running_planner(monkeypatch):
     async def run():
         monkeypatch.setattr(session_module, "DECIDE_S", 0.1)
         session, events, started = talking(monkeypatch)
         joined = []
         run_task(session, follow_up=lambda text, kind: joined.append(text))
         job = session.job
-        session.decider_model = Decider("add", delay=5)  # too slow: the default for talk is to ignore it
+        session.decider_model = Decider("add", delay=5)
         try:
             await session.heard("I think the meeting went well and nobody complained about it")
             await decided(session)
-            assert not job.done() and joined == [] and started == []
-            assert finals(events)[-1][1] == "ignore"
+            assert not job.done() and joined == ["I think the meeting went well and nobody complained about it"] and not started
+            assert finals(events)[-1][1] == "add"
         finally:
             job.cancel()
             await session.close()
@@ -1285,14 +1272,14 @@ def test_stop_or_never_mind_ends_a_paused_task(monkeypatch, words):
             assert session.paused is None and session.status == "Listening"
             await session.heard("go on")
             await settle(session)
-            assert started == [] and finals(events)[-1][1] == "ignore", "ordinary talk again"
+            assert started == [("go on", {"user": True, "spoken": True})]
         finally:
             await session.close()
 
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_a_new_request_after_a_pause_starts_as_usual_and_go_on_is_talk_after_it(monkeypatch):
+def test_a_new_request_after_a_pause_starts_as_usual_and_go_on_starts_a_new_request_after_it(monkeypatch):
     async def run():
         session, events, started, _ = pausing(monkeypatch)
         try:
@@ -1305,20 +1292,20 @@ def test_a_new_request_after_a_pause_starts_as_usual_and_go_on_is_talk_after_it(
             await session.label("Listening")
             await session.heard("go on")
             await settle(session)
-            assert len(started) == 1 and finals(events)[-1][1] == "ignore"
+            assert started[-1] == ("go on", {"user": True, "spoken": True})
         finally:
             await session.close()
 
     asyncio.run(asyncio.wait_for(run(), 5))
 
 
-def test_go_on_with_nothing_paused_or_over_sound_starts_nothing(monkeypatch):
+def test_go_on_without_a_pause_is_a_request_but_sound_still_needs_the_name(monkeypatch):
     async def run():
         session, events, started, task = pausing(monkeypatch)
         session.capabilities |= {"talk.hint"}
         try:
             # Nothing was ever paused.
-            assert talk.sort_idle("go on").kind == "ignore"
+            assert talk.sort_idle("go on").kind == "start"
             await session.stop()
             # While the computer plays sound a video may have said it: only with the name.
             session.state["sound_playing"] = True
@@ -1342,7 +1329,7 @@ def test_only_a_task_the_user_started_is_continued(monkeypatch):
             assert session.resumable() is None
             await session.heard("go on")
             await settle(session)
-            assert started == []
+            assert started == [("go on", {"user": True, "spoken": True})]
         finally:
             await session.close()
 
@@ -1359,10 +1346,7 @@ def test_after_ten_minutes_the_line_goes_and_only_the_name_or_typing_continues(m
             await asyncio.sleep(0.15)
             assert session.status == "Listening" and session.paused is None
             assert [e["data"]["label"] for e in events if e["type"] == "computer.label.updated"][-1] == "Listening"
-            # Said to someone in the room an hour later: ordinary talk.
-            await session.heard("go on")
-            await settle(session)
-            assert started == [] and finals(events)[-1][1] == "ignore"
+            assert session.sorted_idle("go on").kind == "start"  # never resumes the old task
             await session.heard("Flick, go on")
             assert [(t, kw["key"]) for t, kw in started] == [("add 47 and 38 in Calculator", task.id)]
             assert session.shelved is None
@@ -1392,7 +1376,7 @@ def test_after_the_line_has_gone_typed_go_on_continues_and_a_new_task_or_stop_en
             assert session.shelved is None
             await session.heard("Flick, go on")
             await settle(session)
-            assert started[-1] == ("go on", {"user": True}), "nothing to continue: the words themselves"
+            assert started[-1] == ("go on", {"user": True, "spoken": True}), "nothing to continue: the words themselves"
         finally:
             await session.close()
 
@@ -1413,3 +1397,35 @@ def test_a_pause_that_was_gone_on_with_keeps_its_line_no_timer_left(monkeypatch)
             await session.close()
 
     asyncio.run(asyncio.wait_for(run(), 5))
+
+
+@pytest.mark.parametrize("words", [
+    "Pass me the salt.", "Stack the files for tomorrow", "Increase the counter twice and then decrease it once.",
+    "We should scroll down later", "Was that the last one?", "Unbelievable", "close this tap",
+    "Select the whole paragraph and make it bold", "you set the table", "Tonight " + "I kept thinking " * 15 + "about it.",
+])
+def test_finished_speech_keeps_the_actual_words(monkeypatch, words):
+    session, _, _ = talking(monkeypatch)
+    result = session.sorted_idle(session.as_request(words))
+    assert (result.kind, result.text) == ("start", words)
+
+
+@pytest.mark.parametrize("response, answered", [('done "I cannot hand you physical objects."', True),
+                                                ("SCREEN", False), ('click "Salt"', False)])
+def test_answer_without_screen_or_fall_back_to_planning(monkeypatch, response, answered):
+    async def run():
+        session, events, started = talking(monkeypatch)
+        session.decider_model = Decider(response)
+        try:
+            await session.heard("Pass me the salt.")
+            await settle(session)
+            assert started == ([] if answered else ["Pass me the salt."])
+            assert len(session.decider_model.prompts) == 1
+            assert "Pass me the salt." in session.decider_model.prompts[0]
+            assert [e["data"]["text"] for e in events if e["type"] == "say"] == (
+                ["I cannot hand you physical objects."] if answered else []
+            )
+        finally:
+            await session.close()
+
+    asyncio.run(asyncio.wait_for(run(), 3))

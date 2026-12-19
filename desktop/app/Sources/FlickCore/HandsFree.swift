@@ -3,8 +3,8 @@ import Foundation
 /// The microphone has one mode: on or off. While it is on Flick listens the
 /// whole time, also while it works, and sorts what it hears (docs/talk.md).
 public enum Listening {
-    public static let detail =
-        "Click the microphone or press its keys once, and just talk. Flick listens until you turn it off, also while it works: say what you want, add to it, change your mind, or say stop. It acts on the first part of a sentence while you are still speaking, and leaves alone what is not meant for it."
+    public static let notice = "While the microphone is on, Flick treats everything said nearby as a request and sends the text to the AI service you chose. Turn the microphone off when you talk to others."
+    public static let detail = "Click the microphone or press its keys once to start listening. " + notice
 }
 
 /// A shortcut made of modifier keys alone (⌃⌘), pressed together and let go.

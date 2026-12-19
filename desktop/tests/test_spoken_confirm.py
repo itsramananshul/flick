@@ -24,13 +24,18 @@ async def _asking(session, key="c1"):
 
 @pytest.mark.parametrize("text, answer", [("yes", True), ("Yes, close it.", True), ("do it", True), ("go ahead", True),
                                           ("okay", True), ("no", False), ("Cancel.", False), ("don't", False)])
-def test_a_spoken_yes_or_no_answers_the_question(monkeypatch, text, answer):
+@pytest.mark.parametrize("entry", ["hear", "heard", "take_over"])
+def test_a_spoken_yes_or_no_answers_the_question(monkeypatch, text, answer, entry):
     async def run():
         session, events = make_session(monkeypatch, [])
         task, folded = _running(session, "close Safari")
         try:
             ask = await _asking(session)
-            await session.hear(text)
+            if entry == "heard":
+                session.capabilities.add("talk.continuous")
+                await session.on_words(text, session.early)
+                assert not session.stop_heard
+            await getattr(session, entry)(text)
             assert await asyncio.wait_for(ask, 1) is answer
             assert folded == [], "an answer is never a follow-up"
             assert not session.job.done(), "the task goes on"

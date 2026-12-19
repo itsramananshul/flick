@@ -1096,7 +1096,7 @@ public final class ClientSession {
                 if t.role != "user" {
                     overlay?.model.say(t.text)
                 } else if t.ignored {
-                    // Not meant for Flick: shown quietly, then gone.
+                    // Filtered speech is shown quietly, then gone.
                     overlay?.model.overheard(t.text, needsName: t.needsName)
                 } else if !t.text.isEmpty {
                     overlay?.model.transcript(t.text)

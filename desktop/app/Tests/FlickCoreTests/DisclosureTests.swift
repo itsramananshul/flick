@@ -3,6 +3,13 @@ import Testing
 @testable import FlickCore
 
 @Suite struct DisclosureTests {
+    @Test func microphoneExplainsNearbySpeech() {
+        #expect(Listening.detail.contains(Listening.notice))
+        #expect(Listening.notice.contains("everything said nearby"))
+        #expect(Listening.notice.contains("sends the text to the AI service you chose"))
+        #expect(Listening.notice.contains("Turn the microphone off when you talk to others."))
+    }
+
     @Test func claudeCodeDisclosesAnthropicEvenWithoutAnAPIKey() {
         let provider = BrainLaunch.provider(named: "Claude Code")
         #expect(provider.vendor == "claude-code" && provider.keyAccount == nil)
