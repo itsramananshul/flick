@@ -2,6 +2,8 @@
 
 Download one AppImage for a 64-bit Intel or AMD computer (x86_64). You can type your first request without setting up a microphone.
 
+This is a beta. So far it has been tested in virtual machines, not on real computers or with a real microphone. If something doesn't work, [tell us](https://github.com/itsramananshul/flick/issues).
+
 ## Download and start
 
 1. Download [Flick-linux.AppImage](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage). Keep it in a folder you can write to.
