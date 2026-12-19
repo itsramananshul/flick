@@ -55,11 +55,10 @@ struct StripView: View {
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 13.5
     @FocusState private var askFocused: Bool
     @ViewState private var rightWingWidth: CGFloat = 0
 
-    var expanded: Bool { strip.expanded }
+    var expanded: Bool { strip.expanded && visibleReply == nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -75,10 +74,12 @@ struct StripView: View {
                         if countdownKey == key { strip.tickNotice(key) }
                     }
                 }
+            replyBlock
             Spacer(minLength: 0)
         }
         .frame(width: StripMetrics.panelSize.width, height: StripMetrics.panelSize.height, alignment: .top)
         .coordinateSpace(name: "strip")
+        .onPreferenceChange(ReplyFrameKey.self) { strip.replyFrame = $0 }
         .onPreferenceChange(StripShapeKey.self) { strip.shapeFrame = $0 }
         .onPreferenceChange(StripMarkKey.self) { strip.markFrame = $0 }
         .onExitCommand { if model.confirm == nil { strip.collapse() } }
@@ -139,9 +140,6 @@ struct StripView: View {
 
     var islandWidth: CGFloat {
         if showNotice { return 532 }
-        if let reply = visibleReply {
-            return ReplyLayout.width(reply, fontSize: replySize, screen: strip.screenSize.width)
-        }
         return island == .details ? StripMetrics.cardWidth : StripMetrics.islandWidth
     }
 
@@ -157,8 +155,8 @@ struct StripView: View {
                         .padding(.bottom, 4)
                 }
             } else if open {
-                HStack(alignment: visibleReply == nil ? .center : .top, spacing: 10) {
-                    markView.padding(.top, visibleReply == nil ? 0 : 11)
+                HStack(spacing: 10) {
+                    markView
                     if island == .update && state.handsFree { LiveDot(hearing: false) }
                     updateMark
                     islandRow
@@ -169,7 +167,7 @@ struct StripView: View {
                 plainHeader
             }
             if expanded && showNotice { updateRow.padding(.horizontal, 12) }
-            if island == .ask && visibleReply == nil { notices.padding(.horizontal, 12).padding(.bottom, 10) }
+            if island == .ask { notices.padding(.horizontal, 12).padding(.bottom, 10) }
             if island == .details {
                 card.transition(.opacity.combined(with: .offset(y: -6)))
             }
@@ -186,7 +184,6 @@ struct StripView: View {
             }
         }
         .contentShape(outline)
-        .animation(reduceMotion ? nil : Theme.Motion.snappy, value: visibleReply)
         .animation(reduceMotion ? nil : Theme.Motion.morph, value: island)
         .animation(reduceMotion ? nil : Theme.Motion.snappy, value: model.state)
         .accessibilityElement(children: .contain)
@@ -197,12 +194,12 @@ struct StripView: View {
 
     @ViewBuilder var islandRow: some View {
         switch island {
-        case .ask: if let r = shownReply { replyRow(r) } else { askRow }
-        case .listen: if let r = shownReply { replyRow(r) } else { listenRow }
+        case .ask: askRow
+        case .listen: listenRow
         case .step: stepRow
         case .confirm: confirmRow
         case .update: updateRow
-        case .done: if let r = shownReply, model.state != .error { replyRow(r) } else { doneRow }
+        case .done: doneRow
         case .details, .idle: EmptyView()
         }
     }
@@ -320,33 +317,26 @@ struct StripView: View {
             .accessibilityLabel(needsName ? "Sound is playing. Say Flick first." : state.finishHint)
     }
 
-    /// Flick's reply (AppState.reply) takes the island's line until the user
-    /// types or speaks again: then their words come first.
-    var shownReply: String? {
-        guard let r = state.reply, state.draft.isEmpty, heardWords.isEmpty, !state.hearing else { return nil }
-        return r
-    }
-
     var visibleReply: String? {
-        switch island {
-        case .ask, .listen: return shownReply
-        case .done where model.state != .error: return shownReply
-        default: return nil
-        }
+        guard model.confirm == nil, !strip.details, state.draft.isEmpty, heardWords.isEmpty,
+              !state.hearing, [.idle, .listening, .done].contains(model.state) else { return nil }
+        return state.reply
     }
 
-    func replyRow(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            ReplyText(text: text, size: islandWidth > StripMetrics.islandWidth ? replySize + 1 : replySize,
-                      multiline: islandWidth > StripMetrics.islandWidth,
-                      limit: ReplyLayout.height(screen: strip.screenSize.height, header: notch.present ? notch.height : 0),
-                      scrolled: state.replyScrolled)
-            if !notch.present { trailingControls }
+    var replyBlock: some View {
+        VStack(spacing: 0) {
+            if let text = visibleReply {
+                ReplyText(text: text, screen: strip.screenSize, scrolled: state.replyScrolled)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: ReplyFrameKey.self, value: g.frame(in: .named("strip")))
+                    })
+                    .onHover { strip.reading = $0 }
+                    .onDisappear { strip.reading = false }
+                    .padding(.top, 14)
+                    .transition(.opacity)
+            }
         }
-        .padding(.vertical, 10)
-        .frame(minHeight: 34)
-        .transition(.opacity)
-        .accessibilityElement(children: .contain)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: visibleReply != nil)
     }
 
     /// The user's words, as a request. Never words that were only overheard.
@@ -1225,6 +1215,8 @@ final class StripPresenter: ObservableObject {
     @Published var focusToken = 0
     /// The visible shape and the mark, in the panel's top-left coordinates.
     @Published var shapeFrame: CGRect = .null
+    @Published var replyFrame: CGRect = .null
+    var reading = false
     @Published var markFrame: CGRect = .null
     /// The screen's notch (none: the Strip hangs under the menu bar).
     @Published var screenSize = CGSize(width: 1440, height: 900)

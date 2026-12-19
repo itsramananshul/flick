@@ -26,7 +26,7 @@ final class StripController {
 
     init(state: AppState) {
         self.state = state
-        state.readingReply = { [weak self] in self?.presenter.hovering == true }
+        state.readingReply = { [weak self] in self?.presenter.reading == true || self?.presenter.hovering == true }
         state.returnStripKeyboard = { [weak self] in self?.returnKeyboard() }
         state.prepareStripKeys = { [weak self] in
             guard let self else { return false }
@@ -87,7 +87,7 @@ final class StripController {
     }
 
     func updateGeometry() {
-        panel?.setHitRect(global(presenter.shapeFrame))
+        panel?.setHitRect(global(presenter.shapeFrame), reply: global(presenter.replyFrame))
         if let m = global(presenter.markFrame) {
             let tip = Theme.Cursor.tipUnit
             model.home = CGPoint(x: m.minX + m.width * tip.x / 100, y: m.minY + m.height * tip.y / 100)
@@ -97,12 +97,18 @@ final class StripController {
     // MARK: - Open and close
 
     func toggle(focus: Bool) {
-        presenter.expanded ? collapse() : expand(focus: focus, byUser: true)
+        if state.reply != nil {
+            state.endReply()
+            expand(focus: focus, byUser: true)
+        } else {
+            presenter.expanded ? collapse() : expand(focus: focus, byUser: true)
+        }
     }
 
     func expand(focus: Bool, byUser: Bool) {
         collapseWork?.cancel()
         if byUser {
+            state.endReply()
             openedByUser = true
             presenter.resetNotice()
         }
@@ -185,7 +191,7 @@ final class StripController {
     // MARK: - Events
 
     private func observe() {
-        presenter.$shapeFrame.combineLatest(presenter.$markFrame)
+        presenter.$shapeFrame.combineLatest(presenter.$markFrame, presenter.$replyFrame)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.updateGeometry() }
             .store(in: &bag)
@@ -220,13 +226,15 @@ final class StripController {
                 }
             }
             .store(in: &bag)
-        // A reply opens the island so it is read; it closes again by itself.
+        // Replies sit below the resting strip and never request the keyboard.
         state.$reply.map { $0 != nil }.removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] shown in
                 guard let self else { return }
                 self.watchReply(shown)
-                if shown { self.expand(focus: false, byUser: false) } else if !self.openedByUser { self.collapseLater(1.5) }
+                if shown, !self.model.state.busy, self.state.draft.isEmpty, !self.presenter.details {
+                    self.collapse()
+                }
             }
             .store(in: &bag)
         // So does a request that was heard and left alone because the Mac
