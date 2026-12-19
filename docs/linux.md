@@ -1,64 +1,55 @@
 # Flick for Linux (beta)
 
-Flick for Linux is a beta. It was tested only in virtual machines, not on real computers and not with a real microphone.
+Download one AppImage for a 64-bit Intel or AMD computer (x86_64). You can type your first request without setting up a microphone.
 
-## What you need
-
-- A 64-bit x86_64 Linux computer.
-- A signed-in command-line AI, or your own OpenAI-compatible endpoint.
-- For microphone input: PulseAudio or PipeWire's Pulse service, and a one-time speech model download (about 670 MB).
-- For saving an endpoint key: a desktop keyring with Secret Service.
+This is a beta. So far it has been tested in virtual machines, not on real computers or with a real microphone. If something doesn't work, [tell us](https://github.com/itsramananshul/flick/issues).
 
 ## Download and start
 
-1. Download [Flick-linux.AppImage](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and keep it in a folder where you can write files.
-2. In that folder, run:
+1. Download [Flick-linux.AppImage](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage). Keep it in a folder you can write to.
+2. Open a terminal in that folder. Run these commands to make the file executable and start Flick.
 
    ```sh
    chmod +x Flick-linux.AppImage
    ./Flick-linux.AppImage
    ```
 
-If FUSE is not available, run:
+If you get an error about FUSE, start Flick this way instead.
 
 ```sh
 ./Flick-linux.AppImage --appimage-extract-and-run
 ```
 
-## Connect an AI
+## Set up Flick
 
-Choose a signed-in command-line agent or your own compatible endpoint in **Settings > Agent**.
+1. **Agent.** Choose a command-line AI you've signed in to. For a ChatGPT plan, [install Codex](https://developers.openai.com/codex/cli/), run `codex login`, then click **Scan again**. You can also enter an OpenAI-compatible server address and a model that accepts images. Flick needs a desktop keyring with Secret Service to save a key.
+2. **Safety.** Choose **Guide** to have Flick point things out or **Drive** to let it click and type. Leave **Full access** off if you want Flick to ask before risky steps.
+3. **Voice.** To speak, choose your microphone and click **Download speech model**. The download is about 670 MB. You need PulseAudio or PipeWire with PulseAudio support. You can also skip this step.
 
-For a ChatGPT plan, [install Codex](https://developers.openai.com/codex/cli/), run `codex login` in a terminal, then select **Scan again** in Flick.
+Click the strip and type a request, such as **Open Calculator**. Press Enter. To change your choices later, open **Settings**.
 
-## Permissions and controls
+## X11
 
-### X11
+Turn on desktop accessibility so Flick can read the controls in the active app. Press **Ctrl+Alt+Space** to switch the microphone on or off.
 
-- Flick needs desktop accessibility enabled.
-- Click the strip to ask.
-- Press **Ctrl+Alt+Space** to turn the microphone on or off.
-- Move your mouse or type to pause Flick. Type `go on` to continue.
-- Press **Esc twice** to stop.
+Move the mouse or type in another app to pause. Type **go on** in Flick to resume. Press **Esc twice** to stop.
 
-### Wayland (GNOME and KDE)
+## Wayland on GNOME and KDE
 
-Wayland starts in Guide mode. To let Flick act:
+Flick starts in **Guide**. To let it click and type, choose **Drive** in **Settings > Safety**. When your desktop asks, share your primary screen, allow remote control and approve a stop shortcut. Flick requests **Ctrl+Alt+Period**. Use the shortcut your desktop confirms.
 
-1. Choose your main screen.
-2. Allow remote interaction.
-3. Approve the stop shortcut (**Ctrl+Alt+Period** by default).
+**Moving the mouse or typing doesn't pause Flick on GNOME or KDE with Wayland.** Click **Stop** or use the approved shortcut. If you can't grant control or register a shortcut, stay in Guide or sign in to an X11 session.
 
-GNOME and KDE Plasma ask you to share the screen again for each task.
+- Expect to share your screen again for each task.
+- Click the microphone on the strip to speak.
+- On GNOME, drag the arrow to move Flick's window. Use **Alt+Tab** to bring it back.
 
-- **Moving the mouse or typing doesn't pause Flick here.** Use the Stop shortcut or the Stop button.
-- Use the microphone button for voice input.
-- On GNOME, drag the arrow to move the window, or press **Alt+Tab** to bring it back.
-- If your desktop cannot grant control or bind a stop shortcut, use Guide mode or sign in to an X11 session.
+## Playback and updates
 
-## Known limits
+Flick can play or pause media in players that support the Linux media controls (MPRIS). If several players are open, bring the one you want to the front.
 
-- Beta: tested only in virtual machines. Real hardware, multi-monitor Wayland, and real microphone audio were not tested.
-- On GNOME and KDE with Wayland, you can't pause Flick by moving the mouse or typing. Use the Stop shortcut or the Stop button.
-- Avoid showing sensitive information, especially in custom controls that do not identify password fields.
-- Finding a moment in a video and some other features of the Mac and Windows apps aren't there yet.
+Open **Settings > Updates** and click **Check for updates**. If an update is available, click **Download and install**, then quit and reopen Flick.
+
+## What the AI sees
+
+Screen images go to the AI you choose. On X11 you can turn off **Include accessible controls from the active app** in **Settings > Privacy**. On Wayland these controls are unavailable. Keep passwords and other private details off screen. Flick can't hide a field it can't identify.
