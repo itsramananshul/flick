@@ -142,9 +142,20 @@ pub fn register() -> Result<(), String> {
     // SAFETY: a static class description.
     unsafe {
         let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+        let icon = |x, y| {
+            // MAKEINTRESOURCEW(1) selects the icon group in build.rs.
+            LoadImageW(
+                Some(module.into()), PCWSTR(1 as *const u16), IMAGE_ICON,
+                GetSystemMetrics(x), GetSystemMetrics(y), LR_SHARED,
+            )
+            .map(|h| HICON(h.0))
+            .unwrap_or_default()
+        };
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(proc),
+            hIcon: icon(SM_CXICON, SM_CYICON),
+            hIconSm: icon(SM_CXSMICON, SM_CYSMICON),
             hInstance: module.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: CLASS,

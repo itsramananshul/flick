@@ -25,7 +25,12 @@ pub struct Tray {
     hwnd: HWND,
 }
 
-fn icon() -> HICON {
+fn icon(hwnd: HWND) -> HICON {
+    // SAFETY: our tray window borrows the class's shared small icon.
+    let small = unsafe { HICON(GetClassLongPtrW(hwnd, GCLP_HICONSM) as _) };
+    if !small.is_invalid() {
+        return small;
+    }
     // The brand icon next to the executable (the MSI puts it in bin\).
     let path = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("flick.ico")));
     // SAFETY: plain resource loads; failure falls back to the stock icon.
@@ -52,7 +57,7 @@ impl Tray {
         let mut data = Self::data(hwnd);
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = WM_APP_TRAY;
-        data.hIcon = icon();
+        data.hIcon = icon(hwnd);
         let tip: Vec<u16> = "Flick".encode_utf16().collect();
         data.szTip[..tip.len()].copy_from_slice(&tip);
         // SAFETY: a filled-in structure for our own window.
@@ -127,5 +132,22 @@ impl Drop for Tray {
             let _ = Shell_NotifyIconW(NIM_DELETE, &data);
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+#[cfg(all(test, target_env = "msvc"))]
+#[test]
+fn taskbar_and_tray_use_the_embedded_icons() {
+    wnd::register().unwrap();
+    // Hidden window only. No tray entry or taskbar button.
+    let hwnd = wnd::create(WINDOW_EX_STYLE(0), WS_OVERLAPPED, w!("Icon test"), Default::default()).unwrap();
+    // SAFETY: handles belong to this thread's window and its class.
+    unsafe {
+        let large = GetClassLongPtrW(hwnd, GCLP_HICON);
+        let small = GetClassLongPtrW(hwnd, GCLP_HICONSM);
+        assert_ne!(large, 0);
+        assert_ne!(small, 0);
+        assert_eq!(icon(hwnd).0 as usize, small);
+        DestroyWindow(hwnd).unwrap();
     }
 }

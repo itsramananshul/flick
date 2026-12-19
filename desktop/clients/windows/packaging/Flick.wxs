@@ -37,6 +37,7 @@
       <Environment Id="FlickPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="no" />
     </Component>
 
+    <Property Id="ARPPRODUCTICON" Value="FlickIcon" />
     <Icon Id="FlickIcon" SourceFile="$(var.StageDir)\bin\flick.ico" />
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuEntry" Guid="160841AC-B95D-41B2-B901-0DDFE5CD1C5F">

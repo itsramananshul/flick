@@ -10,6 +10,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
+    SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_PATHW,
 };
 use windows::core::{GUID, HSTRING, Interface};
 
@@ -59,6 +60,38 @@ fn found(lnk: &Path, exe: &Path) -> Found {
     }
 }
 
+// A negative index selects the executable's resource ID. Using a new
+// location avoids the shell's cached square flick.ico after a 0.3.0 update.
+fn save(l: &IShellLinkW, lnk: &Path, icon: &Path, index: i32) -> windows::core::Result<()> {
+    let path = HSTRING::from(lnk);
+    // SAFETY: the path stays alive until the shell has copied it.
+    unsafe {
+        l.SetIconLocation(&HSTRING::from(icon), index)?;
+        l.cast::<IPersistFile>()?.Save(&path, true)?;
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None);
+    }
+    Ok(())
+}
+
+/// Called only for links targeting the installed app. Preserve user-chosen
+/// icons and every other field (arguments, shortcut key, working directory).
+fn refresh(lnk: &Path, exe: &Path, legacy: &Path) -> windows::core::Result<bool> {
+    let l = link()?;
+    let mut buf = [0u16; 1024];
+    let mut index = 0;
+    // SAFETY: the COM object and both writable outputs live through the call.
+    unsafe {
+        l.cast::<IPersistFile>()?.Load(&HSTRING::from(lnk), STGM_READ)?;
+        l.GetIconLocation(&mut buf, &mut index)?;
+    }
+    let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    if index != 0 || !shortcut::same(Path::new(&String::from_utf16_lossy(&buf[..n])), legacy) {
+        return Ok(false);
+    }
+    save(&l, lnk, exe, -1)?;
+    Ok(true)
+}
+
 fn write(lnk: &Path, exe: &Path, icon: &Path) -> Result<(), String> {
     let l = link().map_err(|e| e.to_string())?;
     // SAFETY: sets fields of our own link object, then saves it to `lnk`.
@@ -67,13 +100,11 @@ fn write(lnk: &Path, exe: &Path, icon: &Path) -> Result<(), String> {
         if let Some(dir) = exe.parent() {
             l.SetWorkingDirectory(&HSTRING::from(dir)).map_err(|e| e.to_string())?;
         }
-        l.SetIconLocation(&HSTRING::from(icon), 0).map_err(|e| e.to_string())?;
         l.SetDescription(&HSTRING::from(DESCRIPTION))
             .map_err(|e| e.to_string())?;
-        l.cast::<IPersistFile>()
-            .and_then(|f| f.Save(&HSTRING::from(lnk), true))
-            .map_err(|e| format!("could not save {}: {e}", lnk.display()))
     }
+    let (source, index) = if cfg!(target_env = "msvc") { (exe, -1) } else { (icon, 0) };
+    save(&l, lnk, source, index).map_err(|e| format!("could not save {}: {e}", lnk.display()))
 }
 
 /// Make or repair the shortcuts when this is the installed app. Returns
@@ -96,6 +127,17 @@ pub fn ensure() -> Result<String, String> {
         let (s, d) = (found(&start, &exe), found(&desktop, &exe));
         let plan = shortcut::plan(s, d, memory);
         let mut notes = vec![format!("start {s:?}, desktop {d:?}, remembered {}", memory.as_str())];
+        if cfg!(target_env = "msvc") {
+            for (path, status) in [(&start, s), (&desktop, d)] {
+                if status == Found::Right {
+                    match refresh(path, &exe, &icon) {
+                        Ok(true) => notes.push(format!("refreshed {}", path.display())),
+                        Ok(false) => (),
+                        Err(e) => notes.push(format!("could not refresh {}: {e}", path.display())),
+                    }
+                }
+            }
+        }
         if plan.write_start {
             write(&start, &exe, &icon)?;
             notes.push(format!("wrote {}", start.display()));
@@ -136,6 +178,30 @@ mod tests {
         write(&lnk, &exe, &exe).unwrap();
         assert!(shortcut::same(&target(&lnk).unwrap(), &exe));
         assert_eq!(found(&lnk, &exe), Found::Right);
+        let legacy = dir.join("flick.ico");
+        let l = link().unwrap();
+        // SAFETY: only the temporary link created above.
+        unsafe {
+            l.cast::<IPersistFile>().unwrap().Load(&HSTRING::from(lnk.as_path()), STGM_READ).unwrap();
+            l.SetArguments(&HSTRING::from("--settings")).unwrap();
+        }
+        save(&l, &lnk, &other, 0).unwrap();
+        assert!(!refresh(&lnk, &exe, &legacy).unwrap(), "custom icon");
+        save(&l, &lnk, &legacy, 0).unwrap();
+        assert!(refresh(&lnk, &exe, &legacy).unwrap());
+        assert!(!refresh(&lnk, &exe, &legacy).unwrap(), "only once");
+        let mut args = [0u16; 32];
+        let mut location = [0u16; 1024];
+        let mut index = 0;
+        unsafe {
+            l.cast::<IPersistFile>().unwrap().Load(&HSTRING::from(lnk.as_path()), STGM_READ).unwrap();
+            l.GetArguments(&mut args).unwrap();
+            l.GetIconLocation(&mut location, &mut index).unwrap();
+        }
+        assert_eq!(String::from_utf16_lossy(&args).trim_end_matches('\0'), "--settings");
+        assert_eq!(index, -1);
+        assert!(shortcut::same(Path::new(String::from_utf16_lossy(&location).trim_end_matches('\0')), &exe));
+        drop(l);
         write(&lnk, &other, &exe).unwrap();
         assert_eq!(found(&lnk, &exe), Found::Other);
         write(&lnk, &gone, &exe).unwrap();
