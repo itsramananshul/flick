@@ -49,9 +49,9 @@ Wayland starts in Guide mode. To let Flick act:
 2. Allow remote interaction.
 3. Approve the stop shortcut (**Ctrl+Alt+Period** by default).
 
-On GNOME and KDE Plasma, you may be asked to share the screen again for each task.
+GNOME and KDE Plasma ask you to share the screen again for each task.
 
-- Use the Stop shortcut or the Stop button to stop Flick. Mouse movement can pause Flick only when the desktop shares cursor positions. Typing does not pause Flick.
+- **Moving the mouse or typing doesn't pause Flick here.** Use the Stop shortcut or the Stop button.
 - Use the microphone button for voice input.
 - On GNOME, drag the arrow to move the window, or press **Alt+Tab** to bring it back.
 - If your desktop cannot grant control or bind a stop shortcut, use Guide mode or sign in to an X11 session.
@@ -59,6 +59,6 @@ On GNOME and KDE Plasma, you may be asked to share the screen again for each tas
 ## Known limits
 
 - Beta: tested only in virtual machines. Real hardware, multi-monitor Wayland, and real microphone audio were not tested.
-- On GNOME and KDE on Wayland, your own mouse movement may not pause Flick, and typing does not pause it. Use the Stop shortcut or Stop button.
+- On GNOME and KDE with Wayland, you can't pause Flick by moving the mouse or typing. Use the Stop shortcut or the Stop button.
 - Avoid showing sensitive information, especially in custom controls that do not identify password fields.
-- Flick for Linux is a command-line-and-desktop client. It does not include every feature that the Mac or Windows app has.
+- Finding a moment in a video and some other features of the Mac and Windows apps aren't there yet.

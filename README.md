@@ -80,7 +80,7 @@ Follow the [iPhone guide](ios/README.md) to put Flick on your phone.
 
 **What you need:** a 64-bit x86_64 Linux computer, and a signed-in command-line AI or your own OpenAI-compatible endpoint.
 
-Download [Flick for Linux](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and follow the [Linux guide](docs/linux.md) to start it. Linux is a beta.
+Download [Flick for Linux](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and follow the [Linux guide](docs/linux.md) to start it.
 
 <a name="first-time-setup"></a>
 
@@ -130,19 +130,19 @@ You don't have to wait for Flick to finish:
 - **"After that, open Mail"** queues the next one. Typing it works too.
 - **"What are you doing?"** gets an answer, and Flick keeps going.
 
-On a Mac, you can also ask Flick to pause or play what's playing in the app in front, or to find a moment in a video file.
+Flick can also use an app's menus by name, set a slider to an exact value, and play or pause what's playing. On a Mac, it can find a moment in a video file too: "Pause when the man with the glasses shows up".
 
 ### Stop it or take over
 
 Press **Esc twice** to stop everything, in every mode.
 
-Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue. On Windows, moving the mouse or pressing a key pauses Flick while it is planning or waiting too.
+Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue. This works while it's still thinking too.
 
 ### When to say its name
 
 Flick ignores talk that isn't meant for it. If it doesn't react, start with its name: "Flick, fill in this form".
 
-While a video or music is playing, always use the name. If you forget, the strip reminds you: **Say "Flick" first**. On Mac and Windows, saying "stop" while nothing is running pauses what is playing.
+While a video or music is playing, always use the name. If you forget, the strip reminds you: **Say "Flick" first**. Saying "stop" while Flick isn't working pauses what's playing.
 
 ## Things to say
 
