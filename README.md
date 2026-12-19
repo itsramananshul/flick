@@ -12,6 +12,7 @@
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-windows-dark.svg"><img src="assets/front-page/download-windows-light.svg" width="156" alt="Download for Windows"></picture></a>
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-android-dark.svg"><img src="assets/front-page/download-android-light.svg" width="156" alt="Download for Android"></picture></a>
   <a href="ios/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-iphone-dark.svg"><img src="assets/front-page/download-iphone-light.svg" width="156" alt="Guide for iPhone"></picture></a>
+  <a href="docs/linux.md">Linux beta</a>
 </p>
 
 <p align="center">
@@ -75,6 +76,12 @@ Flick moves itself to your Applications folder.
 
 Follow the [iPhone guide](ios/README.md) to put Flick on your phone.
 
+#### Linux (beta)
+
+**What you need:** a 64-bit x86_64 Linux computer, and a signed-in command-line AI or your own OpenAI-compatible endpoint.
+
+Download [Flick for Linux](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and follow the [Linux guide](docs/linux.md) to start it. Linux is a beta.
+
 <a name="first-time-setup"></a>
 
 ### 2. Sign in to your AI
@@ -123,17 +130,19 @@ You don't have to wait for Flick to finish:
 - **"After that, open Mail"** queues the next one. Typing it works too.
 - **"What are you doing?"** gets an answer, and Flick keeps going.
 
+On a Mac, you can also ask Flick to pause or play what's playing in the app in front, or to find a moment in a video file.
+
 ### Stop it or take over
 
 Press **Esc twice** to stop everything, in every mode.
 
-Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue.
+Move the mouse or press a key while Flick works, and it pauses so you can take over. Say or type "go on" to continue. On Windows, moving the mouse or pressing a key pauses Flick while it is planning or waiting too.
 
 ### When to say its name
 
 Flick ignores talk that isn't meant for it. If it doesn't react, start with its name: "Flick, fill in this form".
 
-While a video or music is playing, always use the name. If you forget, the strip reminds you: **Say "Flick" first**.
+While a video or music is playing, always use the name. If you forget, the strip reminds you: **Say "Flick" first**. On Mac and Windows, saying "stop" while nothing is running pauses what is playing.
 
 ## Things to say
 
