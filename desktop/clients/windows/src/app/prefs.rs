@@ -426,14 +426,14 @@ impl Page {
                 };
                 y = self.group(cv, g, gx, y, gw, Some("Voice"), &[
                     row("Talk to Flick", "Off: you type, and the shortcut opens the text field.", Ctl::Switch(d.s.voice, Hit::Voice)),
-                    row("Microphone on or off", "While it is on, Flick listens the whole time, also while it works. It is off when Flick starts.", Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
+                    row("Microphone on or off", speech::MIC_NOTICE, Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
                     row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
                     row("Windows permission", mic, if self.mic == Some(false) { Ctl::Button("Open settings", Hit::MicSettings) } else { Ctl::None }),
                 ], hits)?;
                 let (note, ctl) = match self.speech.state() {
-                    speech::State::Ready => ("Parakeet v3 runs on this PC. Nothing you say leaves it.".to_string(), Ctl::Value("On this PC".into())),
+                    speech::State::Ready => ("Parakeet v3 keeps the audio on this PC. Your chosen AI service receives the text.".to_string(), Ctl::Value("On this PC".into())),
                     speech::State::Missing => (
-                        format!("Parakeet v3 runs on this PC, so nothing you say leaves it. Download it once ({}).", speech::SIZE),
+                        format!("Download Parakeet v3 ({}) to keep audio on this PC. Your chosen AI service still receives the text.", speech::SIZE),
                         Ctl::Button("Download", Hit::DownloadSpeech),
                     ),
                     speech::State::Downloading(p) => (
@@ -459,7 +459,7 @@ impl Page {
                     row("Sent to", to, Ctl::None),
                     row("Your voice", speech::words(self.speech.state() == speech::State::Ready), Ctl::None),
                     row("Passwords", setup::PASSWORD_WORDS, Ctl::None),
-                    row("Sound on this PC", "While the microphone is on, Flick checks how loud other apps are, so a video cannot give it a task. Nothing is recorded, and the level stays on this PC.", Ctl::None),
+                    row("Sound on this PC", "While the microphone is on, Flick checks how loud other apps are, so a video cannot give it a task. Flick checks the volume locally without recording other apps' audio.", Ctl::None),
                 ], hits)?;
                 y = self.group(cv, g, gx, y, gw, Some("Privacy"), &[
                     row("Microphone", "Open only while you have it on, with a green dot beside the mark. Closed while the PC is locked or asleep.", Ctl::None),

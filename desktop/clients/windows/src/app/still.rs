@@ -167,8 +167,8 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     v.words("add 47 and 38 in calculator", None, None);
     scenes.push(("island-listening", v, Field::default(), None));
     let mut v = mic_on();
-    v.words("so I told him we would be there by six", Some(Decision::Ignore), None);
-    scenes.push(("island-not-for-flick", v, Field::default(), None));
+    v.words("okay", Some(Decision::Ignore), None);
+    scenes.push(("island-okay", v, Field::default(), None));
     let mut v = mic_on();
     v.words("open the budget spreadsheet from last week", Some(Decision::Ignore), Some("name"));
     scenes.push(("island-say-flick-first", v, Field::default(), None));

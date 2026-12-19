@@ -585,8 +585,7 @@ fn draw(
         return Ok(());
     }
 
-    // Words that fill the line from `x`, cut at the head, dimmed when they
-    // were not meant for Flick, with a caret while they are being said.
+    // Show the latest words with a caret while they are being said.
     let said = |x: f32, right: f32| -> windows::core::Result<()> {
         let Some(h) = &v.heard else {
             return line_text(cv, "Hearing you", x, right, style::TEXT_2);
@@ -601,7 +600,7 @@ fn draw(
             right -= t.w + NEXT_GAP;
         }
         let t = tail(g, &h.text, style::LINE, (right - x - 4.).max(10.))?;
-        cv.text(&t, x, cy - t.h / 2., if h.quiet { style::TEXT_3 } else { p.text });
+        cv.text(&t, x, cy - t.h / 2., p.text);
         if v.hearing && !ctx.blink {
             let x = x + t.w + 2.;
             cv.line((x, cy - 8.), (x, cy + 8.), style::BLUE, 1.5);

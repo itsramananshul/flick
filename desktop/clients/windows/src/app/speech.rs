@@ -2,7 +2,7 @@
 //! this PC (`flick/audio/local_speech.py`), as on the Mac. The model is
 //! downloaded once by the bundled brain (`flick speech-model install`, every
 //! file checked against its pinned SHA-256); after that the brain starts with
-//! `--stt parakeet:v3` and nothing said leaves the PC.
+//! `--stt parakeet:v3` and the audio stays on the PC. The transcript goes to the chosen AI service.
 
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
@@ -29,15 +29,17 @@ pub fn spec(installed: bool, accepted: &str) -> &'static str {
     }
 }
 
-/// What happens to the user's voice, for the text on what Flick sends.
+pub const MIC_NOTICE: &str = "While the microphone is on, Flick treats everything said nearby as a request and sends the text to the AI service you chose. Turn the microphone off when you talk to others.";
+
+/// Where the audio goes is separate from where the text goes.
 pub fn words(installed: bool) -> String {
-    let sound = if installed {
-        "While the microphone is on, what you say is turned into text on this PC. The sound never leaves it.".into()
+    if installed {
+        format!("{MIC_NOTICE} This PC turns speech into text. The audio stays here.")
     } else {
-        format!("While the microphone is on, the sound of what you say is sent to {SERVICE}, which turns it into text. To keep it on this PC, download the speech model in Settings > Voice.")
-    };
-    format!("{sound} Words that sound like a request are sent like one you type; while a task runs, other words can be sent too, to tell whether they are about it.")
+        format!("{MIC_NOTICE} {SERVICE} receives the audio to turn it into text. To keep audio on this PC, download the model in Settings > Voice.")
+    }
 }
+
 /// The folder and files `local_speech.MODELS["parakeet:v3"]` writes, with
 /// their sizes (what `installed` checks there too).
 const FOLDER: &str = "parakeet-tdt-0.6b-v3-int8";
@@ -194,6 +196,9 @@ mod tests {
         assert_eq!(spec(false, SERVICE), SERVICE_SPEC);
         assert!(SERVICE_SPEC.starts_with("openai:") && words(false).contains(SERVICE));
         assert!(!words(true).contains(SERVICE));
+        for local in [true, false] {
+            assert!(words(local).contains(MIC_NOTICE));
+        }
     }
 
     #[test]
