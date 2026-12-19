@@ -93,3 +93,23 @@ export FLICK_LINUX_E2E=1
 export FLICK_FIXTURE_STATUS="$SCRATCH/target.json"
 export FLICK_OTHER_STATUS="$SCRATCH/other.json"
 cargo test --locked --manifest-path "$ROOT/clients/Cargo.toml" -p flick-linux --test xvfb_e2e -- --nocapture
+
+# With no window manager, give the target focus before reading its menus.
+if command -v xdotool >/dev/null; then
+  xdotool search --name '^Flick Fixture flick-fixture$' windowfocus
+  sleep 0.2
+  cargo test --locked --manifest-path "$ROOT/clients/Cargo.toml" -p flick-linux --test native_controls -- --nocapture
+fi
+
+# Repeating a request must not toggle the player back.
+"$FIXTURE_PYTHON" "$ROOT/clients/linux/fixtures/player.py" >"$SCRATCH/player" &
+player=$!
+PIDS+=("$player")
+for _ in $(seq 100); do
+  grep -q ready "$SCRATCH/player" && break
+  sleep 0.05
+done
+for action in play play pause pause; do
+  "$FIXTURE_PYTHON" "$ROOT/clients/linux/src/player.py" "$action" front "$player"
+done
+diff -u <(printf 'ready\nPlaying\nPaused\n') "$SCRATCH/player"

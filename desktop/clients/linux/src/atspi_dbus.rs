@@ -379,3 +379,200 @@ fn system_editor(pid: u32) -> bool {
                 && exe.file_stem() == bin.file_name())
     })
 }
+
+use flick_client_core::protocol::brain::MenuEntry;
+const VALUE: &str = "org.a11y.atspi.Value";
+
+impl DbusSource {
+    /// Inspect only the active top-level window. Menu descendants are
+    /// normally hidden until opened, so SHOWING is not required there.
+    pub fn commands(&mut self, pid: u32) -> Result<Vec<(MenuEntry, ObjRef)>, String> {
+        use crate::atspi::{has_state, state};
+        let start = std::time::Instant::now();
+        let mut todo = std::collections::VecDeque::new();
+        for app in self.apps()? {
+            if self.pid(&app.bus) != Some(pid) {
+                continue;
+            }
+            for win in self.children(&app)? {
+                if win.bus != app.bus {
+                    continue;
+                }
+                let states: Vec<u32> = self.call(&win.bus, &win.path, ACCESSIBLE, "GetState", &())?;
+                if has_state(&states, 1) {
+                    todo.push_back((win, None::<Vec<String>>, 0, true));
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut rows = Vec::new();
+        while let Some((obj, path, depth, enabled)) = todo.pop_front() {
+            if !seen.insert(obj.clone()) {
+                continue;
+            }
+            if seen.len() > 4096 || rows.len() >= 2500 || start.elapsed() > Duration::from_secs(2) {
+                return Err("menu_not_found".into());
+            }
+            let (b, p) = (&obj.bus, &obj.path);
+            let role: String = self.call(b, p, ACCESSIBLE, "GetRoleName", &())?;
+            if crate::atspi::role(&role).1 {
+                continue;
+            }
+            let mut next = path;
+            let mut active = enabled;
+            if role == "menu bar" {
+                next = Some(vec![])
+            } else if let Some(parts) = next.as_mut() {
+                if !matches!(
+                    role.as_str(),
+                    "menu" | "menu item" | "check menu item" | "radio menu item"
+                ) {
+                    continue;
+                }
+                let name: String = self.prop(b, p, ACCESSIBLE, "Name")?;
+                if name.contains(" > ") || name.chars().any(char::is_control) || name.len() > 400 {
+                    continue;
+                }
+                if !name.trim().is_empty() {
+                    parts.push(name.trim().to_owned())
+                } else if role != "menu" {
+                    continue;
+                }
+                let states: Vec<u32> = self.call(b, p, ACCESSIBLE, "GetState", &())?;
+                active &= has_state(&states, state::ENABLED) || has_state(&states, state::SENSITIVE);
+                if role != "menu" && parts.len() >= 2 {
+                    let key = self
+                        .call::<_, String>(b, p, ACTION, "GetKeyBinding", &(0i32,))
+                        .ok()
+                        .and_then(|s| shortcut(&s));
+                    // AT-SPI has no standard data flag. Treat unbound
+                    // submenu leaves as possible personal entries.
+                    let data = key.is_none() && (parts.len() > 2 || name.contains('/') || name.contains("://"));
+                    rows.push((
+                        MenuEntry {
+                            path: parts.clone(),
+                            enabled: (!active).then_some(false),
+                            checked: matches!(role.as_str(), "check menu item" | "radio menu item")
+                                .then(|| has_state(&states, 4)),
+                            key,
+                            data: data.then_some(true),
+                        },
+                        obj.clone(),
+                    ));
+                }
+            } else if depth > 6
+                || !matches!(
+                    role.as_str(),
+                    "frame" | "window" | "panel" | "filler" | "root pane" | "layered pane" | "grouping" | "section"
+                )
+            {
+                continue;
+            }
+            if depth >= 16 {
+                continue;
+            }
+            for child in self.children(&obj)? {
+                if child.bus == obj.bus {
+                    todo.push_back((child, next.clone(), depth + 1, active))
+                }
+            }
+        }
+        Ok(rows)
+    }
+
+    pub fn set_range(&self, o: &ObjRef, text: &str) -> Result<String, String> {
+        let read = |key| {
+            self.prop::<f64>(&o.bus, &o.path, VALUE, key)
+                .map_err(|_| "set_no_range".to_string())
+        };
+        let (lo, hi) = (read("MinimumValue")?, read("MaximumValue")?);
+        let wanted = position(text, lo, hi)?;
+        let current = || read("CurrentValue");
+        if current()? != wanted {
+            self.call::<_, ()>(
+                &o.bus,
+                &o.path,
+                "org.freedesktop.DBus.Properties",
+                "Set",
+                &(VALUE, "CurrentValue", Value::from(wanted)),
+            )
+            .map_err(|_| "set_failed")?;
+        }
+        for i in 0..=10 {
+            let actual = current()?;
+            let shown = format!("{actual} (it runs from {lo} to {hi})");
+            if (actual - wanted).abs() <= 1e-7 {
+                return Ok(shown);
+            }
+            if i == 10 {
+                return Err(format!("set_failed: it is at {shown}"));
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        unreachable!()
+    }
+}
+fn shortcut(raw: &str) -> Option<String> {
+    let s = raw
+        .split(';')
+        .nth(2)?
+        .trim()
+        .to_lowercase()
+        .replace("<control>", "ctrl+")
+        .replace("<primary>", "ctrl+")
+        .replace("<shift>", "shift+")
+        .replace("<alt>", "alt+");
+    (!s.is_empty() && !s.contains(['<', '>'])).then_some(s)
+}
+
+fn position(text: &str, lo: f64, hi: f64) -> Result<f64, String> {
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return Err("set_no_range".into());
+    }
+    let number = |s: &str| {
+        if s.contains(['e', 'E']) {
+            return Err("bad_command: set needs a value");
+        }
+        s.trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .map_err(|_| "bad_command: set needs a value")
+    };
+    let t = text.trim();
+    let v = if let Some(percent) = t.strip_suffix('%') {
+        lo + (hi - lo) * number(percent)? / 100.
+    } else if t.contains(':') {
+        let mut seconds = 0.;
+        for (i, s) in t.split(':').enumerate() {
+            let n = number(s)?;
+            if i > 2 || n < 0. || (i > 0 && n >= 60.) {
+                return Err("set_out_of_range".into());
+            }
+            seconds = seconds * 60. + n;
+        }
+        seconds
+    } else {
+        number(t)?
+    };
+    if !(lo..=hi).contains(&v) {
+        return Err("set_out_of_range".into());
+    }
+    Ok(v)
+}
+#[cfg(test)]
+mod ranges {
+    use super::*;
+    #[test]
+    fn exact_values() {
+        assert_eq!(position("0,5", 0., 1.), Ok(0.5));
+        assert_eq!(position("35 %", 0., 100.), Ok(35.));
+        assert_eq!(position("35%", 10., 110.), Ok(45.));
+        assert_eq!(position("1:02:03", 0., 4000.), Ok(3723.));
+        assert_eq!(position("-3.5", -5., 0.), Ok(-3.5));
+        for t in ["101%", "NaN", "1e1", "1:60", "-1"] {
+            assert!(position(t, 0., 100.).is_err())
+        }
+        assert!(position("5", 5., 5.).is_err());
+        assert_eq!(shortcut("x;;<Control><Shift>x").as_deref(), Some("ctrl+shift+x"));
+    }
+}

@@ -130,6 +130,59 @@ impl FrontAx {
 }
 #[cfg(target_os = "linux")]
 impl Accessibility for FrontAx {
+    fn native_controls(&self) -> bool {
+        true
+    }
+    fn menus(&mut self, t: TargetBinding) -> Vec<flick_client_core::protocol::brain::MenuEntry> {
+        if self.x.front() != Some(t) {
+            return vec![];
+        }
+        let result = self.ax.src.commands(t.pid).unwrap_or_default();
+        if self.x.front() != Some(t) {
+            return vec![];
+        }
+        result.into_iter().map(|(row, _)| row).collect()
+    }
+    fn menu(&mut self, t: TargetBinding, path: &[String]) -> Result<(), String> {
+        if self.x.front() != Some(t) {
+            return Err("stale_target".into());
+        }
+        let rows = self.ax.src.commands(t.pid).map_err(|_| "menu_not_found")?;
+        let mut found = rows.iter().filter(|(row, _)| row.path == path);
+        let (item, obj) = found.next().ok_or("menu_not_found")?;
+        if found.next().is_some() || self.x.front() != Some(t) {
+            return Err("stale_target".into());
+        }
+        if item.enabled == Some(false) {
+            return Err("menu_disabled".into());
+        }
+        self.ax
+            .src
+            .do_action(obj, &PRESS_ACTIONS)
+            .map_err(|_| "menu_disabled".into())
+    }
+    fn set_value(&mut self, t: TargetBinding, e: &AxElement, value: &str) -> Result<String, String> {
+        if e.role != "slider" {
+            return Err("set_no_range".into());
+        }
+        if self.ax.last_target != Some(t) || self.x.front() != Some(t) {
+            return Err("stale_target".into());
+        }
+        let item = atspi::find(
+            &self.ax.listed,
+            &e.role,
+            e.title.as_ref(),
+            e.label.as_ref(),
+            [e.x, e.y, e.w, e.h],
+        )
+        .ok_or("stale_target")?;
+        let info = self.ax.src.info(&item.obj)?;
+        if info.secure() || atspi::role(&info.role_name).0 != "slider" || self.x.front() != Some(t) {
+            return Err("stale_target".into());
+        }
+        self.ax.src.set_range(&item.obj, value)
+    }
+
     fn tree(&mut self, t: TargetBinding, r: [f64; 4], f: [u32; 2]) -> Result<Vec<AxNode>, String> {
         self.ax.tree(t, r, f)
     }

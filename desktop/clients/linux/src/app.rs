@@ -265,6 +265,7 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
     } else {
         None
     };
+    let mut previous_front = None;
     let mut first = !text.is_empty();
     let mut busy = first;
     let mut levels = std::collections::VecDeque::from([0.0f32; 14]);
@@ -290,6 +291,12 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             })
         });
         let (px, py) = x.as_ref().map(|x| x.pointer()).transpose()?.unwrap_or_default();
+        let current = front.as_ref().map(|f| f.binding);
+        if current != previous_front {
+            previous_front = current;
+            last = None;
+            c.invalidate_screen_table();
+        }
         c.report_front(
             front.clone(),
             Point {
@@ -400,7 +407,19 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             c.send_text(text)?;
             first = false;
         }
+        let before = c.results.len();
         let event = c.pump(Duration::from_millis(16))?;
+        // Opening another window in the same process keeps the pid. Fetch
+        // a whole table even if the old and new windows look identical.
+        if c.results[before..].iter().any(|r| {
+            r.ok && r
+                .observed
+                .as_ref()
+                .is_some_and(|v| v["via"] == "launch" || v["via"] == "already-open")
+        }) {
+            last = None;
+            c.invalidate_screen_table();
+        }
         for pos in positions.try_iter() {
             send(out, pos)?
         }

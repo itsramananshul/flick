@@ -81,6 +81,23 @@ def main():
     button.connect("focus-in-event", focused, "Press me")
     for w in (name, password, button, counter):
         box.pack_start(w, False, False, 0)
+    bar = Gtk.MenuBar()
+    tools = Gtk.MenuItem(label="Tools")
+    menu = Gtk.Menu()
+    count = Gtk.MenuItem(label="Count")
+    menu.append(count)
+    tools.set_submenu(menu)
+    bar.append(tools)
+    level = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 10, 110, 1)
+
+    def record(key, value):
+        state[key] = value
+        save()
+
+    count.connect("activate", lambda _: record("count", state.get("count", 0) + 1))
+    level.connect("value-changed", lambda w: record("level", int(w.get_value())))
+    for widget in (bar, level):
+        box.pack_start(widget, False, False, 0)
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     save()
