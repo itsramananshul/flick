@@ -36,6 +36,7 @@ FLAGS = (
 # what the session is for. Accepted before or after init; they never count as init.
 STATUS_SUBTYPES = frozenset({"thinking_tokens", "dev_intent"})
 REFUSED = "Claude Code did not confirm a tool-free turn. Check your CLI version and managed settings."
+LIMITED = "Claude has reached its usage limit. Choose another AI in Settings or try again later."
 MAX_OUTPUT = 1024 * 1024
 
 
@@ -79,6 +80,8 @@ async def _reply(reader: asyncio.StreamReader) -> str:
             if not isinstance(result, str) or not result.strip() or event.get("permission_denials"):
                 raise ProviderError(REFUSED)
         elif kind != "rate_limit_event":
+            if kind == "result" and event.get("is_error") and "limit" in str(event.get("result")).lower():
+                raise ProviderError(LIMITED)
             raise ProviderError(REFUSED)
     if result is None:
         raise ProviderError(REFUSED)

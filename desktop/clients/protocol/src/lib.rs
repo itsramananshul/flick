@@ -391,6 +391,8 @@ pub struct AxResult {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SessionCreated {
+    #[serde(default)]
+    pub open_items: bool,
     pub session: String,
     pub brain: String,
     #[serde(default)]
@@ -428,6 +430,8 @@ pub struct ElementRef {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct WireCommand {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_focus: Option<String>,
     pub cmd_id: String,

@@ -35,6 +35,8 @@ pub enum State {
     NotChecked,
     Checking,
     UpToDate,
+    /// Newer, but there is no Windows build of it.
+    NotForWindows(Version),
     Available(Version),
     /// By itself.
     Downloading(Version),
@@ -60,6 +62,9 @@ struct Shared {
     now: bool,
     /// This version did not start the last time: only a click installs it.
     failed: Option<Version>,
+    /// It was never tried: another program held Flick's folder. The next
+    /// hourly check may install it again.
+    blocked: bool,
     /// It was not downloaded because the network is metered.
     metered: bool,
 }
@@ -82,16 +87,16 @@ pub struct Updates {
 }
 
 impl Updates {
-    /// The checker, on its own thread. `failed`: the version that did not
-    /// start the last time.
-    pub fn start(auto: bool, failed: Option<Version>) -> Self {
+    /// The checker, on its own thread. `failed`: the version that was not
+    /// installed the last time; `blocked`: because Flick's folder was in use.
+    pub fn start(auto: bool, failed: Option<Version>, blocked: bool) -> Self {
         if let Some(feed) = update::TEST_FEED {
             log(&format!("test build: updates come from {feed}"));
         }
         let me = Self::fixed(State::NotChecked, None);
         {
             let mut s = me.lock();
-            (s.auto, s.failed) = (auto, failed);
+            (s.auto, s.failed, s.blocked) = (auto, failed, blocked && failed.is_some());
         }
         let (tx, rx) = channel();
         let shared = me.shared.clone();
@@ -113,6 +118,7 @@ impl Updates {
             auto: false,
             now: false,
             failed: None,
+            blocked: false,
             notes: String::new(),
             metered: false,
         };
@@ -183,6 +189,11 @@ impl Updates {
         self.lock().failed
     }
 
+    /// That version was not tried: Flick's folder was in use.
+    pub fn blocked(&self) -> bool {
+        self.lock().blocked
+    }
+
     /// An update waits because the network is metered.
     pub fn metered(&self) -> bool {
         let s = self.lock();
@@ -195,6 +206,7 @@ impl Updates {
         let s = self.lock();
         let Some(Found::Available { version, .. }) = &s.found else { return None };
         match s.state {
+            State::Available(v) if s.blocked && s.failed == Some(v) => Some((v, IN_USE.into(), true)),
             State::Available(_) | State::Downloading(_) | State::Ready(_) => Some((*version, s.notes.clone(), false)),
             State::Failed(ref step, _) => Some((*version, step.clone(), true)),
             _ => None,
@@ -238,6 +250,7 @@ impl Updates {
     }
 }
 
+const IN_USE: &str = "Another program was using Flick's files. Try again.";
 const NO_ROOT: &str = "This copy of Flick runs from a folder it cannot update. Run it from your user folder.";
 
 fn handover_file() -> Option<std::path::PathBuf> {
@@ -312,7 +325,7 @@ fn check(shared: &Mutex<Shared>, clicked: bool, seen: &mut Option<wu::Seen>) {
     if matches!(shown, State::Installing(_)) {
         return; // Flick is about to quit
     }
-    let keep = matches!(shown, State::Ready(_)) || !clicked && matches!(shown, State::UpToDate | State::Available(_));
+    let keep = matches!(shown, State::Ready(_)) || !clicked && matches!(shown, State::UpToDate | State::NotForWindows(_) | State::Available(_));
     if !keep {
         set(shared, State::Checking);
     }
@@ -331,6 +344,7 @@ fn checked(shared: &Mutex<Shared>, keep: bool, result: Result<Found, String>) {
     let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
     let state = match &result {
         Ok(Found::UpToDate) => State::UpToDate,
+        Ok(Found::NotForWindows(version)) => State::NotForWindows(*version),
         Ok(Found::Available { version, .. }) => State::Available(*version),
         Err(e) => State::Failed(CHECK_FAILED.into(), e.clone()),
     };
@@ -425,6 +439,14 @@ fn fetch_by_itself(shared: &Mutex<Shared>, metered: impl Fn() -> bool) {
     }
 }
 
+/// A version that was only blocked may be installed again, an hour on.
+fn try_again(shared: &Mutex<Shared>) {
+    let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+    if std::mem::take(&mut s.blocked) {
+        s.failed = None;
+    }
+}
+
 /// The user's click.
 fn install(shared: &Mutex<Shared>) {
     if matches!(get(shared), State::Installing(_)) {
@@ -434,7 +456,7 @@ fn install(shared: &Mutex<Shared>) {
     let Some(found @ Found::Available { version, .. }) = found else {
         // A check that ran since the click found nothing to install; its own
         // answer is on the page, unless there was none.
-        if !matches!(get(shared), State::UpToDate | State::Failed(..)) {
+        if !matches!(get(shared), State::UpToDate | State::NotForWindows(_) | State::Failed(..)) {
             set(shared, State::Failed("There is no update to install".into(), "Check for updates again.".into()));
         }
         return;
@@ -451,11 +473,11 @@ fn worker(shared: &Mutex<Shared>, rx: &Receiver<Ask>) {
     let mut last: Option<Instant> = None;
     let mut seen = None;
     loop {
-        let mut clicked = true;
+        let (mut clicked, mut timed) = (true, false);
         let ask = match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
             Ok(a) => a,
             Err(RecvTimeoutError::Timeout) => {
-                clicked = false;
+                (clicked, timed) = (false, true);
                 Ask::Check
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -466,6 +488,9 @@ fn worker(shared: &Mutex<Shared>, rx: &Receiver<Ask>) {
             Ask::Opened if !ask_on_open(&get(shared), last.map(|t| t.elapsed())) => {}
             Ask::Check | Ask::Opened => {
                 let clicked = clicked && matches!(ask, Ask::Check);
+                if timed && last.is_some() {
+                    try_again(shared);
+                }
                 guarded(shared, || {
                     check(shared, clicked, &mut seen);
                     fetch_by_itself(shared, wu::metered);
@@ -574,6 +599,34 @@ mod tests {
         checked(&u.shared, true, Ok(found(newer)));
         assert_eq!(u.state().0, State::Available(newer));
         assert_eq!(u.ready(), None, "the newer one is not downloaded yet");
+    }
+
+    #[test]
+    fn a_blocked_version_says_so_and_is_tried_again_later() {
+        let v = Version(9, 9, 9);
+        let asset = |name: &str| update::Asset { name: name.into(), url: "https://x".into(), size: 1 };
+        let u = Updates::fixed(available(), None);
+        {
+            let mut s = u.lock();
+            s.found = Some(Found::Available { version: v, zip: asset("zip"), sums: asset("sums") });
+            (s.auto, s.failed, s.blocked) = (true, Some(v), true);
+        }
+        assert_eq!(u.offer(), Some((v, IN_USE.into(), true)));
+        try_again(&u.shared);
+        assert_eq!((u.failed(), u.blocked()), (None, false));
+        assert!(matches!(u.offer(), Some((_, _, false))));
+        // One that did not start is not.
+        u.lock().failed = Some(v);
+        try_again(&u.shared);
+        assert_eq!(u.failed(), Some(v));
+    }
+
+    #[test]
+    fn a_release_without_a_windows_build_is_not_up_to_date() {
+        let u = Updates::fixed(State::Checking, None);
+        checked(&u.shared, false, Ok(Found::NotForWindows(Version(9, 9, 9))));
+        assert_eq!(u.state().0, State::NotForWindows(Version(9, 9, 9)));
+        assert_eq!(u.offer(), None);
     }
 
     /// One that did not start would otherwise be tried again and again.

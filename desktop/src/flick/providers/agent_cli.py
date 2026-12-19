@@ -46,6 +46,33 @@ LIMIT = 1024 * 1024
 REFUSED = "No complete, tool-free planner answer. Check the CLI version, sign-in and model access."
 
 
+LIMITED = re.compile(r"(usage|rate|request|token|spend\w*|plan|free|daily|weekly|monthly|5-hour|session)[ _-]*limit|"
+                     r"limit (reached|exceeded)|quota|too many requests|insufficient (balance|credits?|funds)|"
+                     r"out of credits?|resource[_ ]exhausted|\b429\b", re.I)
+UNAVAILABLE = re.compile(r"model[^.]{0,80}(unavailable|not found|not supported|does not exist)|"
+                         r"(unavailable|unknown|unsupported|invalid) model|no[- ]route", re.I)
+
+
+def failure(vendor: str, raw: bytes) -> str:
+    """Why a CLI ended without an answer. Its own words are only matched, never shown."""
+    said = []
+    text = raw.decode(errors="replace")
+    for chunk in [text, *text.splitlines()]:
+        try:
+            event = json.loads(chunk)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and (event.get("type") == "error" or event.get("error") or event.get("is_error")):
+            said.append(json.dumps([event.get(k) for k in ("error", "message", "result")]))
+    words = " ".join(said)
+    name = next((c.account for c in accounts.CLIS if c.id == vendor), "This AI")
+    if LIMITED.search(words):
+        return f"{name} has reached its usage limit. Choose another AI in Settings or try again later."
+    if UNAVAILABLE.search(words):
+        return f"{name} can't use this model now. Choose another model in Settings."
+    return REFUSED
+
+
 ENV_REF = re.compile(r"\{env:([A-Za-z_][A-Za-z0-9_]{0,127})\}")
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -328,8 +355,11 @@ class CLIPlanner:
                     if len(data) > LIMIT:
                         raise ProviderError(REFUSED)
                 if await proc.wait():
-                    raise ProviderError(REFUSED)
-                return reply(self.vendor, bytes(data))
+                    raise ProviderError(failure(self.vendor, bytes(data)))
+                try:
+                    return reply(self.vendor, bytes(data))
+                except (ProviderError, ValueError, KeyError, TypeError, AttributeError):
+                    raise ProviderError(failure(self.vendor, bytes(data))) from None
             finally:
                 if job is not None:
                     job.close()  # ends the CLI and anything it started

@@ -364,6 +364,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    revision: str | int | None = None
     hpages: float = 0.0  # scroll: signed frame widths (right > 0)
 
 
@@ -688,7 +689,7 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         # visited before), so "search for amazon" searches instead of opening
         # amazon.com; with nothing completed it deletes nothing.
         return [f"press {intent.keys[0]}+l", "type " + quote(intent.text), "press del", "press return"]
-    if k in ("element", "media", "still"):
+    if k in ("element", "media", "still", "focus_open"):
         return [intent.text]
     if k == "say":
         return ["say " + quote(intent.text)]

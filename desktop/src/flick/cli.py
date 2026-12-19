@@ -1227,11 +1227,32 @@ def cmd_bench(args) -> int:
 
 
 # ---------------------------------------------------------------------- models
+def _models_picker(args, cfg, model_list) -> int:
+    """Any other provider's models, from its own source (model_list.py). An
+    error is `error: ...` on stderr and, with --json, {"error": ...}; never an empty list."""
+    try:
+        found = model_list.load(args.catalog_vendor, cfg, refresh=args.refresh)
+    except (model_list.ModelListError, ValueError) as exc:
+        print(json.dumps({"vendor": args.catalog_vendor, "error": str(exc)}) if args.json else f"error: {exc}",
+              file=sys.stdout if args.json else sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(found.to_json(), indent=1))
+        return 0
+    print(f"{found.vendor} models: {len(found.models)} ({found.source})")
+    for m in found.models:
+        img = {True: "images", False: "no images", None: ""}[m.images]
+        print(f"  {m.id:<48} {img}{'  default' if m.default else ''}")
+    return 0
+
+
 def cmd_models(args) -> int:
     """Public model list of OpenRouter or Vercel AI Gateway, no key sent."""
-    from . import catalog
+    from . import catalog, model_list
 
     cfg = _config_from_args(args)
+    if args.catalog_vendor not in catalog.CATALOG_VENDORS:
+        return _models_picker(args, cfg, model_list)
     try:
         cat = catalog.load(args.catalog_vendor, cfg, refresh=args.refresh)
     except (catalog.CatalogError, ValueError) as exc:
@@ -1256,6 +1277,12 @@ def cmd_models(args) -> int:
 
 
 # ------------------------------------------------------------------------ main
+def _model_vendors() -> list[str]:
+    from .model_list import VENDORS
+
+    return list(VENDORS)
+
+
 STT_LANGUAGE_HELP = (
     "spoken language as an ISO 639-1 code (es, fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) "
     "or auto (default): sent to speech-to-text and named in the planner prompt"
@@ -1330,9 +1357,9 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
 
-    m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
+    m = sub.add_parser("models", help="list a provider's models (OpenRouter and Vercel: public catalog, no key sent; others: the provider's own list)")
     m.add_argument("--config", help="TOML config path")
-    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
+    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=_model_vendors())
     m.add_argument("--vision", action="store_true", help="only models that take images")
     m.add_argument("--tools", action="store_true", help="only models that call tools")
     m.add_argument("--json", action="store_true", help="machine-readable output (for the app's model picker)")

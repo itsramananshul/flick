@@ -102,7 +102,7 @@ pub struct Steps {
     content_h: f32,
     view_h: f32,
     hits: Hits,
-    rects: [Rect; 4],
+    rects: [Rect; 5],
     caret_since: Instant,
     /// Animations off in Windows: the waves hold still.
     still: bool,
@@ -129,7 +129,7 @@ impl Steps {
             content_h: 0.,
             view_h: 0.,
             hits: Vec::new(),
-            rects: [Rect::default(); 4],
+            rects: [Rect::default(); 5],
             caret_since: Instant::now(),
             still: !on.as_bool(),
         }
@@ -158,7 +158,7 @@ impl Steps {
     /// Draw everything `w` x `h` DIPs at `time` seconds of the waves.
     pub fn draw(&mut self, cv: &Canvas, g: &Gfx, w: f32, h: f32, time: f32) -> windows::core::Result<()> {
         let mut hits = Vec::new();
-        let mut rects = [Rect::default(); 4];
+        let mut rects = [Rect::default(); 5];
         let blink = self.d.focus.is_some() && (self.caret_since.elapsed().as_millis() / 530) % 2 == 1;
         cv.fill_round(Rect::new(0., 0., w, h), 0., style::ONBOARD_BG);
         halftone::paint(cv, &self.noise, w, h, time);
@@ -266,7 +266,7 @@ impl Steps {
 
     /// One step's content from `y`. Returns the height it needs.
     #[allow(clippy::too_many_arguments)]
-    fn paint(&self, cv: &Canvas, g: &Gfx, card: Rect, y: f32, blink: bool, hits: &mut Hits, rects: &mut [Rect; 4]) -> windows::core::Result<f32> {
+    fn paint(&self, cv: &Canvas, g: &Gfx, card: Rect, y: f32, blink: bool, hits: &mut Hits, rects: &mut [Rect; 5]) -> windows::core::Result<f32> {
         let p = &ON_WHITE;
         let d = &self.d;
         let (x, w) = (card.x + PAD, card.w - 2. * PAD);
@@ -466,8 +466,11 @@ impl Steps {
                 } else if d.custom {
                     d.fields[setup::CUSTOM].text().to_string()
                 } else {
-                    let list = setup::models(d.s.provider);
-                    list.iter().find(|(v, _)| *v == d.s.plan_model).or(list.first()).map_or(String::new(), |(_, l)| l.to_string())
+                    let m = d.s.plan_model.trim();
+                    d.list.loaded().and_then(|l| l.iter().find(|o| o.id == m)).map_or_else(
+                        || if m.is_empty() || m == "default" { String::new() } else { m.to_string() },
+                        |o| o.name.clone(),
+                    )
                 };
                 let rows = [
                     ("Agent", agent.to_string()),
@@ -622,6 +625,7 @@ impl Steps {
         };
         self.caret_since = Instant::now();
         match wnd::edit(&mut self.d.fields[i], msg) {
+            Edit::Submit if i == setup::SEARCH => {}
             Edit::Submit => {
                 if let Some(s) = self.next() {
                     return Outcome::Saved(s);
@@ -792,6 +796,9 @@ impl Onboard {
         // SAFETY: plain queries on our own window.
         let hidden = unsafe { IsIconic(self.hwnd).as_bool() || !IsWindowVisible(self.hwnd).as_bool() };
         if self.steps.scan.poll() {
+            self.dirty = true;
+        }
+        if self.steps.d.list_tick() {
             self.dirty = true;
         }
         if hidden {

@@ -61,6 +61,7 @@ final class Updater: ObservableObject {
     /// so an unchanged release costs nothing of GitHub's limit.
     private var etag: String?
     private var lastRelease: GitHubRelease?
+    private var offeredRelease: GitHubRelease?
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var userIdle: () -> TimeInterval = {
         CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
@@ -150,6 +151,43 @@ final class Updater: ObservableObject {
         }
     }
 
+    private func complete(_ check: Updates.Check) async throws -> Bool {
+        guard case let .available(_, app, sums) = check else { return false }
+        let request = URLRequest(url: sums.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        let (data, response) = try await fetch(request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: data, encoding: .utf8) else { throw UpdateError("Couldn’t read SHA256SUMS.txt") }
+        return Updates.checksum(for: app.name, in: text) != nil
+    }
+
+    // Cache only /latest under its ETag. An older release or checksum
+    // can gain a Mac build while /latest still returns 304.
+    private func select(_ latest: GitHubRelease) async throws -> (GitHubRelease, Updates.Check) {
+        let check = try Updates.check(current: current, release: latest)
+        if case .upToDate = check { return (latest, check) }
+        if try await complete(check) { return (latest, check) }
+        var releases: [GitHubRelease] = []
+        var page = 1
+        while true {
+            let base = feed.deletingLastPathComponent().absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let url = URL(string: base + "?per_page=100&page=\(page)") else { throw UpdateError("Invalid release feed") }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            req.setValue("Flick-updater", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await fetch(req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                throw UpdateError("Couldn’t load the release list")
+            }
+            releases += try JSONDecoder().decode([GitHubRelease].self, from: data)
+            guard http.value(forHTTPHeaderField: "Link")?.contains("rel=\"next\"") == true else { break }
+            page += 1
+        }
+        for release in Updates.candidates(releases, newerThan: current) {
+            let candidate = try Updates.check(current: current, release: release)
+            if try await complete(candidate) { return (release, candidate) }
+        }
+        return (latest, .noMacBuild(ReleaseVersion(latest.tag)?.description ?? latest.tag))
+    }
+
     func check() async {
         guard !working, !restarting else { return }
         // A version that waits to be installed stays on offer while a newer
@@ -178,7 +216,8 @@ final class Updater: ObservableObject {
                 etag = http?.value(forHTTPHeaderField: "ETag")
                 lastRelease = release
             }
-            switch try Updates.check(current: current, release: release) {
+            let (selected, result) = try await select(release)
+            switch result {
             case let .upToDate(v):
                 guard waiting == nil else { return }
                 offer = nil
@@ -189,13 +228,17 @@ final class Updater: ObservableObject {
                 phase = .noMacBuild(v)
             case let .available(v, app, sums):
                 if let waiting {
-                    guard v != waiting else { return }
+                    guard let next = ReleaseVersion(v), let ready = ReleaseVersion(waiting), next > ready else {
+                        if v == waiting { offeredRelease = selected }
+                        return
+                    }
                     // Newer than the one that waits: that one is dropped.
                     log("version \(v) is out; it takes the place of \(waiting), which was waiting")
                     idleTimer?.invalidate()
                     staged = nil
                 }
                 stripFailure = nil
+                offeredRelease = selected
                 offer = (v, app, sums)
                 phase = .available(v)
                 if automatic, v != defaults.string(forKey: "updateFailed") { await install(now: false) }
@@ -221,7 +264,7 @@ final class Updater: ObservableObject {
             version = stripFailure.version
         default: return nil
         }
-        guard let release = lastRelease, defaults.string(forKey: "updateFailed") != version else { return nil }
+        guard let release = offeredRelease, defaults.string(forKey: "updateFailed") != version else { return nil }
         if let deferred, deferred.version == version,
            Calendar.current.isDate(deferred.day, inSameDayAs: wallClock()) { return nil }
         if case .failed = phase, let stripFailure { return (version, stripFailure.line, true) }

@@ -14,13 +14,13 @@ extension AppState {
             defaults.set(provider, forKey: "providerBeforeChatGPT")
             defaults.set(model, forKey: "modelBeforeChatGPT")
             provider = ChatGPTPlan.providerName
-            model = BrainLaunch.provider(named: provider).defaultModel
+            model = ModelPick.recall(provider: provider, in: defaults)
         } else {
             // Never back to the Demo model: the user already chose a real one.
             let before = defaults.string(forKey: "providerBeforeChatGPT")
             provider = ModelChoice.providerAfterChatGPTOff(previous: before)
             model = (provider == before ? defaults.string(forKey: "modelBeforeChatGPT") : nil)
-                ?? BrainLaunch.provider(named: provider).defaultModel
+                ?? ModelPick.recall(provider: provider, in: defaults)
         }
         brainSettingsChanged()
     }
@@ -42,7 +42,7 @@ extension AppState {
             setUseChatGPTPlan(true)
         } else {
             provider = name
-            model = BrainLaunch.provider(named: name).defaultModel
+            model = ModelPick.recall(provider: name, in: defaults)
             brainSettingsChanged()
         }
         if session == nil { connect() }
@@ -55,7 +55,7 @@ extension AppState {
         AppState.keyPresence.clear()
         if let name = ModelChoice.providerAfterSavingKey(current: provider, account: account) {
             provider = name
-            model = BrainLaunch.provider(named: name).defaultModel
+            model = ModelPick.recall(provider: name, in: defaults)
         }
         brainSettingsChanged()
     }

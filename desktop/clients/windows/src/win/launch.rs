@@ -35,9 +35,10 @@ pub const WINDOW_WAIT: Duration = Duration::from_secs(20);
 /// has taken the address by then, so a slow browser is not a failure.
 const LINK_WAIT: Duration = Duration::from_secs(5);
 
-pub struct WinLauncher;
+#[derive(Default)]
+pub struct WinLauncher(super::open_items::Catalog);
 
-fn title(hwnd: isize) -> String {
+pub(super) fn title(hwnd: isize) -> String {
     let mut buf = [0u16; 512];
     // SAFETY: buf is a valid out buffer; a stale handle yields 0 characters.
     let n = unsafe { GetWindowTextW(probe::hwnd(hwnd), &mut buf) };
@@ -294,6 +295,13 @@ fn shell_open(file: &str, argument: Option<&str>) -> windows::core::Result<()> {
 }
 
 impl Launcher for WinLauncher {
+    fn supports_open_items(&self) -> bool { true }
+    fn open_items(&mut self, bound: Option<TargetBinding>, local: bool) -> Option<serde_json::Value> {
+        self.0.poll(bound, local)
+    }
+    fn focus_open(&mut self, revision: Option<u64>, n: u32, bound: Option<TargetBinding>) -> Result<(), String> {
+        self.0.focus(revision, n, bound)
+    }
     fn open(&mut self, name: &str, target: Option<TargetBinding>) -> Result<Opened, String> {
         let name = launch::valid_name(name)?;
         if let Some(t) = target {

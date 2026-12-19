@@ -202,11 +202,11 @@ def test_anything_said_while_it_scrolls_replaces_the_scrolling(monkeypatch):
 
 
 def test_the_planner_may_batch_key_presses_in_a_game():
-    """2048 at 4 s a turn and 6 lines a turn was slow: a key-driven game gets
-    batches of up to 12 presses before the next look."""
+    """Only independent repeated keys are exempt from the short turn limit."""
     from flick.brain.prompt import _PROMPTS
 
     for platform, prompt in _PROMPTS.items():
+        assert "choose the batch size by confidence" in prompt, platform
         assert "up to 12 presses in one turn" in prompt, platform
         assert "(at most 6)" in prompt, platform  # everything else still stops early
 

@@ -605,29 +605,10 @@ impl Canvas<'_> {
         };
     }
 
-    /// Fade the glyphs themselves so the glass behind them stays continuous.
+    /// Text inside `area`, moved up by `offset`.
     pub fn answer_text(&self, t: &Text, area: Rect, offset: f32, color: Rgba) {
         let y = area.y + (area.h - t.h).max(0.) / 2. - offset;
-        let above = offset > 0.;
-        let below = t.h - offset > area.h + 0.5;
         self.clip(area, || {
-            if above || below {
-                let fade = (24. / area.h).min(0.45);
-                let stops = [
-                    (0., if above { color.alpha(0.) } else { color }),
-                    (fade, color),
-                    (1. - fade, color),
-                    (1., if below { color.alpha(0.) } else { color }),
-                ];
-                if let Ok(brush) = self.gradient((area.x, area.y), (area.x, area.bottom()), &stops) {
-                    // SAFETY: the layout and brush outlive this draw call.
-                    unsafe {
-                        self.dc.DrawTextLayout(Vector2 { X: area.x, Y: y }, &t.layout, &brush,
-                            D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-                    }
-                    return;
-                }
-            }
             self.text(t, area.x, y, color);
         });
     }

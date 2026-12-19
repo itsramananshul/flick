@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "ax.hit", "ax.typed_focus", "context", "menus", "set", "media", "video", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
+  "x-capabilities": ["open.items.v1", "ax.query", "ax.elements", "ax.hit", "ax.typed_focus", "context", "menus", "set", "media", "video", "live", "voice.out", "draw", "draw.visible", "routines", "talk.transcript", "talk.continuous", "talk.hint"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "background_shortcut", "off_target_app", "open_not_found", "open_failed", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "address_bar_missed", "menu_not_found", "menu_disabled", "set_no_range", "set_out_of_range", "set_failed", "no_player", "media_failed"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "ax-set", "ax-step", "click-at-value", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -73,7 +73,7 @@
         "type": {"enum": [
           "session.create", "input.text.append", "input.audio.end", "computer.command.results", "computer.input.nack",
           "task.activate", "task.dismiss", "task.finish", "confirm.reply", "client.state", "media.frame.meta",
-          "live.start", "live.stop", "ax.result", "ax.elements", "context.result", "menus.result", "video.result", "memory.set", "answer.insert", "draw.event", "routines.set",
+          "live.start", "live.stop", "ax.result", "ax.elements", "open.items", "context.result", "menus.result", "video.result", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "ink.draw", "say", "task.updated", "clock.report", "error",
           "live.state", "live.transcript", "live.activity", "ax.query", "context.query", "menus.query", "video.query"
@@ -97,6 +97,7 @@
         {"if": {"properties": {"type": {"const": "live.stop"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/Empty"}}}},
         {"if": {"properties": {"type": {"const": "ax.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXResult"}}}},
         {"if": {"properties": {"type": {"const": "ax.elements"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/AXElements"}}}},
+        {"if": {"properties": {"type": {"const": "open.items"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/OpenItems"}}}},
         {"if": {"properties": {"type": {"const": "context.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/ContextResult"}}}},
         {"if": {"properties": {"type": {"const": "menus.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/MenusResult"}}}},
         {"if": {"properties": {"type": {"const": "video.result"}}}, "then": {"properties": {"data": {"$ref": "#/$defs/VideoResult"}}}},
@@ -463,6 +464,31 @@
         "unchanged": {"type": "boolean"}
       },
       "examples": [{"table": "t1", "frame_seq": 17, "frame": [1280, 800], "elements": [{"n": 1, "role": "button", "title": "Search", "x": 700, "y": 130, "w": 68, "h": 28}]}]
+    },
+
+    "OpenItems": {
+      "x-events": ["open.items"], "x-direction": "client-to-brain",
+      "description": "The windows and tabs the user has open, when the client offers the open.items.v1 capability and the user shares them. The brain keeps the redacted projection for one session; a private item is dropped, a title is kept only for an ordinary page.",
+      "type": "object", "required": ["revision", "items"], "additionalProperties": false,
+      "properties": {
+        "revision": {"oneOf": [{"type": "integer"}, {"type": "string", "minLength": 1, "maxLength": 120}]},
+        "items": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/OpenItem"}}
+      },
+      "examples": [{"revision": "r1", "items": [{"n": 1, "kind": "window", "app": "Notes", "bundle": "com.apple.Notes", "title": "Shopping", "window": 1, "active": true, "front": true, "privacy": "ordinary"}]}]
+    },
+    "OpenItem": {
+      "type": "object", "required": ["n", "kind", "app", "window"], "additionalProperties": false,
+      "properties": {
+        "n": {"type": "integer", "minimum": 1, "maximum": 32},
+        "kind": {"enum": ["window", "tab"]},
+        "app": {"type": "string", "maxLength": 120},
+        "bundle": {"type": "string", "maxLength": 256},
+        "title": {"type": "string", "maxLength": 120},
+        "window": {"type": "integer"},
+        "active": {"type": "boolean"},
+        "front": {"type": "boolean"},
+        "privacy": {"enum": ["ordinary", "private", "unknown"]}
+      }
     },
 
     "SessionCreated": {

@@ -54,6 +54,7 @@ async def replay(
     task="Tidy up.",
     focus=None,
     focus_late=False,
+    point_hit=None,
     decider_fails=False,
     fail_after_refusal=False,
     platform="macos",
@@ -81,7 +82,10 @@ async def replay(
     ran, asked = [], []
     state = dict(held=[], frontmost_app="FixtureApp", pointer=dict(x=1, y=1))
     as_brain_host(monkeypatch, platform)
-    async with client(decider="fake", platform=platform) as (ws, s):
+    # The Mac app does not name its platform.
+    async with client(decider="fake", platform=None if platform == "macos" else platform) as (ws, s):
+        if point_hit is not None:
+            s.capabilities.add("ax.hit")
         if typed_focus:
             s.capabilities.add("ax.typed_focus")
         if elements:
@@ -94,7 +98,10 @@ async def replay(
             while True:
                 event = json.loads(await ws.recv())
                 kind, data = event["type"], event["data"]
-                if kind == "computer.commands":
+                if kind == "ax.query" and point_hit is not None:
+                    found = [point_hit] if ran and data.get("at") == [120, 90] else []
+                    await send(ws, "ax.result", query_id=data["query_id"], app=None, elements=found)
+                elif kind == "computer.commands":
                     for c in data["cmds"]:
                         if typed_focus and c["line"] == "press return":
                             assert c["typed_focus"] == elements[0]["title"]
@@ -361,3 +368,65 @@ def test_windows_named_control_instead_of_blind_return(monkeypatch, task, role, 
         monkeypatch, [el(13, role, title)], 'press #13\ndone "ok"\n', platform="windows", task=task,
     )
     assert not asked and "press #13" in ran
+
+
+@pytest.mark.parametrize("role", ["AXTextField", "AXTextArea", "AXSearchField"])
+def test_post_click_editable_focus(monkeypatch, role):
+    # Browser contenteditable surfaces also report AXTextArea on macOS.
+    ran, asked, _ = run(
+        monkeypatch, [], 'click 120 90\ntype "two words"\ndone "ok"\n',
+        focus=dict(role=role, after_cmd="c_000000000001"), focus_late=True,
+    )
+    assert not asked and 'type "two words"' in ran
+
+
+@pytest.mark.parametrize("role", ["AXButton", "AXLink", "", "AXSecureTextField"])
+@pytest.mark.parametrize("line", ['type "two words"', "press space", "press return"])
+def test_post_click_non_text_focus(monkeypatch, role, line):
+    ran, asked, _ = run(
+        monkeypatch, [], f'click 120 90\n{line}\ndone "ok"\n',
+        focus=dict(role=role, after_cmd="c_000000000001"), focus_late=True,
+    )
+    assert asked and line not in ran
+
+
+@pytest.mark.parametrize("focused,role,allowed", [
+    (True, "AXTextArea", True),  # editable web content
+    (False, "AXTextArea", False),
+    (True, "AXButton", False),
+])
+def test_click_hit_requires_positive_keyboard_focus(monkeypatch, focused, role, allowed):
+    ran, asked, _ = run(
+        monkeypatch, [], 'click 120 90\ntype "two words"\ndone "ok"\n',
+        point_hit=el(1, role, x=110, y=88, focused=focused),
+    )
+    assert ('type "two words"' in ran) == allowed
+    assert bool(asked) != allowed
+
+
+def test_the_page_itself_is_not_the_focus_a_click_ends_on(monkeypatch):
+    # Chrome still names the page 60 ms after the click on a text box.
+    ran, asked, _ = run(
+        monkeypatch, [], 'click 120 90\ntype "two words"\ndone "ok"\n',
+        focus=dict(role="AXWebArea", after_cmd="c_000000000001"), focus_late=True,
+        point_hit=el(1, "AXTextArea", x=110, y=88, focused=True),
+    )
+    assert not asked and 'type "two words"' in ran
+
+
+def test_button_focus_beats_text_under_pointer(monkeypatch):
+    ran, asked, _ = run(
+        monkeypatch, [], 'click 120 90\npress space\ndone "ok"\n',
+        focus=dict(role="AXButton", after_cmd="c_000000000001"), focus_late=True,
+        point_hit=el(1, "AXTextArea", x=110, y=88, focused=True),
+    )
+    assert asked and "press space" not in ran
+
+
+@pytest.mark.parametrize("after", ["c_000000000000", "c_000000000002", ""])
+def test_click_rejects_stale_or_future_field(monkeypatch, after):
+    ran, asked, _ = run(
+        monkeypatch, [], 'click 120 90\ntype "two words"\ndone "ok"\n',
+        focus=dict(role="AXTextField", after_cmd=after), focus_late=True,
+    )
+    assert asked and 'type "two words"' not in ran

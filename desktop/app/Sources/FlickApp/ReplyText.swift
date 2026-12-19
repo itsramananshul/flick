@@ -19,14 +19,45 @@ enum ReplyLayout {
         return min(560, screen - 24, ceil(longest) + 48)
     }
 
-    static func height(screen: CGFloat) -> CGFloat {
-        min(StripMetrics.cardMaxHeight, screen * 0.45) - 35
+    /// The most the text may take: whole lines only, so none is cut in half.
+    static func height(screen: CGFloat, line: CGFloat, spacing: CGFloat) -> CGFloat {
+        let room = min(StripMetrics.cardMaxHeight, screen * 0.6) - 35
+        return max(1, ((room + spacing) / (line + spacing)).rounded(.down)) * (line + spacing) - spacing
+    }
+
+    /// The height of one line as the system lays it out.
+    static func line(fontSize: CGFloat) -> CGFloat {
+        NSHostingView(rootView: Text(verbatim: "Ay").font(.system(size: fontSize)).fixedSize()).fittingSize.height
     }
 }
 
-private struct ReplyOffset: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+private struct ReplyPosition: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()  // the scroll view's own parts add empty ones
+        if next.height > 0 { value = next }
+    }
+}
+
+/// Always in sight beside a text that goes on: the system's own hides.
+struct ReplyScrollBar: View {
+    let content: CGRect
+    var body: some View {
+        GeometryReader { g in
+            let h = g.size.height, all = max(content.height, 1)
+            if all > h + 1 {
+                let knob = max(24, h * h / all)
+                let at = min(max(-content.minY / (all - h), 0), 1)
+                ZStack(alignment: .top) {
+                    Capsule().fill(.white.opacity(0.10))
+                    Capsule().fill(.white.opacity(0.45)).frame(height: knob).offset(y: (h - knob) * at)
+                }
+            }
+        }
+        .frame(width: 4)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 struct ReplyText: View {
@@ -38,7 +69,8 @@ struct ReplyText: View {
     @ScaledMetric(relativeTo: .body) private var size: CGFloat = 16.5
     @ViewState private var shown = ""
     private var width: CGFloat { ReplyLayout.width(text, fontSize: size, screen: screen.width) }
-    private var limit: CGFloat { ReplyLayout.height(screen: screen.height) }
+    private var spacing: CGFloat { size * 0.31 }
+    @ViewState private var position = CGRect.zero
 
     private var words: some View {
         let complete = reduceMotion || shown == text
@@ -50,7 +82,7 @@ struct ReplyText: View {
             Text(verbatim: String(text.dropFirst(visible.count))).foregroundColor(.clear)
         return line.font(.system(size: size, weight: .regular))
             .foregroundStyle(Color(red: 245/255, green: 245/255, blue: 247/255))
-            .lineSpacing(size * 0.31)
+            .lineSpacing(spacing)
             .lineLimit(nil)
             .textSelection(.enabled)
             .allowsHitTesting(complete)
@@ -63,22 +95,16 @@ struct ReplyText: View {
         let outline = RoundedRectangle(cornerRadius: 18, style: .continuous)
         ViewThatFits(in: .vertical) {
             words
-            ScrollView {
-                words.padding(.vertical, 22).background(GeometryReader { g in
-                    Color.clear.preference(key: ReplyOffset.self, value: g.frame(in: .named("reply")).minY)
+            ScrollView(showsIndicators: false) {
+                words.background(GeometryReader { g in
+                    Color.clear.preference(key: ReplyPosition.self, value: g.frame(in: .named("reply")))
                 })
             }
             .coordinateSpace(name: "reply")
-            .onPreferenceChange(ReplyOffset.self) { _ in scrolled() }
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 22)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
-                }
-            }
+            .onPreferenceChange(ReplyPosition.self) { position = $0; scrolled() }
+            .overlay(alignment: .trailing) { ReplyScrollBar(content: position).offset(x: 14) }
         }
-        .frame(maxHeight: limit)
+        .frame(maxHeight: ReplyLayout.height(screen: screen.height, line: ReplyLayout.line(fontSize: size), spacing: spacing))
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 22).padding(.top, 17).padding(.bottom, 18)
         .frame(width: width)

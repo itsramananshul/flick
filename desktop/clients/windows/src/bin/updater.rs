@@ -6,6 +6,8 @@
 //! starts `DIR\bin\flick-windows-app.exe`. When that app is still running
 //! after START_CHECK, the old folder is removed; when it exits sooner, the
 //! new folder goes to `DIR.failed`, the old one comes back and starts again.
+//! While another program holds DIR it tries for RENAME_TRIES, then starts the
+//! old version again and leaves word of it in update.json.
 //! No window, no prompt. Notes go to %LOCALAPPDATA%\Flick\update.log.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -28,7 +30,7 @@ mod updater {
     use std::process::{Child, Command};
     use std::time::{Duration, Instant};
 
-    use flick_windows::update::{self, APP_EXE, Folders};
+    use flick_windows::update::{self, APP_EXE, Folders, Handover};
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
@@ -36,6 +38,8 @@ mod updater {
     const EXIT_WAIT_MS: u32 = 60_000;
     /// A new Flick still running after this has started.
     const START_CHECK: Duration = Duration::from_secs(10);
+    /// A quarter of a second apart: half a minute.
+    const RENAME_TRIES: u32 = 120;
 
     fn log(line: &str) {
         let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Flick")) else {
@@ -78,12 +82,24 @@ mod updater {
         loop {
             match std::fs::rename(a, b) {
                 Ok(()) => return Ok(()),
-                Err(e) if tries >= 40 => return Err(e),
+                Err(e) if tries >= RENAME_TRIES => return Err(e),
                 Err(_) => {
                     tries += 1;
                     std::thread::sleep(Duration::from_millis(250));
                 }
             }
+        }
+    }
+
+    /// Tell the version that starts again why it is still the old one.
+    fn say_blocked() {
+        let Some(file) = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Flick").join("update.json")) else {
+            return;
+        };
+        let kept = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Handover>(&b).ok());
+        let Some(kept) = kept else { return };
+        if let Ok(bytes) = serde_json::to_vec(&Handover { blocked: true, ..kept }) {
+            let _ = std::fs::write(file, bytes);
         }
     }
 
@@ -114,6 +130,11 @@ mod updater {
     }
 
     pub fn run() -> i32 {
+        // Older versions start this in their own folder, often inside the
+        // root, and Windows does not rename a folder somebody stands in.
+        if let Err(e) = std::env::set_current_dir(std::env::temp_dir()) {
+            log(&format!("could not leave the app's folder: {e}"));
+        }
         let Some((pid, root)) = args() else {
             log("bad arguments");
             return 2;
@@ -129,6 +150,7 @@ mod updater {
         remove(&f.failed);
         if let Err(e) = update::swap(&f, &mut |a, b| rename(a, b)) {
             log(&e);
+            say_blocked();
             let _ = start(&f.root);
             return 1;
         }

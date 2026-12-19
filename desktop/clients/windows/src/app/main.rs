@@ -8,6 +8,8 @@
 fn main() {}
 
 #[cfg(windows)]
+mod answer;
+#[cfg(windows)]
 mod app;
 #[cfg(windows)]
 mod audio;
@@ -27,6 +29,8 @@ mod halftone;
 #[cfg(windows)]
 mod island;
 mod motion;
+#[cfg(windows)]
+mod models;
 #[cfg(windows)]
 mod onboard;
 #[cfg(windows)]

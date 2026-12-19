@@ -143,9 +143,9 @@ def test_a_failing_cli_fails_closed(stub, vendor):
     [
         ("opencode", [{"type": "tool_use", "part": {}}, {"type": "step_finish", "part": {"reason": "stop"}}]),
         ("opencode", [{"type": "text", "part": {"text": "click 1 2"}}]),  # never finished
-        ("opencode", [{"type": "error", "error": {"message": "Model unavailable"}}]),
+        ("opencode", [{"type": "error", "error": {"message": "Something broke"}}]),
         ("gemini-cli", {"response": "click 1 2", "stats": {"tools": {"totalCalls": 1}}}),
-        ("gemini-cli", {"error": {"message": "quota"}}),
+        ("gemini-cli", {"error": {"message": "Something broke"}}),
         ("qwen-code", [{"type": "assistant", "message": {"content": [{"type": "tool_use"}]}},
                        {"type": "result", "subtype": "success", "result": "x"}]),
         ("cursor-agent", [{"type": "tool_call", "subtype": "started"},
@@ -161,6 +161,25 @@ def test_tool_use_errors_and_partial_output_are_refused(stub, vendor, output):
     stub(vendor, output)
     with pytest.raises(ProviderError, match="tool-free"):
         run(f"{vendor}:")
+
+
+@pytest.mark.parametrize("code", [0, 1])
+@pytest.mark.parametrize(
+    "vendor,output,said",
+    [
+        ("opencode", [{"type": "error", "error": {"data": {"message": "Monthly usage limit reached. KEY-123"}}}],
+         "OpenCode has reached its usage limit"),
+        ("gemini-cli", {"error": {"message": "quota"}}, "reached its usage limit"),
+        ("qwen-code", [{"type": "result", "is_error": True, "error": {"message": "429"}}], "reached its usage limit"),
+        ("opencode", [{"type": "error", "error": {"type": "provider.no-route", "message": "Model unavailable: a/b"}}],
+         "OpenCode can't use this model"),
+    ],
+)
+def test_a_limit_or_a_missing_model_is_named(stub, vendor, output, said, code):
+    stub(vendor, output, code=code)
+    with pytest.raises(ProviderError, match=said) as error:
+        run(f"{vendor}:")
+    assert "KEY-123" not in str(error.value)
 
 
 def test_model_names_cannot_become_flags(stub):

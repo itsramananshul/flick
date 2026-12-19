@@ -138,3 +138,9 @@ def test_other_system_events_still_fail_closed(stub, events):
     stub(*events)
     with pytest.raises(ProviderError, match="tool-free"):
         run()
+
+
+def test_a_usage_limit_is_named(stub):
+    stub(INIT, dict(DONE, is_error=True, result="You've hit your limit. It resets at 3pm."))
+    with pytest.raises(ProviderError, match="Claude has reached its usage limit"):
+        run()

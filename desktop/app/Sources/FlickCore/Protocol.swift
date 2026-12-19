@@ -18,6 +18,7 @@ public enum EventType {
     public static let liveStop = "live.stop"
     public static let axResult = "ax.result"
     public static let axElements = "ax.elements"
+    public static let openItems = "open.items"
     public static let contextResult = "context.result"
     public static let menusResult = "menus.result"
     public static let videoResult = "video.result"
@@ -654,6 +655,7 @@ public struct FrameMeta: Codable, Equatable, Sendable {
 // MARK: - Typed payloads (brain -> client)
 
 public struct SessionCreated: Codable, Equatable, Sendable {
+    public var open_items: Bool? = nil
     public var routines: Bool? = nil
     public var session: String
     public var brain: String?
@@ -689,6 +691,7 @@ public struct LabelUpdated: Codable, Equatable, Sendable {
 }
 
 public struct WireCommand: Codable, Equatable, Sendable {
+    public var revision: JSONValue? = nil
     public struct Target: Codable, Equatable, Sendable {
         public var x: Double
         public var y: Double
@@ -886,7 +889,7 @@ public enum Flick {
     /// Info.plist); the fallback is for tests and the headless client.
     public static let version: String = {
         guard Bundle.main.bundleIdentifier == "dev.flick.desktop",
-              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.3.2" }
+              let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return "0.3.3" }
         return v
     }()
     public static let clientName = "Flick.app/0.2"

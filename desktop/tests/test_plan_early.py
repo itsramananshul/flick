@@ -339,3 +339,30 @@ def test_early_open_plans_only_the_rest_and_drops_it_on_correction(monkeypatch):
             assert s.spec is None
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_continuous_final_speech_reuses_only_an_unchanged_scene(monkeypatch, changed):
+    from test_server import frame
+
+    model = Asked()
+    setup(monkeypatch, CountingSTT(), model)
+
+    async def run():
+        async with client() as (ws, s):
+            s.capabilities.add("talk.continuous")
+            task = "tidy up this page for me"
+            s.early_ready(task)
+            await settled(model)
+            spec = s.spec
+            if changed:
+                await ws.send(frame(seq=18, color="black"))
+                await s.ring.wait_for(lambda f: f.seq == 18, 1)
+            await s.heard(task)
+            await until(ws, "task.updated", title=task)
+            await settled(model, 2 if changed else 1)
+            assert spec.used is (not changed)
+            assert len(model.asked_at) == (2 if changed else 1)
+            await s.stop()
+
+    asyncio.run(run())

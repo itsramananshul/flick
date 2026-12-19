@@ -139,6 +139,7 @@ class Hub:
         # session but never reuses an id, so an MCP client polling an id from
         # before it gets "unknown task", not a newer task (public #1039).
         self.task_ids = functools.partial(next, itertools.count(1))
+        self._conversation = None  # the owner app's last session, for its next one (Session.take_up)
         self._nonces = set()  # owner nonces already used: a proof is good once
 
     @property
@@ -186,6 +187,10 @@ class Hub:
             s.owner = proof is not None
             s.owner_proof = proof
             await s.create(first["data"])
+            if s.owner:
+                before = next((o for o in self.sessions if o.owner), None)
+                if conversation := before.conversation() if before else self._conversation:
+                    s.take_up(conversation)
             self.sessions.add(s)
             async for msg in ws:
                 try:
@@ -215,6 +220,8 @@ class Hub:
         except ConnectionClosed:
             pass
         finally:
+            if s.owner and s in self.sessions:
+                self._conversation = s.conversation()  # before close() clears it
             self.sessions.discard(s)
             await s.close()
 

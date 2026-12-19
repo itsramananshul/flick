@@ -219,27 +219,35 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     v.cursor_out = true;
     scenes.push(("island-confirm", v, Field::default(), Some(4.)));
     let short = "The train leaves at 4:15.";
-    let five = "The garden opens at nine. Take the path along the river to the old bridge, then follow the signs for the glasshouse. The cafe is just beyond the fountain. If you want a quieter place to sit, there are benches under the trees on the far side of the lawn, a short walk from the south gate. The last bus back leaves at six.";
-    let long = (1..=10).map(|i| format!("Walk {i}\n{five}")).collect::<Vec<_>>().join("\n\n");
-    for (name, text) in [("answer-1", short), ("answer-5", five), ("answer-long", long.as_str())] {
-        let mut v = View::default();
-        v.say(Who::Flick, text);
-        v.finish(Ok(()));
-        let (width, height, limit) = island::answer_size(g, &v, DESK.0, DESK.1 * 0.45);
-        v.answer_scroll = limit / 2.;
-        v.answer_hover = limit > 0.;
-        let wave = wave();
-        let field = Field::default();
-        for (scale, suffix) in [(1., "-100"), (1.5, "-150"), (2., "")] {
-            let (w,h) = (width + 96., height + 48.);
-            let (pw,ph) = ((w * scale).round() as i32,(h * scale).round() as i32);
-            let px = g.render(pw, ph, scale, |cv| {
-                wallpaper(cv, w, h);
-                island::still(cv, g, &v, &ctx(&field, &wave, None), w / 2.)
-            }).map_err(|e| e.to_string())?;
-            let path = dir.join(format!("{name}{suffix}.png"));
-            write_png(&path,pw as u32,ph as u32,&px).map_err(|e| e.to_string())?;
-            out.push(path);
+    let five = "Your first train leaves at 8:10 AM from platform 4. Change at Central for the airport shuttle, which runs every ten minutes. Your ticket covers both parts of the trip, so you don't need to buy anything else. You'll reach the terminal by 9:25";
+    let long = (1..=9).map(|i| format!("Journey {i}\n{five}")).collect::<Vec<_>>().join("\n\n");
+    for (name,text) in [("answer-1",short),("answer-5",five),("answer-long",long.as_str())] {
+        let mut v=View::default();
+        v.begin_task(None);
+        v.say(Who::Flick,text);
+        if name!="answer-5" {v.finish(Ok(()));}
+        v.answer_hover=name=="answer-long";
+        let strip=View::default();
+        let wave=wave();
+        let field=Field::default();
+        let (w,h)=(900f32,if v.answer_hover{420f32}else{240f32});
+        for busy in [false,true] {
+            for (scale,suffix) in [(1.,"-100"),(1.5,"-150"),(2.,"")] {
+                let (pw,ph)=((w*scale).round() as i32,(h*scale).round() as i32);
+                let px=g.render(pw,ph,scale,|cv|{
+                    if busy {
+                        cv.translate(0.,-112.);
+                        desk(cv,g,"47 + 38")?;
+                        cv.translate(0.,112.);
+                    } else {cv.fill_round(Rect::new(0.,0.,w,h),0.,style::PAPER);}
+                    island::still(cv,g,&strip,&ctx(&field,&wave,None),w/2.)?;
+                    super::answer::still(cv,g,&v,w,720.,island::size_for(g,&strip).1)
+                }).map_err(|e|e.to_string())?;
+                let bg=if busy{"-busy"}else{""};
+                let path=dir.join(format!("{name}{bg}{suffix}.png"));
+                write_png(&path,pw as u32,ph as u32,&px).map_err(|e|e.to_string())?;
+                out.push(path);
+            }
         }
     }
     let (w, h) = (DESK.0, 120.);
@@ -315,6 +323,7 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
     for (name, state, at) in [
         ("checking", State::Checking, None),
         ("up-to-date", State::UpToDate, Some("14:05")),
+        ("not-for-windows", State::NotForWindows(next), Some("14:05")),
         ("available", State::Available(next), Some("14:05")),
         ("downloading", State::Downloading(next), Some("14:05")),
         ("ready", State::Ready(next), Some("14:05")),
@@ -329,12 +338,21 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
     s.plan_model = "opus".into();
     s.full_access = true;
     let mut page = Page::new(&s);
+    page.d.list = made_up_models(Provider::Claude);
     page.scan.wait(Duration::from_secs(15));
     page.page = 3;
     out.push(save(g, dir, "settings-safety-full-access", w, h, |cv| page.draw(cv, g, w, h))?);
     page.page = AGENT;
     out.push(save(g, dir, "settings-agent-claude", w, h, |cv| page.draw(cv, g, w, h))?);
     Ok(())
+}
+
+/// A list of made-up models for a still: the brain is never asked.
+fn made_up_models(p: Provider) -> super::models::List {
+    use super::models::{List, State, parse};
+    let text = r#"{"models":[{"id":"sonnet","name":"Sonnet (latest)"},{"id":"opus","name":"Opus (latest)"},
+        {"id":"haiku","name":"Haiku (latest)","images":true}]}"#;
+    List::with(State::Loaded(parse(text).unwrap_or_default()), p)
 }
 
 fn setup_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -360,6 +378,7 @@ fn setup_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>) ->
     steps.go(2);
     steps.d.s.provider = Provider::Claude;
     steps.d.s.plan_model = "sonnet".into();
+    steps.d.list = made_up_models(Provider::Claude);
     out.push(save(g, dir, "setup-3-agent-claude", w, h, |cv| steps.draw(cv, g, w, h, 23.))?);
     Ok(())
 }

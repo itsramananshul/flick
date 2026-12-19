@@ -97,7 +97,8 @@ fn write(lnk: &Path, exe: &Path, icon: &Path) -> Result<(), String> {
     // SAFETY: sets fields of our own link object, then saves it to `lnk`.
     unsafe {
         l.SetPath(&HSTRING::from(exe)).map_err(|e| e.to_string())?;
-        if let Some(dir) = exe.parent() {
+        // Outside the `app` folder, which an update renames.
+        if let Some(dir) = exe.ancestors().nth(3) {
             l.SetWorkingDirectory(&HSTRING::from(dir)).map_err(|e| e.to_string())?;
         }
         l.SetDescription(&HSTRING::from(DESCRIPTION))

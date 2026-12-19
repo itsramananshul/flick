@@ -411,12 +411,43 @@ def test_instant_runs_through_gate_and_mode(monkeypatch):
             await asyncio.wait_for(s.job, 1)
 
             # The gate's rules apply: dangerous text is denied, nothing is sent.
+            s.state, s.state_t = {"ax_focus": {"role": "AXTextField", "after_cmd": c["cmd_id"]}}, time.monotonic() + 9
             await send(ws, "input.text.append", text='type "sudo rm -rf ~"')
             assert (await until(ws, "computer.safety.finished"))["outcome"] == "block"
             err = await until(ws, "error", code="instant")
             assert "did not run" in err["message"]
             await asyncio.wait_for(s.job, 1)
             assert not any(v == "type" for _, v, _ in s.acted)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("focus,confirmations,typed", [
+    ({"role": "AXTextField", "title": "Name"}, True, True),
+    ({"role": "AXWebArea"}, True, False),
+    ({"role": ""}, True, False),
+    (None, True, False),  # no report at all
+    (None, False, False),
+    ({"role": "AXWebArea"}, False, False),  # Full access: the app says it is not in a field
+])
+@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
+def test_type_without_a_text_field_goes_to_the_model(monkeypatch, focus, confirmations, typed, platform):
+    NoNetwork(monkeypatch)
+    as_brain_host(monkeypatch, platform)
+
+    async def run():
+        async with client("drive", confirmations=confirmations) as (ws, s):
+            s.platform = None if platform == "macos" else platform  # the Mac app does not name its own
+            handed = []
+            monkeypatch.setattr(s, "_to_model_after", lambda job, text, user, **kw: handed.append((text, user)))
+            s.state, s.state_t = {"ax_focus": focus} if focus else {}, s.clock.now() + 9
+            await send(ws, "input.text.append", text="type 1 2 3 4")
+            if typed:
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == 'type "1 2 3 4"'
+                await ack(ws, c)
+            await until(ws, "task.updated", state="done")
+            assert handed == ([] if typed else [("type 1 2 3 4", True)])
 
     asyncio.run(run())
 

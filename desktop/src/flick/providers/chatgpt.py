@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
 
 from .. import __version__
+from ..wording import MAX_ANSWER
 from .base import Delta, Frame, Message, ProviderBusy, ProviderError, StreamTiming, ToolSpec
 
 # The planner when the user left the model on "default": the fastest of the
@@ -894,10 +895,19 @@ def split_lines(raw: Any) -> list[str]:
     for item in items[:MAX_LINES_PER_CALL]:
         if not isinstance(item, str):
             continue
-        for line in item.replace("\r", "\n").split("\n"):
+        # JSON may have decoded the line breaks inside one quoted answer.
+        # Escape them before splitting command lines. Only a whole, delimited
+        # display string gets this treatment, never an action.
+        item = item.strip().replace("\r\n", "\n").replace("\r", "\n")
+        if "\n" in item and re.fullmatch(r'(?:say|done|answer)\s+"(?:[^"\\]|\\.)*"', item, re.S):
+            item = item.replace("\n", r"\n")
+        for line in item.split("\n"):
             line = line.strip()
             if line:
-                out.append(line[:MAX_LINE_CHARS])
+                # The parser bounds the decoded text. Escaped characters can
+                # take two bytes on the wire, plus the verb and quotes.
+                limit = 2 * MAX_ANSWER + 16 if line.startswith(('say "', 'done "', 'answer "')) else MAX_LINE_CHARS
+                out.append(line[:limit])
     return out[:MAX_LINES_PER_CALL]
 
 

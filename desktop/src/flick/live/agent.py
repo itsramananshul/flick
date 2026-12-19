@@ -29,6 +29,7 @@ from .. import draw
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
+from ..wording import display_answer
 from .base import LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
 
@@ -44,7 +45,7 @@ Tools:
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
-- say(text): show a short message on screen (for things the user must read).
+- say(text): show the full written answer on screen. Read it aloud only if asked.
 - draw(lines): draw on the user's screen to show where, never acting, one line per item:
     circle @"target" 30    step 1 @"target" "Type here"    label @"target" "This one"    arrow 40 40 @"target"
     answer "a written answer with details"    clear
@@ -452,7 +453,7 @@ class LiveAgent:
             await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
             self.agent_text += ev.text
-            await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
+            await s.emit("live.transcript", role="agent", text=display_answer(self.agent_text), final=False)
         elif ev.kind == "audio_out":
             if self.speak:
                 await s.emit_media(3, ev.audio)
@@ -470,7 +471,7 @@ class LiveAgent:
         elif ev.kind == "turn_complete":
             if self.agent_text.strip():
                 self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
-                await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
+                await s.emit("live.transcript", role="agent", text=display_answer(self.agent_text), final=True)
             self.agent_text = ""
         elif ev.kind == "usage" and ev.usage:
             self.metrics.usage.add(ev.usage)
@@ -678,7 +679,7 @@ class LiveAgent:
         return {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
 
     async def tool_say(self, text: str = "") -> dict:
-        await self.s.emit("say", text=text[:300])
+        await self.s.emit("say", text=display_answer(text))
         return {"ok": True}
 
     async def tool_task(self, op: str = "status", text: str = "") -> dict:

@@ -147,6 +147,7 @@ struct App {
     g: Gfx,
     _queue: DispatcherQueueController,
     island: Island,
+    answer_block: super::answer::Block,
     pointer: Pointer,
     capsule: Capsule,
     tray: Tray,
@@ -270,8 +271,10 @@ fn run(args: Args) -> Result<(), String> {
     let real = args.demo.is_none() && args.task.is_none();
     let handover = if real { updates::handover() } else { None };
     let failed = handover.as_ref().and_then(|h| h.failed(updates::running()));
+    let blocked = handover.as_ref().is_some_and(|h| h.blocked);
     if let Some(v) = failed {
-        log(&format!("the update to {v} did not start; this is {} again", updates::running()));
+        let why = if blocked { "could not replace Flick's files" } else { "did not start" };
+        log(&format!("the update to {v} {why}; this is {} again", updates::running()));
     }
     if let Some(rgb) = args.backdrop {
         let m = wnd::primary();
@@ -284,12 +287,14 @@ fn run(args: Args) -> Result<(), String> {
         log("Windows will not say when the PC is locked");
     }
     let pointer = Pointer::new(&g, args.capturable)?;
+    let answer_block = super::answer::Block::new(&g, args.capturable)?;
     let capsule = Capsule::new(&g, args.capturable)?;
     let tray = Tray::new()?;
     let mut app = App {
         g,
         _queue: queue,
         island,
+        answer_block,
         pointer,
         capsule,
         tray,
@@ -298,7 +303,7 @@ fn run(args: Args) -> Result<(), String> {
         model_used: None,
         brain_stt: false,
         updates: if real {
-            Updates::start(settings.auto_update, failed)
+            Updates::start(settings.auto_update, failed, blocked)
         } else {
             Updates::fixed(State::NotChecked, None)
         },
@@ -686,7 +691,11 @@ impl App {
     fn forget_handover(&mut self) {
         self.proven_at = None;
         match self.updates.failed() {
-            Some(v) => updates::keep_handover(Some(&Handover { to: v.to_string(), ..Handover::default() })),
+            Some(v) => updates::keep_handover(Some(&Handover {
+                to: v.to_string(),
+                blocked: self.updates.blocked(),
+                ..Handover::default()
+            })),
             None => updates::keep_handover(None),
         }
     }
@@ -751,6 +760,7 @@ impl App {
             guide: self.mode == Mode::Guide,
             front: self.front.clone(),
             settings: self.prefs.as_ref().map(|p| p.page.page),
+            blocked: false,
         }));
         self.restarting = self.updates.restart(v);
         if self.restarting {
@@ -1158,11 +1168,6 @@ impl App {
                     self.island.click_field(&self.g, x);
                 }
             }
-            Hit::CopyAnswer => {
-                if let Some(text) = self.view.reading() {
-                    wnd::copy(self.island.hwnd, text);
-                }
-            }
             Hit::UpdateNow | Hit::Later => {
                 self.give_back();
                 if self.view.release.is_some() && self.busy().is_none() {
@@ -1332,22 +1337,15 @@ impl App {
             }
             return true;
         }
+        if self.answer_block.handle(msg, &mut self.view) { return true; }
         if let Some(answer) = self.capsule.hit(msg) {
             self.answer(answer == Answer::DoIt);
             return true;
         }
         if msg.hwnd == self.island.hwnd {
             match msg.message {
-                WM_MOUSEWHEEL if self.view.reading().is_some() => {
-                    let delta = (msg.wParam.0 >> 16) as i16 as f32 / 120.;
-                    self.view.answer_scroll = (self.view.answer_scroll - delta * 48.).clamp(0., self.island.scroll_limit);
-                    return true;
-                }
                 WM_LBUTTONDOWN => {
                     if let Some((hit, x)) = self.island.hit(msg) {
-                        if hit == Hit::Island && self.view.reading().is_some() {
-                            return true;
-                        }
                         if hit == Hit::Island && self.view.release.as_ref().is_some_and(|r| r.2) {
                             self.release_notice.reopen();
                         } else {
@@ -1423,7 +1421,7 @@ impl App {
         }
         self.island.poll_through();
         let reading = self.view.reading().is_some();
-        let hover = reading && self.island.hovered();
+        let hover = reading && self.answer_block.hover();
         self.view.answer_hover = hover;
         if reading {
             // Read only dismissal keys. Never consume the other app's click or Esc.
@@ -1475,7 +1473,15 @@ impl App {
         self.pointer.speed = self.settings.cursor_speed.factor();
         let mut moving = self.pointer.frame(&self.g);
         self.view.cursor_out = self.pointer.busy();
-        moving |= self.island.frame(&self.g, &self.view, dt, level);
+        let mut strip;
+        let state = if self.view.reading().is_some() {
+            strip = self.view.clone();
+            strip.heard = None;
+            if strip.phase == Phase::Done { strip.rest(); }
+            &strip
+        } else { &self.view };
+        moving |= self.island.frame(&self.g, state, dt, level);
+        moving |= self.answer_block.frame(&self.g, &self.view, self.island.bottom(), dt);
         moving |= self.capsule.frame(&self.g);
         if let Some(p) = &mut self.prefs {
             moving |= p.frame(&self.g);

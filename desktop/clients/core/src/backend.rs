@@ -209,6 +209,12 @@ pub const NO_LAUNCHER: &str = "bad_command: this client cannot open apps or fold
 /// Names only: never a path, a folder or arguments; a web address goes to
 /// [`Launcher::open_link`].
 pub trait Launcher {
+    fn supports_open_items(&self) -> bool { false }
+    /// A completed background snapshot. No native identifiers cross the wire.
+    fn open_items(&mut self, _bound: Option<TargetBinding>, _local: bool) -> Option<serde_json::Value> { None }
+    fn focus_open(&mut self, _revision: Option<u64>, _n: u32, _bound: Option<TargetBinding>) -> Result<(), String> {
+        Err("stale_target".into())
+    }
     fn supports_media(&self) -> bool {
         false
     }

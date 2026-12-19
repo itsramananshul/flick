@@ -37,6 +37,7 @@ public struct SessionConfig {
     public var flyToTargets = true
     /// With the whole screen shared: send the screen's element table (the
     /// app in front, its menu bar, the Dock) with every changed frame.
+    public var shareOpenItems = false
     public var screenElements = true
     /// Stop a running command when the user touches the mouse or keyboard.
     /// nil = by mode: on for drive and dry-run (Esc twice still stops
@@ -295,6 +296,7 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Flick.capabilities
+        if config.shareOpenItems && config.captureEnabled { c.append("open.items.v1") }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -367,6 +369,9 @@ public final class ClientSession {
         // back as they were: here, not on a capture restart inside the session.
         if capturer != nil { SecureFieldMask.restoreManualAccessibility() }
         tap?.stop()
+        openTimer?.invalidate()
+        openTimer = nil
+        openRefs = []
         stateTimer?.invalidate()
         SoundWatch.shared.rest()  // nobody reads it now: nothing is measured
         blankTimer?.invalidate()
@@ -423,6 +428,10 @@ public final class ClientSession {
             startCapture()
         } else if config.blankFrames {
             startBlankFrames()
+        }
+        if config.shareOpenItems, config.captureEnabled, c.open_items == true {
+            openTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refreshOpen() }
+            refreshOpen()
         }
         stateTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.publishState() }
         return true
@@ -946,7 +955,7 @@ public final class ClientSession {
         publishState(force: true)
     }
 
-    func publishState(force: Bool = false) {
+    func publishState(force: Bool = false, readFocusNow: Bool = true) {
         guard mayTalk else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
@@ -961,13 +970,14 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
-        if AXPermission.trusted, !readingFocus {
+        if readFocusNow, AXPermission.trusted, !readingFocus {
             readingFocus = true
             let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
             let after = lastRanCmd
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let f = AXSearch.focus(of: app)
                 DispatchQueue.main.async {
+                    guard self?.lastRanCmd == after else { self?.readingFocus = false; return }
                     self?.lastFocus = f
                     self?.lastFocusAfter = after
                     self?.readingFocus = false
@@ -1338,6 +1348,76 @@ public final class ClientSession {
         }
     }
 
+    private var openTimer: Timer?
+    private var openRefs: [OpenTargetRef] = []
+    private var openRevision = ""
+    private var scanningOpen = false
+    private var openRefreshPending = false
+
+    private func publishOpen(_ list: [OpenTargetRef], force: Bool) {
+        if !force, !openRevision.isEmpty, openRefs.count == list.count,
+           zip(openRefs, list).allSatisfy({ $0.same(as: $1) }) { return }
+        openRefs = list
+        openRevision = UUID().uuidString
+        send(EventType.openItems, OpenList(revision: openRevision, items: list.map(\.item)))
+    }
+
+    private func refreshOpen(force: Bool = false) {
+        guard openTimer != nil else { return }
+        if scanningOpen {
+            if force { openRefreshPending = true }
+            return
+        }
+        let only = config.captureMode == .app ? capturer?.bound?.pid : nil
+        let local = expectedBrainProof != nil && brainVerified
+        let deadline = Date().addingTimeInterval(0.6)
+        scanningOpen = true
+        let noScope = config.captureMode == .app && only == nil
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.openTimer != nil else { return }
+            self.publishOpen([], force: force)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: timeout)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let refs = noScope ? [] : OpenWindows.scan(only: only, local: local, until: deadline)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                timeout.cancel()
+                self.scanningOpen = false
+                guard self.openTimer != nil else { return }
+                if self.openRefreshPending {
+                    self.openRefreshPending = false
+                    self.refreshOpen(force: true)
+                    return
+                }
+                guard !self.busy else { return }
+                let current = self.config.captureMode == .app ? self.capturer?.bound?.pid : nil
+                let safe = current == only && Date() < deadline.addingTimeInterval(0.15) ? refs : []
+                self.publishOpen(safe, force: force)
+            }
+        }
+    }
+
+    private func runOpen(_ cmd: WireCommand, ticket: UUID) {
+        guard openTimer != nil, cmd.mode == InputMode.drive.rawValue,
+              OpenWindows.current(cmd.revision, openRevision),
+              let ref = openRefs.first(where: { cmd.line == "focus_open \($0.item.n)" }),
+              config.captureMode == .screen || capturer?.bound?.pid == ref.app.processIdentifier else {
+            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+            refreshOpen(force: true)
+            return
+        }
+        work.async { [weak self] in
+            guard let self else { return }
+            let ok = OpenWindows.focus(ref) { self.generation == ticket }
+            DispatchQueue.main.async {
+                guard self.generation == ticket else { return }
+                self.finish(cmd, ExecOutcome(ok: ok, error: ok ? nil : "stale_target", via: "ax"))
+                self.refreshOpen(force: true)
+            }
+        }
+    }
+
     // MARK: - Commands
 
     /// Run queued commands one at a time; acknowledge each.
@@ -1360,6 +1440,10 @@ public final class ClientSession {
             return
         }
         let ticket = generation
+        if cmd.line.hasPrefix("focus_open ") {
+            runOpen(cmd, ticket: ticket)
+            return
+        }
         let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
         guard let p = parsed, let command = p.command else {
@@ -1435,6 +1519,30 @@ public final class ClientSession {
                     self.spots.record(seq: seq, point: pt, at: out.postedAt ?? self.clock.now())
                 }
                 self.finish(cmd, out)
+                if out.ok, case .click = command {
+                    self.reportClickFocus(cmd.cmd_id, ticket: ticket)
+                }
+            }
+        }
+    }
+
+    /// A streamed type may already be waiting for this click. Allow the
+    /// app to process mouse-up, then send the completed read immediately.
+    private func reportClickFocus(_ id: String, ticket: UUID) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, self.generation == ticket, self.lastRanCmd == id,
+                  self.mayTalk, AXPermission.trusted,
+                  let app = AXSearch.app(target: self.config.targetApp, bound: self.capturer?.bound)
+            else { return }
+            self.hitWork.async { [weak self] in
+                let focus = AXSearch.focus(of: app)
+                DispatchQueue.main.async {
+                    guard let self, self.generation == ticket, self.lastRanCmd == id,
+                          Apps.frontmost?.processIdentifier == app.processIdentifier else { return }
+                    self.lastFocus = focus
+                    self.lastFocusAfter = id
+                    self.publishState(force: true, readFocusNow: false)
+                }
             }
         }
     }

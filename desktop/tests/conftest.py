@@ -146,7 +146,7 @@ def _tests_do_not_depend_on_the_host(request: pytest.FixtureRequest, monkeypatch
     def checked(self, *args, platform=None, **kw):
         self._test_platformless = platform is None
         if platform is None:
-            if gate_test:
+            if gate_test and not brain_host.pinned():
                 problems.append("a SafetyGate without a platform: pass platform=, or platform in session.create")
         elif brain_host.HOST is None:
             problems.append(

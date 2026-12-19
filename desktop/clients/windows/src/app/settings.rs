@@ -97,6 +97,9 @@ pub struct Settings {
     pub provider: Provider,
     /// The model for the ChatGPT or Claude plan ("" or "default": the CLI's own).
     pub plan_model: String,
+    /// The model last chosen for each plan or agent (brain vendor -> model),
+    /// so switching back restores it.
+    pub kept_models: std::collections::BTreeMap<String, String>,
     /// ChatGPT plan: ask for the plan's faster tier when the model has one.
     pub fast_replies: bool,
     pub endpoint: String,
@@ -142,6 +145,7 @@ impl Default for Settings {
         Self {
             provider: Provider::default(),
             plan_model: String::new(),
+            kept_models: Default::default(),
             fast_replies: true,
             endpoint: String::new(),
             model: String::new(),

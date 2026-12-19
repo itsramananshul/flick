@@ -58,6 +58,7 @@ from typing import Any, Union
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
 from .open_links import SCHEME, link_error
+from .wording import display_answer
 
 # Every drawing verb (draw.py); the `ink ` prefix takes any of them.
 INK_VERBS = draw.DRAW_VERBS
@@ -79,6 +80,7 @@ VERBS = {
     "note",
     "point",
     "focus",
+    "focus_open",
     "open",
     "quit",
     "menu",
@@ -111,7 +113,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus", "el_set"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu", "media"} | ELEMENT_VERBS
+MUTATING = {"focus_open", "click", "double", "drag", "type", "press", "hold", "scroll", "open", "quit", "copy", "menu", "media"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -563,6 +565,10 @@ def parse_line(
             return x >= 0 and y >= 0
         return 0 <= x < width and 0 <= y < height
 
+    if verb == "focus_open":
+        if not re.fullmatch(r"[1-9]|[12][0-9]|3[0-2]", rest):
+            return bad("focus_open needs an open item number")
+        return Command(verb, {"n": int(rest)}, raw, index)
     verb_word = m.group(1)
     if verb == "ink":
         sub = re.match(r"([A-Za-z_]+)\b(.*)$", rest)
@@ -626,6 +632,11 @@ def parse_line(
         if _unterminated_quote(rest):
             return bad("unterminated quoted string")
         text = _unquote(rest)
+        if verb in ("say", "done"):
+            bounded = display_answer(text)
+            if bounded != text:
+                text = bounded
+                raw = f"{verb} {quote(text)}"
         if verb in {"type"} and not text:
             return bad("type needs text")
         if verb == "type" and len(text) > MAX_TYPE_CHARS:
@@ -870,6 +881,8 @@ class LineParser:
     elements: Any = None  # the element table shown to the model this turn
     rewrite: Any = None  # the brain's own spelling fix for a line, before it is read (keys.plain_press)
 
+    _cut_quote: bool = field(default=False, init=False)
+
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
             raise ValueError(f"unknown coordinate space {self.space!r}; use one of {COORDINATE_SPACES}")
@@ -891,6 +904,8 @@ class LineParser:
         return self._line(line) if line.strip() else []
 
     def _line(self, line: str) -> list[Parsed]:
+        if self._cut_quote:
+            return []
         stripped = line.strip()
         if stripped.startswith("```"):
             self.in_fence = not self.in_fence
@@ -912,6 +927,10 @@ class LineParser:
             if stripped:
                 self.prose.append(stripped)
             return []
+        # A raw newline inside a quoted command destroys framing. Everything
+        # following it in this response could be text, even a valid command.
+        if isinstance(p, Rejected) and "unterminated" in p.reason:
+            self._cut_quote = True
         self.count += 1
         return [p]
 

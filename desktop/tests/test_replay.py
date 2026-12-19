@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, TextIOWrapper
 
@@ -14,6 +15,8 @@ from test_routines import app
 def test_replay_instant_commands_without_their_arguments(tmp_path, monkeypatch, capsys):
     async def run():
         async with app(tmp_path, monkeypatch) as client:
+            client.session.state["ax_focus"] = {"role": "AXTextField"}
+            client.session.state_t = time.monotonic() + 9
             await client.ask("type private words")
             client.reply = {"ok": False, "error": "private failure"}
             await client.ask("scroll down")

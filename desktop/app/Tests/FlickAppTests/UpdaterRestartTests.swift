@@ -249,6 +249,10 @@ private final class Feed {
         let u = ready.updater
         u.fetch = { [weak self] req in
             guard let self else { throw UpdateError("gone") }
+            if req.url?.lastPathComponent == "sums" {
+                let line = String(repeating: "a", count: 64) + "  Flick-mac-\(self.tag.dropFirst()).zip"
+                return (Data(line.utf8), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
             let sent = req.value(forHTTPHeaderField: "If-None-Match")
             self.requests.append(sent)
             let url = req.url!
@@ -549,4 +553,51 @@ private final class Feed {
     state.tasks = [record("active", run: "new")]
     #expect(session.prepareKeyboard())
     #expect(calls == 3)
+}
+
+@MainActor @Test func fallbackRechecksAssetsEvenWhenLatestIsUnchanged() async throws {
+    let ready = try Ready()
+    let u = ready.updater
+    u.preview(.idle)
+    u.staged = nil
+    u.automatic = false
+    var stage = 0
+    func release(_ v: String, zip: Bool = true, draft: Bool = false, pre: Bool = false) -> String {
+        let asset = zip ? """
+        {"name":"Flick-mac-\(v).zip","size":20,"browser_download_url":"https://example.invalid/app"},
+        """ : ""
+        return """
+        {"tag_name":"v\(v)","body":"News for \(v)","draft":\(draft),"prerelease":\(pre),"assets":[\(asset)
+        {"name":"SHA256SUMS.txt","size":100,"browser_download_url":"https://example.invalid/sums/\(v)"}]}
+        """
+    }
+    u.fetch = { request in
+        let url = request.url!
+        func answer(_ text: String, _ code: Int = 200) -> (Data, URLResponse) {
+            (Data(text.utf8), HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: ["ETag": "same"])!)
+        }
+        if url == u.feed {
+            return request.value(forHTTPHeaderField: "If-None-Match") == nil ? answer(release("9.1.4", zip: false)) : answer("", 304)
+        }
+        if url.query != nil {
+            if stage == 3 { return answer("", 503) }
+            return answer("[" + [release("9.1.1"), release("9.1.4", zip: stage >= 2),
+                                release("9.1.3", draft: true), release("9.1.5", pre: true), release("9.1.2")].joined(separator: ",") + "]")
+        }
+        let v = url.lastPathComponent
+        if stage == 0 || v == "9.1.2" { return answer("other platform") }
+        return answer(String(repeating: "b", count: 64) + "  Flick-mac-\(v).zip")
+    }
+    await u.check()
+    #expect(u.phase == .noMacBuild("9.1.4"))
+    stage = 1
+    await u.check()
+    #expect(u.phase == .available("9.1.1"))
+    #expect(u.notice?.highlight == "News for 9.1.1")
+    stage = 2
+    await u.check()
+    #expect(u.phase == .available("9.1.4"))
+    stage = 3
+    await u.check()
+    guard case .failed = u.phase else { Issue.record("failed release listing was hidden"); return }
 }

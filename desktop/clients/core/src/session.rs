@@ -47,6 +47,8 @@ pub struct ClientConfig {
     /// Private mode: the system knows the target app as a web browser.
     /// None: this client cannot tell.
     pub target_browser: Option<bool>,
+    /// Only set by the app that spawned and authenticated its bundled brain.
+    pub bundled_child: bool,
 }
 
 impl ClientConfig {
@@ -62,6 +64,7 @@ impl ClientConfig {
             screen_elements: true,
             talk: false,
             target_browser: None,
+            bundled_child: false,
         }
     }
 }
@@ -154,6 +157,7 @@ pub struct Client<T: Transport> {
     started: Instant,
     ids: u64,
     pub session: Option<String>,
+    open_items: bool,
     seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     resized_at: u32,
@@ -230,6 +234,7 @@ impl<T: Transport> Client<T> {
             started: Instant::now(),
             ids: 0,
             session: None,
+            open_items: false,
             seq: 0,
             frames: VecDeque::new(),
             resized_at: 0,
@@ -303,7 +308,12 @@ impl<T: Transport> Client<T> {
             CaptureScope::Private { name, .. } => Some(name.clone()),
             CaptureScope::FullScreen { .. } => None,
         };
+        let offer_items = self.cfg.mode == Mode::Drive && self.b.launcher.supports_open_items();
+        self.open_items = false;
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
+        if offer_items {
+            capabilities.push("open.items.v1".into());
+        }
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
@@ -365,6 +375,8 @@ impl<T: Transport> Client<T> {
                         return Err("another program answered as the brain".into());
                     }
                 }
+                self.open_items = offer_items && c.open_items;
+                self.poll_open_items()?;
                 return Ok(c);
             }
         }
@@ -592,9 +604,20 @@ impl<T: Transport> Client<T> {
         self.send(ev::AX_ELEMENTS, &data)
     }
 
+    fn poll_open_items(&mut self) -> Result<(), String> {
+        if self.open_items && !self.stopped {
+            let local = self.cfg.bundled_child && self.cfg.owner.is_some();
+            if let Some(items) = self.b.launcher.open_items(self.binding(), local) {
+                self.send("open.items", &items)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Receive and handle at most one message, and carry on after a `wait`
     /// that is over. Returns early when a `wait` ends before `timeout`.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
+        self.poll_open_items()?;
         let left = |t: Instant| t.saturating_duration_since(Instant::now());
         let timeout = self.wake.map_or(timeout, |t| timeout.min(left(t)));
         let text = match self.t.recv(timeout)? {
@@ -828,6 +851,21 @@ impl<T: Transport> Client<T> {
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {
         if self.stopped {
             return Err("bad_command: stopped by the user".into());
+        }
+        if let Some(number) = c.line.strip_prefix("focus_open ") {
+            if !self.open_items || self.cfg.mode != Mode::Drive {
+                return Err("bad_command".into());
+            }
+            let bound = self.binding();
+            safety::check_mode(self.cfg.mode, c.mode, bound.is_some())?;
+            let n = number.parse::<u32>().unwrap_or(0);
+            // Windows emits integer revisions. A string, even "7" for 7, is stale.
+            let revision = c.revision.as_ref().and_then(Value::as_u64);
+            let result = self.b.launcher.focus_open(revision, n, bound);
+            self.poll_open_items()?;
+            result?;
+            self.invalidate_screen_table();
+            return Ok(json!({"via":"focus_open"}));
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
         if !line.posts_input() {

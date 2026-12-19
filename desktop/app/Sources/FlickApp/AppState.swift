@@ -169,9 +169,17 @@ final class AppState: ObservableObject {
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
-    @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    @Published var model: String {
+        didSet {
+            defaults.set(model, forKey: "model")
+            ModelPick.remember(model, provider: provider, in: defaults)  // switching back restores it
+        }
+    }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Flick never asks. Sent to the brain in session.create.
+    @Published var shareOpenItems: Bool {
+        didSet { defaults.set(shareOpenItems, forKey: "shareOpenItems"); captureChanged(oldValue != shareOpenItems) }
+    }
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     /// The two modes (docs/design.md): Auto asks Cancel / Do it before
     /// deleting, buying or paying, sending or posting, signing out, closing a
@@ -478,6 +486,7 @@ final class AppState: ObservableObject {
         model = d.string(forKey: "model") ?? "gpt-6-luna"
         fastModel = FastModel(on: d.bool(forKey: "fastModelOn"), address: d.string(forKey: "fastModelAddress") ?? "",
                               model: d.string(forKey: "fastModelName") ?? "")
+        shareOpenItems = d.bool(forKey: "shareOpenItems")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
@@ -872,7 +881,7 @@ final class AppState: ObservableObject {
             useDemoModel()
         } else {
             provider = name
-            model = BrainLaunch.provider(named: name).defaultModel
+            model = ModelPick.recall(provider: name, in: defaults)
         }
         applyBrainSettings()
     }
@@ -910,6 +919,7 @@ final class AppState: ObservableObject {
         cfg.mode = effectiveMode
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
+        cfg.shareOpenItems = shareOpenItems
         cfg.confirmations = confirmRisky
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted

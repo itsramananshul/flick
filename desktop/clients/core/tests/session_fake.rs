@@ -1810,3 +1810,40 @@ fn menu_query_keeps_its_id_and_new_commands_respect_dry_run() {
     assert!(results.iter().all(|r| r["observed"]["via"] == "dry-run"));
     assert!(h.posted.borrow().is_empty());
 }
+
+#[test]
+fn open_items_require_both_peers_and_pass_the_command_revision() {
+    struct Windows(bool);
+    impl flick_client_core::backend::Launcher for Windows {
+        fn supports_open_items(&self) -> bool { true }
+        fn open_items(&mut self, bound: Option<TargetBinding>, local: bool) -> Option<Value> {
+            assert!(!local);
+            assert_eq!(bound, Some(APP));
+            std::mem::take(&mut self.0).then(||json!({"revision":7,"items":[]}))
+        }
+        fn focus_open(&mut self, revision:Option<u64>, n:u32, bound:Option<TargetBinding>) -> Result<(),String> {
+            assert_eq!(bound,Some(APP));
+            if revision==Some(7) && n==1 {Ok(())} else {Err("stale_target".into())}
+        }
+    }
+    for enabled in [false,true] {
+        let (t,b)=mem_pair();
+        let (mut backends,_)=fakes::backends(Some(APP));
+        backends.launcher=Box::new(Windows(true));
+        let mut cfg=ClientConfig::new("flick-windows/0.3");
+        cfg.mode=Mode::Drive;
+        cfg.scope=CaptureScope::Private{display:1,binding:APP,name:"Fixture".into()};
+        let mut brain=Brain(b);
+        brain.say("session.created",json!({"session":"s_1","brain":"fixture","open_items":enabled}));
+        let mut c=Client::new(cfg,t,backends);
+        c.start(T).unwrap();
+        let req=brain.expect("session.create");
+        assert!(req["capabilities"].as_array().unwrap().contains(&json!("open.items.v1")));
+        if enabled{assert_eq!(brain.expect("open.items")["revision"],7);}
+        assert!(brain.idle());
+        for rev in [json!(null),json!("7"),json!(6),json!(7)]{
+            let results=command(&mut brain,&mut c,json!([{"cmd_id":"cmd","line":"focus_open 1","revision":rev}]));
+            assert_eq!(results[0]["ok"], enabled && rev==json!(7));
+        }
+    }
+}

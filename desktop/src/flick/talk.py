@@ -24,6 +24,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .instant import verbatim
+from .wording import display_answer
 from .audio.utterance import (
     _ADDITIVE,
     _COMMAND_VERBS,
@@ -42,6 +44,8 @@ from .audio.utterance import (
 DETAIL_WORDS = 6
 # An answer is expected this long after Flick asked something.
 ANSWER_S = 30.0
+# The missing detail ("in the browser") may take longer: people stop to think.
+DETAIL_S = 600.0
 
 _NAME = re.compile(r"^(?:(?:hey|hi|ok|okay|yo)\s+)?flick\b[\s,.:!?-]*", re.I)
 _ASKED = re.compile(
@@ -54,7 +58,7 @@ _CORRECTION = re.compile(
 )
 _NOT_X = re.compile(r"^not\s+[\w'.-]+(?:\s+[\w'.-]+)?\s*[,;]\s*", re.I)  # "not Safari, Chrome"
 _LATER = re.compile(
-    r"^(?:(?:and|then|oh|also|so)\s+)*(?:after (?:that|this|it)|afterwards?|later(?: on)?"
+    r"\b(?:(?:and|then|oh|also|so)\s+)*(?:after (?:that|this|it)|afterwards?|later(?: on)?"
     r"|when (?:you(?:'re| are)|that(?:'s| is)|it(?:'s| is)) (?:done|finished|through)(?: with (?:that|this|it))?"
     r"|once (?:you(?:'re| are)|that(?:'s| is)|it(?:'s| is)) (?:done|finished)(?: with (?:that|this|it))?"
     r"|when you finish(?: (?:that|this|it))?|next up)\b[\s,.:;-]*(?:(?:can|could|would|will) you\s+|please\s+)?",
@@ -204,6 +208,8 @@ def resolve(text: str) -> str:
     """One utterance as the request it means: "open Safari, no, Chrome" is
     "open Chrome"; anything without a correction is returned as it is."""
     s = clean_transcript(text or "").strip()
+    if verbatim(s):
+        return s
     cut = first_clause(s)
     if cut is None:
         return s
@@ -324,17 +330,39 @@ def sort_idle(text: str, *, awaiting=False, playing=False, paused=False, shelved
 
 
 SPOKEN = (
-    "These words were spoken and transcribed. A word may be misheard. Infer the most likely intent "
-    "using the current screen, front app and recent requests. Keep dictation literal. "
-    "For a question or remark needing no computer action, answer in one short sentence without touching the computer. "
-    "If it cannot be done on a computer, say so briefly. If unclear words could mean a risky action such as "
-    "deleting, sending, buying, signing out, closing or quitting, never guess. Say what you heard and ask for a repeat."
+    "These words were spoken. Compare the literal reading with similar sounds, including at the start of a "
+    "long request. Use the whole sentence, visible screen and recent requests. A genuine question about a "
+    "topic is never permission to click a related control. Answer it without acting. If only one reading fits and "
+    "it is harmless, navigate directly. If both the literal and a sound-alike reading fit, ask one short "
+    "yes/no question proposing the likeliest one and stop. A visible literal match does not break a tie "
+    "with an equally plausible mishearing. Never repair dictated text or infer a consequential "
+    "action from a sound-alike. Never guess about sending, buying, deleting, signing out, closing or quitting."
 )
 
 
-def reply_first(text):
+def spoken_hint(text):
+    """A dictation payload must not compete with sound-alike controls."""
+    if verbatim(text):
+        return (
+            "The user is specifying text to compose, enter or say. Preserve supplied words literally, including "
+            "corrections, names and punctuation. Never reinterpret them as controls or actions, even when "
+            "similar words are visible. Do not submit or send without a separate clear instruction."
+        )
+    # The same timing cue used to queue a task can follow the action.
+    # Do not turn a deferred wish into a different action in the meantime.
+    timing = _LATER.search(text)
+    if timing and timing.start() and not said(text[timing.end():]):
+        return SPOKEN + (
+            " The timing suggests a future intention. If the user is considering a future action, "
+            "ask whether to perform that same action now, naming the original action and target. "
+            "Never propose a substitute. Take no steps until the user answers."
+        )
+    return SPOKEN
+
+
+def reply_first(text, *, screen=False):
     """Some requests can be answered without sharing the screen. Never discard a request here."""
-    return bool(re.match(
+    return not screen and bool(re.match(
         r"^(?:(?:pass|hand|bring|give|fetch|get) (?:me|us) |wash |pick up |"
         r"how are you\b|what (?:is|are) (?:a|an) |who (?:is|was) |why (?:is|does) |tell me a )",
         _LEAD_FILLER.sub("", said(text)),
@@ -354,8 +382,8 @@ DECIDE_PROMPT = (
     "later    - a new, separate request that should run after the task is done\n"
     "add      - a further step or detail for the running task itself\n"
     "change   - corrects what the running task should do\n"
-    "answer   - a question or remark needing no action; write a short answer after the word\n"
-    "When unsure, answer add. Never guess a risky action from unclear words."
+    "answer   - only a self-contained question or remark needing no screen; answer in one short sentence\n"
+    "Indirect requests and possible transcription errors need the screen. When unsure, answer add. Never guess a risky action from unclear words."
 )
 _VERDICTS = ("replace", "later", "add", "change", "answer")
 
@@ -379,7 +407,7 @@ def verdict(reply: str) -> tuple[str, str] | None:
     if m is None or m.group(1).lower() not in _VERDICTS:
         return None
     kind = m.group(1).lower()
-    answer = " ".join(m.group(2).split())[:300]
+    answer = display_answer(m.group(2).strip())
     if kind == "answer" and not answer:
         return None
     return kind, answer

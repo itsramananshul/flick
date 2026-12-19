@@ -21,6 +21,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// The latest published release (GitHub leaves out drafts and prereleases).
+/// When it has no complete Windows build, the newest one that has is taken
+/// from the list of all releases (`list_url`).
 pub const LATEST_URL: &str = match TEST_FEED {
     Some(url) => url,
     None => "https://api.github.com/repos/itsramananshul/flick/releases/latest",
@@ -28,6 +30,15 @@ pub const LATEST_URL: &str = match TEST_FEED {
 /// A test build's own release, on this PC: set FLICK_UPDATE_FEED while
 /// building. A released Flick has none, and nothing can give it one.
 pub const TEST_FEED: Option<&str> = option_env!("FLICK_UPDATE_FEED");
+/// Releases on one page of the list, the most GitHub gives.
+pub const PER_PAGE: usize = 100;
+
+/// One page of all releases, beside `LATEST_URL`.
+pub fn list_url(page: usize) -> String {
+    let base = LATEST_URL.rsplit_once('/').map_or(LATEST_URL, |(base, _)| base);
+    format!("{base}?per_page={PER_PAGE}&page={page}")
+}
+
 /// The release's checksums: one `<sha256>  <asset>` line per asset.
 pub const SUMS: &str = "SHA256SUMS.txt";
 /// Checked at launch and then this often, plus up to `CHECK_SPREAD`, so
@@ -78,28 +89,56 @@ pub struct Asset {
     pub size: u64,
 }
 
-/// What the latest release means for the running version.
+/// What a release means for the running version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     UpToDate,
+    /// Newer, but without a complete Windows build: not offered, and not
+    /// called up to date either.
+    NotForWindows(Version),
     Available { version: Version, zip: Asset, sums: Asset },
 }
 
+const UNREADABLE: &str = "GitHub sent an answer Flick cannot read";
+
 /// Read GitHub's answer for the latest release. A draft, a prerelease or a
 /// tag that is not `vMAJOR.MINOR.PATCH` is never offered. Neither is a newer
-/// release without the Windows zip or the checksums: the Mac side may
-/// publish the release first, and the Windows files follow a few minutes
-/// later, so until then Flick is up to date, not failing.
+/// release without the Windows zip or the checksums: those files may come
+/// later, or never.
 pub fn decide(running: Version, json: &str) -> Result<Found, String> {
-    let r: serde_json::Value = serde_json::from_str(json).map_err(|_| "GitHub sent an answer Flick cannot read")?;
+    let r: serde_json::Value = serde_json::from_str(json).map_err(|_| UNREADABLE)?;
+    Ok(judge(running, &r))
+}
+
+/// One page of the list of releases: how many it holds, and the newer ones
+/// with a Windows build, each with its notes.
+pub fn page(running: Version, json: &str) -> Result<(usize, Vec<(Found, String)>), String> {
+    let all: Vec<serde_json::Value> = serde_json::from_str(json).map_err(|_| UNREADABLE)?;
+    let builds = all
+        .iter()
+        .map(|r| (judge(running, r), r["body"].as_str().unwrap_or_default().to_string()))
+        .filter(|(found, _)| matches!(found, Found::Available { .. }))
+        .collect();
+    Ok((all.len(), builds))
+}
+
+/// Newest version first; GitHub lists by date.
+pub fn newest_first(builds: &mut [(Found, String)]) {
+    builds.sort_by_key(|(found, _)| match found {
+        Found::Available { version, .. } => std::cmp::Reverse(Some(*version)),
+        _ => std::cmp::Reverse(None),
+    });
+}
+
+fn judge(running: Version, r: &serde_json::Value) -> Found {
     if r["draft"].as_bool() != Some(false) || r["prerelease"].as_bool() != Some(false) {
-        return Ok(Found::UpToDate);
+        return Found::UpToDate;
     }
     let Some(version) = r["tag_name"].as_str().and_then(Version::parse) else {
-        return Ok(Found::UpToDate);
+        return Found::UpToDate;
     };
     if version <= running {
-        return Ok(Found::UpToDate);
+        return Found::UpToDate;
     }
     let asset = |name: &str| {
         r["assets"].as_array()?.iter().find_map(|a| {
@@ -112,17 +151,16 @@ pub fn decide(running: Version, json: &str) -> Result<Found, String> {
     };
     let https = |a: Option<Asset>| a.filter(|a| a.url.starts_with("https://") || TEST_FEED.is_some());
     let (Some(zip), Some(sums)) = (https(asset(&zip_name(version))), https(asset(SUMS))) else {
-        return Ok(Found::UpToDate);
+        return Found::NotForWindows(version);
     };
-    Ok(Found::Available { version, zip, sums })
+    Found::Available { version, zip, sums }
 }
 
-/// An available release is offered only once its checksums list its zip
-/// (`sums` is the file's text, `None` when it could not be read): the sums
-/// may still be the Mac side's alone while the Windows line is added.
-pub fn offered(found: Found, sums: Option<&str>) -> Found {
+/// An available release is offered only once its checksums (`sums`, the
+/// file's text) list its zip.
+pub fn offered(found: Found, sums: &str) -> Found {
     match &found {
-        Found::Available { zip, .. } if sums.and_then(|s| listed_sum(s, &zip.name)).is_none() => Found::UpToDate,
+        Found::Available { version, zip, .. } if listed_sum(sums, &zip.name).is_none() => Found::NotForWindows(*version),
         _ => found,
     }
 }
@@ -219,6 +257,9 @@ pub struct Handover {
     pub front: Option<String>,
     /// The page Settings was open on.
     pub settings: Option<usize>,
+    /// Set by the updater: another program held Flick's folder, so the old
+    /// version was started again. The new one itself was never tried.
+    pub blocked: bool,
 }
 
 /// Older than this it is no restart for an update any more.
@@ -389,14 +430,15 @@ mod tests {
     }
 
     #[test]
-    fn a_release_without_the_windows_zip_or_checksums_yet_is_up_to_date() {
+    fn a_release_without_the_windows_zip_or_checksums_is_not_called_up_to_date() {
         let mac_only = release("v0.2.1", false, false, &["Flick-mac-0.2.1.zip", SUMS]);
         let no_sums = release("v0.2.1", false, false, &["Flick-windows-0.2.1.zip"]);
         // The zip of another version does not count.
         let other = release("v0.2.1", false, false, &["Flick-windows-0.2.0.zip", SUMS]);
         let empty = release("v0.2.1", false, false, &[]);
         for json in [mac_only, no_sums, other, empty] {
-            assert_eq!(decide(Version(0, 2, 0), &json).unwrap(), Found::UpToDate, "{json}");
+            assert_eq!(decide(Version(0, 2, 0), &json).unwrap(), Found::NotForWindows(Version(0, 2, 1)), "{json}");
+            assert_eq!(decide(Version(0, 2, 1), &json).unwrap(), Found::UpToDate, "{json}");
         }
         assert!(decide(Version(0, 2, 0), "not json").is_err());
     }
@@ -412,10 +454,41 @@ mod tests {
         let found = decide(Version(0, 2, 0), &json).unwrap();
         let mac_line = format!("{}  Flick-mac-0.2.1.zip\n", "a".repeat(64));
         let both = format!("{mac_line}{}  Flick-windows-0.2.1.zip\n", "b".repeat(64));
-        assert_eq!(offered(found.clone(), Some(&mac_line)), Found::UpToDate);
-        assert_eq!(offered(found.clone(), None), Found::UpToDate);
-        assert_eq!(offered(found.clone(), Some(&both)), found);
-        assert_eq!(offered(Found::UpToDate, Some(&both)), Found::UpToDate);
+        assert_eq!(offered(found.clone(), &mac_line), Found::NotForWindows(Version(0, 2, 1)));
+        assert_eq!(offered(found.clone(), &both), found);
+        assert_eq!(offered(Found::UpToDate, &both), Found::UpToDate);
+    }
+
+    /// A release for the Mac alone once hid every Windows build before it.
+    #[test]
+    fn the_newest_release_with_a_windows_build_is_found_in_the_list() {
+        let list = format!(
+            "[{}]",
+            [
+                release("v0.3.0", false, false, &["Flick-windows-0.3.0.zip", SUMS]),
+                release("v0.3.2", false, false, &["Flick-mac-0.3.2.zip", SUMS]),
+                release("v0.3.10", true, false, &["Flick-windows-0.3.10.zip", SUMS]),
+                release("v0.3.1", false, false, &["Flick-windows-0.3.1.zip", SUMS]),
+                release("v0.2.9", false, false, &["Flick-windows-0.2.9.zip", SUMS]),
+            ]
+            .join(",")
+        );
+        let versions = |running| {
+            let (all, mut builds) = page(running, &list).unwrap();
+            assert_eq!(all, 5);
+            newest_first(&mut builds);
+            builds
+                .iter()
+                .map(|(f, _)| match f {
+                    Found::Available { version, .. } => *version,
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(versions(Version(0, 2, 9)), [Version(0, 3, 1), Version(0, 3, 0)]);
+        assert_eq!(versions(Version(0, 3, 1)), []);
+        assert!(page(Version(0, 2, 9), "{}").is_err());
+        assert!(list_url(2).ends_with("?per_page=100&page=2"));
     }
 
     /// A release also holds copies whose names never change, for the download
@@ -439,13 +512,13 @@ mod tests {
         let copies = format!("{0}  Flick-windows.zip\n{0}  Flick-android.apk\n", "a".repeat(64));
         let all = format!("{copies}{}  Flick-windows-0.2.1.zip\n", "b".repeat(64));
         assert_eq!(listed_sum(&all, "Flick-windows-0.2.1.zip"), Some("b".repeat(64)));
-        assert_eq!(offered(found.clone(), Some(&all)), found);
+        assert_eq!(offered(found.clone(), &all), found);
         // Alone they are no Windows build and no checksum for one.
-        assert_eq!(offered(found, Some(&copies)), Found::UpToDate);
+        assert_eq!(offered(found, &copies), Found::NotForWindows(Version(0, 2, 1)));
         let mut only = extra.to_vec();
         only.push(SUMS);
         let json = release("v0.2.1", false, false, &only);
-        assert_eq!(decide(Version(0, 2, 0), &json).unwrap(), Found::UpToDate);
+        assert_eq!(decide(Version(0, 2, 0), &json).unwrap(), Found::NotForWindows(Version(0, 2, 1)));
     }
 
     #[test]

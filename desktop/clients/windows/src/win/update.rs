@@ -74,19 +74,26 @@ fn curl(args: &[&str], url: &str) -> Result<Vec<u8>, String> {
 pub struct Seen {
     etag: String,
     body: String,
-    found: Found,
 }
 
-/// Ask GitHub for the latest release. No release at all (404) is up to date,
-/// and so is a newer one whose checksums do not list the Windows zip yet
-/// (or cannot be read): the next check looks again.
+/// Ask GitHub for the newest release with a complete Windows build. No
+/// release at all (404) is up to date; anything that cannot be read is an
+/// error, never "up to date".
 pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String> {
     check_with_notes(running, seen, &mut String::new())
 }
 
+/// The release as it may be installed: its checksums list its zip.
+fn complete(found: Found) -> Result<Found, String> {
+    let Found::Available { sums, .. } = &found else { return Ok(found) };
+    let text = curl(&["--max-time", "20"], &sums.url)?;
+    Ok(update::offered(found, &String::from_utf8_lossy(&text)))
+}
+
 pub fn check_with_notes(running: Version, seen: &mut Option<Seen>, notes: &mut String) -> Result<Found, String> {
+    const JSON: &str = "Accept: application/vnd.github+json";
     let known = seen.as_ref().map(|s| format!("If-None-Match: {}", s.etag));
-    let mut args = vec!["--include", "--max-time", "20", "--header", "Accept: application/vnd.github+json"];
+    let mut args = vec!["--include", "--max-time", "20", "--header", JSON];
     if let Some(k) = &known {
         args.extend(["--header", k.as_str()]);
     }
@@ -97,28 +104,34 @@ pub fn check_with_notes(running: Version, seen: &mut Option<Seen>, notes: &mut S
     };
     let answer = update::last_answer(&String::from_utf8_lossy(&out)).ok_or("GitHub sent an answer Flick cannot read")?;
     let (etag, body) = match (answer.status, seen.take()) {
-        (304, Some(s)) if matches!(s.found, Found::Available { .. }) => {
-            *notes = release_body(&s.body);
-            let found = s.found.clone();
-            *seen = Some(s);
-            return Ok(found);
-        }
         (304, Some(s)) => (Some(s.etag), s.body),
         _ => (answer.etag, answer.body),
     };
-    let found = match update::decide(running, &body)? {
-        Found::Available { version, zip, sums } => {
-            let text = curl(&["--max-time", "20"], &sums.url).ok();
-            update::offered(
-                Found::Available { version, zip, sums },
-                text.as_deref().map(String::from_utf8_lossy).as_deref(),
-            )
-        }
-        none => none,
-    };
+    let latest = update::decide(running, &body)?;
     *notes = release_body(&body);
-    *seen = etag.map(|etag| Seen { etag, body, found: found.clone() });
-    Ok(found)
+    *seen = etag.map(|etag| Seen { etag, body });
+    let latest = complete(latest)?;
+    if !matches!(latest, Found::NotForWindows(_)) {
+        return Ok(latest);
+    }
+    let mut builds = Vec::new();
+    for page in 1.. {
+        let out = curl(&["--max-time", "20", "--header", JSON], &update::list_url(page))?;
+        let (count, found) = update::page(running, &String::from_utf8_lossy(&out))?;
+        builds.extend(found);
+        if count < update::PER_PAGE {
+            break;
+        }
+    }
+    update::newest_first(&mut builds);
+    for (found, body) in builds {
+        let found = complete(found)?;
+        if matches!(found, Found::Available { .. }) {
+            *notes = body;
+            return Ok(found);
+        }
+    }
+    Ok(latest)
 }
 
 fn release_body(json: &str) -> String {
@@ -225,6 +238,18 @@ pub fn stage_with_step(found: &Found, f: &Folders, gently: bool, failure: &mut &
     Ok(*version)
 }
 
+/// The updater's command. It runs in the folder of its own copy: Windows does
+/// not rename a folder that is, or holds, a process's current one, and Flick
+/// itself may have been started inside the root.
+fn updater(copy: &Path, pid: u32, root: &Path) -> Command {
+    let mut cmd = Command::new(copy);
+    cmd.arg("--pid").arg(pid.to_string()).arg("--root").arg(root);
+    if let Some(dir) = copy.parent() {
+        cmd.current_dir(dir);
+    }
+    cmd
+}
+
 /// Start the new version's updater from a copy in %TEMP% (the root is
 /// about to move). It waits for this process to exit, then swaps.
 pub fn hand_off(f: &Folders) -> Result<(), String> {
@@ -232,11 +257,7 @@ pub fn hand_off(f: &Folders) -> Result<(), String> {
     let copy = std::env::temp_dir().join(format!("flick-updater-{pid}.exe"));
     std::fs::copy(f.staged.join(UPDATER_EXE), &copy).map_err(|e| format!("could not start the update: {e}"))?;
     let spawn = |flags: u32| {
-        Command::new(&copy)
-            .arg("--pid")
-            .arg(pid.to_string())
-            .arg("--root")
-            .arg(&f.root)
+        updater(&copy, pid, &f.root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -286,6 +307,18 @@ pub fn clean_up() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_updater_never_stands_in_the_folder_it_renames() {
+        let root = Path::new(r"C:\Users\a\AppData\Local\Flick\app");
+        let copy = Path::new(r"C:\Users\a\AppData\Local\Temp\flick-updater-7.exe");
+        let cmd = updater(copy, 7, root);
+        // Not set would mean Flick's own folder: app\bin from a shortcut.
+        let dir = cmd.get_current_dir().expect("a folder of its own");
+        assert!(!dir.starts_with(root), "{}", dir.display());
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["--pid", "7", "--root", root.to_str().unwrap()]);
+    }
 
     /// `cargo test -p flick-windows --lib -- --ignored github`.
     #[test]

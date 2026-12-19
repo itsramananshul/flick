@@ -1,5 +1,6 @@
 //! One typed task per owner-authenticated session. Only a pause keeps it
 //! alive, so "go on" resumes the same task without capturing during idle.
+//! The brain stays between tasks, so an answer still reaches its question.
 use crate::voice::Mic;
 use crate::{CLIENT_NAME, display, launch, monitor, real_backends, require_monitor, x11};
 use flick_client_core::vad;
@@ -13,7 +14,7 @@ use flick_client_core::{
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener, TcpStream},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc,
@@ -31,6 +32,29 @@ fn random() -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
+/// A running brain and what it was started with.
+struct Kept {
+    brain: Brain,
+    port: SocketAddr,
+    token: String,
+    provider: [Value; 3],
+    hears: bool,
+}
+
+impl Kept {
+    fn serves(&mut self, provider: &[Value; 3], listen: bool) -> bool {
+        self.provider == *provider && (self.hears || !listen) && matches!(self.brain.0.try_wait(), Ok(None))
+    }
+    fn connect(&self) -> Result<(WsTransport, Owner), String> {
+        let owner = Owner {
+            token: self.token.clone(),
+            nonce: random()?,
+        };
+        let ws = WsTransport::connect(&format!("ws://{}/v1/session", self.port), Duration::from_secs(5))?;
+        Ok((ws, owner))
+    }
+}
+
 struct Brain(Child);
 impl Drop for Brain {
     fn drop(&mut self) {
@@ -39,8 +63,16 @@ impl Drop for Brain {
         let _ = self.0.wait();
     }
 }
-fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owner), String> {
+fn start(options: &Value, halt: &AtomicBool, kept: &mut Option<Kept>) -> Result<(WsTransport, Owner), String> {
     let provider = options["provider"].as_str().ok_or("Choose an agent in Settings.")?;
+    let chosen = ["provider", "endpoint", "key"].map(|k| options[k].clone());
+    let listen = options["listen"] == true;
+    if kept.as_mut().is_some_and(|k| k.serves(&chosen, listen))
+        && let Some(Ok(session)) = kept.as_ref().map(Kept::connect)
+    {
+        return Ok(session);
+    }
+    *kept = None;
     let mut command = Command::new(std::env::var_os("FLICK_PYTHON").unwrap_or_else(|| "python3".into()));
     if std::env::var_os("FLICK_APPDIR").is_some() {
         command.env_remove("LD_LIBRARY_PATH");
@@ -57,10 +89,7 @@ fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owne
     let port = TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .map_err(|e| e.to_string())?;
-    let owner = Owner {
-        token: random()?,
-        nonce: random()?,
-    };
+    let token = random()?;
     let mut brain = Brain(
         command
             .args([
@@ -78,14 +107,10 @@ fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owne
                 "--decider",
                 "local",
                 "--stt",
-                if options["listen"] == true {
-                    "parakeet:v3"
-                } else {
-                    "off"
-                },
+                if listen { "parakeet:v3" } else { "off" },
             ])
             .env("FLICK_EXIT_WITH_APP", "1")
-            .env("FLICK_OWNER_TOKEN", &owner.token)
+            .env("FLICK_OWNER_TOKEN", &token)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
@@ -101,8 +126,16 @@ fn start(options: &Value, halt: &AtomicBool) -> Result<(Brain, WsTransport, Owne
         }
         thread::sleep(Duration::from_millis(50));
     }
-    let ws = WsTransport::connect(&format!("ws://{port}/v1/session"), Duration::from_secs(5))?;
-    Ok((brain, ws, owner))
+    let new = Kept {
+        brain,
+        port,
+        token,
+        provider: chosen,
+        hears: listen,
+    };
+    let session = new.connect()?;
+    *kept = Some(new);
+    Ok(session)
 }
 
 fn send(out: &mut ChildStdin, msg: Value) -> Result<(), String> {
@@ -154,14 +187,6 @@ pub fn run() -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
     let hot = tx.clone();
-    if server == display::DisplayServer::X11
-        && x11::mic_shortcut(move || {
-            let _ = hot.send(json!(["toggle"]));
-        })
-        .is_err()
-    {
-        send(&mut out, json!(["shortcut-unavailable"]))?;
-    }
     let flag = stop.clone();
     thread::spawn(move || {
         for line in BufReader::new(input).lines().map_while(Result::ok) {
@@ -178,9 +203,23 @@ pub fn run() -> Result<(), String> {
         flag.store(true, Ordering::Release);
         let _ = tx.send(json!(["quit"]));
     });
+    let mut kept = None;
     while let Ok(cmd) = rx.recv() {
         if cmd[0] == "quit" {
             break;
+        }
+        if cmd[0] == "shortcut" && server == display::DisplayServer::X11 {
+            let key = cmd[1].as_str().unwrap_or("space");
+            let notify = hot.clone();
+            if key != "off"
+                && x11::mic_shortcut(key, move || {
+                    let _ = notify.send(json!(["toggle"]));
+                })
+                .is_err()
+            {
+                send(&mut out, json!(["shortcut-unavailable"]))?;
+            }
+            continue;
         }
         if cmd[0] == "toggle" {
             send(&mut out, cmd)?;
@@ -189,7 +228,7 @@ pub fn run() -> Result<(), String> {
         if cmd[0] != "ask" {
             continue;
         }
-        let result = task(&cmd, &mut out, &rx, stop.clone());
+        let result = task(&cmd, &mut out, &rx, stop.clone(), &mut kept);
         stop.store(false, Ordering::Release);
         send(
             &mut out,
@@ -206,7 +245,13 @@ pub fn run() -> Result<(), String> {
     }
 }
 
-fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<AtomicBool>) -> Result<String, String> {
+fn task(
+    cmd: &Value,
+    out: &mut ChildStdin,
+    rx: &Receiver<Value>,
+    stop: Arc<AtomicBool>,
+    kept: &mut Option<Kept>,
+) -> Result<String, String> {
     let text = cmd[1].as_str().ok_or("Missing request")?;
     let wayland = display::detect(&|k| std::env::var(k).ok()) == display::DisplayServer::Wayland;
     let x = (!wayland).then(x11::X11::connect).transpose()?;
@@ -232,7 +277,7 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
     }
     let mut monitor = require_monitor(mode, real.monitor)?;
     real.backends.launcher = Box::new(launch::Desktop);
-    let (_brain, ws, owner) = start(options, &stop)?;
+    let (ws, owner) = start(options, &stop, kept)?;
     let mut cfg = ClientConfig::new(CLIENT_NAME);
     cfg.mode = mode;
     cfg.screen_elements = options["controls"] != false;
@@ -262,6 +307,9 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
     let mut pending: Option<(String, Instant, Instant)> = None;
     let mut last = None;
     let mut say = String::new();
+    // Results of this request only: a kept brain still has the earlier ones.
+    let earlier = c.results.len();
+    let mut ending: Option<Instant> = None;
     let voice = options["listen"] == true;
     let mut mic = if voice {
         Some(Mic::open(options["mic"].as_str().unwrap_or(""))?)
@@ -410,6 +458,9 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             c.send_text(text)?;
             first = false;
         }
+        if ending.is_some_and(|t| Instant::now() >= t) {
+            return Ok(say);
+        }
         let before = c.results.len();
         let event = c.pump(Duration::from_millis(16))?;
         // Opening another window in the same process keeps the pid. Fetch
@@ -474,6 +525,7 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
             Some(BrainEvent::TaskUpdated(t)) if !paused => match t.state.as_str() {
                 "active" => {
                     busy = true;
+                    ending = None;
                     if pending.is_none() {
                         send(out, json!(["working", t.title]))?
                     }
@@ -482,22 +534,39 @@ fn task(cmd: &Value, out: &mut ChildStdin, rx: &Receiver<Value>, stop: Arc<Atomi
                 "done" if voice => {
                     busy = false;
                     listening_since = None;
-                    send(
-                        out,
-                        json!([
-                            "done",
-                            if say.is_empty() {
-                                t.title
-                            } else {
-                                std::mem::take(&mut say)
-                            }
-                        ]),
-                    )?;
+                    send(out, json!(["done", std::mem::take(&mut say)]))?;
                 }
-                "done" => return Ok(if say.is_empty() { t.title } else { say }),
+                // Nothing done and nothing said: the request is on its way
+                // to the model, which starts as the next task.
+                "done" if handed_over(&say, &c.results[earlier..]) => {
+                    ending = Some(Instant::now() + HAND_OVER);
+                }
+                "done" => return Ok(say),
                 _ => return Err(if say.is_empty() { t.state } else { say }),
             },
             _ => {}
         }
     }
+}
+
+/// How long a request that did nothing may take to start again as a model task.
+const HAND_OVER: Duration = Duration::from_secs(2);
+
+fn handed_over(say: &str, results: &[flick_client_core::protocol::CommandResult]) -> bool {
+    say.is_empty() && !results.iter().any(|r| r.ok)
+}
+
+#[test]
+fn only_a_request_that_did_nothing_waits_for_the_model() {
+    let result = |ok| flick_client_core::protocol::CommandResult {
+        cmd_id: "c_1".into(),
+        ok,
+        at: 0.,
+        error: None,
+        observed: None,
+    };
+    assert!(handed_over("", &[]));
+    assert!(handed_over("", &[result(false)]));
+    assert!(!handed_over("", &[result(true)]));
+    assert!(!handed_over("Where should I type it?", &[]));
 }

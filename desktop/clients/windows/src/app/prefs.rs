@@ -62,7 +62,7 @@ pub struct Page {
     pub connected: bool,
     content_h: f32,
     hits: Hits,
-    rects: [Rect; 4],
+    rects: [Rect; 5],
     caret_since: Instant,
     mic: Option<bool>,
     pub updates: Updates,
@@ -149,7 +149,7 @@ impl Page {
             connected: true,
             content_h: 0.,
             hits: Vec::new(),
-            rects: [Rect::default(); 4],
+            rects: [Rect::default(); 5],
             caret_since: Instant::now(),
             mic: mic_allowed(),
             updates: Updates::fixed(State::NotChecked, None),
@@ -166,7 +166,7 @@ impl Page {
     /// Draw the whole window `w` x `h` DIPs. Keeps where the controls are.
     pub fn draw(&mut self, cv: &Canvas, g: &Gfx, w: f32, h: f32) -> windows::core::Result<()> {
         let mut hits = Vec::new();
-        let mut rects = [Rect::default(); 4];
+        let mut rects = [Rect::default(); 5];
         let blink = self.d.focus.is_some() && self.blink();
         cv.fill_round(Rect::new(0., 0., w, h), 0., style::PREFS_BG);
         let view = Rect::new(style::SIDEBAR_W, 0., w - style::SIDEBAR_W, h);
@@ -395,7 +395,7 @@ impl Page {
     }
 
     /// The page shown, in `view`. Returns the content's height.
-    fn paint_page(&self, cv: &Canvas, g: &Gfx, view: Rect, blink: bool, hits: &mut Hits, rects: &mut [Rect; 4]) -> windows::core::Result<f32> {
+    fn paint_page(&self, cv: &Canvas, g: &Gfx, view: Rect, blink: bool, hits: &mut Hits, rects: &mut [Rect; 5]) -> windows::core::Result<f32> {
         let p = &ON_INK;
         let d = &self.d;
         let px = view.x + style::PAGE_PAD_X;
@@ -605,9 +605,16 @@ impl Page {
                         checked,
                         Ctl::Button("Check now", Hit::CheckUpdates),
                     ),
+                    State::NotForWindows(v) => (
+                        format!("Version {v} isn't out for Windows yet"),
+                        format!("You have {now}. {checked}"),
+                        Ctl::Button("Check now", Hit::CheckUpdates),
+                    ),
                     State::Available(v) => (
                         format!("Version {v} is available"),
-                        if self.updates.failed() == Some(*v) {
+                        if self.updates.failed() == Some(*v) && self.updates.blocked() {
+                            format!("You have {now}. Another program was using Flick's files last time. Install tries again.")
+                        } else if self.updates.failed() == Some(*v) {
                             format!("It did not start last time, so Flick went back to {now}. Install tries it again.")
                         } else if self.updates.metered() {
                             format!("You have {now}. This network is metered, so Flick waits for another one, or for you to press Install.")
@@ -863,6 +870,7 @@ impl Page {
         };
         self.caret_since = Instant::now();
         match wnd::edit(&mut self.d.fields[i], msg) {
+            Edit::Submit if i == setup::SEARCH => {}
             Edit::Submit => {
                 self.d.focus = None;
                 if let Some(s) = self.save() {
@@ -942,6 +950,9 @@ impl Prefs {
     /// Scan results and the caret blink; redraw when needed.
     pub fn frame(&mut self, g: &Gfx) -> bool {
         if self.page.scan.poll() {
+            self.dirty = true;
+        }
+        if self.page.d.list_tick() {
             self.dirty = true;
         }
         let seq = self.page.updates.seq();

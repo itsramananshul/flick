@@ -446,6 +446,7 @@ impl Plan {
         cfg.confirmations = !self.settings.full_access;
         cfg.screen_elements = self.screen_elements;
         cfg.talk = true;
+        cfg.bundled_child = true;
         cfg.owner = Some(Owner {
             token: self.token.clone(),
             nonce: random_hex(24),

@@ -902,9 +902,14 @@ pub fn start_monitor(tx: Sender<monitor::Signal>) -> Result<(), String> {
 }
 
 /// Grab only the microphone chord, including Num Lock and Caps Lock.
-pub fn mic_shortcut(toggle: impl Fn() + Send + 'static) -> Result<(), String> {
+pub fn mic_shortcut(key: &str, toggle: impl Fn() + Send + 'static) -> Result<(), String> {
     let x = X11::connect()?;
-    let code = x.keycodes_for(0x20)?.first().ok_or("No space key")?.0;
+    let sym = match key.as_bytes() {
+        b"space" => 0x20,
+        [c] if c.is_ascii_lowercase() => u32::from(*c),
+        _ => return Err("Unknown microphone key".into()),
+    };
+    let code = x.keycodes_for(sym)?.first().ok_or("No matching key")?.0;
     use xproto::{GrabMode, ModMask};
     for locks in [0u16, 2, 16, 18] {
         x.conn

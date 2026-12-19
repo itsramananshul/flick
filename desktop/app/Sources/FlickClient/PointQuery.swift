@@ -31,6 +31,12 @@ enum PointQuery {
                              id: n.identifier.nilIfEmpty, x: a.x, y: a.y, w: max(1, b.x - a.x), h: max(1, b.y - a.y),
                              enabled: n.enabled ? nil : false, help: help.nilIfEmpty,
                              dialog: ElementContext.inheritedDialogText(n).nilIfEmpty)
+        if ["AXTextField", "AXTextArea", "AXSearchField"].contains(role), n.enabled,
+           !AXSearch.isSecure(role: role, subrole: subrole),
+           Apps.frontmost?.processIdentifier == hit.pid,
+           let focused = AXNode.application(pid: hit.pid).focused, CFEqual(focused.element, n.element) {
+            info.focused = true
+        }
         if SystemPrompt.owns(hit.pid) {
             info.system = true
             if SystemPrompt.asksForSecret(n, pid: hit.pid) { info.secret = true }

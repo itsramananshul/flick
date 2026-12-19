@@ -337,8 +337,25 @@ class Preferences(Gtk.Window):
                    width=62),
              self.voice_note, action("Download speech model", self.install))
         if not initial:
-            pack(self.add_page("Shortcuts"), label("Use the microphone button on Wayland" if wayland else "Ctrl+Alt+Space    Turn the microphone on or off"),
-                 label("Ctrl+D    Microphone while typing"), label("Portal stop shortcut · requested Ctrl+Alt+." if wayland else "Esc twice    Stop everything"),
+            shortcuts = self.add_page("Shortcuts")
+            if wayland:
+                pack(shortcuts, label("Wayland controls global shortcuts. Flick can’t change them here. "
+                                      "Use the microphone button. The desktop may ask you to bind Stop."))
+            else:
+                self.hotkey = Gtk.ComboBoxText()
+                self.hotkey.append("space", "Ctrl+Alt+Space")
+                for key in "abcdefghijklmnopqrstuvwxyz":
+                    self.hotkey.append(key, "Ctrl+Alt+" + key.upper())
+                self.hotkey.append("off", "Off")
+                self.hotkey.set_active_id(prefs.get("hotkey", "space"))
+                pack(shortcuts, label("Turn the microphone on or off"), self.hotkey,
+                     label("Quit and reopen Flick to change the global shortcut.", "hint"),
+                     label("Esc twice    Stop everything"))
+            self.entry_key = Gtk.ComboBoxText()
+            for key in "dmrk":
+                self.entry_key.append(key, "Ctrl+" + key.upper())
+            self.entry_key.set_active_id(prefs.get("entry_key", "d"))
+            pack(shortcuts, label("Microphone while typing"), self.entry_key,
                  label("Only a click can confirm a risky action.", "hint"))
             self.updates = self.add_page("Updates")
             self.update_button=action("Check for updates", self.update)
@@ -482,6 +499,10 @@ class Preferences(Gtk.Window):
                           (endpoint == prefs.get("endpoint") and prefs.get("keyed"))),
                           controls=self.controls.get_active(), full=self.full.get_active(),
                           mode=self.mode.get_active_id(), always=self.always.get_active(), mic=self.mic.get_active_id())
+            if not self.initial:
+                values["entry_key"] = self.entry_key.get_active_id() or "d"
+                if not wayland:
+                    values["hotkey"] = self.hotkey.get_active_id() or "space"
             if self.autostart.get_sensitive():
                 set_startup(self.autostart.get_active())
             save(values)

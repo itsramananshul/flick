@@ -240,18 +240,14 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 150)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
+            LabeledContent("Provider") {
+                Picker("", selection: Binding(get: { state.provider }, set: { name in
+                    state.provider = name
+                    state.model = ModelPick.recall(provider: name, in: state.defaults)
+                    state.brainSettingsChanged()
+                })) {
+                    ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
+                }.labelsHidden().frame(width: 150)
             }
         }
     }
@@ -281,6 +277,7 @@ struct SettingsView: View {
                     .font(T.body).foregroundStyle(P.ink2)
                 AgentPicker(state: state, showCustom: true, onPick: { state.chooseModel($0) },
                             onManual: { state.chooseModel($0) })
+                ModelPicker(state: state)
                 Form {
             Section(header: FormHeader("API keys")) {
                 Picker("Key", selection: $keyAccount) {
@@ -304,7 +301,7 @@ struct SettingsView: View {
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(Theme.Palette.ink) }
-                Text("Keys stay in your login Keychain. Flick hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text("Keys stay in your login Keychain. Flick passes a key only to its own process on this Mac, never to files or logs.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
                     if state.provider == ChatGPTPlan.providerName { ChatGPTPlanSection(state: state) }
@@ -360,6 +357,9 @@ struct SettingsView: View {
                 }
             }
             Section(header: FormHeader("What the model sees")) {
+                Toggle("Tell the AI which windows and tabs are open", isOn: $state.shareOpenItems)
+                Text("Shares app names and ordinary window and tab titles. Uncertain titles stay on this Mac. Private windows are skipped.")
+                    .font(T.callout).foregroundStyle(P.ink2)
                 Toggle("Let the model see Flick", isOn: $state.letModelSeeFlick)
                 Text("Off: the island and Flick's cursor are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }

@@ -244,7 +244,27 @@ class WireGate(SafetyGate):
             risk=v.risk,
             reason=v.reason,
         )
-        return await super().finalize(cmd, v)
+        result = await super().finalize(cmd, v)
+        if result.action == "deny" and getattr(s, "telemetry", None):
+            # Reasons can contain the user's text, a control title or a dialog.
+            # Only fixed categories go into the run log.
+            reason = result.reason.removesuffix(" (not confirmed)")
+            if reason == "the focused element is unknown":
+                check = "unknown_focus"
+            elif reason.startswith("the focused element is "):
+                check = "focused_control"
+            elif reason.startswith("target is "):
+                check = "target"
+            elif reason.startswith("no usable risk score"):
+                check = "risk_unavailable"
+            elif reason.startswith("risk "):
+                check = "risk_threshold"
+            elif reason.startswith(CLOSE_REASON):
+                check = "close"
+            else:
+                check = "safety_rule"
+            s.telemetry.event("command_denied", check=check, not_confirmed=reason != result.reason)
+        return result
 
 
 class DryRunOnly(ValueError):
@@ -306,6 +326,13 @@ class WireSink(Executor):
         # hold (a field that may be a password) does not make them stale.
         self.frame_free = False
 
+    chosen = (None, frozenset())
+
+    def open_context(self):
+        snapshot = self.s.open_items
+        self.chosen = (snapshot.revision, {i["n"] for i in snapshot.projection()})
+        return snapshot.prompt()
+
     async def execute(self, cmd, frame):
         s = self.s
         if self.scripted and not s.scripted_ok(s.mode):
@@ -319,6 +346,10 @@ class WireSink(Executor):
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
             await s.publish_tasks()
+        if cmd.verb == "focus_open":
+            revision, shown = self.chosen
+            if revision is None or s.local or revision != s.open_items.revision or cmd.args["n"] not in shown:
+                return ExecResult(cmd, error="stale_target")
         if s.local:
             s.sent_cmd_id = s.cmd_id  # runs here, in the brain: not withdrawn
             res = await super().execute(cmd, frame)
@@ -337,6 +368,8 @@ class WireSink(Executor):
             frame_seq=frame.seq,
             mode=s.mode,
         )
+        if cmd.verb == "focus_open":
+            item["revision"] = revision
         if cmd.args.get("typed_focus"):
             item["typed_focus"] = cmd.args["typed_focus"]
         if point := target(cmd, frame):
@@ -446,6 +479,8 @@ MAX_RECOVERIES = 2  # refusals in a row before the task stops
 # A person waits to see it move: the second press waits this long after the
 # first was acknowledged.
 SAME_ELEMENT_GAP_S = 0.4
+TYPED_IN = ("AXTextField", "AXSearchField", "AXTextArea")  # what a click puts the keyboard into
+PAGE_ROLES = ("AXWebArea", "AXGroup", "AXScrollArea", "AXWindow")
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 BUNDLE_WAIT_S = 0.4  # how long a turn waits for the focus read that follows the last command
 
@@ -619,6 +654,66 @@ class SessionBrain(Brain):
             el["dialog"] = context
         return el
 
+    async def _post_click_field(self, click_id, x, y):
+        """A click may have run after the next line was assessed. Never infer
+        keyboard focus from coordinates alone, even over an editable field."""
+        s = self.executor.s
+        loop = asyncio.get_running_loop()
+        ask_at, give_up = loop.time() + 0.25, loop.time() + 0.8
+        while not self.interrupted.is_set() and not self.killswitch.stopped:
+            if s.sent_cmd_id != click_id or s.serial != _cmd_serial(click_id) + 1:
+                return None
+            report = s.state.get("ax_focus")
+            # A browser moves its focus a moment after the click: a read of
+            # the page itself in between is not the answer yet.
+            if (
+                isinstance(report, dict) and report.get("after_cmd") == click_id
+                and report.get("role") and report["role"] not in PAGE_ROLES
+            ):
+                return dict(report, dialog=report.get("context", ""))
+            if loop.time() >= give_up:
+                return None
+            if loop.time() >= ask_at:
+                try:
+                    async with asyncio.timeout(0.15):
+                        hit = await self.gate.target_at(x, y) or {}
+                except TimeoutError:
+                    hit = {}
+                if hit.get("focused") is True:
+                    return hit
+                ask_at = loop.time() + 0.15
+            else:
+                await asyncio.sleep(0.02)
+        return None
+
+    async def _finalize(self, cmd, assessed):
+        click, self._previous_click = getattr(self, "_previous_click", None), None
+        plain = (
+            cmd.verb == "type" and cmd.args["text"].isprintable()
+            or cmd.verb == "press" and list(cmd.args["keys"]) == ["space"]
+        )
+        if (
+            click and plain and assessed.action == "confirm"
+            and assessed.reason == "the focused element is unknown"
+            and not self.gate.held_keys() and not self.gate.mouse_held()
+        ):
+            click_id, x, y, frame, finished = click
+            if asyncio.get_running_loop().time() - finished > FOCUS_REPORT_LAG_S:
+                return await super()._finalize(cmd, assessed)
+            field = await self._post_click_field(click_id, x, y)
+            if (
+                field and field.get("role") in TYPED_IN
+                and not field.get("secret") and not field.get("system") and field.get("enabled") is not False
+                and not changed_surface(cmd, frame, self.executor.s.ring.newest())
+            ):
+                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                state = self.executor.s.state
+                before = (state.get("ax_focus"), state.get("frontmost_bundle"))
+                checked = await self.gate.assess(cmd, frame, context, targets=[field], allow_fast=False)
+                if checked.action != "allow" or before == (state.get("ax_focus"), state.get("frontmost_bundle")):
+                    assessed = checked
+        return await super()._finalize(cmd, assessed)
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
@@ -693,6 +788,11 @@ class SessionBrain(Brain):
             # decides what happens next.
             return
         error = timing.extra.get("error")
+        if (
+            cmd.verb == "click" and not error and resolve_platform(s.platform) == "macos" and s.mode == "drive"
+            and s.sent_cmd_id == cmd_id and timing.extra.get("verdict") == "allow"
+        ):
+            self._previous_click = (cmd_id, cmd.args["x"], cmd.args["y"], frame, asyncio.get_running_loop().time())
         if error and (cmd.verb in draw.ALL_DRAW_VERBS or cmd.verb in READS_ITS_FRAME):
             # A drawing the client could not show (over a password field, too
             # many on screen, drawing paused), or an inspect the client failed:

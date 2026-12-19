@@ -7,7 +7,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-RELEASE = "https://api.github.com/repos/itsramananshul/flick/releases/latest"
+RELEASE = "https://api.github.com/repos/itsramananshul/flick/releases?per_page=100"
 MAX_IMAGE = 512 << 20
 
 
@@ -28,22 +28,44 @@ def fetch(url):
 
 
 def available(current):
-    with fetch(RELEASE) as response:
-        release = json.loads(response.read(2 << 20))
+    installed = version_tuple(current)
+    candidates = []
+    page = 1
+    while True:
+        with fetch(f"{RELEASE}&page={page}") as response:
+            releases = json.loads(response.read(16 << 20))
+        for release in releases:
+            if release.get("draft") or release.get("prerelease"):
+                continue
+            try:
+                version = version_tuple(release["tag_name"])
+            except ValueError:
+                continue
+            if version > installed:
+                candidates.append((version, release))
+        if len(releases) < 100:
+            break
+        page += 1
+    for _, release in sorted(candidates, key=lambda item: item[0], reverse=True):
+        offer = verified_offer(release)
+        if offer:
+            return offer
+    return None
+
+
+def verified_offer(release):
     tag = release["tag_name"]
-    if release.get("draft") or release.get("prerelease") or version_tuple(tag) <= version_tuple(current):
-        return None
     version = tag.lstrip("v")
     assets = {a["name"]:a["browser_download_url"] for a in release["assets"]}
     name = f"Flick-linux-{version}.AppImage"
-    if name not in assets:
-        name = "Flick-linux.AppImage"
     if name not in assets or "SHA256SUMS.txt" not in assets:
         return None
     with fetch(assets["SHA256SUMS.txt"]) as response:
         lines = response.read(1<<20).decode().splitlines()
     sums = [line.split()[0].lower() for line in lines
             if re.fullmatch(r"[0-9a-fA-F]{64}\s+\*?" + re.escape(name), line)]
+    if not sums:
+        return None
     if len(sums) != 1:
         raise ValueError("Missing or ambiguous release checksum")
     return version, assets[name], sums[0]

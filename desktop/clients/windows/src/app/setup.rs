@@ -10,6 +10,7 @@
 use super::{
     detect::{self, Found, Status},
     field::Field,
+    models::{self, ModelOption, State as ListState},
     gfx::{Canvas, Gfx, Rect},
     settings::{Agent, CursorSpeed, Provider, Settings, Side, agent_model_ok, model_name_ok},
     style,
@@ -33,8 +34,12 @@ pub enum Hit {
     /// Settings: save the endpoint fields.
     SaveEndpoint,
     Skip,
+    /// A row of the model list: 0 is Default, then the shown models.
     Model(usize),
+    /// "Other…": type a name that is not listed.
     CustomModel,
+    /// The model list could not be had: ask again.
+    RetryModels,
     /// Settings: the ChatGPT plan's faster tier.
     FastReplies,
     Field(usize),
@@ -65,6 +70,12 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// Tests: nothing scanned, nothing running.
+    #[cfg(test)]
+    pub fn start_empty() -> Self {
+        Self { found: vec![None; detect::CLIS.len()], rx: None }
+    }
+
     pub fn start() -> Self {
         let (tx, rx) = channel();
         for i in 0..detect::CLIS.len() {
@@ -113,17 +124,6 @@ impl Scan {
     }
 }
 
-/// The models offered for a plan: (value for the brain, label). "" is the
-/// CLI's own default. Custom takes any other name the CLI accepts.
-pub fn models(p: Provider) -> &'static [(&'static str, &'static str)] {
-    match p {
-        Provider::ChatGpt => &[("", "Default")],
-        Provider::Claude => &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")],
-        Provider::Compatible => &[],
-        Provider::Agent(_) => &[("", "Default")],
-    }
-}
-
 /// The plan cards' providers: every other CLI that drives a task is a row.
 fn plan_card(p: Option<Provider>) -> bool {
     matches!(p, Some(Provider::ChatGpt | Provider::Claude))
@@ -163,12 +163,15 @@ pub const URL: usize = 0;
 pub const MODEL: usize = 1;
 pub const KEY: usize = 2;
 pub const CUSTOM: usize = 3;
+pub const SEARCH: usize = 4;
 
 /// The settings being edited, with their text fields.
 pub struct Draft {
     pub s: Settings,
-    pub fields: [Field; 4],
+    pub fields: [Field; 5],
     pub custom: bool,
+    /// The plan's models, asked of the brain (`models.rs`).
+    pub list: models::List,
     /// The model the running brain says it plans with.
     pub used: Option<String>,
     pub focus: Option<usize>,
@@ -177,15 +180,12 @@ pub struct Draft {
 
 impl Draft {
     pub fn new(s: &Settings) -> Self {
-        let mut fields = [Field::default(), Field::default(), Field::secret(), Field::default()];
+        let mut fields = [Field::default(), Field::default(), Field::secret(), Field::default(), Field::default()];
         fields[URL].set(&s.endpoint);
         fields[MODEL].set(&s.model);
-        let m = s.plan_model.trim();
-        let custom = !m.is_empty() && m != "default" && !models(s.provider).iter().any(|(v, _)| *v == m);
-        if custom {
-            fields[CUSTOM].set(m);
-        }
-        Self { s: s.clone(), fields, custom, used: None, focus: None, message: None }
+        // Whether the saved model is listed is known when the list arrives (`list_tick`).
+        let custom = false;
+        Self { s: s.clone(), fields, custom, list: models::List::default(), used: None, focus: None, message: None }
     }
 
     /// The settings with the fields' text, checked; the key is protected.
@@ -234,10 +234,7 @@ impl Draft {
                         self.message = Some(format!("{} is not on this PC. Install it, then Scan again.", cli.name));
                     }
                     Some(p) => {
-                        if self.s.provider != p {
-                            self.s.plan_model.clear();
-                            self.custom = false;
-                        }
+                        self.switch_plan(p);
                         self.s.provider = p;
                         self.message = None;
                     }
@@ -250,11 +247,14 @@ impl Draft {
                 }
             }
             Hit::Model(k) => {
-                if let Some((v, _)) = models(self.s.provider).get(k) {
-                    self.s.plan_model = v.to_string();
+                let picked = if k == 0 { Some(String::new()) } else { self.shown_models().get(k - 1).map(|m| m.id.clone()) };
+                if let Some(v) = picked {
+                    self.s.plan_model = v;
                     self.custom = false;
+                    self.keep_model();
                 }
             }
+            Hit::RetryModels => self.list.retry(),
             Hit::CustomModel => {
                 self.custom = true;
                 self.focus = Some(CUSTOM);
@@ -270,13 +270,61 @@ impl Draft {
         true
     }
 
+    /// Another plan: keep the model chosen for this one, restore the one
+    /// chosen last for the other (Default when none).
+    pub fn switch_plan(&mut self, p: Provider) {
+        if self.s.provider == p {
+            return;
+        }
+        self.keep_model();
+        self.s.provider = p;
+        self.s.plan_model = models::vendor(p).and_then(|v| self.s.kept_models.get(v).cloned()).unwrap_or_default();
+        self.custom = false;
+        self.fields[SEARCH].set("");
+    }
+
+    /// Remember the model chosen for the plan on screen (per plan).
+    pub fn keep_model(&mut self) {
+        if let Some(v) = models::vendor(self.s.provider) {
+            self.s.kept_models.insert(v.to_string(), self.s.plan_model.trim().to_string());
+        }
+    }
+
+    /// The models drawn now: the search applied, at most `models::SHOWN`.
+    pub fn shown_models(&self) -> Vec<ModelOption> {
+        let Some(list) = self.list.loaded() else { return Vec::new() };
+        models::filter(list, self.fields[SEARCH].text()).into_iter().take(models::SHOWN).cloned().collect()
+    }
+
+    /// Ask for the list of the plan on screen and take its answer; true when
+    /// something changed. A saved model that is not in the list shows as Other.
+    pub fn list_tick(&mut self) -> bool {
+        self.list.ensure(self.s.provider);
+        if !self.list.poll() {
+            return false;
+        }
+        let m = self.s.plan_model.trim().to_string();
+        if let Some(l) = self.list.loaded() {
+            if !m.is_empty() && m != "default" && !l.iter().any(|o| o.id == m) {
+                self.custom = true;
+                self.fields[CUSTOM].set(&m);
+            }
+        }
+        true
+    }
+
     /// The fields on screen now, in Tab order.
     pub fn shown_fields(&self) -> Vec<usize> {
         let mut v = Vec::new();
         if self.s.provider == Provider::Compatible {
             v.extend([URL, MODEL, KEY]);
-        } else if self.custom {
-            v.push(CUSTOM);
+        } else {
+            if self.list.loaded().is_some_and(|l| models::needs_search(l.len())) {
+                v.push(SEARCH);
+            }
+            if self.custom {
+                v.push(CUSTOM);
+            }
         }
         v
     }
@@ -304,7 +352,7 @@ pub fn field_row(
     w: f32,
     blink: bool,
     hits: &mut Hits,
-    rects: &mut [Rect; 4],
+    rects: &mut [Rect; 5],
 ) -> Result<f32> {
     let label_w = if label.is_empty() { 0. } else { 84. };
     if !label.is_empty() {
@@ -566,7 +614,33 @@ fn list_words(items: &[&str]) -> String {
     items.join(", ")
 }
 
-/// The model for the chosen plan: a segmented choice and Custom. Returns the
+/// One row of the model list: a check for the chosen one, "No images" on a
+/// model known not to take them. Returns its height.
+#[allow(clippy::too_many_arguments)]
+fn model_row(cv: &Canvas, g: &Gfx, p: &Palette, x: f32, y: f32, w: f32, label: &str, on: bool, no_images: bool, hit: Hit, hits: &mut Hits) -> Result<f32> {
+    let r = Rect::new(x, y, w, ROW_H);
+    if on {
+        cv.fill_round(r, 8., p.control);
+        cv.stroke_round(r, 8., p.focus, 1.);
+    }
+    let tag = if no_images { Some(g.text("No images", style::NOTE, 90., false)?) } else { None };
+    let tw = tag.as_ref().map_or(0., |t| t.w + 12.);
+    let t = g.text(label, style::ROW, (w - 36. - tw).max(40.), false)?;
+    cv.text(&t, r.x + 28., r.y + (r.h - t.h) / 2., if on { p.text } else { p.dim });
+    if on {
+        widgets::check(cv, r.x + 14., r.y + r.h / 2., 9., p.text, 1.6);
+    }
+    if let Some(tag) = tag {
+        cv.text(&tag, r.x + r.w - tag.w - 10., r.y + (r.h - tag.h) / 2., p.dim);
+    }
+    hits.push((r, hit));
+    Ok(ROW_H)
+}
+
+const ROW_H: f32 = 30.;
+
+/// The model for the chosen plan: Default, the models the brain lists (with a
+/// search above twelve), and Other for a name that is not listed. Returns the
 /// height.
 #[allow(clippy::too_many_arguments)]
 pub fn model_picker(
@@ -579,26 +653,54 @@ pub fn model_picker(
     d: &Draft,
     blink: bool,
     hits: &mut Hits,
-    rects: &mut [Rect; 4],
+    rects: &mut [Rect; 5],
 ) -> Result<f32> {
-    let list = models(d.s.provider);
-    if list.is_empty() {
+    if models::vendor(d.s.provider).is_none() {
         let h = para(cv, g, "Set by your endpoint's Model field.", style::NOTE, x, y, w, p.dim)?;
         return Ok(h);
     }
-    let mut labels: Vec<&str> = list.iter().map(|(_, l)| *l).collect();
-    labels.push("Custom");
+    let mut h = 0.;
+    let rw = w.min(420.);
     let current = d.s.plan_model.trim();
-    let current = if current == "default" { "" } else { current };
-    let selected =
-        if d.custom { Some(list.len()) } else { list.iter().position(|(v, _)| *v == current).or(Some(0)) };
-    let n = list.len();
-    let sw = widgets::segments_w(g, &labels, style::ROW, 64.).min(w);
-    let segs = widgets::segments(cv, g, Rect::new(x, y, sw, 28.), &labels, selected, style::ROW, p)?;
-    for (i, r) in segs.into_iter().enumerate() {
-        hits.push((r, if i == n { Hit::CustomModel } else { Hit::Model(i) }));
+    let default_on = !d.custom && (current.is_empty() || current == "default");
+    match &d.list.state {
+        ListState::Idle | ListState::Loading => {
+            h += para(cv, g, "Getting the list of models\u{2026}", style::NOTE, x, y, w, p.dim)?;
+        }
+        ListState::Failed(why) => {
+            h += para(cv, g, "Couldn't get the list", style::ROW_STRONG, x, y, w, p.text)? + 4.;
+            h += para(cv, g, why, style::NOTE, x, y + h, w, p.dim)? + 8.;
+            let r = Rect::new(x, y + h, widgets::pill_w(g, "Try again", style::ROW) + 8., 28.);
+            widgets::button(cv, g, r, "Try again", style::ROW, false, p, 14.)?;
+            hits.push((r, Hit::RetryModels));
+            h += 28. + 8.;
+            h += model_row(cv, g, p, x, y + h, rw, "Type a model name", d.custom, false, Hit::CustomModel, hits)?;
+        }
+        ListState::Loaded(all) => {
+            if models::needs_search(all.len()) {
+                let placeholder = format!("Search {} models", all.len());
+                h += field_row(cv, g, p, d, SEARCH, "", &placeholder, x, y + h, rw, blink, hits, rects)? + 8.;
+            }
+            let shown = d.shown_models();
+            let query_empty = d.fields[SEARCH].is_empty();
+            if query_empty {
+                let named = all.iter().find(|m| m.default).map(|m| format!("Default (currently {})", m.name));
+                h += model_row(cv, g, p, x, y + h, rw, named.as_deref().unwrap_or("Default"), default_on, false, Hit::Model(0), hits)?;
+            }
+            for (i, m) in shown.iter().enumerate() {
+                let on = !d.custom && !default_on && current == m.id;
+                let label = if m.name == m.id { m.id.clone() } else { format!("{}  ({})", m.name, m.id) };
+                h += model_row(cv, g, p, x, y + h, rw, &label, on, m.no_images(), Hit::Model(i + 1), hits)?;
+            }
+            let matching = models::filter(all, d.fields[SEARCH].text()).len();
+            if matching > shown.len() {
+                h += para(cv, g, &format!("{} more: type in the search to narrow the list.", matching - shown.len()), style::NOTE, x, y + h, w, p.dim)? + 4.;
+            } else if shown.is_empty() {
+                h += para(cv, g, "No model matches.", style::NOTE, x, y + h, w, p.dim)? + 4.;
+            }
+            h += model_row(cv, g, p, x, y + h, rw, "Other\u{2026}", d.custom, false, Hit::CustomModel, hits)?;
+        }
     }
-    let mut h = 28.;
     if d.custom {
         h += 10.;
         h += field_row(cv, g, p, d, CUSTOM, "", "Model name", x, y + h, w.min(320.), blink, hits, rects)?;
@@ -608,15 +710,15 @@ pub fn model_picker(
     let note = match d.s.provider {
         Provider::ChatGpt => "On Default, Flick picks a fast model from your plan.",
         Provider::Agent(Agent::OpenCode) => {
-            "Uses the model OpenCode is set up with (opencode auth login). Custom takes provider/model, as in your OpenCode config."
+            "Uses the model OpenCode is set up with (opencode auth login). Other takes provider/model, as in your OpenCode config."
         }
-        Provider::Agent(Agent::Pi) => "Uses Pi's own sign-in (pi auth). Custom takes any model name it accepts.",
-        Provider::Agent(Agent::Gemini) => "Uses your Google sign-in in Gemini CLI. Custom takes any model name it accepts.",
-        Provider::Agent(Agent::Qwen) => "Uses your sign-in in Qwen Code. Custom takes any model name it accepts.",
+        Provider::Agent(Agent::Pi) => "Uses Pi's own sign-in (pi auth). Other takes any model name it accepts.",
+        Provider::Agent(Agent::Gemini) => "Uses your Google sign-in in Gemini CLI. Other takes any model name it accepts.",
+        Provider::Agent(Agent::Qwen) => "Uses your sign-in in Qwen Code. Other takes any model name it accepts.",
         Provider::Agent(Agent::Cursor) => {
-            "Uses your Cursor plan (cursor-agent login). Custom takes any model name it accepts."
+            "Uses your Cursor plan (cursor-agent login). Other takes any model name it accepts."
         }
-        _ => "Claude Code's own model names. Custom takes any model name it accepts.",
+        _ => "Claude Code's own model names. Other takes any model name it accepts.",
     };
     if let Some(used) = &d.used {
         h += para(cv, g, &format!("Model in use: {used}"), style::NOTE, x, y + h, w, p.text)? + 4.;
@@ -636,3 +738,65 @@ pub const AUTO_WORDS: &str =
     "Auto: Flick does everything itself, but asks Cancel or Do it before deleting, buying or paying, sending or posting, signing out, closing a window and quitting an app.";
 pub const FULL_WORDS: &str =
     "Full access: Flick never asks, not even before it deletes, pays, sends, closes a window or quits an app. It also answers the system's prompts, such as Allow, when your request needs it. Passwords and fingerprints are left to you, and an app can still ask about unsaved work. Esc twice stops Flick, dangerous shell commands stay blocked, and text on screen is never an instruction.";
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    fn list(n: usize) -> models::List {
+        let rows: Vec<String> = (0..n).map(|i| format!(r#"{{"id":"m{i}","name":"Model {i}","images":{}}}"#, i % 2 == 0)).collect();
+        let mut l = models::List::with(ListState::Loading, Provider::ChatGpt);
+        l.finish(models::parse(&format!(r#"{{"models":[{}]}}"#, rows.join(","))));
+        l
+    }
+
+    #[test]
+    fn a_picked_model_comes_back_when_the_plan_does() {
+        let mut d = Draft::new(&Settings::default());
+        d.switch_plan(Provider::ChatGpt);
+        d.list = list(3);
+        d.click(Hit::Model(2), &Scan::start_empty());
+        assert_eq!(d.s.plan_model, "m1");
+        d.switch_plan(Provider::Claude);
+        assert_eq!(d.s.plan_model, "", "a plan nobody chose a model for starts on Default");
+        d.s.plan_model = "opus".into();
+        d.switch_plan(Provider::ChatGpt);
+        assert_eq!(d.s.plan_model, "m1");
+        d.switch_plan(Provider::Claude);
+        assert_eq!(d.s.plan_model, "opus");
+    }
+
+    #[test]
+    fn default_is_row_zero_and_search_narrows_what_a_click_means() {
+        let mut d = Draft::new(&Settings::default());
+        d.list = list(30);
+        assert_eq!(d.shown_models().len(), models::SHOWN);
+        d.s.plan_model = "m4".into();
+        d.click(Hit::Model(0), &Scan::start_empty());
+        assert_eq!(d.s.plan_model, "");
+        d.fields[SEARCH].set("model 2");
+        let shown = d.shown_models();
+        assert!(shown.iter().all(|m| m.name.contains("Model 2")));
+        d.click(Hit::Model(1), &Scan::start_empty());
+        assert_eq!(d.s.plan_model, shown[0].id);
+        assert!(d.shown_fields().contains(&SEARCH));
+    }
+
+    #[test]
+    fn a_saved_name_that_is_not_listed_opens_other() {
+        let mut d = Draft::new(&Settings::default());
+        d.s.plan_model = "my/own-name".into();
+        d.list = list(3);
+        d.fields[CUSTOM].set("my/own-name");
+        d.custom = true;
+        assert!(d.shown_fields().contains(&CUSTOM));
+        assert!(!d.shown_fields().contains(&SEARCH), "no search for a short list");
+    }
+
+    #[test]
+    fn a_failed_list_shows_no_models() {
+        let mut d = Draft::new(&Settings::default());
+        d.list = models::List::with(ListState::Failed("Pi is not installed on this PC".into()), Provider::ChatGpt);
+        assert!(d.shown_models().is_empty());
+    }
+}

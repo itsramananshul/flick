@@ -56,6 +56,9 @@ extension OnboardingView {
     @ViewBuilder var agentStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             signedInSection
+            if state.provider != "Demo", !Self.manualProviders.contains(where: { $0.value == state.provider }) {
+                ModelPicker(state: state, isStatic: isStatic)  // the model of the agent just picked
+            }
             manualSection
             if state.provider == "Demo" {
                 HStack(spacing: 10) {
@@ -175,21 +178,7 @@ extension OnboardingView {
         }
     }
 
-    var modelRow: some View {
-        HStack(spacing: 10) {
-            Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-            Group {
-                if isStatic {
-                    OBFieldLook(text: state.model, mono: true).frame(width: 220)
-                } else {
-                    TextField("Model", text: $state.model).font(.system(.body, design: .monospaced))
-                        .textFieldStyle(.roundedBorder).frame(width: 220)
-                        .onSubmit { state.applyBrainSettings() }  // as in Settings: a running brain picks it up
-                }
-            }
-            .obControl("Model name", hint: "The model id for \(chosen.name). The default is fine.")
-        }
-    }
+    var modelRow: some View { ModelPicker(state: state, isStatic: isStatic) }
 
     /// Asks the provider whether the key works (one free request, no
     /// screenshot), then saves it. A refused key is not saved; with no answer

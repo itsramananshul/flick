@@ -1,6 +1,7 @@
 import Foundation
 import FlickClient
 import FlickCore
+import SwiftUI
 import Testing
 @testable import FlickApp
 
@@ -402,8 +403,44 @@ private final class Rig {
     #expect(ReplyLayout.width("Hi!", fontSize: 13.5, screen: 1440) < 160)
     #expect(ReplyLayout.width("First\nSecond", fontSize: 13.5, screen: 1440) < 200)
     #expect(ReplyLayout.width(String(repeating: "text ", count: 40), fontSize: 22, screen: 520) == 496)
-    #expect(ReplyLayout.height(screen: 600) + 30 < 600 * 0.45)
-    #expect(ReplyLayout.height(screen: 2160) < 740)
+    #expect(ReplyLayout.height(screen: 600, line: 20, spacing: 5) + 30 < 600 * 0.6)
+    #expect(ReplyLayout.height(screen: 2160, line: 20, spacing: 5) < 740)
+}
+
+/// A bar in the margin beside the text tells that the answer goes on.
+@MainActor @Test(arguments: [(3, false), (60, true)]) func onlyALongAnswerHasAScrollBar(lines: Int, bar: Bool) async throws {
+    let text = (1...lines).map { "Step \($0). Read another section of the text." }.joined(separator: "\n")
+    let host = NSHostingView(rootView: ReplyText(text: text, screen: CGSize(width: 1470, height: 956), scrolled: {}))
+    let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    try await Task.sleep(for: .milliseconds(300))
+    host.layoutSubtreeIfNeeded()
+    let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: rep)
+    if let dir = ProcessInfo.processInfo.environment["FLICK_TEST_SHOTS"] {
+        try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/reply-\(lines).png"))
+    }
+    let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+    let x = Int((host.bounds.width - 10) * scale), inside = Int(host.bounds.width / 2 * scale)
+    let y = Int(30 * scale)
+    let margin = try #require(rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+    let corner = try #require(rep.colorAt(x: inside, y: Int(6 * scale))?.usingColorSpace(.deviceRGB))
+    #expect((margin.brightnessComponent - corner.brightnessComponent > 0.15) == bar)
+}
+
+@MainActor @Test func aLongAnswerEndsOnAWholeLine() {
+    let size: CGFloat = 16.5, spacing = size * 0.31
+    func tall(_ lines: Int) -> CGFloat {
+        NSHostingView(rootView: Text(verbatim: Array(repeating: "Ay", count: lines).joined(separator: "\n"))
+            .font(.system(size: size)).lineSpacing(spacing).fixedSize()).fittingSize.height
+    }
+    let line = ReplyLayout.line(fontSize: size)
+    for screen in [600, 800, 956, 1080, 1440] as [CGFloat] {
+        let shown = ReplyLayout.height(screen: screen, line: line, spacing: spacing)
+        let lines = ((shown + spacing) / (line + spacing)).rounded()
+        #expect(abs(tall(Int(lines)) - shown) <= 2)
+    }
 }
 
 @Test func emptySiblingCannotEraseTheReplyHitArea() {

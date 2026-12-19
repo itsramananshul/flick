@@ -32,6 +32,10 @@ entry:focus { border-color:#4c82f7; }
 """
 style = Gtk.CssProvider()
 CSS += b"""
+#answer { background:rgba(32,32,34,.97); border-radius:18px; padding:17px 22px; }
+#answer label { font:16px Sans; color:#f5f5f7; }
+#answer scrollbar { background:transparent; border:none; }
+
 #prefs, #prefs viewport, #prefs #card {background:#0b0b0c;}
 #sidebar { background:linear-gradient(#242426,#0b0b0c); padding:28px 16px; }
 #card { padding:26px; border-radius:20px; }
@@ -196,6 +200,10 @@ class Cursor:
 class Strip:
     def __init__(self):
         self.win = popup()
+        if not wayland:
+            # The strip only borrows the keyboard. Leave X input focus on the app.
+            self.win.set_accept_focus(False)
+            send("shortcut", prefs.get("hotkey", "space"))
         self.win.connect("key-press-event", self.key)
         self.win.connect("destroy", lambda *_: Gtk.main_quit())
         self.win.connect("button-press-event", self.click)
@@ -213,6 +221,86 @@ class Strip:
                       else "Drag the arrow to move Flick. Alt+Tab to return.")
         if prefs.get("always"):
             GLib.idle_add(self.toggle_mic)
+        if os.environ.get("APPIMAGE"):
+            GLib.timeout_add(3000, lambda: self.check_update() or False)
+
+    def show_answer(self, text):
+        """Show the answer in its own panel below the strip; the strip stays small."""
+        if getattr(self, "answer", None):
+            self.answer.destroy()
+        win = self.answer = popup()
+        win.set_accept_focus(False)
+        width = max(px(100), min(px(560), area.width - px(32)))
+        label = Gtk.Label(label=text)
+        label.set_xalign(0)
+        label.set_line_wrap(True)
+        label.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_selectable(True)
+        label.set_can_focus(False)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.add(label)
+        box = Gtk.Box()
+        box.set_name("answer")
+        box.pack_start(scroll, True, True, 0)
+        box.set_size_request(width, -1)
+        win.add(box)
+        top = px(44) + px(14)
+        if layer:
+            layer.set_margin(win, layer.Edge.TOP, area.y + top)
+            layer.set_keyboard_mode(win, layer.KeyboardMode.NONE)
+        elif not wayland:
+            win.move(area.x + (area.width - width) // 2, area.y + top)
+        # A wrapped label asks for one line until its width is known.
+        box.show_all()  # what is hidden measures as nothing
+        _, tall = label.get_preferred_height_for_width(max(1, width - px(44)))
+        line = max(1, label.create_pango_layout("Ay").get_pixel_size()[1])
+        most = max(3, int(area.height * .6) // line) * line
+        if tall > most:  # more than fits: whole lines only, and a bar that says so
+            scroll.set_overlay_scrolling(False)
+        scroll.set_max_content_height(most)
+        scroll.set_min_content_height(min(tall, most))
+        win.show_all()
+
+    def check_update(self, manual=False):
+        if self.state not in ("idle", "update") and not manual:
+            return
+        def worker():
+            try:
+                offer = available(sys.argv[1])
+            except Exception:
+                if manual:
+                    GLib.idle_add(self.show, "update", "failed", "", "Couldn’t check for updates")
+                return
+            self.offer = offer
+            if offer:
+                GLib.idle_add(self.offer_update)
+            elif manual:
+                GLib.idle_add(self.show, "idle")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def offer_update(self):
+        if self.state in ("idle", "error", "done"):
+            self.show("update", "offer", self.offer[0], "Flick " + self.offer[0] + " is available")
+
+    def install_update(self):
+        offer = getattr(self, "offer", None)
+        if not offer:
+            return self.check_update(True)
+        self.show("update", "busy", offer[0], "Updating to " + offer[0] + "…")
+        def worker():
+            try:
+                replace_image(os.environ.get("APPIMAGE", ""), offer[1], offer[2])
+            except ValueError as e:
+                GLib.idle_add(self.show, "update", "failed", offer[0], str(e))
+                return
+            except Exception:
+                GLib.idle_add(self.show, "update", "failed", offer[0], "Couldn’t download the update")
+                return
+            self.offer = None
+            GLib.idle_add(self.show, "done", "Updated. Quit and reopen Flick.")
+        threading.Thread(target=worker, daemon=True).start()
 
     def reposition(self, *_):
         global monitor, area, scale
@@ -256,7 +344,7 @@ class Strip:
             self.show("ask")
 
     def key(self, _, event):
-        if event.keyval == Gdk.KEY_d and event.state & Gdk.ModifierType.CONTROL_MASK:
+        if event.keyval == Gdk.keyval_from_name(prefs.get("entry_key", "d")) and event.state & Gdk.ModifierType.CONTROL_MASK:
             self.toggle_mic()
             return True
         if event.keyval == Gdk.KEY_Escape and self.state in ("ask", "paused"):
@@ -268,7 +356,8 @@ class Strip:
 
     def restore(self):
         if not wayland:
-            screen.get_display().get_default_seat().ungrab()
+            display.get_default_seat().ungrab()
+            display.sync()
 
     def submit(self, entry):
         text = entry.get_text().strip()
@@ -327,7 +416,7 @@ class Strip:
             if data[0]=="Stopped" and not self.win.get_visible():
                 return
         elif state=="shortcut-unavailable":
-            self.show("error","Ctrl+Alt+Space is in use. Click the microphone.")
+            self.show("error","Microphone shortcut unavailable. Click the microphone.")
             return
         if state == "point":
             if wayland and (not layer or display.get_n_monitors()!=1):
@@ -340,6 +429,9 @@ class Strip:
         if self.capsule:
             self.capsule.destroy()
             self.capsule = None
+        if getattr(self, "answer", None) and state != "done":
+            self.answer.destroy()
+            self.answer = None
         self.generation += 1
         gen = self.generation
         self.state_before = getattr(self, "state", None)
@@ -423,7 +515,7 @@ class Strip:
                 glyph.connect("draw",draw_mic)
                 mic.remove(mic.get_child())
                 mic.add(glyph)
-                mic.set_tooltip_text("Microphone · Ctrl+D")
+                mic.set_tooltip_text("Microphone · Ctrl+" + prefs.get("entry_key", "d").upper())
                 self.access = self.button("Full access" if self.full else "Auto", self.toggle, self.full)
                 self.button("⚙", self.settings)
                 self.access.set_tooltip_text("Full access skips risk confirmations. Both modes keep safety rules.")
@@ -505,17 +597,40 @@ class Strip:
                 return True
             yes.connect("button-press-event", approve)
             GLib.timeout_add(50, refresh)
+        elif state == "update":
+            kind, version, note = data
+            status = Gtk.Label()
+            status.set_markup('<span foreground="#4C82F7">↑</span>')
+            row.pack_start(status, False, False, 0)
+            line(note)
+            if kind == "offer":
+                self.button("Later", lambda: self.show("idle"))
+                self.button("Update now", lambda: self.install_update(), True)
+            elif kind == "failed":
+                self.button("Later", lambda: self.show("idle"))
+                self.button("Try again", lambda: self.check_update(True), True)
+            def collapse():
+                if gen == self.generation:
+                    self.show("idle")
+                return False
+            GLib.timeout_add(20000, collapse)
         else:
             ok = state == "done"
             status = Gtk.Label()
             status.set_markup('<span foreground="#34C46A">✓</span>' if ok else '<span foreground="#E5484D">!</span>')
             row.pack_start(status, False, False, 0)
-            line("Done: " + data[0] if ok else plain_error(data[0]))
+            text = data[0].strip()[:8000] if ok else ""
+            if ok and text:
+                self.show_answer(text)
+            elif getattr(self, "answer", None):
+                self.answer.destroy()
+                self.answer = None
+            line(("Done" if text else "Done: " + data[0]) if ok else plain_error(data[0]))
             def close():
                 if gen == self.generation:
                     self.show("idle")
                 return False
-            GLib.timeout_add(2500 if ok else 5000, close)
+            GLib.timeout_add(max(60000, 60 * len(text)) if text else 2500 if ok else 5000, close)
         if state in ("done", "error", "paused") and self.cursor.dest != self.cursor.home:
             def home():
                 if gen == self.generation or self.state == "ask":
@@ -523,7 +638,7 @@ class Strip:
                     GLib.timeout_add(1100, lambda: self.logo.set_opacity(1))
                 return False
             GLib.timeout_add(800, home)
-        width = min(area.width, px(((132 if self.full else 90) + 20*self.mic) if idle else (520 if state == "confirm" else 420)))
+        width = min(area.width, px(((132 if self.full else 90) + 20*self.mic) if idle else (520 if state in ("confirm","update") else 420)))
         row.set_size_request(width, px(34 if idle else 44))
         if layer:
             layer.set_keyboard_mode(self.win,layer.KeyboardMode.EXCLUSIVE if state in ("ask","paused") else layer.KeyboardMode.NONE)

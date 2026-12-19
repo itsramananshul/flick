@@ -258,7 +258,7 @@ def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
     v, a = cmd.verb, cmd.args
-    if v in ("el_focus", "el_type", "el_press", "el_set", "click", "double", "drag", "open", "type", "menu"):
+    if v in ("el_focus", "el_type", "el_press", "el_set", "click", "double", "drag", "open", "focus_open", "type", "menu"):
         return True
     if v in ("hold", "release"):
         # Any key but a lone modifier: arrows, Escape, letters with a held
@@ -875,6 +875,7 @@ class Brain:
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
         self._answering = False
+        self.clarified = False
         self._asked_t = float("inf")
         self._answered_t = float("-inf")
         # User takeovers that were not ignored: the CLI stops a type line
@@ -2611,6 +2612,8 @@ class Brain:
             picture=picture,
         )
         context = build_context(**parts)
+        if not self.cfg.guide and hasattr(self.executor, "open_context"):
+            context += self.executor.open_context()
         self.heard = len(self.transcript)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
         logged = build_context(
@@ -2841,6 +2844,11 @@ class Brain:
 
         def queue_line(p, now: float, ls: float | None) -> None:
             nonlocal n_cmds, done_queued
+            if self.clarified and p.verb == "say" and p.args["text"].rstrip().endswith("?"):
+                # A second unanswered guess is not permission to act.
+                p = replace(p, args={"text": "I’m still unsure, so I’ll leave it there."},
+                            raw='say "I’m still unsure, so I’ll leave it there."')
+                done_queued = True
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             n_cmds += 1
@@ -2861,7 +2869,8 @@ class Brain:
             assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
             assessments.append(assessment)
             queue.put_nowait((p, t, assessment, plan))
-            if p.verb == "done":
+            # A clarification ends the turn. Discard any action after it.
+            if p.verb == "done" or (p.verb == "say" and p.args["text"].rstrip().endswith("?") and not self.cfg.guide):
                 done_queued = True
 
         guard = StreamGuard()
@@ -3582,14 +3591,21 @@ class Brain:
         start = self.clock.now()
         deadline = start + (OPEN_SETTLE_MAX_S if cmd.verb == "open" else PAGE_SETTLE_MAX_S)
         changes = getattr(self.ring, "changes", None)
+        # A streamed batch or a wait for controls may already have paid
+        # part of the quiet interval. Count only time after the last input.
+        changed_at = getattr(self.ring, "last_changed_t", None)
         still_since = start
+        if changed_at is not None and self._last_dispatch_t is not None:
+            still_since = min(start, max(changed_at, self._last_dispatch_t))
+        quiet = OPEN_QUIET_S if cmd.verb == "open" else PAGE_QUIET_S
         while self.clock.now() < deadline and not self._stopping():
             now_changes = getattr(self.ring, "changes", None)
             if now_changes != changes:
                 changes, still_since = now_changes, self.clock.now()
-            elif self.clock.now() - still_since >= (OPEN_QUIET_S if cmd.verb == "open" else PAGE_QUIET_S):
+            remaining = still_since + quiet - self.clock.now()
+            if remaining <= 0:
                 return
-            await asyncio.sleep(SHORTCUT_POLL_S)
+            await asyncio.sleep(min(SHORTCUT_POLL_S, remaining))
 
     async def _wait_for_screen(self, asked: float) -> None:
         """Run a `wait`: until the screen has changed since the last action

@@ -41,6 +41,9 @@ import SwiftUI
 //   FlickApp --render-fast-model DIR
 //                                     Settings > Agent > Fast model in its states, to PNG
 //                                     (FastModelSettings.swift); nothing shows on screen
+//   FlickApp --render-model-picker DIR
+//                                     Settings > Agent with the model list open and with its error
+//                                     state, to PNG (ModelPicker.swift); made-up data
 //   FlickApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
@@ -502,6 +505,8 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { LinkRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-fast-model"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { FastModelRender.run(to: argv[i + 1]) } ? 0 : 1)
+} else if let i = argv.firstIndex(of: "--render-model-picker"), i + 1 < argv.count {
+    exit(MainActor.assumeIsolated { ModelPickerRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--render-updates"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { UpdatesRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--install-update"), i + 1 < argv.count {

@@ -9,6 +9,7 @@ pub mod input;
 pub mod jpeg;
 pub mod launch;
 pub mod monitor;
+mod open_items;
 pub mod probe;
 pub mod secure;
 pub mod shortcut;
@@ -52,6 +53,6 @@ pub fn backends(target: Option<TargetBinding>) -> Result<Backends, String> {
         ax: Box::new(ax::WinAx::new()?),
         input: Box::new(input::WinInput::default()),
         probe: Box::new(probe::WinProbe),
-        launcher: Box::new(launch::WinLauncher),
+        launcher: Box::new(launch::WinLauncher::default()),
     })
 }

@@ -174,6 +174,14 @@ public enum Updates {
         return .available(version: theirs.description, app: app, sums: sums)
     }
 
+    public static func candidates(_ releases: [GitHubRelease], newerThan current: String) -> [GitHubRelease] {
+        releases.compactMap { release -> (ReleaseVersion, GitHubRelease)? in
+            guard let v = ReleaseVersion(release.tag),
+                  case .available? = try? check(current: current, release: release) else { return nil }
+            return (v, release)
+        }.sorted { $0.0 > $1.0 }.map { $0.1 }
+    }
+
     /// The SHA-256 for `name` in a `shasum -a 256` listing ("HEX  name" or
     /// "HEX *name"), lowercased.
     public static func checksum(for name: String, in sums: String) -> String? {

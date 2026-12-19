@@ -224,3 +224,38 @@ def test_the_line_spans_the_session_not_one_gate(monkeypatch):
     out, line = asyncio.run(go())
     assert [v.action for v in out] == ["allow", "allow", "deny"], [(v.action, v.reason) for v in out]
     assert out[-1].reason.endswith(TYPED_LINE_NOTE) and line.text == "sudo ls", "a denied Return leaves the line"
+
+
+def test_denial_log_only_names_the_check(monkeypatch):
+    from types import SimpleNamespace
+
+    from flick.config import Config
+    from flick.safety.gate import Verdict
+    from flick.server.dispatch import WireGate
+    from flick.server.session import Session
+
+    as_brain_host(monkeypatch, "macos")
+    events = []
+
+    async def go():
+        s = Session(Config(decider="fake"))
+        try:
+            s.mode, s.platform, s.cmd_id = "drive", "macos", "c_test"
+            s.telemetry = SimpleNamespace(event=lambda event, **fields: events.append((event, fields)))
+            gate = WireGate(s, None)
+
+            async def no(*args):
+                return False
+
+            gate.confirm = no
+            for reason in ["the focused element is unknown", "target is private page content"]:
+                result = await gate.finalize(parse_line('type "private typed content"'), Verdict("confirm", reason))
+                assert result.action == "deny"
+        finally:
+            s.tasks.close()
+
+    asyncio.run(go())
+    assert events == [
+        ("command_denied", {"check": "unknown_focus", "not_confirmed": True}),
+        ("command_denied", {"check": "target", "not_confirmed": True}),
+    ]

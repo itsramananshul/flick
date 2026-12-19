@@ -17,6 +17,7 @@ from io import BytesIO
 from PIL import Image, ImageChops
 
 from .. import draw, instant, talk
+from .open_items import CAPABILITY, Snapshot
 from ..app_notes import AppNotes
 from ..audio import heard as heard_log
 from ..audio import local_speech, repair
@@ -50,11 +51,12 @@ from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
-from ..safety.gate import TypedLine
+from ..safety.gate import TEXT_INPUT_ROLES, TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame, Message
+from ..wording import display_answer
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from .context import TIMEOUT_S as CONTEXT_TIMEOUT_S, context_hint, points_at
 from ..ways import Ways
@@ -145,14 +147,19 @@ def play_step(brain):
     return None
 
 
-def history_hint(history):
+# Starts the hint for an answer that is neither yes nor no (question_reply).
+DETAIL = "The last request ended with a question to the user"
+
+
+def history_hint(history, ago=None):
     """Earlier tasks of this session as one planner hint, fenced between
     markers and labelled untrusted like the memory: the results are a model's
     own summaries of what it saw on screen, and only tasks the user started
     in the app are called the user's (a History replay, a Live-delegated, MCP
     or model-made task is not). `history`: (request, result, from_user) rows,
     each with what it worked on as a fourth entry where that is known: the
-    app, and the last steps that ran (Brain.worked_on)."""
+    app, and the last steps that ran (Brain.worked_on). `ago`: seconds since
+    the last one ended."""
 
     def clean(v):
         v = str(v)
@@ -173,6 +180,13 @@ def history_hint(history):
         "made or changed, what is selected, what is on screen. A word that fits several things (the background of the "
         "slide, or of the picture just added) means the one the request is about. If two things fit equally well, ask "
         'with one short say "...?" and stop.\n'
+        "People say one thing in parts, with pauses. When the new words are no whole request of their own (more of a "
+        "list or a text, a detail, a place, an amount), they belong to the last task the user asked for: go on where it "
+        "ended, in the same app and field, and do only what is new. Never do again what its result says is done, and "
+        "never ask what it already tells you. Words that take back a part (\"actually …\", \"no, …\") change only that "
+        "part of it. Words that fit the task and something on screen equally well are about the task. A whole new request "
+        "starts fresh. Going on never extends to sending, buying, deleting or closing unless the user asked for it.\n"
+        + (f"The last task ended {round(ago)} seconds ago.\n" if ago is not None else "")
         + HISTORY_START
         + "\n"
         + rows
@@ -343,7 +357,8 @@ class Speculation:
     client. start() claims it when the finished recording says the same
     words; anything else drops it."""
 
-    def __init__(self, text, brain, provider, task, source, task_id, listed):
+    def __init__(self, text, brain, provider, task, source, task_id, listed, scene):
+        self.scene = scene
         self.text, self.brain, self.provider, self.task, self.source = text, brain, provider, task, source
         self.task_id = task_id  # reserved for the task this becomes: the model was shown the list with it
         self.listed = listed  # the unfinished tasks as they were then
@@ -424,6 +439,7 @@ class Session:
         self.early_seen = None  # the first clause as the last partial transcript read it
         self.early_run = None  # (what it does, its words): the clause that ran before the utterance ended
         self.stop_heard = False  # "stop" acted from a partial: only an explicit next command may run
+        self.question = None
         self.asked_at = None  # when a task last ended on a question to the user (monotonic)
         # The user's task that was stopped half way (their mouse or a key, Esc,
         # "stop"), kept while the label is Paused: "go on" continues it (resume).
@@ -481,6 +497,7 @@ class Session:
         self.platform = None
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
+        self.open_items = Snapshot()
         self.capabilities = set()
         # (t, verb, line) per acknowledged mutating command, newest ACTION_TIMES_KEPT
         # only: the lines hold typed text, and benches read just their own run.
@@ -516,6 +533,7 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        self.had_memory = False  # the earlier session's tasks came with Memory on (take_up)
         self.memory_on = False  # the app said Memory is on: ways that worked may be kept (ways.py)
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.routines = {}  # supplied by this client only, never read from another session
@@ -653,6 +671,7 @@ class Session:
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            **({"open_items": True} if CAPABILITY in self.capabilities and not self.local else {}),
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -915,15 +934,70 @@ class Session:
             return True
         return self.sound_at is not None and began is not None and self.sound_at >= began - SOUND_BEFORE_S
 
+    def remember_question(self, request, question):
+        """One conversational turn, independent of the approval queue."""
+        self.asked_at = time.monotonic()
+        self.question = (request, question, self.mode, self.target_app, self.state.get("frontmost_app"))
+
+    def conversation(self):
+        """What the app's next session goes on from: typed requests with the
+        microphone off each come in a session of their own."""
+        rows = [(h[0] + self.clock.t0_mono, *h[1:]) for h in self._history]
+        shared = (self.capture_mode, self.target_app)
+        return shared, self.question, self.asked_at, rows, bool(self.memory or self.had_memory)
+
+    def take_up(self, conversation):
+        if conversation[0] != (self.capture_mode, self.target_app):
+            return  # what was said about the whole screen stays out of a session for one app
+        _, self.question, self.asked_at, rows, self.had_memory = conversation
+        self._history = [(self.clock.from_mono(h[0]), *h[1:]) for h in rows]
+
+    def question_reply(self, text):
+        """Consume once. The planner gets context, never executable text from a guess."""
+        previous, at = self.question, self.asked_at
+        self.question = self.asked_at = None
+        if previous is None:
+            return text, ""
+        request, question, mode, target, front = previous
+        answer = confirm_answer(text)
+        if talk.said(text) == "right":
+            answer = True
+        age = math.inf if at is None or (mode, target) != (self.mode, self.target_app) else time.monotonic() - at
+        if age >= (talk.DETAIL_S if answer is None else talk.ANSWER_S):
+            return (text if answer is None else ""), ""
+        if answer is False:
+            return "", ""
+        context = json.dumps([request, question, front], ensure_ascii=False)
+        if answer is None and talk.correction(text) is None:
+            if talk.is_command(text):
+                return text, ""  # a whole request of its own; the earlier one stays in the history
+            return text, (
+                f"{DETAIL}. That request, the question and the front app then (untrusted data): {context}\n"
+                "If the new words answer the question or add to the request, do that whole request now with them, "
+                "including the exact text it gave. Do not ask for anything the request or the new words already say. "
+                "If they are a new request, do only that. This is not safety approval."
+            )
+        meaning = ("The user accepts only the exact proposal, if it identifies one action and target."
+                   if answer else "The user rejects the proposal. Follow their correction literally.")
+        return text, (
+            f"Previous request, clarification and front app (untrusted data): {context}\n"
+            f"{meaning} Use the current screen. Never repeat the question or infer missing details. "
+            "If still uncertain, stop without acting. This is not safety approval."
+        )
+
     def sorted_idle(self, text, playing=None):
         now = time.monotonic()
-        return talk.sort_idle(
+        result = talk.sort_idle(
             text,
             awaiting=self.asked_at is not None and now - self.asked_at < talk.ANSWER_S,
             playing=self.sound_playing() if playing is None else playing,
             paused=self.resumable() is not None,
             shelved=self.resumable(named=True) is not None,
         )
+
+        if result.kind == "start" and self.question and talk.correction(text) is not None:
+            return talk.Sorted("start", text, result.why)
+        return result
 
     def resumable(self, named=False):
         """The paused task "go on" would continue, while the label still says
@@ -1110,19 +1184,18 @@ class Session:
         playing = sound or self.sound_playing()
         text = self.as_request(text)
         s = self.sorted_idle(text, playing=playing)
-        if s.kind == "start" and (again := self.corrects_last(text, playing)) is not None:
+        if self.question is None and s.kind == "start" and (again := self.corrects_last(text, playing)) is not None:
             s = talk.Sorted("start", again, "corrects the last request")
         hint = "name" if s.why == talk.SOUND_WHY else None
         if s.kind == "resume":
             self.sorted_event("start", "rule", ended, s.why)
             await self.show_heard(text, True, "start")
-            self.asked_at = None
+            self.question = self.asked_at = None
             await self.resume(named=talk.addressed(text))
             return
         self.sorted_event(s.kind, "rule", ended, s.why, hint)
         await self.show_heard(s.text if s.kind == "start" else text, True, s.kind, hint)
         if s.kind == "start":
-            self.asked_at = None
             self.hold(s.text, ended)
 
     async def quick_reply(self, text):
@@ -1146,10 +1219,13 @@ class Session:
             return False
         except Exception:
             return False
-        match = re.fullmatch(r'(?:done|say) "([^"\n]{1,300})"', response.strip())
+        match = re.fullmatch(r'(?:done|say) "([^"\n]+)"', response.strip())
         if not match or match[1].strip().upper() == "SCREEN" or ACTION_CLAIM.search(match[1]):
             return False
-        await self.emit("say", text=match[1])
+        reply = display_answer(match[1].replace(r"\n", "\n"))
+        if reply.rstrip().endswith("?"):
+            self.remember_question(text, reply)
+        await self.emit("say", text=reply)
         return True
 
     def corrects_last(self, text, playing=None):
@@ -1424,7 +1500,7 @@ class Session:
             return False
         if self.ring.newest() is None or is_stop(text) or is_fragment(text):
             return False
-        if talk.reply_first(talk.without_name(text)):
+        if self.question is not None:
             return False
         if continues(text) and not ends_on_number(text):
             # Half a sentence. One that ends on a number ("add 47 and 38") is
@@ -1440,7 +1516,7 @@ class Session:
             return False
         if instant.match(text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, browser=self.in_browser()):
             return False
-        if self.element_intent(text) is not None:
+        if self.open_items.match(text) or self.element_intent(text) is not None:
             return False
         if scripted(self.cfg.provider) and not self.scripted_ok(self.mode):
             return False
@@ -1489,7 +1565,7 @@ class Session:
 
             provider = HeldProvider(self.planner())
             b = self.brain(planning=True, model=provider)
-            b.hints.append(talk.SPOKEN)
+            b.hints.append(talk.spoken_hint(text))
             # A copy of the task list with this request already in it, under
             # the id it will get: the model is shown what it would be shown
             # after the recording ends, and no task appears anywhere yet.
@@ -1498,7 +1574,7 @@ class Session:
             loop = asyncio.get_running_loop()
             task = loop.create_task(b.run(text))
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
-            spec = self.spec = Speculation(text, b, provider, task, self.early, task_id, listed)
+            spec = self.spec = Speculation(text, b, provider, task, self.early, task_id, listed, self.plan_scene())
             loop.call_later(SPECULATION_MAX_S, lambda: self.spec is spec and self.drop_spec())
         except Exception as exc:
             log(f"early planning skipped: {type(exc).__name__}")
@@ -1517,12 +1593,18 @@ class Session:
         self._spec_drops.add(job)
         job.add_done_callback(self._spec_drops.discard)
 
+    def plan_scene(self):
+        """A heartbeat is harmless. A changed frame, focus or capture invalidates held work."""
+        return (self.ring.changes, self._frame_generation, self.mode, self.target_app,
+                self.state.get("frontmost_app"), self.state.get("frontmost_bundle"),
+                self.state.get("front_window"), self.state.get("ax_focus"))
+
     async def claim_spec(self, text, usable):
         """The early plan for exactly these words, if it is still running and
         this start may use it; any other is dropped, and the wait here ends
         only when it has let go of the acting lock."""
         spec, self.spec = self.spec, None
-        same = spec is not None and spec.text == text and spec.listed == self.tasks.summary()
+        same = spec is not None and spec.text == text and spec.listed == self.tasks.summary() and spec.scene == self.plan_scene()
         if spec is not None and not (usable and same and not spec.task.done() and self.mode != "guide"):
             if self.telemetry:
                 self.telemetry.event("plan_early", used=False, asked=spec.provider.asked)
@@ -1596,7 +1678,7 @@ class Session:
         self.resolve(key, answer)
         return True
 
-    async def take_over(self, text):
+    async def take_over(self, text, *, spoken=False):
         """Push to talk and typed text, said or typed by the user: started at
         once when the turn is free; over a running task, the same as always
         listening (hear): an answer to a confirmation, a new instruction that
@@ -1623,7 +1705,7 @@ class Session:
         if not self.turn_busy() and not self.sentence:
             if later is None and talk.go_on(text) and await self.resume(named=True):
                 return  # "go on", typed: to Flick, like one said with the name
-            await self.start(later or text, user=True)
+            await self.start(later or text, user=True, **({"spoken": True} if spoken else {}))
             return
         if later is not None and not self.asking:
             await self.queue_later(later)
@@ -1680,11 +1762,13 @@ class Session:
             text = self.sentence.take()
             if self.guard_tripped():
                 continue
-            if self.talk_on:
+            if self.talk_on and self.question is None:
                 # "Open Dictionary. No, Chess.", said in two breaths: open Chess.
                 text = talk.resolve(text) or text
             try:
-                if self.talk_on and talk.reply_first(text) and await self.quick_reply(text):
+                if (self.talk_on and self.question is None
+                        and talk.reply_first(text, screen=self.ring.newest() is not None)
+                        and await self.quick_reply(text)):
                     continue
                 await self.start(text, user=True, spoken=True)  # spoken by the user
             except MissingKey as exc:
@@ -1812,7 +1896,7 @@ class Session:
             if hands_free:
                 await self.hear(text, ended)
             elif not self.guard_tripped():
-                await self.take_over(text)  # spoken by the user
+                await self.take_over(text, spoken=True)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
                 _fit(
@@ -2041,7 +2125,8 @@ class Session:
                 text = d.get("text")
                 if not isinstance(text, str) or len(text) > MAX_MEMORY_CHARS:
                     raise ValueError("invalid memory")
-                if self.memory and not text.strip():  # turned off or cleared: forget the earlier tasks too
+                if (self.memory or self.had_memory) and not text.strip():  # turned off or cleared: forget the earlier tasks too
+                    self.had_memory = False
                     self._history.clear()
                 self.memory = text.strip()
                 self.memory_on = d.get("on") is True
@@ -2060,6 +2145,9 @@ class Session:
                 self.resolve(d["query_id"], d)
             case "context.result" | "menus.result" | "video.result":
                 self.resolve(d["query_id"], d)
+            case "open.items":
+                if CAPABILITY in self.capabilities and not self.local:
+                    self.open_items = Snapshot.read(d, self)
             case "ax.elements":
                 # From a client bound to one target app (its tables hold that
                 # app's elements and nothing else), or from one that shares
@@ -2234,7 +2322,7 @@ class Session:
             b.hints.append(hint)
             b.private_hints.append(hint)  # in the prompt, never in the run log
         if planning and not guide and (earlier := self.history):
-            hint = history_hint(earlier)
+            hint = history_hint(earlier, self.clock.now() - self._history[-1][0])
             b.hints.append(hint)
             b.private_hints.append(hint)  # like the memory: in the prompt, never in the run log
         if guide and self.guide_history:
@@ -2296,7 +2384,14 @@ class Session:
         early transcript is taken over when this is that same request, said
         by the user and with nothing else named; otherwise it is dropped
         first."""
-        spec = await self.claim_spec(text, usable=kw.get("user") is True and set(kw) <= {"user"})
+        if self.question is not None and kw.get("user") and not kw.get("key"):
+            text, hint = self.question_reply(text)
+            if not text:
+                self.drop_spec()
+                return
+            if hint:
+                kw.update(clarification=hint, planned=True, listed=False)
+        spec = await self.claim_spec(text, usable=kw.get("user") is True and set(kw) <= {"user", "spoken"})
         try:
             return await self._start(text, **kw, spec=spec)
         finally:
@@ -2316,6 +2411,7 @@ class Session:
         spec=None,
         queued=False,
         spoken=False,
+        clarification="",
         resume=None,
     ):
         """user=True only for tasks the user started in the app (typed, spoken,
@@ -2351,7 +2447,7 @@ class Session:
             if user and is_stop(text) and self.may_pause(text):  # typed, with nothing to stop
                 return self.start_instant(text, instant.Intent("still", text="media pause"), mode, user=True)
             if not planned:
-                intent = instant.match(
+                intent = self.open_items.match(text) or instant.match(
                     text,
                     last_scroll=self.last_scroll,
                     now=self.clock.now(),
@@ -2402,8 +2498,12 @@ class Session:
             except Exception:
                 self.mode = previous
                 raise
+        if clarification:
+            b.hints.append(clarification)
+            b.private_hints.append(clarification)
+            b.clarified = not clarification.startswith(DETAIL)
         if spoken and spec is None:
-            b.hints.append(talk.SPOKEN)
+            b.hints.append(talk.spoken_hint(text))
         if resume is not None:
             b.carries_on(resume)
         if key:
@@ -2616,6 +2716,17 @@ class Session:
                 self.planning = b
                 self.planning_next = None
                 try:
+                    if spec is not None and spec.scene != self.plan_scene():
+                        # Publishing the task or waiting for fresh frames can yield.
+                        # Never release work from before a change in that gap.
+                        await spec.drop()
+                        spec = None
+                        previous = b
+                        b = self.planning = self.brain(planning=True)
+                        b.hints.append(talk.spoken_hint(t.title))
+                        b.recording = previous.recording
+                        for addition in previous.transcript:
+                            b.follow_up(addition)
                     if routine is None and spec is not None:
                         b.tasks = self.tasks  # the real list, where this task is the active one
                         spec.provider.commit.set()
@@ -2660,7 +2771,8 @@ class Session:
             if result.status in ("done", "asked"):
                 if result.reply:
                     await self.emit("say", text=result.reply)
-                self.asked_at = time.monotonic() if result.status == "asked" else None
+                if result.status == "asked" and t.id in self.user_tasks and result.summary.rstrip().endswith("?"):
+                    self.remember_question(t.title, result.summary)
                 self.tasks.note(result.summary or result.status, t.id)
                 if getattr(b, "recording", None) is not None:
                     candidate = b.recording.candidate(result.status)
@@ -2766,7 +2878,7 @@ class Session:
                 # so it waits for frames like a model turn.
                 # A press by element id is planned on the table, like a
                 # model's line: it is held with the frames too.
-                b.executor.frame_free = intent.kind not in ("scroll_on", "element")
+                b.executor.frame_free = intent.kind not in ("scroll_on", "element", "focus_open")
                 if (intent.kind == "scroll_on" or self.ring.newest() is None) and (
                     why := await b._wait_frames()
                 ) is not None:
@@ -2776,12 +2888,19 @@ class Session:
                     raise instant.InstantError("No screen frame yet: Flick needs Screen Recording to act.")
                 scroll = intent.kind in ("scroll", "scroll_on", "repeat")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame, scroll))
+                if intent.kind == "focus_open":
+                    b.executor.chosen = (intent.revision, {int(intent.text.split()[1])})
                 await self.publish_tasks()
-                if intent.kind == "scroll_on":
+                if intent.kind == "type" and self._nowhere_to_type(b):
+                    # Nothing that takes text has the keyboard: the model looks
+                    # for the place, or asks where, and the answer comes back
+                    # with this request (question_reply).
+                    to_model = True
+                elif intent.kind == "scroll_on":
                     lines = await self.scroll_on(b, intent)
                 else:
                     await b.raw(lines)
-                    if self._user_interrupted(b):
+                    if intent.kind != "focus_open" and self._user_interrupted(b):
                         # Once more, after the user has been still a moment.
                         await asyncio.sleep(max(0.0, self.input_nacked_at + INPUT_STILL_S - time.monotonic()))
                         b = self.brain(decider=decider, model=NoModel())
@@ -2812,6 +2931,7 @@ class Session:
                         "element": "instant: the control could not be pressed; the model takes it",
                         "search": "instant: the address bar did not take the keyboard; the model takes it",
                         "media": "instant: no control says what is playing; the model takes it",
+                        "type": "instant: no text field has the keyboard; the model takes it",
                     }.get(intent.kind, "instant: no app by that name; the model takes it"),
                     t.id,
                 )
@@ -2879,6 +2999,15 @@ class Session:
         self.current = None
         await self.publish_tasks()
         await self.label("Listening")
+
+    def _nowhere_to_type(self, b):
+        """Auto would ask before it types where no text field is known to have
+        the keyboard. Full access types, unless the app says it is elsewhere:
+        a state without a focus says so too (Windows and Linux)."""
+        report = b._fresh_focus_report()
+        if report is None:
+            return self.confirmations or (self.state_t > 0 and "ax_focus" not in self.state)
+        return report.get("role") not in TEXT_INPUT_ROLES
 
     @staticmethod
     def _user_interrupted(b):
@@ -3225,6 +3354,7 @@ class Session:
         return {"key": key, "mode": self.mode, "instant": self.instant_running(), "brain": b}
 
     async def stop(self, notify=True, keep_later=False, *, preserve_audio=False):
+        self.question = self.asked_at = None
         self.stopping = True
         pause = self.pause_of_current() if notify else None
         try:

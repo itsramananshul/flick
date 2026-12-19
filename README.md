@@ -205,7 +205,7 @@ Choose a mode in **Settings > Safety**. The AI can make mistakes, so keep an eye
 
 ## Choose your AI
 
-Open **Settings > Agent**. Flick looks for the AI apps on your computer and shows what it found. Pick a model that can see images.
+Open **Settings > Agent**. Flick looks for the AI apps on your computer and shows what it found. Pick a model from the list, and choose one that can see images. If an app has no list, type the model's name.
 
 <details>
 <summary><b>All the choices</b></summary>
@@ -245,9 +245,9 @@ Click the gear on the strip. These are the Mac settings. Windows and [Linux](doc
 
 ### Updates
 
-Flick updates itself on Mac and Windows while you're away. To update right away, choose **Update now** on the strip (Mac) or **Restart now** in **Settings > Updates**. On a metered connection, Windows waits for you to click **Install**.
+Flick updates itself on Mac and Windows while you're away. To update right away, choose **Update now** on the strip or **Restart now** in **Settings > Updates**. On a metered connection, Windows waits for you to click **Install**.
 
-On Linux, open **Settings > Updates**, choose **Check for updates**, then **Download and install**, and reopen Flick.
+On Linux, choose **Update now** when Flick offers it, or open **Settings > Updates**. Then reopen Flick.
 
 ## Use your devices together
 
@@ -263,6 +263,7 @@ To add a Windows PC, use the commands in the [Link guide](docs/link.md#1-pair-on
 
 - **Voice.** Parakeet turns speech into text on your computer. If you choose a cloud speech service on a Mac, it receives the audio.
 - **Screen.** Your chosen AI receives your request, available controls and screenshots as needed. Commands Flick handles directly skip the planner.
+- **Open windows and tabs on Mac.** Off by default. If you turn on **Tell the AI which windows and tabs are open**, your AI gets the app names and titles of up to 32 of them. Flick leaves out password managers and the private windows it recognizes, but apps don't always mark a window as private.
 - **Passwords.** Flick omits the contents of fields marked as passwords. An unmarked field or a password you've made visible can appear in a screenshot. Hide it first.
 - **Keys.** The Mac app stores keys in Keychain. Windows encrypts them. Linux uses Secret Service.
 - **One app.** To share just one app on Mac or Windows, open **Settings > Privacy** and choose Private mode.
