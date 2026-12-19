@@ -376,7 +376,8 @@ def is_surface(role: object) -> bool:
 # back once (`run`): models give up after one way failed.
 GAVE_UP = re.compile(
     r"\b(?:could(?: no|no|n'|n’)t|can(?: no|no|'|’)t|unable|was(?:n't|n’t| not) able|(?:is|was)(?:n't|n’t| not) possible"
-    r"|did(?:n't|n’t| not) work)\b",
+    r"|did(?:n't|n’t| not) work|does(?:n't|n’t| not) (?:offer|support|provide|allow|have)"
+    r"|(?:is|are)(?:n't|n’t| not) (?:available|supported)|there(?:'s|’s| is) no (?:way|option|control) to)\b",
     re.I,
 )
 # The operating system's own settings app, by the names it opens under: what
@@ -411,7 +412,7 @@ RESULT_DETAIL = (
 )
 FINAL_LOOK = (
     RESULT_DETAIL
-    + "You wrote done: check it first, on the pictures. 1. Is every part of what the task asks for there now, the right "
+    + "Before finishing, check the pictures. 1. Is every part of what the task asks for there now, the right "
     "thing in the right place, count and colour? 2. Compare with the screen before your first change: is anything "
     "the user had there (text, a heading, a shape, a layer) gone, replaced or changed, that the task did not ask to "
     "change? If so it was replaced by accident: undo until it is back, clear the selection or put the insertion point "
@@ -439,7 +440,12 @@ UNSEEN_LOOK = (
     "form says it was saved)? If so, reply with done alone. If it is still loading, wait. If it did not happen, do it "
     "now."
 )
-PLAYING_CLAIM = re.compile(r"\b(?:(?<!not )playing|playback (?:has )?started|now plays)\b", re.I)
+# A participant playing a role is not a media status. An explicit media
+# request still requires a playback check regardless of the wording.
+PLAYING_CLAIM = re.compile(
+    r"\b(?:(?<!not )(?<!you )(?<!you are )(?<!you're )(?<!you’re )playing(?!\s+(?:as|against)\b)"
+    r"|playback (?:has )?started|now plays)\b", re.I,
+)
 PLAY_REQUEST = re.compile(
     r"\b(?:play|resume|watch|listen to)\b[^.!?]{0,100}\b"
     r"(?:video|audio|clip|movie|film|recording|song|music|podcast|track|episode|stream)s?\b",
@@ -2707,6 +2713,7 @@ class Brain:
                         self._edited
                         or self._read_pending
                         or self._changes_content()
+                        or self._failure(cmd.args["text"])
                         or self._gives_up(cmd.args["text"], turn)
                         or self._playback_pending(cmd.args["text"])
                         or self._new_result(cmd.args["text"], turn)
@@ -2946,6 +2953,14 @@ class Brain:
         # fill in clocks, and the loop waits for the screen to react itself.
         # The dispatcher may have stopped after the provider's last chunk.
         return n_cmds, stopped or self.killswitch.stopped
+
+    def _failure(self, text: str) -> bool:
+        """An explanation of a failed action, as opposed to a question or an answer about capabilities."""
+        if self.cfg.guide or text.rstrip().endswith("?"):
+            return False
+        if not (self._tried or self._gave_up) and (self.task.rstrip().endswith("?") or not ACTION_REQUEST.search(self.task)):
+            return False
+        return bool(GAVE_UP.search(text))
 
     def _gives_up(self, text: str, turn: int, tried: bool = True) -> bool:
         """`text` says the task was not possible, and nobody has asked yet for
@@ -3786,6 +3801,16 @@ class Brain:
                 # judges it; the planner's commands wait for the answer.
                 self._hold = asyncio.Event()
                 early = asyncio.create_task(self._early_done())
+            # Show both frames while the planner is already looking at a fresh
+            # result. Only a finish without further input can use this comparison.
+            comparing = (
+                self._edited and self._turn_mutated and not self._looking
+                and not self._turn_rejected and not self._refused_turn and not self._read_pending
+                and self._before is not None and self._looks < LOOKS_MAX
+            )
+            if comparing:
+                self._show_before = self._want_picture = True
+                self.feedback.append(FINAL_LOOK)
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = self._held_turn = False
             self._turn_strokes = self._stroke_points = 0
@@ -3915,11 +3940,19 @@ class Brain:
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
                 # answers with a new request.
+                if self._failure(self.said[-1]):
+                    result.status = "unverified"
+                    result.summary = result.error = self.said[-1]
+                    break
                 result.status, result.summary = "asked", self.said[-1]
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
+                if comparing and self._turn_verbs <= {"done", "say", "note", "task"}:
+                    self._edited = False
+                    self._looks += 1
+                    self._log("done_look", turn=turn, reason="compared during planning")
                 acted = self._last_mutating_cmd is not None
                 if self._turn_rejected and not self.cfg.guide:
                     # Written as if every line had run, and one never did.
@@ -3969,11 +4002,10 @@ class Brain:
                     self._another_way(unsure=bool(unsure))
                     self._done_summary = None
                     continue
-                if self._gave_up and GAVE_UP.search(summary) and not unsure:
-                    # The second attempt also failed. Reporting the reason is
-                    # useful, but recording a successful edit is misleading.
+                failure = next((line for line in (summary, self._claim) if self._failure(line)), None)
+                if failure and not unsure:
                     result.status = "unverified"
-                    result.summary = result.error = summary
+                    result.summary = result.error = failure
                     break
                 if self._read_pending and not unsure:
                     if self._looks >= LOOKS_MAX or turn >= self.cfg.max_turns or GAVE_UP.search(summary):

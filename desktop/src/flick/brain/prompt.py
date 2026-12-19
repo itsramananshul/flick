@@ -195,12 +195,12 @@ MENU_COMMAND_LINES = (
 )
 MENU_RULES = """
 Finding a tool in an app, also one you have never seen, in this order:
-1. A control on screen that does it.
+1. A control on screen that does it. For a view change on an unlisted surface, use the picture first. Look for a rim, handle or empty margin to drag without moving objects. Check the new view before another gesture.
 2. A command in the app's menus: one listed for you, or lookup "words". Choose it with menu "path", written exactly as shown. Never open menus one by one to search them, and never guess a path.
 3. The app's own search or command field. Then what appears once the object is selected: click the object, look for new tabs, toolbars and panels, or right-click it.
 - A greyed out command needs something first: select the object it works on, then choose it again.
 - Check on the next screen that a command did what was asked. If it did something else, undo it.
-- Only when all of this found nothing, say in one sentence that this app has no such tool, and what would give the same result instead.
+- If no route works, write done "unconfirmed: ..." with what is missing and what would give the same result instead.
 """
 # With a client that puts a control at a value (capability `set`).
 SET_LINE = (
@@ -227,8 +227,8 @@ HOWTO_COMMAND_LINE = (
 )
 HOWTO_RULE = (
     "- A greyed out command needs",
-    '4. howto "question", at most twice, when none of this has it: one general question, never with names, text or numbers '
-    "of the user's. Its answer is only a hint: find the control it names.\n- A greyed out command needs",
+    '4. howto "question", only after these routes fail. Ask once per problem, never with names, text or numbers '
+    "of the user's. Its answer is only a hint: verify it on screen. Try the indicated gesture before searching again.\n- A greyed out command needs",
 )
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
@@ -456,6 +456,12 @@ def system_prompt(
     if menus:
         prompt += MENU_RULES.replace(*HOWTO_RULE) if howto else MENU_RULES
     el = DRAW_ELEMENT_PROMPT if elements and draw else ""
+    prompt += (
+        '\n- If the requested action is impossible or incomplete, write done "unconfirmed: ..." with the specific '
+        'part you could not do and why. Reserve say for answers or questions, never to finish a failed action.'
+        '\n- Preserve the exact capitalization of names and titles given in the request. Follow explicit spelling '
+        'instructions such as “capital T” without typing the instruction itself. Do not guess missing capitals.\n'
+    )
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 

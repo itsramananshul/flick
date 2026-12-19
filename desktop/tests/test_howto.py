@@ -72,8 +72,10 @@ def test_menus_first_then_twice_at_most_and_said_so():
         b, said = brain(look_up)
         assert 'lookup "words"' in await b._howto("how to remove a picture background") and not asked
         b._searched_menus = True
-        for _ in range(2):
-            assert "Click Remove Background." in await b._howto("how to remove a picture background")
+        assert "Click Remove Background." in await b._howto("how to remove a picture background")
+        assert "already answered" in await b._howto("how to remove a picture background")
+        assert len(asked) == 1
+        assert "Click Remove Background." in await b._howto("how to adjust picture transparency")
         assert "used enough" in await b._howto("how to remove a picture background")
         assert len(asked) == 2 and asked[0].startswith("Slides version 7 on Mac: ")
         assert said[0] == ("say", {"text": "Looking up how to do this", "ack": True})

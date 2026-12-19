@@ -474,6 +474,7 @@ def client_to_session(at, frame):
 
 class SessionBrain(Brain):
     recording: Recording | None = None
+    _last_question: str | None = None
     _recoveries = 0
     _refusals: frozenset = frozenset()  # (error code, line) refusals reported to the planner this task
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
@@ -828,10 +829,13 @@ class SessionBrain(Brain):
         menus = self.menus.vocabulary(app) if self.menus is not None else ""
         version = self.menus.version(app) if self.menus is not None else ""
         typed = " ".join(str(c.args["text"]) for _, c in self._ran if c.verb in ("type", "el_type"))
-        system = {"macos": "Mac", "windows": "Windows"}.get(self.cfg.platform, self.cfg.platform)
+        platform = resolve_platform(self.cfg.platform)
+        system = {"macos": "Mac", "windows": "Windows"}.get(platform, platform)
         asked = howto.question(app, version, system, text, f"{context.own_words(self.hand)} {typed}", menus) if app else None
         if asked is None:
             return "howto needs a general question in plain words, without names, quotes or anything of the user's."
+        if asked == self._last_question:
+            return "That question was already answered. Check the hint on screen or try another route."
         self._howtos += 1
         await self.executor.s.emit("say", text="Looking up how to do this", ack=True)
         self._log("howto", question=asked)
@@ -848,6 +852,7 @@ class SessionBrain(Brain):
             job.cancel()
         if not answer:
             return "The web search gave no answer. Go on without it, or say what was tried."
+        self._last_question = asked
         return howto.answer_hint(asked, answer)
 
     video_file = None  # async () -> the path of the video file the request is about, or None
