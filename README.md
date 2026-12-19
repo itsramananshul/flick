@@ -12,6 +12,7 @@
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-windows.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-windows-dark.svg"><img src="assets/front-page/download-windows-light.svg" width="156" alt="Download for Windows"></picture></a>
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-android.apk"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-android-dark.svg"><img src="assets/front-page/download-android-light.svg" width="156" alt="Download for Android"></picture></a>
   <a href="ios/README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-iphone-dark.svg"><img src="assets/front-page/download-iphone-light.svg" width="156" alt="Guide for iPhone"></picture></a>
+  <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage">Download for Linux (beta)</a>
 </p>
 
 <p align="center">
@@ -77,7 +78,16 @@ Follow the [iPhone guide](ios/README.md) to put Flick on your phone.
 
 #### Linux (beta)
 
-The Linux download comes shortly.
+**What you need:** an x86_64 Linux computer with X11 or Wayland. Sign in to a command-line AI or use an OpenAI-compatible server.
+
+Download [Flick for Linux](https://github.com/itsramananshul/flick/releases/latest/download/Flick-linux.AppImage) and open a terminal in the download folder.
+
+```sh
+chmod +x Flick-linux.AppImage
+./Flick-linux.AppImage
+```
+
+Follow the [Linux guide](docs/linux.md) to set up your screen and microphone. On GNOME and KDE with Wayland, Flick starts in **Guide**. Choose **Drive** in **Settings > Safety** to let it click and type.
 
 <a name="first-time-setup"></a>
 
