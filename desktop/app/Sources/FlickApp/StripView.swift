@@ -51,6 +51,7 @@ struct StripView: View {
     @ObservedObject var state: AppState
     @ObservedObject var model: FlickModel
     @ObservedObject var strip: StripPresenter
+    @ObservedObject var updater: Updater = .shared
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
     @FocusState private var askFocused: Bool
@@ -81,11 +82,17 @@ struct StripView: View {
 
     /// What the island shows. One thing at a time, one line high; the step
     /// list only when asked for (a click on the line).
-    enum Island: Equatable { case idle, ask, listen, step, confirm, done, details }
+    enum Island: Equatable { case idle, ask, listen, step, confirm, done, details, update }
 
     var island: Island {
         if model.confirm != nil { return .confirm }
-        guard expanded else { return .idle }
+        guard expanded else {
+            if updater.notice != nil, state.onboarded, !state.taskRunning, !state.hearing, !state.live,
+               state.draft.isEmpty, !needsName, model.state == .idle || model.state == .listening {
+                return .update
+            }
+            return .idle
+        }
         if strip.details { return .details }
         if model.state == .listening { return .listen }
         // A request that sound kept from starting: what was heard and how to
@@ -96,7 +103,10 @@ struct StripView: View {
         return .ask
     }
 
-    var islandWidth: CGFloat { island == .details ? StripMetrics.cardWidth : StripMetrics.islandWidth }
+    var islandWidth: CGFloat {
+        if island == .update { return 532 }
+        return island == .details ? StripMetrics.cardWidth : StripMetrics.islandWidth
+    }
 
     var shape: some View {
         let open = island != .idle
@@ -150,6 +160,31 @@ struct StripView: View {
         case .listen: if let r = shownReply { replyRow(r) } else { listenRow }
         case .step: stepRow
         case .confirm: confirmRow
+        case .update:
+            if let offer = updater.notice {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Flick \(offer.version) is out")
+                            .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.Strip.text)
+                        Text(verbatim: offer.highlight)
+                            .font(.system(size: 12)).foregroundStyle(Theme.Strip.text2)
+                            .lineLimit(1).help(offer.highlight)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { strip.toggle() }
+                    if updater.requestedFromStrip {
+                        Text(updater.phase == .installing(offer.version) ? "Restarting…" : "Downloading…")
+                            .foregroundStyle(Theme.Strip.text2).padding(.trailing, 8)
+                    } else {
+                        Button("Later") { updater.later(offer.version) }
+                            .buttonStyle(CardButtonStyle(kind: .quiet, height: 30, compact: true))
+                        Button("Update now") { Task { await updater.updateFromStrip(offer.version) } }
+                            .buttonStyle(CardButtonStyle(kind: .primary, height: 30, compact: true))
+                    }
+                }
+                .padding(.vertical, 11)
+            }
         case .done: if let r = shownReply, model.state != .error { replyRow(r) } else { doneRow }
         case .details, .idle: EmptyView()
         }

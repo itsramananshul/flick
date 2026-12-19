@@ -345,3 +345,95 @@ private final class Feed {
     #expect(f.requests.count <= 12, "\(f.requests.count) requests in an hour")
     #expect(Updates.mostChecksAnHour == 13 && Updates.mostChecksAnHour <= 20)
 }
+
+@Test func updateNoticeUsesPlainReleaseText() throws {
+    let release = GitHubRelease(tag: "v9.9.9", assets: [], body: "# Flick 9.9.9\n\n**Switch to an [open tab](https://example.org).**\nMore.")
+    #expect(release.highlight == "Switch to an open tab.")
+    #expect(!GitHubRelease(tag: "v9.9.9", assets: []).highlight.isEmpty)
+}
+
+@MainActor @Test func updateNoticeLaterWaitsForTomorrowWithoutBlockingIdleRestart() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    let today = Date()
+    u.wallClock = { today }
+    await u.check()
+    #expect(u.notice?.version == "9.9.9")
+    u.later("9.9.9")
+    await u.check()
+    #expect(u.notice == nil)
+    u.wallClock = { Calendar.current.date(byAdding: .day, value: 1, to: today)! }
+    #expect(u.notice?.version == "9.9.9")
+    u.later("9.9.9")
+    f.ready.away = 300
+    u.restartIfIdle()
+    await f.ready.settle(2)
+    #expect(f.ready.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func updateNoticeOnlyOnAnIdleStrip() async throws {
+    let f = try Feed()
+    let state = app("notice-visibility")
+    state.onboarded = true
+    let strip = StripPresenter()
+    let view = StripView(state: state, model: state.overlay.model, strip: strip, updater: f.ready.updater)
+    await f.ready.updater.check()
+    #expect(view.island == .update)
+    #expect(!strip.expanded && strip.focusToken == 0)
+    state.tasks = [record("active", run: "now")]
+    #expect(view.island != .update)
+    state.tasks = []
+    strip.expanded = true
+    #expect(view.island != .update)
+    strip.expanded = false
+    state.hearing = true
+    #expect(view.island != .update)
+}
+
+@MainActor @Test func updateNoticeDownloadsOnceAndHandsOver() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    u.automatic = false
+    u.later("9.9.9")
+    f.tag = "v9.9.10"
+    await u.check()
+    #expect(f.fetched.isEmpty)
+    await u.updateFromStrip("9.9.9")
+    #expect(f.fetched.isEmpty)
+    await u.updateFromStrip("9.9.10")
+    await f.ready.settle(2)
+    #expect(f.fetched == ["9.9.10"])
+    #expect(f.ready.events == ["hand over", "quit"])
+}
+
+@MainActor @Test func updateNoticeLeavesANewTaskAloneEvenDuringDownload() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    u.automatic = false
+    f.tag = "v9.9.10"
+    await u.check()
+    let fetch = try #require(u.fetchApp)
+    u.fetchApp = { [unowned f] offer in
+        f.ready.busy = .task
+        return try await fetch(offer)
+    }
+    await u.updateFromStrip("9.9.10")
+    for _ in 0..<100 where u.phase != .ready("9.9.10") { try await Task.sleep(nanoseconds: 10_000_000) }
+    #expect(u.phase == .ready("9.9.10"))
+    #expect(f.ready.events.isEmpty)
+}
+
+@MainActor @Test func updateNoticeNewVersionOverridesLaterAndReusesTheVerifiedCopy() async throws {
+    let f = try Feed()
+    let u = f.ready.updater
+    await u.check()
+    u.later("9.9.9")
+    f.tag = "v9.9.10"
+    f.etag = "new"
+    await u.check()
+    #expect(u.notice?.version == "9.9.10")
+    await u.updateFromStrip("9.9.10")
+    await f.ready.settle(2)
+    #expect(f.fetched == ["9.9.10"])
+    #expect(f.ready.events == ["hand over", "quit"])
+}

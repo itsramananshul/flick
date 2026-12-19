@@ -68,10 +68,27 @@ public struct GitHubRelease: Decodable, Sendable {
     public let draft: Bool
     public let prerelease: Bool
     public let assets: [Asset]
+    public let body: String?
 
-    enum CodingKeys: String, CodingKey { case tag = "tag_name", draft, prerelease, assets }
+    /// Show only plain text from the first release highlight. Never render links or HTML.
+    public var highlight: String {
+        for line in (body ?? "").prefix(4096).split(whereSeparator: \.isNewline) {
+            var text = line.trimmingCharacters(in: .whitespaces)
+            if text.hasPrefix("#") || text.hasPrefix("<") || text.hasPrefix("!") { continue }
+            if text.hasPrefix("- ") || text.hasPrefix("* ") { text.removeFirst(2) }
+            text = text.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]+\)"#, with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if text.isEmpty || text.hasPrefix("http") || text == "---" { continue }
+            return String(text.prefix(160))
+        }
+        return "See what’s new in this version of Flick."
+    }
 
-    public init(tag: String, draft: Bool = false, prerelease: Bool = false, assets: [Asset]) {
+    enum CodingKeys: String, CodingKey { case tag = "tag_name", draft, prerelease, assets, body }
+
+    public init(tag: String, draft: Bool = false, prerelease: Bool = false, assets: [Asset], body: String? = nil) {
+        self.body = body
         (self.tag, self.draft, self.prerelease, self.assets) = (tag, draft, prerelease, assets)
     }
 }

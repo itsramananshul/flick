@@ -245,7 +245,7 @@ Click the gear on the strip. The list below shows the Mac settings. Some options
 
 ### Updates
 
-On Mac and Windows, Flick checks for updates and installs them while you’re away. Open **Settings > Updates** and choose **Restart now** once an update is ready. On a metered connection, Windows waits for you to click **Install**. On Linux, choose **Check for updates**, then **Download and install** if an update is available. Quit and reopen Flick.
+On Mac and Windows, Flick checks for updates and installs them while you’re away. On Mac, the idle strip shows the new version and a short summary. Choose **Update now** to download, verify and restart, or **Later** to hide that notice until tomorrow or the next launch. Automatic updates still work while you’re away. Open **Settings > Updates** and choose **Restart now** once an update is ready. On a metered connection, Windows waits for you to click **Install**. On Linux, choose **Check for updates**, then **Download and install** if an update is available. Quit and reopen Flick.
 
 ## Use your devices together
 

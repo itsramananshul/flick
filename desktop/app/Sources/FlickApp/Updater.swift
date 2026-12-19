@@ -205,6 +205,33 @@ final class Updater: ObservableObject {
         }
     }
 
+    // Deliberately per launch. Later never cancels the background download or idle restart.
+    @Published private var deferred: (version: String, day: Date)?
+    @Published private(set) var requestedFromStrip = false
+
+    var notice: (version: String, highlight: String)? {
+        let version: String
+        switch phase {
+        case .available(let v), .downloading(let v), .ready(let v), .installing(let v): version = v
+        default: return nil
+        }
+        guard let release = lastRelease, defaults.string(forKey: "updateFailed") != version else { return nil }
+        if let deferred, deferred.version == version,
+           Calendar.current.isDate(deferred.day, inSameDayAs: wallClock()) { return nil }
+        return (version, release.highlight)
+    }
+
+    func later(_ version: String) {
+        guard notice?.version == version else { return }
+        deferred = (version, wallClock())
+    }
+
+    func updateFromStrip(_ version: String) async {
+        guard notice?.version == version, !requestedFromStrip, busy() == nil else { return }
+        requestedFromStrip = true
+        await install(now: true)
+    }
+
     /// Install: download and check, then restart. `now` (the buttons) always
     /// restarts, stopping a running task first; by itself Flick waits until
     /// it and the user are idle.
@@ -215,6 +242,7 @@ final class Updater: ObservableObject {
         if staged == nil {
             guard let offer else {
                 wantsNow = false
+                requestedFromStrip = false
                 if now { phase = .failed("The downloaded update is gone. Check again.") }
                 return
             }
@@ -225,6 +253,7 @@ final class Updater: ObservableObject {
                 if let fetchApp { staged = (offer.version, try await fetchApp(offer)) } else { staged = (offer.version, try await download(offer)) }
             } catch {
                 wantsNow = false
+                requestedFromStrip = false
                 phase = .failed("Update not installed: \(Self.describe(error))")
                 return
             }
@@ -232,7 +261,7 @@ final class Updater: ObservableObject {
         guard let staged else { return }
         if wantsNow {
             wantsNow = false
-            restart(into: staged.app, version: staged.version, why: "the user clicked")
+            restart(into: staged.app, version: staged.version, why: "the user clicked", stopRunningTask: !requestedFromStrip)
             return
         }
         phase = .ready(staged.version)
@@ -306,18 +335,28 @@ final class Updater: ObservableObject {
 
     /// Starts the detached helper, then quits; the helper waits for this
     /// process to exit before it touches the app.
-    private func restart(into app: URL, version: String, why: String) {
+    private func restart(into app: URL, version: String, why: String, stopRunningTask: Bool = false) {
         guard !restarting else { return }
         restarting = true
         phase = .installing(version)  // "Restarting…", before anything that takes time
         log("restarting into \(version): \(why)")
         defaults.set(version, forKey: "updateTried")
         DispatchQueue.main.async { [self] in
-            if busy() == .task { stopTask() }
+            // A task may have started while the strip was downloading.
+            let taskRunning = busy() == .task
+            if !stopRunningTask && taskRunning {
+                restarting = false
+                requestedFromStrip = false
+                phase = .ready(version)
+                if automatic { waitForIdle() }
+                return
+            }
+            if taskRunning { stopTask() }
             do {
                 try handOver(stagingDir, appURL, app)
             } catch {
                 restarting = false
+                requestedFromStrip = false
                 log("the restart failed: \(Self.describe(error))")
                 phase = .failed("Flick couldn't restart into version \(version): \(Self.describe(error))")
                 return
