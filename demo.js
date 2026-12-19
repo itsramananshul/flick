@@ -47,10 +47,11 @@ let scene = 0,
   manual = false;
 function point(el, f = 0.5) {
   const r = el.getBoundingClientRect(),
-    bounds = desk.getBoundingClientRect();
+    bounds = desk.getBoundingClientRect(),
+    size = bounds.width / desk.offsetWidth || 1; // The page may be scaled by the style sheet.
   return [
-    r.left - bounds.left + r.width * f,
-    r.top - bounds.top + r.height / 2,
+    (r.left - bounds.left + r.width * f) / size,
+    (r.top - bounds.top + r.height / 2) / size,
   ];
 }
 function place(x, y, scale = 1) {
