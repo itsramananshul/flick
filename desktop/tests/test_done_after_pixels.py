@@ -503,3 +503,40 @@ def test_playing_a_role_is_not_a_media_claim():
     assert brain._playback_pending("The recording is playing.")
     brain.task = "Play the video"
     assert brain._playback_pending("You're playing the first one.")
+
+
+@pytest.mark.parametrize("key", ["/", "h", "right"])
+def test_key_after_dismissing_a_panel_needs_result_evidence(key):
+    brain, provider = live([f'press escape\npress {key}\ndone "Changed."\n', 'done "Checked."\n'])
+    result = asyncio.run(brain.run("Change the selection"))
+    assert (result.status, result.summary) == ("done", "Checked.")
+    assert "nobody has seen" in provider.calls[1]["messages"][1].content
+
+
+@pytest.mark.parametrize("key", ["cmd+z", "ctrl+z"])
+def test_multiple_undos_check_the_results_independently(key):
+    brain, provider = live(
+        [f"press {key}\n", f"press {key}\n", 'done "Undid both."\n',
+         'done "unconfirmed: the view did not change"\n', 'done "unconfirmed: the view did not change"\n'],
+        early_done_threshold=None,
+    )
+    result = asyncio.run(brain.run("Undo the last two changes"))
+    assert result.status == "unverified"
+    assert "requested reversal" in provider.calls[3]["messages"][1].content
+    assert provider.calls[3]["images"] == 2
+
+
+def test_a_report_does_not_wait_again_for_previous_input(monkeypatch):
+    brain, _ = live(["press tab\n", "press right\n", 'done "Selected."\n'], early_done_threshold=None)
+    brain.cfg.verify_done = True
+    waits = []
+
+    async def wait(t, timeout, **kwargs):
+        if "client_t" in kwargs:  # exclude the independent latency watcher
+            waits.append(t)
+        return None
+
+    monkeypatch.setattr(brain.ring, "wait_change_after", wait)
+    asyncio.run(brain.run("Select the next item"))
+    assert len(waits) == 2
+    assert waits[-1] == brain._last_dispatch_t

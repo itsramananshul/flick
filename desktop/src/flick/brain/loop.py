@@ -862,6 +862,7 @@ class Brain:
         self.takeovers = 0
         self.task_from_partial = False
         self._done_summary: str | None = None
+        self._settle_pending = False
         self._last_dispatch_t: float | None = None
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
@@ -929,6 +930,7 @@ class Brain:
         self._before: Frame | None = None  # the screen before the first change (since the last `open`)
         self._edited = False  # a change to what the user has open that no look has checked yet
         self._ever_edited = False
+        self._undos = 0
         self._acting_turns = 0  # turns of this task that did something
         self._told_not_in_front = False  # said once per `open` that the app did not come forward
         self._show_before = False  # this turn gets `_before` next to the screen as it is now
@@ -2158,6 +2160,7 @@ class Brain:
             # The settle wait is for the last line sent, failed or not; the
             # no-change check is for the last line that succeeded (#263): its
             # post time, seq and change count always describe that one line.
+            self._settle_pending = True
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
@@ -2172,6 +2175,8 @@ class Brain:
                     self._edited = True
                 self._results_checked.clear()
                 self._note_entered(cmd)
+                if cmd.verb == "press" and set(cmd.args["keys"]) in ({"cmd", "z"}, {"control", "z"}):
+                    self._undos += 1
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
@@ -3231,6 +3236,11 @@ class Brain:
         when the screen changed, which is checked before this."""
         if self.cfg.dry_run or self.cfg.guide:
             return False
+        # Dismissing a menu or panel can change focus without applying
+        # the next key to the intended object. Check the resulting screen.
+        for line in self._turn_actions[:-1]:
+            if line.startswith("press ") and parse_combo(line[6:]) == ["escape"]:
+                return True
         steps = typed = 0
         for line in self._turn_actions:
             verb, _, rest = line.partition(" ")
@@ -3465,7 +3475,9 @@ class Brain:
         acknowledgement; when the client says when it posted the input and
         when each frame was captured, that frame counts (ring.shows_after)."""
         no_change = False
-        if not self.cfg.dry_run and self._last_dispatch_t is not None:
+        # Keep the dispatch time for stale-plan detection, but pay the
+        # response timeout only once, even if the next turn only reports.
+        if self._settle_pending and not self.cfg.dry_run and self._last_dispatch_t is not None:
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
@@ -3492,6 +3504,7 @@ class Brain:
                         "Verify the target position or try a different control."
                     )
             self._last_mutating_cmd = None
+            self._settle_pending = False
         return no_change
 
     async def _wait_for_controls(self) -> None:
@@ -3803,8 +3816,11 @@ class Brain:
                 early = asyncio.create_task(self._early_done())
             # Show both frames while the planner is already looking at a fresh
             # result. Only a finish without further input can use this comparison.
+            # Undo history can omit changes of view or selection. After
+            # repeated undos keep the independent check of what was reversed.
             comparing = (
-                self._edited and self._turn_mutated and not self._looking
+                self._edited and self._undos < 2 and self._turn_mutated and not self._looking
+                and not self._held_turn and not self._stroke_capped
                 and not self._turn_rejected and not self._refused_turn and not self._read_pending
                 and self._before is not None and self._looks < LOOKS_MAX
             )
@@ -3949,7 +3965,8 @@ class Brain:
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
-                if comparing and self._turn_verbs <= {"done", "say", "note", "task"}:
+                # A held spoken claim still needs its own turn to be delivered.
+                if comparing and not self._claim and self._turn_verbs <= {"done", "note", "task"}:
                     self._edited = False
                     self._looks += 1
                     self._log("done_look", turn=turn, reason="compared during planning")
@@ -4063,6 +4080,12 @@ class Brain:
                     self.print("done not taken yet: the result is compared with the screen before it")
                     self._log("done_look", turn=turn)
                     self.feedback.append(FINAL_LOOK)
+                    if self._undos >= 2:
+                        self.feedback.append(
+                            "Check each requested reversal against earlier tasks. A view or selection change may "
+                            "be outside Undo history. Name what visibly changed back, not the number of Undo keys. "
+                            'If you cannot establish each result, write done "unconfirmed: ..." and say which one.'
+                        )
                     if self._after_repeat(changes0, result):
                         break
                     self._want_picture = True

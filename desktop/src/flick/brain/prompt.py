@@ -154,7 +154,12 @@ _PROMPTS = {
 
 
 def _platform_prompt(platform: str | None = None) -> str:
-    return _PROMPTS[resolve_platform(platform)]
+    return _PROMPTS[resolve_platform(platform)] + (
+        '\n- If the requested action is impossible or incomplete, write done "unconfirmed: ..." with the specific '
+        'part you could not do and why. Reserve say for answers or questions, never to finish a failed action.'
+        '\n- Preserve the exact capitalization of names and titles given in the request. Follow explicit spelling '
+        'instructions such as “capital T” without typing the instruction itself. Do not guess missing capitals.\n'
+    )
 
 
 SYSTEM_PROMPT = _platform_prompt()
@@ -456,12 +461,6 @@ def system_prompt(
     if menus:
         prompt += MENU_RULES.replace(*HOWTO_RULE) if howto else MENU_RULES
     el = DRAW_ELEMENT_PROMPT if elements and draw else ""
-    prompt += (
-        '\n- If the requested action is impossible or incomplete, write done "unconfirmed: ..." with the specific '
-        'part you could not do and why. Reserve say for answers or questions, never to finish a failed action.'
-        '\n- Preserve the exact capitalization of names and titles given in the request. Follow explicit spelling '
-        'instructions such as “capital T” without typing the instruction itself. Do not guess missing capitals.\n'
-    )
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 
