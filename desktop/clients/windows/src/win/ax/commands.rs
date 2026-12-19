@@ -38,6 +38,25 @@ fn requested(text: &str, low: f64, high: f64) -> Result<f64, String> {
     }
 }
 
+// Some providers acknowledge SetValue before publishing the new value.
+// Read the same pattern again, never repeat the write. A known mismatch
+// stays a failure even if the control disappears during verification.
+fn read_range(wanted: f64, mut read: impl FnMut() -> Option<f64>) -> Result<Option<f64>, String> {
+    let mut readable = false;
+    for attempt in 0..=10 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(actual) = read() {
+            readable = true;
+            if (actual - wanted).abs() <= 1e-8 * wanted.abs().max(1.0) {
+                return Ok(Some(actual));
+            }
+        }
+    }
+    if readable { Err("set_failed".into()) } else { Ok(None) }
+}
+
 fn range(live: &IUIAutomationElement) -> Option<(IUIAutomationRangeValuePattern, f64, f64, bool)> {
     // SAFETY: live is a non-password element on the UIA worker.
     unsafe {
@@ -414,12 +433,11 @@ impl WinAx {
                 // SAFETY: UIA range of the same re-resolved non-password control.
                 unsafe {
                     p.SetValue(wanted).map_err(|_| "set_failed")?;
-                    match p.CurrentValue() {
-                        Ok(actual) if (actual - wanted).abs() <= 1e-8 * wanted.abs().max(1.0) => {
+                    match read_range(wanted, || p.CurrentValue().ok())? {
+                        Some(actual) => {
                             Ok(json!({"via":"ax-set","field_value":format!("{actual} ({min} to {max})")}))
                         }
-                        Ok(_) => Err("set_failed".into()),
-                        Err(_) => Ok(json!({"via":"ax-set","read_back":"not readable"})),
+                        None => Ok(json!({"via":"ax-set","read_back":"not readable"})),
                     }
                 }
             }
@@ -490,6 +508,22 @@ mod tests {
         visible_commands(&root, None, Some("Edit"), None, &mut entries);
         assert_eq!(entries.len(), 1);
     }
+    #[test]
+    fn range_waits_for_the_provider_to_publish_the_write() {
+        let mut values = [Some(50.), Some(50.), Some(63.)].into_iter();
+        assert_eq!(read_range(63., || values.next().unwrap()), Ok(Some(63.)));
+        let mut zero = [None, Some(0.)].into_iter();
+        assert_eq!(read_range(0., || zero.next().unwrap()), Ok(Some(0.)));
+    }
+
+    #[test]
+    fn range_does_not_accept_rounding_or_forget_a_mismatch() {
+        assert_eq!(read_range(63.5, || Some(64.)), Err("set_failed".into()));
+        let mut value = Some(50.);
+        assert_eq!(read_range(63., || value.take()), Err("set_failed".into()));
+        assert_eq!(read_range(63., || None), Ok(None));
+    }
+
     #[test]
     fn range_units() {
         assert_eq!(requested("35%", 10., 110.).unwrap(), 45.);
