@@ -28,6 +28,8 @@ mod gfx;
 mod halftone;
 #[cfg(windows)]
 mod island;
+#[cfg(windows)]
+mod link;
 mod motion;
 #[cfg(windows)]
 mod models;

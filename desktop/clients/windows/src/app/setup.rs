@@ -12,6 +12,7 @@ use super::{
     field::Field,
     models::{self, ModelOption, State as ListState},
     gfx::{Canvas, Gfx, Rect},
+    link,
     settings::{Agent, CursorSpeed, Provider, Settings, Side, agent_model_ok, model_name_ok},
     style,
     widgets::{self, Palette},
@@ -57,6 +58,8 @@ pub enum Hit {
     DownloadSpeech,
     InstallUpdate,
     AutoUpdate,
+    /// Settings > Link.
+    Link(link::Act),
     Back,
     Next,
 }

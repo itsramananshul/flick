@@ -1,7 +1,8 @@
 //! Settings (docs/design.md): always black. A 760 x 560 ink window, a 188
 //! wide sidebar (the mark and Flick, the pages, the connection) with a white
 //! pill on the page shown, and dark grouped cards: General, Agent, Voice,
-//! Safety, Privacy, Shortcuts, About. Changes apply at once, as on the Mac.
+//! Safety, Privacy, Shortcuts, Link, Updates, About. Changes apply at once,
+//! as on the Mac.
 //!
 //! CLIs are checked with their own status commands only (`detect.rs`);
 //! their credential files are never read. The API key is kept with DPAPI.
@@ -10,6 +11,7 @@ use super::{
     bindings::{ACTIONS, DEFAULTS, OFF},
     comp::{Host, Panel, PanelLook},
     gfx::{Canvas, Gfx, Rect},
+    link::{self, Act, Link, Place, Say},
     onboard::mic_allowed,
     settings::{CursorSpeed, Hotkey, Provider, Settings, Side},
     setup::{self, Draft, Hit, Hits, Scan},
@@ -22,8 +24,11 @@ use super::{
 use std::time::Instant;
 use windows::{
     Win32::{
-        Foundation::{HWND, RECT},
-        Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute},
+        Foundation::{HWND, POINT, RECT},
+        Graphics::{
+            Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute},
+            Gdi::MapWindowPoints,
+        },
         UI::{HiDpi::AdjustWindowRectExForDpi, WindowsAndMessaging::*},
     },
     core::{HSTRING, w},
@@ -35,7 +40,7 @@ pub enum Outcome {
     Closed,
 }
 
-pub const PAGES: [(&str, char); 8] = [
+pub const PAGES: [(&str, char); 9] = [
     ("General", '\u{E9E9}'),
     ("Agent", '\u{E945}'),
     ("Voice", '\u{E720}'),
@@ -44,9 +49,19 @@ pub const PAGES: [(&str, char); 8] = [
     ("Shortcuts", '\u{E765}'),
     ("Updates", '\u{E895}'),
     ("About", '\u{E946}'),
+    ("Link", '\u{E71B}'),
 ];
 pub const AGENT: usize = 1;
 pub const UPDATES: usize = 6;
+/// Last in `PAGES`, so the page an update remembers (`Handover`) is the same
+/// page in the version before and after it.
+pub const LINK: usize = 8;
+/// The sidebar, top to bottom, in the Mac's order.
+const SIDEBAR: [usize; 9] = [0, 1, 2, 3, 4, 5, LINK, UPDATES, 7];
+/// The sidebar's native buttons, after the Shortcuts page's own 15.
+const NAV_SHORTCUTS: usize = 15;
+const NAV_LINK: usize = 16;
+const BUTTONS: usize = 17;
 
 /// What Settings shows, without a window: the window draws it, and so do
 /// the stills (`--render`).
@@ -69,6 +84,7 @@ pub struct Page {
     seen: u64,
     pub speech: Speech,
     seen_speech: u64,
+    pub link: link::Ui,
 }
 
 /// A row's control, on the right.
@@ -80,6 +96,17 @@ enum Ctl<'a> {
     Binding(usize),
     Keys(Vec<String>, Option<(&'a str, Hit)>),
     Button(&'a str, Hit),
+    // Settings > Link. These use the row's whole width.
+    /// A button under the note; dimmed when it cannot do anything yet.
+    Below(&'a str, Act, bool),
+    /// One of several: a circle, checked when chosen.
+    Choice(bool, Act),
+    /// A text field under its label.
+    Field(Act, Say),
+    /// The open invitation.
+    Invite(&'a link::Invite),
+    /// The sentence that came of an action.
+    Said,
 }
 
 struct Row<'a> {
@@ -156,7 +183,13 @@ impl Page {
             seen: 0,
             speech: Speech::new(),
             seen_speech: 0,
+            link: link::Ui::new(Link::fixed(link::State::default())),
         }
+    }
+
+    /// A text field has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.d.focus.is_some() || self.page == LINK && self.link.typing().is_some()
     }
 
     fn blink(&self) -> bool {
@@ -167,7 +200,7 @@ impl Page {
     pub fn draw(&mut self, cv: &Canvas, g: &Gfx, w: f32, h: f32) -> windows::core::Result<()> {
         let mut hits = Vec::new();
         let mut rects = [Rect::default(); 5];
-        let blink = self.d.focus.is_some() && self.blink();
+        let blink = self.typing() && self.blink();
         cv.fill_round(Rect::new(0., 0., w, h), 0., style::PREFS_BG);
         let view = Rect::new(style::SIDEBAR_W, 0., w - style::SIDEBAR_W, h);
         let mut content = Ok(0.);
@@ -204,7 +237,8 @@ impl Page {
         let brand = g.text("Flick", style::BRAND, 120., false)?;
         cv.text(&brand, 48., by + 9. - brand.h / 2., p.text);
         let mut y = 62.;
-        for (i, (name, glyph)) in PAGES.iter().enumerate() {
+        for i in SIDEBAR {
+            let (name, glyph) = &PAGES[i];
             let r = Rect::new(12., y, sw - 24., style::NAV_H);
             let on = i == self.page;
             if on {
@@ -225,6 +259,10 @@ impl Page {
                 r.y + (r.h - t.h) / 2.,
                 if on { style::INK } else { style::TEXT_2 },
             );
+            // Tab reaches two pages here: show which one it is on.
+            if nav_button(i).is_some_and(|id| self.selected == Some(id)) {
+                cv.stroke_round(r, r.h / 2., p.focus, style::FOCUS_RING);
+            }
             hits.push((r, Hit::Nav(i)));
             y += style::NAV_H + 2.;
         }
@@ -251,6 +289,39 @@ impl Page {
         if self.page == UPDATES {
             self.updates.opened();
         }
+        self.link.at = None;
+        if self.page == LINK {
+            self.link.link.send(link::Cmd::Status);
+        }
+    }
+
+    /// Link page: scroll to what `link.show` names, and leave no empty room
+    /// when the page got shorter. Returns whether it moved.
+    fn reveal(&mut self, h: f32) -> bool {
+        let was = self.scroll;
+        let show = std::mem::take(&mut self.link.show);
+        let rects: Vec<Rect> = self
+            .hits
+            .iter()
+            .filter(|(_, hit)| matches!(hit, Hit::Link(a) if show.contains(a)))
+            .map(|(r, _)| *r)
+            .collect();
+        if let Some(top) = rects.iter().map(|r| r.y).reduce(f32::min) {
+            let bottom = rects.iter().map(|r| r.bottom()).fold(top, f32::max);
+            // Below the window: up until it shows, but never past its top.
+            self.scroll += if top < 24. {
+                top - 24.
+            } else {
+                (bottom + 24. - h).max(0.).min(top - 24.)
+            };
+        }
+        self.scroll_by(0., h);
+        self.scroll != was
+    }
+
+    /// The whole page's height, as last drawn (stills).
+    pub fn height(&self) -> f32 {
+        self.content_h
     }
 
     /// Scroll to the end (stills).
@@ -296,6 +367,13 @@ impl Page {
         let p = &ON_INK;
         let (pad, vpad) = (10., 11.);
         let right = x + w - pad;
+        if matches!(
+            r.ctl,
+            Ctl::Below(..) | Ctl::Choice(..) | Ctl::Field(..) | Ctl::Invite(_) | Ctl::Said
+        ) {
+            let h = self.link_row(cv, g, Rect::new(x + pad, y + vpad, w - 2. * pad, 0.), r, hits)?;
+            return Ok(h + 2. * vpad);
+        }
         let ctl_w = match &r.ctl {
             Ctl::Binding(_) => 292.,
             Ctl::None => 0.,
@@ -307,6 +385,7 @@ impl Page {
                     + b.map_or(0., |(l, _)| widgets::pill_w_pad(g, l, style::ROW, 12.) + 6.)
             }
             Ctl::Button(l, _) => widgets::pill_w_pad(g, l, style::ROW, 12.),
+            _ => 0.,
         };
         let tw = if r.title.is_empty() { w - 2. * pad } else { (w - 2. * pad - ctl_w - 16.).max(80.) };
         // Controls that sit on the title's line let the note run the full
@@ -318,7 +397,11 @@ impl Page {
             _ => 0.,
         };
         let note_w = if ctl_h > 0. { w - 2. * pad } else { tw };
-        let title = if r.title.is_empty() { None } else { Some(g.text(r.title, style::ROW, tw, false)?) };
+        let title = if r.title.is_empty() {
+            None
+        } else {
+            Some(g.text(r.title, style::ROW, tw, self.page == LINK)?)
+        };
         let line_h = title.as_ref().map_or(0., |t| t.h.max(ctl_h));
         let note = if r.note.is_empty() {
             None
@@ -390,8 +473,242 @@ impl Page {
                 widgets::button(cv, g, br, label, style::ROW, false, p, 7.)?;
                 hits.push((br, *hit));
             }
+            _ => {}
         }
         Ok(h)
+    }
+
+    /// A row of the Link page that uses the whole width, inside `r` (its
+    /// height is not used). Returns the height.
+    fn link_row(&self, cv: &Canvas, g: &Gfx, r: Rect, row: &Row, hits: &mut Hits) -> windows::core::Result<f32> {
+        let p = &ON_INK;
+        if let Ctl::Invite(i) = &row.ctl {
+            return link::invite_card(cv, g, r, i, link::unix_now(), hits);
+        }
+        let said = matches!(row.ctl, Ctl::Said);
+        let x = r.x + if matches!(row.ctl, Ctl::Choice(..)) { 26. } else { 0. };
+        let w = r.right() - x;
+        let mut y = r.y;
+        if !row.title.is_empty() {
+            let t = g.text(row.title, style::ROW, w, true)?;
+            cv.text(&t, x, y, p.text);
+            if let Ctl::Field(_, label) = row.ctl {
+                hits.push((Rect::new(x, y, w, t.h), Hit::Link(Act::Say(label))));
+            }
+            y += t.h + 4.;
+        }
+        if !row.note.is_empty() {
+            let t = g.text(&row.note, style::NOTE, w, true)?;
+            cv.text(&t, x, y, if said { p.text } else { p.dim });
+            if said {
+                hits.push((Rect::new(x, y, w, t.h), Hit::Link(Act::Say(Say::Note))));
+            }
+            y += t.h + 4.;
+        }
+        match row.ctl {
+            Ctl::Below(label, act, ready) => {
+                y += if y > r.y { 6. } else { 0. };
+                let br = Rect::new(x, y, widgets::pill_w_pad(g, label, style::ROW, 12.), 26.);
+                cv.set_alpha(if ready { 1. } else { 0.45 });
+                let drawn = widgets::button(cv, g, br, label, style::ROW, false, p, 7.);
+                cv.set_alpha(1.);
+                drawn?;
+                hits.push((br, Hit::Link(act)));
+                y = br.bottom() + 4.;
+            }
+            Ctl::Choice(on, act) => {
+                // Beside the title's first line.
+                let (cx, cy) = (r.x + 8., r.y + 8.5);
+                if on {
+                    cv.fill_circle(cx, cy, 8., p.primary);
+                    widgets::check(cv, cx, cy, 8., p.on_primary, 1.6);
+                } else {
+                    cv.stroke_circle(cx, cy, 7.5, p.dim, 1.);
+                }
+                hits.push((Rect::new(r.x - 4., r.y - 5., r.w + 8., y - r.y + 6.), Hit::Link(act)));
+            }
+            Ctl::Field(act, _) => {
+                let fr = Rect::new(x, y + 2., w, setup::FIELD_H);
+                let focused = self.link.at == Some(act);
+                widgets::field(
+                    cv,
+                    g,
+                    fr,
+                    self.link.field(act),
+                    "",
+                    focused,
+                    focused && self.blink(),
+                    p,
+                    style::MONO,
+                    8.,
+                    0.,
+                )?;
+                hits.push((fr, Hit::Link(act)));
+                y = fr.bottom() + 4.;
+            }
+            _ => {}
+        }
+        Ok(y - 4. - r.y)
+    }
+
+    /// Settings > Link, in the Mac's words (LinkSettings.swift). Returns the
+    /// new y.
+    fn link_page(&self, cv: &Canvas, g: &Gfx, x: f32, y: f32, w: f32, hits: &mut Hits) -> windows::core::Result<f32> {
+        let s = self.link.link.state();
+        let note = |place| s.note(place).map(|n| row("", n, Ctl::Said));
+        let work = "Work with my other devices";
+        let ctl = if s.loaded {
+            Ctl::Switch(s.enabled, Hit::Link(Act::Toggle))
+        } else if s.failed {
+            Ctl::Button("Try again", Hit::Link(Act::Retry))
+        } else {
+            Ctl::Value("Loading\u{2026}".into())
+        };
+        let mut rows = vec![row(work, link::ABOUT, ctl)];
+        if s.enabled && !s.addresses.is_empty() {
+            rows.push(row("This PC", s.addresses.join(", "), Ctl::None));
+        }
+        rows.extend(note(Place::Top));
+        let mut y = self.group(cv, g, x, y, w, Some("Flick Link"), &rows, hits)?;
+        if !s.loaded {
+            return Ok(y);
+        }
+
+        let mut rows = Vec::new();
+        for p in &s.peers {
+            let ctl = if s.removing.contains(&p.id) {
+                Ctl::Value("Removing\u{2026}".into())
+            } else {
+                Ctl::Button("Remove", Hit::Link(Act::Remove(p.id)))
+            };
+            rows.push(row(&p.name, link::kind_name(&p.kind), ctl));
+        }
+        if rows.is_empty() {
+            rows.push(row("", "No devices yet.", Ctl::None));
+        }
+        rows.extend(note(Place::Devices));
+        y = self.group(cv, g, x, y, w, Some("Paired devices"), &rows, hits)?;
+
+        if !s.peers.is_empty() {
+            let mut rows = vec![
+                row("", "Requests that don't name a device go here.", Ctl::None),
+                row("This PC", "", Ctl::Choice(s.default.is_none(), Act::Default(None))),
+            ];
+            for p in &s.peers {
+                rows.push(row(
+                    &p.name,
+                    "",
+                    Ctl::Choice(s.default == Some(p.id), Act::Default(Some(p.id))),
+                ));
+            }
+            y = self.group(cv, g, x, y, w, Some("Default device"), &rows, hits)?;
+        }
+
+        let mut rows = vec![match &s.invite {
+            Some(i) => row("", "", Ctl::Invite(i)),
+            None => row("", link::PAIR, Ctl::Below(link::pair_label(&s), Act::Pair, !s.opening)),
+        }];
+        rows.extend(note(Place::Pair));
+        y = self.group(cv, g, x, y, w, Some("Pair new device"), &rows, hits)?;
+
+        let host = link::address(self.link.address.text()).map(|(host, _)| host);
+        let mut rows = Vec::new();
+        for n in &s.nearby {
+            let about = format!("{}, {}", link::kind_name(&n.kind), n.host);
+            rows.push(row(
+                &n.name,
+                about,
+                Ctl::Choice(host.as_ref() == Some(&n.host), Act::Pick(n.id)),
+            ));
+        }
+        let none = if s.searched && s.nearby.is_empty() {
+            link::NONE_FOUND
+        } else {
+            ""
+        };
+        rows.push(row("", none, Ctl::Below(link::find_label(&s), Act::Find, !s.searching)));
+        rows.push(row(
+            link::ADDRESS_LABEL,
+            "",
+            Ctl::Field(Act::Address, Say::AddressLabel),
+        ));
+        rows.push(row(link::CODE_LABEL, "", Ctl::Field(Act::Code, Say::CodeLabel)));
+        rows.push(row(
+            "",
+            "",
+            Ctl::Below(link::join_label(&s), Act::Join, self.link.can_join() && !s.joining),
+        ));
+        rows.extend(note(Place::Join));
+        self.group(cv, g, x, y, w, Some("Join another computer"), &rows, hits)
+    }
+
+    /// Where the keyboard is on the Link page (a field shows it itself).
+    fn link_ring(&self, cv: &Canvas, hits: &Hits) {
+        let Some(at) = self.link.at.filter(|a| self.link.ring && !a.is_field()) else {
+            return;
+        };
+        if let Some((r, _)) = hits.iter().find(|(_, h)| *h == Hit::Link(at)) {
+            let (grow, radius) = if at == Act::Toggle { (3., 15.) } else { (-2.5, 9.) };
+            cv.stroke_round(r.inset(grow, grow), radius, ON_INK.focus, style::FOCUS_RING);
+        }
+    }
+
+    /// The Link page's controls, in Tab order.
+    fn link_stops(&self) -> Vec<Act> {
+        let acts = self
+            .hits
+            .iter()
+            .filter_map(|(_, h)| if let Hit::Link(a) = h { Some(*a) } else { None });
+        acts.filter(|a| a.stops()).collect()
+    }
+
+    /// Move the keyboard to the next control (`by` 1) or the one before (-1).
+    fn link_tab(&mut self, by: isize) {
+        let stops = self.link_stops();
+        let n = stops.len() as isize;
+        let next = match stops.iter().position(|a| Some(*a) == self.link.at) {
+            Some(i) => i as isize + by,
+            None if by > 0 => 0,
+            None => n - 1,
+        };
+        self.link.at = stops.get(next.rem_euclid(n.max(1)) as usize).copied();
+        self.link.ring = true;
+        self.link.show.extend(self.link.at);
+        self.caret_since = Instant::now();
+    }
+
+    /// A key on the Link page. None: not one of its keys.
+    fn link_key(&mut self, msg: &MSG) -> Option<Outcome> {
+        // SAFETY: plain query.
+        let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(16) } < 0;
+        let by = if shift { -1 } else { 1 };
+        if let Some(field) = self.link.typing() {
+            self.caret_since = Instant::now();
+            match wnd::edit(self.link.field_mut(field), msg) {
+                Edit::Submit => {
+                    self.link.ring = true;
+                    self.link.press(Act::Join);
+                }
+                Edit::Cancel => self.link.at = None,
+                Edit::Next => self.link_tab(by),
+                Edit::Changed | Edit::Ignored => {}
+            }
+            return Some(Outcome::Nothing);
+        }
+        if msg.message != WM_KEYDOWN {
+            return None;
+        }
+        match (msg.wParam.0, self.link.at) {
+            (9, _) => self.link_tab(by),
+            (13 | 32, Some(at)) => {
+                if msg.lParam.0 & (1 << 30) == 0 {
+                    self.link.ring = true;
+                    self.link.press(at);
+                }
+            }
+            _ => return None,
+        }
+        Some(Outcome::Nothing)
     }
 
     /// The page shown, in `view`. Returns the content's height.
@@ -647,6 +964,10 @@ impl Page {
                     row("Where updates come from", "Flick's releases on GitHub. Each download is checked against its SHA-256 before it is installed. No installer, no prompt: Flick swaps the new version in and starts it.", Ctl::None),
                 ], hits)?;
             }
+            LINK => {
+                y = self.link_page(cv, g, gx, y, gw, hits)?;
+                self.link_ring(cv, hits);
+            }
             _ => {
                 let card = Rect::new(gx, y, gw, 84.);
                 cv.fill_round(card, style::CARD_RADIUS, style::CARD_FILL);
@@ -686,6 +1007,7 @@ impl Page {
     /// change was made.
     pub fn click(&mut self, g: &Gfx, x: f32, y: f32) -> Option<Settings> {
         self.d.focus = None;
+        (self.link.at, self.link.ring) = (None, false);
         let hit = self
             .hits
             .iter()
@@ -736,6 +1058,20 @@ impl Page {
             }
             Hit::InstallUpdate => {
                 self.updates.install();
+                return None;
+            }
+            Hit::Link(act) if act.is_field() => {
+                let r = self.hits.iter().find(|(_, h)| *h == hit)?.0;
+                let pos = widgets::field_hit(g, r, self.link.field(act), x, style::MONO);
+                self.link.field_mut(act).place(pos, false);
+                self.link.at = Some(act);
+                self.caret_since = Instant::now();
+                return None;
+            }
+            Hit::Link(act) => {
+                if act.stops() {
+                    self.link.press(act);
+                }
                 return None;
             }
             Hit::CustomModel => {
@@ -795,9 +1131,13 @@ impl Page {
     }
 
     fn choose(&mut self, id: usize) {
-        if id == 15 {
+        if id == NAV_SHORTCUTS {
             self.go_to(5);
             self.selected = Some(0);
+            return;
+        }
+        if id == NAV_LINK {
+            self.go_to(LINK);
             return;
         }
         if !self.show_key_button(id) { return; }
@@ -814,6 +1154,11 @@ impl Page {
 
     /// A key for the focused field; Esc with no field focused closes.
     pub fn key(&mut self, msg: &MSG) -> Outcome {
+        if self.page == LINK
+            && let Some(done) = self.link_key(msg)
+        {
+            return done;
+        }
         if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && self.d.focus.is_none() {
             let vk = msg.wParam.0 as u32;
             let held = |v| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(v) < 0 };
@@ -838,12 +1183,16 @@ impl Page {
                 return Outcome::Nothing;
             }
             if vk == 0x36 && held(17) {
-                self.choose(15);
+                self.choose(NAV_SHORTCUTS);
+                return Outcome::Nothing;
+            }
+            if vk == 0x37 && held(17) {
+                self.choose(NAV_LINK);
                 return Outcome::Nothing;
             }
             if vk == 9 {
                 self.selected = Some(if self.page != 5 {
-                    15
+                    if self.selected == Some(NAV_SHORTCUTS) { NAV_LINK } else { NAV_SHORTCUTS }
                 } else {
                     let mut i = self.selected.unwrap_or(if shift { 0 } else { 14 });
                     loop {
@@ -889,6 +1238,23 @@ impl Page {
     }
 }
 
+/// The native button of a page in the sidebar, for the pages that have one.
+fn nav_button(page: usize) -> Option<usize> {
+    match page {
+        5 => Some(NAV_SHORTCUTS),
+        LINK => Some(NAV_LINK),
+        _ => None,
+    }
+}
+
+/// A native control of the Link page: what it stands for, its window and
+/// what it says.
+struct Peer {
+    act: Act,
+    hwnd: HWND,
+    text: String,
+}
+
 pub struct Prefs {
     pub hwnd: HWND,
     _host: Host,
@@ -896,11 +1262,22 @@ pub struct Prefs {
     scale: f32,
     pub page: Page,
     dirty: bool,
-    buttons: [HWND; 16],
+    buttons: [HWND; BUTTONS],
+    /// The Link page's, in the order they are read.
+    peers: Vec<Peer>,
+    /// Where the page last put the keyboard there.
+    focused: Option<Act>,
 }
 
 impl Prefs {
-    pub fn open(g: &Gfx, settings: &Settings, updates: &Updates, speech: &Speech, capturable: bool) -> Result<Self, String> {
+    pub fn open(
+        g: &Gfx,
+        settings: &Settings,
+        updates: &Updates,
+        speech: &Speech,
+        link: &Link,
+        capturable: bool,
+    ) -> Result<Self, String> {
         let e = |e: windows::core::Error| e.to_string();
         let hwnd = centred_window(w!("Flick Settings"), style::PREFS_W, style::PREFS_H)?;
         wnd::exclude_from_capture(hwnd, capturable);
@@ -916,6 +1293,7 @@ impl Prefs {
         let mut page = Page::new(settings);
         page.updates = updates.clone();
         page.speech = speech.clone();
+        page.link = link::Ui::new(link.clone());
         Ok(Self {
             hwnd,
             _host: host,
@@ -923,7 +1301,9 @@ impl Prefs {
             scale: wnd::scale_of(hwnd),
             page,
             dirty: true,
-            buttons: [HWND::default(); 16],
+            buttons: [HWND::default(); BUTTONS],
+            peers: Vec::new(),
+            focused: None,
         })
     }
 
@@ -965,7 +1345,15 @@ impl Prefs {
             self.page.seen_speech = seq;
             self.dirty = true;
         }
-        let blink = self.page.d.focus.is_some();
+        if self.page.page == LINK {
+            // SAFETY: plain query of a live window.
+            if !unsafe { IsIconic(self.hwnd) }.as_bool() {
+                self.page.link.link.tick();
+            }
+            self.dirty |= self.page.link.changed();
+            self.follow_focus();
+        }
+        let blink = self.page.typing();
         if self.dirty || blink {
             let s = self.scale;
             let (pw, ph) = self.size();
@@ -974,8 +1362,12 @@ impl Prefs {
             let (w, h) = (pw as f32 / s, ph as f32 / s);
             let page = &mut self.page;
             let _ = self.panel.drawing.draw(g, s, |cv| page.draw(cv, g, w, h));
+            if page.page == LINK && page.reveal(h) {
+                let _ = self.panel.drawing.draw(g, s, |cv| page.draw(cv, g, w, h));
+            }
             self.sync_buttons();
             self.dirty = false;
+            self.sync_link();
         }
         self.page.scan.busy() || blink
     }
@@ -984,22 +1376,186 @@ impl Prefs {
         self.dirty = true;
     }
     pub fn owns(&self, h: HWND) -> bool {
-        h == self.hwnd || (!h.is_invalid() && self.buttons.contains(&h))
+        h == self.hwnd || (!h.is_invalid() && (self.buttons.contains(&h) || self.peers.iter().any(|p| p.hwnd == h)))
+    }
+
+    /// `h` is a text field of the Link page: Flick places its caret.
+    pub fn is_field(&self, h: HWND) -> bool {
+        self.peers.iter().any(|p| p.hwnd == h && p.act.is_field())
+    }
+
+    /// The keyboard goes where the Link page says. When something else moved
+    /// it (a click, a screen reader), the page follows.
+    fn follow_focus(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus};
+        let at = self.page.link.at;
+        // SAFETY: queries, and focus for a live window of this thread.
+        unsafe {
+            if GetForegroundWindow() != self.hwnd {
+                return;
+            }
+            let now = GetFocus();
+            let peer = self
+                .peers
+                .iter()
+                .find(|p| p.hwnd == now && p.act.stops())
+                .map(|p| p.act);
+            if at == self.focused && peer.is_some() && peer != at {
+                self.page.link.at = peer;
+                self.page.link.ring = GetKeyState(1) >= 0;
+                self.focused = peer;
+                self.dirty = true;
+            } else if peer != at {
+                let to = self
+                    .peers
+                    .iter()
+                    .find(|p| Some(p.act) == at)
+                    .map_or(self.hwnd, |p| p.hwnd);
+                if to != now {
+                    let _ = SetFocus(Some(to));
+                }
+                self.focused = at;
+            }
+        }
+    }
+
+    /// The Link page's native peers, as in `sync_buttons`: its buttons and
+    /// fields, and the texts a screen reader stops at. Each exists only while
+    /// what it stands for is on the page, so a code goes with its invitation.
+    fn sync_link(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        let mut want: Vec<(Rect, Act)> = Vec::new();
+        if self.page.page == LINK {
+            let hits = self.page.hits.iter();
+            want.extend(hits.filter_map(|(r, h)| if let Hit::Link(a) = h { Some((*r, *a)) } else { None }));
+        }
+        // The control with the keyboard is gone: go to the one in its place.
+        if let Some(at) = self.page.link.at
+            && !want.iter().any(|(_, a)| *a == at)
+        {
+            let was = self
+                .peers
+                .iter()
+                .filter(|p| p.act.stops())
+                .position(|p| p.act == at)
+                .unwrap_or(0);
+            let stops = self.page.link_stops();
+            self.page.link.at = stops.get(was.min(stops.len().saturating_sub(1))).copied();
+            self.dirty = true;
+        }
+        let s = self.page.link.link.state();
+        let now = link::unix_now();
+        let mut old = std::mem::take(&mut self.peers);
+        let mut moved = false;
+        for (r, act) in want {
+            let text = self.page.link.name(act, &s, now);
+            let (class, id, look) = if act.is_field() {
+                (
+                    w!("EDIT"),
+                    wnd::LINK_FIELD,
+                    WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                )
+            } else if act.stops() {
+                (
+                    w!("BUTTON"),
+                    wnd::LINK_BUTTON,
+                    WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+                )
+            } else {
+                const SS_NOPREFIX: u32 = 0x80; // an "&" in a name is an "&"
+                (w!("STATIC"), 0, WINDOW_STYLE(SS_NOPREFIX))
+            };
+            let found = old.iter().position(|p| p.act == act);
+            moved |= found != Some(0);
+            let mut peer = match found {
+                Some(k) => old.remove(k),
+                None => {
+                    // SAFETY: a child of our live window.
+                    let made = unsafe {
+                        CreateWindowExW(
+                            WS_EX_TRANSPARENT,
+                            class,
+                            None,
+                            WS_CHILD | look,
+                            0,
+                            0,
+                            1,
+                            1,
+                            Some(self.hwnd),
+                            Some(HMENU(id as _)),
+                            None,
+                            None,
+                        )
+                    };
+                    let Ok(hwnd) = made else { continue };
+                    Peer {
+                        act,
+                        hwnd,
+                        text: String::new(),
+                    }
+                }
+            };
+            if peer.text != text {
+                // A button takes a single "&" for an access key.
+                let said = if id == wnd::LINK_BUTTON {
+                    text.replace('&', "&&")
+                } else {
+                    text.clone()
+                };
+                wnd::set_text(peer.hwnd, &said);
+                peer.text = text;
+            }
+            let px = |x: f32| (x * self.scale).round() as i32;
+            let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW;
+            // SAFETY: a live window of this thread.
+            unsafe {
+                let _ = SetWindowPos(peer.hwnd, None, px(r.x), px(r.y), px(r.w), px(r.h), flags);
+            }
+            self.peers.push(peer);
+        }
+        if moved {
+            for p in &self.peers {
+                // SAFETY: a live window of this thread.
+                unsafe {
+                    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+                    let _ = SetWindowPos(p.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, flags);
+                }
+            }
+        }
+        if self.page.page == LINK {
+            self.follow_focus();
+        } else {
+            self.focused = None;
+        }
+        for p in old {
+            // SAFETY: our own child window; the keyboard stays in Settings.
+            unsafe {
+                if GetFocus() == p.hwnd {
+                    let _ = SetFocus(Some(self.hwnd));
+                }
+                let _ = DestroyWindow(p.hwnd);
+            }
+        }
     }
 
     // Native button peers supply names, keyboard focus and Invoke to UI Automation.
     // The existing Composition panel draws them, including the focus treatment.
     fn sync_buttons(&mut self) {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
-        let mut visible = [false; 16];
+        let mut visible = [false; BUTTONS];
         for (r, hit) in &self.page.hits {
             let id = match hit {
                 Hit::Hotkey(i) => *i,
-                Hit::Nav(5) => 15,
+                Hit::Nav(i) => match nav_button(*i) {
+                    Some(id) => id,
+                    None => continue,
+                },
                 _ => continue,
             };
-            let name = if id == 15 {
+            let name = if id == NAV_SHORTCUTS {
                 "Shortcuts".into()
+            } else if id == NAV_LINK {
+                "Link".into()
             } else {
                 let i = id / 3;
                 let action = match id % 3 {
@@ -1081,12 +1637,23 @@ impl Prefs {
             }
             WM_LBUTTONDOWN => {
                 let (mx, my) = wnd::mouse_xy(msg.lParam);
+                let mut at = [POINT { x: mx, y: my }];
+                if msg.hwnd != self.hwnd {
+                    // SAFETY: live windows of this thread.
+                    unsafe { MapWindowPoints(Some(msg.hwnd), Some(self.hwnd), &mut at) };
+                }
+                let (mx, my) = (at[0].x, at[0].y);
                 let (x, y) = (mx as f32 / self.scale, my as f32 / self.scale);
                 if let Some(s) = self.page.click(g, x, y) {
                     return Outcome::Saved(s);
                 }
             }
-            wnd::WM_APP_BIND if msg.wParam.0 < 16 => self.page.choose(msg.wParam.0),
+            wnd::WM_APP_BIND if msg.wParam.0 < BUTTONS => self.page.choose(msg.wParam.0),
+            wnd::WM_APP_LINK => match self.peers.iter().find(|p| p.hwnd.0 as isize == msg.lParam.0) {
+                Some(p) if p.act.is_field() => self.page.link.field_mut(p.act).set(&wnd::text_of(p.hwnd)),
+                Some(p) => self.page.link.press(p.act),
+                None => {}
+            },
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR => return self.page.key(msg),
             _ => self.dirty = false,
         }
@@ -1100,5 +1667,20 @@ impl Drop for Prefs {
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sidebar_has_every_page_once_and_link_before_updates() {
+        let mut all = SIDEBAR;
+        all.sort();
+        assert!(all.iter().enumerate().all(|(i, p)| i == *p) && all.len() == PAGES.len());
+        let names = SIDEBAR.map(|i| PAGES[i].0);
+        assert_eq!(names[5..], ["Shortcuts", "Link", "Updates", "About"]);
+        assert_eq!((PAGES[AGENT].0, PAGES[UPDATES].0, PAGES[LINK].0), ("Agent", "Updates", "Link"));
     }
 }

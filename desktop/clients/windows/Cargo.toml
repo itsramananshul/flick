@@ -104,6 +104,8 @@ path = "src/bin/updater.rs"
 # Same windows-sys release already locked by this workspace.
 [target.'cfg(windows)'.dependencies]
 serde_json.workspace = true
+# The pairing QR code in Settings > Link. Pure Rust, MIT, no dependencies.
+qrcodegen = "=1.8.0"
 # Vector2 and Matrix3x2 for Direct2D and Composition: the windows crate's own
 # dependency, already locked at this version.
 windows-numerics = "=0.3.1"

@@ -137,6 +137,8 @@ pub const BODY: Font = font(Face::Text, 13., REGULAR);
 pub const BODY_STRONG: Font = font(Face::Text, 13., SEMIBOLD);
 pub const CAPTION: Font = font(Face::Text, 12., REGULAR);
 pub const MONO: Font = font(Face::Mono, 12., REGULAR);
+/// Settings > Link: the pairing code.
+pub const LINK_CODE: Font = font(Face::Mono, 22., SEMIBOLD);
 
 // Setup.
 pub const SETUP_BRAND: Font = font(Face::Display, 19., BOLD);

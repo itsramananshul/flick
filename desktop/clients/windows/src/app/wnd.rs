@@ -40,6 +40,13 @@ pub const WM_APP_TRAY_POSTED: u32 = WM_APP + 3;
 /// A window's close box: the loop decides.
 pub const WM_APP_BIND: u32 = WM_APP + 8;
 pub const WM_APP_CLOSE: u32 = WM_APP + 4;
+/// A control of Settings > Link was pressed, or changed through UI
+/// Automation: its window is in the lParam.
+pub const WM_APP_LINK: u32 = WM_APP + 9;
+/// The ids of those controls: buttons and fields.
+pub const LINK_BUTTON: usize = 600;
+pub const LINK_FIELD: usize = 601;
+const LINK_TYPED: usize = LINK_FIELD | (EN_CHANGE as usize) << 16;
 /// The PC was locked or unlocked, sleeps or is awake again (`Away`).
 pub const WM_APP_AWAY: u32 = WM_APP + 5;
 
@@ -97,6 +104,29 @@ pub fn input_idle() -> std::time::Duration {
     }
 }
 
+thread_local! {
+    /// `set_text` runs: a field's change is Flick's own.
+    static SETTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Set a control's text. A field does not report it as a change.
+pub fn set_text(hwnd: HWND, s: &str) {
+    SETTING.set(true);
+    // SAFETY: a live window of this thread.
+    unsafe {
+        let _ = SetWindowTextW(hwnd, &windows::core::HSTRING::from(s));
+    }
+    SETTING.set(false);
+}
+
+/// A control's text.
+pub fn text_of(hwnd: HWND) -> String {
+    let mut buf = [0u16; 2 * super::field::MAX_CHARS];
+    // SAFETY: a live window of this thread; the buffer's length goes along.
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // SAFETY: plain calls for a live window, from its own thread.
     unsafe {
@@ -127,8 +157,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = PostMessageW(Some(hwnd), WM_APP_TRAY_POSTED, wparam, lparam);
                 return LRESULT(0);
             }
-            WM_COMMAND if (500..516).contains(&wparam.0) && lparam.0 != 0 => {
+            WM_COMMAND if (500..517).contains(&wparam.0) && lparam.0 != 0 => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_BIND, WPARAM(wparam.0 - 500), LPARAM(0));
+                return LRESULT(0);
+            }
+            WM_COMMAND if matches!(wparam.0, LINK_BUTTON | LINK_TYPED) && lparam.0 != 0 => {
+                if !SETTING.get() {
+                    let _ = PostMessageW(Some(hwnd), WM_APP_LINK, WPARAM(0), lparam);
+                }
                 return LRESULT(0);
             }
             WM_CLOSE => {

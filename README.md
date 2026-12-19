@@ -237,7 +237,7 @@ Click the gear on the strip. These are the Mac settings. Windows and [Linux](doc
 - **Safety:** switch between Auto and Full access, and set how long a question waits.
 - **Privacy:** see what's sent and to whom, share only one app, manage permissions. On a Mac you can also give Flick standing instructions for one app, such as "Sign emails with Best, Sam" for Mail, and clear or turn off its memory of recent tasks.
 - **Shortcuts:** change the keys.
-- **Link** (Mac): pair your other devices.
+- **Link** (Mac and Windows): pair your other devices.
 - **Updates:** check for a new version and install it.
 - **About:** see which version you have.
 
@@ -254,10 +254,10 @@ On Linux, choose **Update now** when Flick offers it, or open **Settings > Updat
 Flick Link lets you speak to one device and have the work done on another: tell your phone "Open Chrome on my Mac".
 
 1. Put both devices on the same Wi-Fi.
-2. On the Mac, open **Settings > Link**, turn it on and click **Pair new device**.
+2. On the computer, open **Settings > Link**, turn it on and click **Pair new device**.
 3. On your phone, open **Settings > Link > Pair with a computer**. Scan the QR code or enter the address, then enter the pairing code.
 
-To add a Windows PC, use the commands in the [Link guide](docs/link.md#1-pair-on-the-same-wi-fi). Your devices talk to each other directly, and only devices you've paired can connect.
+To link a Mac and a Windows PC, open **Settings > Link** on the second one and use **Join another computer**. The [Link guide](docs/link.md#1-pair-on-the-same-wi-fi) has the steps. Your devices talk to each other directly, and only devices you've paired can connect.
 
 ## Privacy
 

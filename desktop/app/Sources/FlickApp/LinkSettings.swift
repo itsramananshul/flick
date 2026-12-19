@@ -52,7 +52,8 @@ final class LinkModel: ObservableObject {
                 return Peer(id: id, name: p["name"] as? String ?? "Device", kind: p["kind"] as? String ?? "",
                             role: p["role"] as? String ?? "")
             }
-            if out["invite"] is NSNull || out["invite"] == nil { invite = nil }
+            // An expired code stays on the page, which says so, until it is closed.
+            if out["invite"] is NSNull || out["invite"] == nil, let open = invite, open.expires > .now { invite = nil }
             loaded = true
         }
     }
@@ -95,8 +96,8 @@ final class LinkModel: ObservableObject {
         note = ""
         run(["join", host, code, "--port", String(port)]) { [weak self] out in
             guard let self else { return }
-            let ok = out?["node"] != nil
-            if ok, let node = out?["node"] as? [String: Any] { note = "Paired with \(node["name"] as? String ?? "the computer")." }
+            let ok = out?["id"] is String
+            if ok { note = "Paired with \(out?["name"] as? String ?? "the computer")." }
             done(ok)
             refresh()
         }
@@ -254,6 +255,15 @@ struct LinkSettingsPage: View {
             }
         }
         .onAppear { link.refresh() }
+        // While a code is open, look for the device that uses it. Once more
+        // after it closes: the device is stored a moment later.
+        .task(id: link.invite) {
+            repeat {
+                try? await Task.sleep(for: .seconds(2))
+                if Task.isCancelled { return }
+                link.refresh()
+            } while link.invite.map { $0.expires > .now } ?? false
+        }
     }
 }
 

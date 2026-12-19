@@ -24,6 +24,7 @@ use super::{
     comp, errors,
     gfx::Gfx,
     island::{Hit, Island},
+    link::Link,
     onboard::Onboard,
     pointer::Pointer,
     prefs::{Outcome, Prefs},
@@ -155,6 +156,7 @@ struct App {
     updates: Updates,
     release_notice: super::release_notice::Notice,
     speech: Speech,
+    link: Link,
     /// The model the running brain says it plans with, for Settings.
     model_used: Option<String>,
     /// The brain runs with on-device speech (`--stt parakeet:v3`).
@@ -300,6 +302,7 @@ fn run(args: Args) -> Result<(), String> {
         tray,
         prefs: None,
         speech: Speech::new(),
+        link: Link::new(),
         model_used: None,
         brain_stt: false,
         updates: if real {
@@ -711,10 +714,12 @@ impl App {
             Busy::Task("a task is running or queued")
         } else if self.onboard.is_some() {
             Busy::Task("setup is open")
-        } else if !self.island.field.is_empty() || self.prefs.as_ref().is_some_and(|p| p.page.d.focus.is_some()) {
+        } else if !self.island.field.is_empty() || self.prefs.as_ref().is_some_and(|p| p.page.typing()) {
             Busy::Task("something is being typed")
         } else if matches!(self.speech.state(), speech::State::Downloading(_)) {
             Busy::Task("the speech model is downloading")
+        } else if self.link.busy() {
+            Busy::Task("a device is being paired")
         } else if self.asleep {
             Busy::Task("the PC is asleep")
         } else if self.view.hearing || self.mic_wanted && self.noise.1.elapsed() < HEARD_JUST_NOW {
@@ -928,6 +933,7 @@ impl App {
             &self.settings,
             &self.updates,
             &self.speech,
+            &self.link,
             self.args.capturable,
         ) {
             Ok(mut p) => {
@@ -1259,12 +1265,13 @@ impl App {
         }
         if let Some(p) = &mut self.prefs
             && p.owns(msg.hwnd)
-            && (msg.hwnd == p.hwnd || msg.message != WM_LBUTTONDOWN)
+            && (msg.hwnd == p.hwnd || msg.message != WM_LBUTTONDOWN || p.is_field(msg.hwnd))
             && matches!(
                 msg.message,
                 WM_LBUTTONDOWN
                     | WM_MOUSEWHEEL
                     | wnd::WM_APP_BIND
+                    | wnd::WM_APP_LINK
                     | WM_KEYDOWN
                     | WM_SYSKEYDOWN
                     | WM_CHAR

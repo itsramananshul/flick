@@ -12,9 +12,10 @@ use super::{
     field::Field,
     gfx::{Canvas, Gfx, Rect, write_png},
     island::{self, Ctx},
+    link::{self, Link},
     onboard::Steps,
     pointer,
-    prefs::{AGENT, PAGES, Page, UPDATES},
+    prefs::{AGENT, LINK, PAGES, Page, UPDATES},
     settings::{Provider, Settings},
     style::{self, hex},
     updates::{State, Updates},
@@ -347,6 +348,34 @@ fn settings_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>)
     Ok(())
 }
 
+/// Settings > Link in every state, each drawn whole (as tall as the page) at
+/// 100%, 125%, 150% and 200%.
+fn link_scenes(g: &Gfx, dir: &Path, base: &Settings, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let mut page = Page::new(base);
+    page.page = LINK;
+    for (name, state) in link::samples(link::unix_now()) {
+        page.link = link::Ui::new(Link::fixed(state));
+        if matches!(name, "found" | "joining" | "error") {
+            page.link.address.set("192.168.1.30");
+            page.link.code.set("ABCD-EFGH-JKMN-PQRS");
+        }
+        for (scale, suffix) in [(1., "-100"), (1.25, "-125"), (1.5, "-150"), (2., "")] {
+            let w = style::PREFS_W;
+            let mut h = style::PREFS_H;
+            let _ = g.render(8, 8, scale, |cv| page.draw(cv, g, w, h));
+            h = h.max(page.height());
+            let (pw, ph) = ((w * scale).round() as i32, (h * scale).round() as i32);
+            let px = g
+                .render(pw, ph, scale, |cv| page.draw(cv, g, w, h))
+                .map_err(|e| format!("{name}: {e}"))?;
+            let path = dir.join(format!("settings-link-{name}{suffix}.png"));
+            write_png(&path, pw as u32, ph as u32, &px).map_err(|e| format!("{name}: {e}"))?;
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
 /// A list of made-up models for a still: the brain is never asked.
 fn made_up_models(p: Provider) -> super::models::List {
     use super::models::{List, State, parse};
@@ -391,6 +420,7 @@ pub fn render_all(g: &Gfx, dir: &Path) -> Result<Vec<PathBuf>, String> {
     islands(g, dir, &mut out)?;
     desk_scenes(g, dir, &mut out)?;
     settings_scenes(g, dir, &base, &mut out)?;
+    link_scenes(g, dir, &base, &mut out)?;
     setup_scenes(g, dir, &base, &mut out)?;
     Ok(out)
 }

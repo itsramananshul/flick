@@ -20,14 +20,9 @@ Put the devices on the same Wi-Fi, not a guest network. Guest networks often kee
 
 **Add an Android phone.** In Flick, open **Settings > Link > Pair with a computer** and do the same.
 
-**Add a Windows PC.** While Flick runs, open a terminal in the folder you unzipped it to and type:
+**Add a Windows PC.** In Flick, open **Settings > Link** and turn it on. Under **Join another computer**, click **Find computers on this Wi-Fi** and pick the Mac, or type its address. Then type the code and click **Join**. If Windows Firewall asks, allow Flick on **private** networks. The Mac and the PC are now paired both ways.
 
-```
-brain\python\python.exe -m flick.link on
-brain\python\python.exe -m flick.link join <address of the Mac> <code>
-```
-
-If Windows Firewall asks, allow Flick on **private** networks. The Mac and the PC are now paired both ways. To pair a phone with the PC, open an invitation there with `flick.link invite`.
+**No Mac?** Start on the Windows PC instead. Its Link page has the same **Pair new device** button, with the QR code, the pairing code and the PC's address.
 
 Each invitation pairs one device. Open a new one for the next. Pair your phones with the PC too if you want to reach it while the Mac is off.
 
@@ -35,7 +30,7 @@ Each invitation pairs one device. Open a new one for the next. Pair your phones 
 <summary><b>All the commands</b></summary>
 <br>
 
-They work on Windows as above, and on a Mac as `.venv/bin/python -m flick.link …` in `desktop/`.
+The Link page does all of this for you. To use the commands on Windows, open a terminal in the folder Flick is in while it runs, and type `brain\python\python.exe -m flick.link …`. On a Mac, type `.venv/bin/python -m flick.link …` in `desktop/`.
 
 | Command | What it does |
 |---|---|

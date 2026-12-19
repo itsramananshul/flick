@@ -464,6 +464,14 @@ impl Canvas<'_> {
         self.alpha.set(a.clamp(0., 1.));
     }
 
+    /// Pixels per DIP.
+    pub fn scale(&self) -> f32 {
+        let (mut x, mut y) = (96., 96.);
+        // SAFETY: valid out pointers for the duration of the call.
+        unsafe { self.dc.GetDpi(&mut x, &mut y) };
+        x / 96.
+    }
+
     /// Measure only (true): draw calls do nothing until set back.
     pub fn set_mute(&self, on: bool) {
         self.mute.set(on);
