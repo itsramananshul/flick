@@ -43,7 +43,7 @@ For a ChatGPT plan, [install Codex](https://developers.openai.com/codex/cli/), r
 
 ### Wayland (GNOME and KDE)
 
-Wayland starts in Guide mode. To let Flick act:
+On first setup, Wayland starts in Guide mode. Choose **Drive** in Safety to let Flick act.
 
 1. Choose your main screen.
 2. Allow remote interaction.
@@ -51,7 +51,7 @@ Wayland starts in Guide mode. To let Flick act:
 
 GNOME and KDE Plasma ask you to share the screen again for each task.
 
-- **Moving the mouse or typing doesn't pause Flick here.** Use the Stop shortcut or the Stop button.
+- **On GNOME and KDE with Wayland, moving the mouse or typing does not pause Flick.** Use the Stop shortcut or the Stop button.
 - Use the microphone button for voice input.
 - On GNOME, drag the arrow to move the window, or press **Alt+Tab** to bring it back.
 - If your desktop cannot grant control or bind a stop shortcut, use Guide mode or sign in to an X11 session.

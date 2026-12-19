@@ -209,7 +209,7 @@ class Strip:
         screen.connect("size-changed", self.reposition)
         screen.connect("monitors-changed", self.reposition)
         if wayland:
-            self.show("error", "Use Stop. Wayland may miss pointer movement." if layer
+            self.show("error", "Use Stop. Moving the mouse won’t pause Flick." if layer
                       else "Drag the arrow to move Flick. Alt+Tab to return.")
         if prefs.get("always"):
             GLib.idle_add(self.toggle_mic)
