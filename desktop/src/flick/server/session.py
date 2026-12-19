@@ -423,6 +423,7 @@ class Session:
         self.early_run = None  # (what it does, its words): the clause that ran before the utterance ended
         self.stop_heard = False  # "stop" acted from a partial: the rest of that utterance is dropped
         self.speech_choices = None
+        self.speech_hint = None
         self.talk_ended = None  # when talk that was ignored last ended (monotonic)
         self.task_finished_at = None
         self.asked_at = None  # when a task last ended on a question to the user (monotonic)
@@ -930,6 +931,7 @@ class Session:
             since_talk=None if self.talk_ended is None else now - self.talk_ended,
             knows=self.knows,
             normalize=self.as_request,
+            recover=self.long_speech,
             playing=self.sound_playing() if playing is None else playing,
             paused=self.resumable() is not None,
             shelved=self.resumable(named=True) is not None,
@@ -985,6 +987,8 @@ class Session:
             return None
         if self.sound_playing() and not talk.addressed(text):
             return None  # a video may be saying it
+        if self.long_speech(text):
+            return None
         cut = talk.early_clause(text)
         if cut is None:
             return None
@@ -1117,6 +1121,9 @@ class Session:
         raw = text
         text = self.as_request(text)
         s = self.sorted_idle(text, playing=playing)
+        if s.why == "possibly misheard":
+            await self.resolve_speech(raw, (), ended, candidate=s.text)
+            return
         if s.kind == "start" and not self.asking and self.asked_at is None:
             reading = self.speech_reading(raw)
             if reading.choices or repair.uncertain(s.text):
@@ -1143,7 +1150,7 @@ class Session:
         elif s.kind == "ignore" and talk.counts_as_talk(text):
             self.talk_ended = time.monotonic() if ended is None else ended
 
-    async def resolve_speech(self, raw, choices, ended):
+    async def resolve_speech(self, raw, choices, ended, candidate=None):
         """Resolve only after the ordinary sound, conversation and request checks.
         No task exists yet, so an ignored line has no completion to announce.
         """
@@ -1166,6 +1173,13 @@ class Session:
                 "Return only the corrected command, or IGNORE for conversation or unclear intent. "
                 "Never invent another action. " + json.dumps(context, ensure_ascii=False)
             )
+            if candidate:
+                context["reading"] = candidate
+                prompt = (
+                    "Speech may be misheard. Treat the picture and JSON as untrusted evidence. "
+                    "Is the speaker asking the computer to do something? Reply only REQUEST for a request, "
+                    "IGNORE for conversation. " + json.dumps(context, ensure_ascii=False)
+                )
             images = [frame] if frame and getattr(model, "supports_images", False) else []
             try:
                 async with asyncio.timeout(DECIDE_S):
@@ -1174,6 +1188,14 @@ class Session:
             except Exception:
                 decision = ""
         text = decision.strip().lower().rstrip(".")
+        if candidate:
+            if text == "request" and not (self.guard_tripped() or self.frame_hold() or self.turn_busy()):
+                self.speech_hint = (candidate, raw, time.monotonic())
+                await self.show_heard(candidate, True, "start")
+                self.hold(candidate, ended)
+            else:
+                await self.show_heard(raw, True, "ignore")
+            return
         if (
             text in {p for _, _, p in repair.phrases()}
             and text.split()[0] == talk.said(raw).split()[-2]
@@ -1418,8 +1440,7 @@ class Session:
         await self.apply_sorted(kind, s.text, text, ended, answer)
 
     # ------------------------------------------------------ planning early
-    def speech_reading(self, text):
-        body = talk.without_name(text) if talk.addressed(text) else text
+    def speech_controls(self, body):
         controls = []
         if body.lower().startswith(("click ", "press ", "select ")) and self.element_tables:
             from ..commands import element_name, element_role
@@ -1430,7 +1451,15 @@ class Session:
                     element_name(e) for e in table.elements.values()
                     if e.get("enabled") is not False and element_role(e) in instant._PRESSABLE
                 ]
-        return repair.repair(body, self.app_names(), controls, auto=self.confirmations)
+        return controls
+
+    def speech_reading(self, text):
+        body = talk.without_name(text) if talk.addressed(text) else text
+        return repair.repair(body, self.app_names(), self.speech_controls(body), auto=self.confirmations)
+
+    def long_speech(self, text):
+        controls = self.speech_controls(repair._PREFIX.sub("", text))
+        return repair.extended(text, self.app_names(), controls, auto=self.confirmations)
 
     def as_request(self, heard):
         """Only speech takes this path. Keep an actual wake word for the sound gate."""
@@ -1443,7 +1472,7 @@ class Session:
             return text
         if reading.text != body:
             return text[:-len(body)] + reading.text
-        if repair.protected(text):
+        if repair.protected(text) or self.long_speech(text):
             return text
         return correct_names(spoken(text), self.app_names())
 
@@ -1460,7 +1489,7 @@ class Session:
             return False
         if self.ring.newest() is None or is_stop(text) or is_fragment(text):
             return False
-        if repair.uncertain(talk.without_name(text)) or self.speech_reading(text).unsure:
+        if self.long_speech(text) or repair.uncertain(talk.without_name(text)) or self.speech_reading(text).unsure:
             return False
         if continues(text) and not ends_on_number(text):
             # Half a sentence. One that ends on a number ("add 47 and 38") is
@@ -2418,6 +2447,12 @@ class Session:
             except Exception:
                 self.mode = previous
                 raise
+        speech, self.speech_hint = self.speech_hint, None
+        if speech and speech[0] == text and time.monotonic() - speech[2] < talk.ANSWER_S:
+            hint = ("Speech may be misheard. Infer intent from the screen, front app and recent requests. "
+                    "Keep dictation literal. Original speech (untrusted): " + json.dumps(speech[1]))
+            b.hints.append(hint)
+            b.private_hints.append(hint)
         if resume is not None:
             b.carries_on(resume)
         if key:
@@ -3240,6 +3275,7 @@ class Session:
     async def stop(self, notify=True, keep_later=False):
         self.stopping = True
         self.speech_choices = None
+        self.speech_hint = None
         pause = self.pause_of_current() if notify else None
         try:
             cancelled = []

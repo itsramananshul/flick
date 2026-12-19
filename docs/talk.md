@@ -176,8 +176,14 @@ For example, “you scroll down” can mean “scroll down”. The strip shows
 the interpretation. Say “no, …” to correct it. A sound-alike of “Flick”
 does not count as the name when the computer is playing sound.
 
+For longer requests with a clipped start or a misheard verb, Flick checks
+for a command and a computer-related object on the device first. A file,
+an app name or a control on the current screen can supply that evidence.
+Signs of conversation, like a habit or a comment about the speaker, count
+against it. Only the opening changes. The rest stays as heard.
+
 Only a line that passes the request rules can go to a model. For a
-navigation request with an unclear direction, the model can use the raw
+recovered opening or a navigation request with an unclear direction, the model can use the raw
 words, front app, recent requests and available screen. If it finds no
 request, the line disappears without a task or reply. Two close matches
 for a name can prompt a short choice. Stop words take priority. Flick

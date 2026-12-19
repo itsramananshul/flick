@@ -1,4 +1,4 @@
-"""Conservative speech-only decoding. Match a whole short command, never a substring of conversation."""
+"""Conservative speech-only decoding. Match complete commands or recover an opening with independent device evidence."""
 from __future__ import annotations
 
 import re
@@ -175,3 +175,86 @@ def uncertain(text):
     """Only an actual command with a damaged, constrained argument may need context."""
     return bool(re.fullmatch(r"(?:scroll|zoom|volume|swipe|page) [a-z]{2,9}", text.lower().strip(" .!?"))
                 and not instant.match(text, browser=True) and not protected(text))
+
+
+# A longer, damaged request needs independent evidence in the object. Do not
+# use arbitrary words from the screen as commands or as a fuzzy dictionary.
+_DEVICE = re.compile(
+    r"\b(?:tabs?|windows?|pages?|folders?|files?|videos?|songs?|playlists?|text|brightness|volume|settings|"
+    r"emails?|screen|links?|buttons?|comments?|browser|web|documents?|slides?|sidebar|inbox|toolbars?|"
+    r"menus?|icons?|cursor|desktop|downloads?|checkbox|pdf|paragraph|spreadsheet|columns?|cells?|"
+    r"font|wallpaper|clipboard|application|apps?|zoom|address bar|dark mode|search box)\b", re.I
+)
+_CHAT = re.compile(
+    r"\b(?:always|usually|often|sometimes|never|every(?:day|\s+\w+)|used to|really well|so well|"
+    r"beautiful(?:ly)?|wonderful|nice|better than|at school|at home|with your|your (?:friends?|family)|"
+    r"your|when|whenever|while|before|after|each|daily|weekly|regularly|all the time|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)days|at night|in the morning|for hours|"
+    r"at work|kitchen|bedroom|living room|i|i'm|i'll|we|they|you|he|she)\b", re.I
+)
+_OPENING = re.compile(r"(?:an|ould|ud|n|and) (?:you|u|ya)|you|ya|u|and|lick|flik|flic|click", re.I)
+_EDIT = {"change", "move", "format", "resize", "sort", "add", "adjust", "highlight", "insert"}
+# No destructive verb, including the first word of a multi-word one.
+_RECOVER = ("open", "launch", "search", "find", "play", "scroll", "create", "select",
+            "switch", "show", "press", "turn", "change", "move", "copy", "save", "read", "download")
+
+
+@lru_cache(maxsize=256)
+def recover_verb(word):
+    if not 3 <= len(word) <= 10:
+        return None
+
+    def similarity(verb):
+        if word == verb[1:] or word == verb[:-1]:
+            return .9
+        # A final affricate can sound voiced, and a vowel can pick up a stop.
+        stem = re.sub(r"(?:ge|ch)$", "j", word)
+        target = re.sub(r"(?:ge|ch)$", "j", verb)
+        if sound(stem) == sound(target) and len(sound(target)) >= 2 and word[0] == verb[0]:
+            return .87
+        if verb.endswith("y") and word in (verb[:-1] + "te", verb[:-1] + "d"):
+            return .8
+        return score(word, verb) if word[0] == verb[0] else 0
+
+    best, second = sorted(((similarity(v), v) for v in _RECOVER), reverse=True)[:2]
+    return best[1] if best[0] >= .75 and best[0] - second[0] >= .05 else None
+
+
+def named_object(obj, apps):
+    names = vocabulary(apps)
+    parts = re.split(r"\b(?:in|on|to|and|then|using|with|please)\b", obj)
+    return any(_key(part) in names for part in parts if len(part.strip()) >= 3)
+
+
+def extended(text, apps=(), controls=(), *, auto=True):
+    """Return only a corrected opening. The rest, including dictation, is literal."""
+    prefix = _PREFIX.match(text)
+    if prefix and not _OPENING.fullmatch(prefix[0].strip(" ,")):
+        return None
+    body = text[prefix.end():] if prefix else text
+    first, _, tail = body.partition(" ")
+    word = first.lower()
+    if not tail or len(text.split()) > 30 or _CHAT.search(tail.replace("’", "'")):
+        return None
+    if word in _COMMAND_VERBS or word in _EDIT:
+        if not prefix or is_stop(body):
+            return None
+        verb = word
+    else:
+        if prefix and prefix[0].lower().startswith("click"):
+            return None
+        verb = recover_verb(word)
+        if not verb:
+            return None
+    obj = tail.lower().strip(" .,!?")
+    if not (_DEVICE.search(obj)
+            or verb == "scroll" and re.match(r"(?:up|down|left|right)\b", obj)
+            or verb in ("find", "search") and re.search(r"\b(?:cheap\w*|prices?|flights?|tickets?)\b", obj)
+            or verb in ("click", "press", "select") and any(
+                n and len(n) >= 3 and obj.removeprefix("the ") == n.lower() for n in controls)
+            or named_object(obj, apps)):
+        return None
+    candidate = verb + body[len(first):]
+    if _RISK.search(candidate) and (not auto or word != verb):
+        return text
+    return candidate

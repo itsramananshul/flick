@@ -155,3 +155,70 @@ def test_control_choices_are_current_and_wait_for_an_answer(monkeypatch):
     assert s.element_intent(held[0]).text == 'press #1 "Print"'
     s.elements.receive(dict(table="one", frame_seq=18, frame=[128, 96], elements=controls[:1]))
     assert s.as_request("click Prynt") == "click Print"
+
+
+@pytest.mark.parametrize("raw", [
+    "you open the window when it gets hot", "you turn the page of your book",
+    "you play songs on Sundays", "you read the news every evening", "you play the video and I'll sing",
+    "you make videos for your friends", "you write the email while I finish lunch",
+    "you send a file to your brother every week", "you search for a restaurant near home",
+    "you play your music beautifully", "you turn the page before dinner",
+    "you open the kitchen window after breakfast", "you play the song so well",
+])
+def test_talk_with_computer_words_stays_local(monkeypatch, raw):
+    s, _ = make_session(monkeypatch, [])
+    s.decider = lambda: pytest.fail("talk sent to a model")
+    s.hold = lambda *_: pytest.fail("talk acted on")
+    asyncio.run(s.heard(raw))
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("you search for blue balloons on the web", "search for blue balloons on the web"),
+    ("u write Red Kite in the document", "write Red Kite in the document"),
+    ("an you move the second window to the right", "move the second window to the right"),
+    ("creat a file called Travel", "create a file called Travel"),
+    ("you send this email", "send this email"),
+])
+def test_open_ended_speech(monkeypatch, raw, expected):
+    s, events = make_session(monkeypatch, [])
+    s.capabilities.update({"talk.continuous", "talk.transcript"})
+    held = []
+    s.hold = lambda text, ended: held.append(text)
+
+    class Model:
+        async def stream(self, messages, **kw):
+            assert raw in messages[0].content
+            yield "REQUEST"
+
+    s.decider_model = Model()
+    assert talk.is_request(raw)
+    assert not s.may_plan_early(raw)
+    assert s.sorted_idle(raw, playing=True).kind == "ignore"
+    assert talk.sort_idle(raw, since_talk=0).kind == "ignore"
+    assert talk.sort_idle(raw + " now" * 30).kind == "ignore"
+    asyncio.run(s.heard(raw))
+    assert held == [expected] and events[-1]["data"]["text"] == expected
+    if raw.startswith("you send"):
+        s.confirmations = False
+        assert s.sorted_idle(s.as_request(raw)).text == raw
+
+
+def test_no_task_for_dismissed_opening(monkeypatch):
+    s, events = make_session(monkeypatch, [])
+    s.capabilities.update({"talk.continuous", "talk.transcript"})
+    s.hold = lambda *_: pytest.fail("dismissed speech started a task")
+
+    class Model:
+        async def stream(self, messages, **kw):
+            yield "IGNORE"
+
+    s.decider_model = Model()
+    asyncio.run(s.heard("you move that window a bit"))
+    assert [e["type"] for e in events] == ["live.transcript"]
+
+
+def test_recovery_needs_a_device_object_and_never_invents_a_risky_verb():
+    assert repair.extended("you press Follow along", controls=["Follow along"]) == "press Follow along"
+    assert repair.extended("you press Follow along") is None
+    for verb in ("deleet", "senn", "by", "cloze", "kwit", "sine"):
+        assert not repair.extended(verb + " the file")
