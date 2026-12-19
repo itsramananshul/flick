@@ -14,7 +14,12 @@ PY="$HERE/python/bin/python3"
 CLIENT="$HERE/usr/bin/flick-linux"
 export PYTHONNOUSERSITE=1
 if [ -x "$HERE/usr/bin/flick-gtk" ]; then
-  export FLICK_APPDIR="$HERE" FLICK_PYTHON="$PY" FLICK_GTK="$HERE/usr/bin/flick-gtk"
+  # An isolated test session can provide its own brain interpreter.
+  runner="$PY"
+  if [ -n "${FLICK_TEST_HOME:-}" ]; then
+    case "${FLICK_PYTHON:-}" in /*) runner="$FLICK_PYTHON" ;; esac
+  fi
+  export FLICK_APPDIR="$HERE" FLICK_PYTHON="$runner" FLICK_GTK="$HERE/usr/bin/flick-gtk"
   export PATH="$HERE/usr/bin:$PATH" LD_LIBRARY_PATH="$HERE/usr/lib"
   export SPA_PLUGIN_DIR="$HERE/usr/lib/spa-0.2" PIPEWIRE_MODULE_DIR="$HERE/usr/lib/pipewire-0.3"
   export PIPEWIRE_CONFIG_DIR="$HERE/usr/share/pipewire"
