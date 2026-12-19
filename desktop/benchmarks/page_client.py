@@ -24,9 +24,9 @@ import io
 import json
 import os
 import secrets
-import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -546,14 +546,19 @@ async def main():
     p.add_argument("--token", default=os.environ.get("FLICK_PAGE_TOKEN", ""), help="the brain's FLICK_OWNER_TOKEN")
     p.add_argument("--chrome", default=CHROME)
     a = p.parse_args()
-    profile = tempfile.mkdtemp(prefix="flick-page-")
+    # A separate process owns Chrome. Even SIGKILL closes our pipe to it.
+    owner = Path(__file__).with_name("page_browser.py")
     chrome = subprocess.Popen(
-        [a.chrome, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run",
+        [sys.executable, "-I", str(owner), a.chrome, "--headless=new", "--remote-debugging-port=0", "--no-first-run",
          "--no-default-browser-check", "--disable-extensions", "--use-mock-keychain", "--mute-audio", "--force-renderer-accessibility",
          f"--window-size={WIDTH},{HEIGHT}", "--force-device-scale-factor=2", "--enable-unsafe-swiftshader", "about:blank"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True,
     )  # fmt: skip
     try:
+        assert chrome.stdout is not None
+        profile = chrome.stdout.readline().strip()
+        if not profile:
+            raise RuntimeError("Could not start the test browser")
         port_file = Path(profile) / "DevToolsActivePort"
         for _ in range(100):
             if port_file.exists() and port_file.read_text().strip():
@@ -578,9 +583,7 @@ async def main():
             await asyncio.sleep(a.wait)
             await Client(page, a).drive()
     finally:
-        chrome.terminate()
-        chrome.wait(10)
-        shutil.rmtree(profile, ignore_errors=True)
+        chrome.communicate(timeout=15)
 
 
 if __name__ == "__main__":
