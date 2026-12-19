@@ -163,6 +163,7 @@ def test_control_choices_are_current_and_wait_for_an_answer(monkeypatch):
     "you make videos for your friends", "you write the email while I finish lunch",
     "you send a file to your brother every week", "you search for a restaurant near home",
     "you play your music beautifully", "you turn the page before dinner",
+    "you play video games all afternoon", "you watch videos for days", "you scroll through videos all night",
     "you open the kitchen window after breakfast", "you play the song so well",
 ])
 def test_talk_with_computer_words_stays_local(monkeypatch, raw):
@@ -173,6 +174,7 @@ def test_talk_with_computer_words_stays_local(monkeypatch, raw):
 
 
 @pytest.mark.parametrize("raw,expected", [
+    ("u open my browser and visit the files page", "open my browser and visit the files page"),
     ("you search for blue balloons on the web", "search for blue balloons on the web"),
     ("u write Red Kite in the document", "write Red Kite in the document"),
     ("an you move the second window to the right", "move the second window to the right"),

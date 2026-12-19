@@ -190,6 +190,8 @@ _CHAT = re.compile(
     r"beautiful(?:ly)?|wonderful|nice|better than|at school|at home|with your|your (?:friends?|family)|"
     r"your|when|whenever|while|before|after|each|daily|weekly|regularly|all the time|"
     r"(?:mon|tues|wednes|thurs|fri|satur|sun)days|at night|in the morning|for hours|"
+    r"all (?:day|night|morning|afternoon|evening|week|weekend|year)|"
+    r"for (?:days|weeks|months|years)|day after day|night after night|"
     r"at work|kitchen|bedroom|living room|i|i'm|i'll|we|they|you|he|she)\b", re.I
 )
 _OPENING = re.compile(r"(?:an|ould|ud|n|and) (?:you|u|ya)|you|ya|u|and|lick|flik|flic|click", re.I)
@@ -223,7 +225,7 @@ def recover_verb(word):
 def named_object(obj, apps):
     names = vocabulary(apps)
     parts = re.split(r"\b(?:in|on|to|and|then|using|with|please)\b", obj)
-    return any(_key(part) in names for part in parts if len(part.strip()) >= 3)
+    return any(_key(re.sub(r"^(?:my|the) +", "", part.strip())) in names for part in parts if len(part.strip()) >= 3)
 
 
 def extended(text, apps=(), controls=(), *, auto=True):
