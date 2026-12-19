@@ -163,7 +163,7 @@ def is_stop(text: str) -> bool:
 # A false interruption is reversible. Keep the wider boundary strictly
 # inside a running task, especially for the clipped single syllable "top".
 _NEGATED = re.compile(r"\b(?:don't|dont|do not|not|never|shouldn't|shouldnt|won't|wont|can't|cant|without)\b")
-_STOP_CUE = re.compile(r"\b(?:stop+|stob|stahp|enough|cut it out|quit it)\b")
+_STOP_CUE = re.compile(r"\b(?:stop+|stob|stahp|enough|cut it out|quit (?:it|playing))\b")
 _STOP_NOUN = re.compile(
     r"\b(?:a|an|the|my|your|another|next|last|first|nearest|second|final|bus|truck|train|pit|rest|"
     r"word|non|sign|button|full|each|every|one) +$"
@@ -199,12 +199,18 @@ def task_stop(text: str) -> bool:
     cue = _STOP_CUE.search(s)
     if not cue or _NEGATED.search(s[:cue.start()]) or _MENTION.match(body):
         return False
+    # A message, media title or setting can contain the same words.
+    before = _FILL_START.sub("", s[:cue.start()]).strip()
+    if re.match(r"^(?:tell|email|message|text|reply|play|set) +", before) and before != "tell it to":
+        return False
     if _STOP_NOUN.search(s[:cue.start()]):
         return False
-    if re.match(r" (?:motion|sign|button|menu|watch|word|light|station)\b", s[cue.end():]):
+    if re.match(r" (?:by|motion|sign|button|menu|watch|word|light|station)\b", s[cue.end():]):
         return False
     if cue[0] == "enough":
-        return body in {"enough", "that's enough", "that is enough"}
+        # Keep "now" with its preposition before removing trailing fillers.
+        phrase = re.sub(r"\benough for (?:now|today|tonight)\b", "enough", s)
+        return _FILL_END.sub("", _FILL_START.sub("", phrase)) in {"enough", "that's enough", "that is enough"}
     return True
 
 

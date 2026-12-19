@@ -149,3 +149,20 @@ def test_partial_stop_consumes_one_recording(monkeypatch, final, expected):
         finally:
             await s.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("text", [
+    "tell the team we stop at noon", "email Sam to stop the order", "message my sister that we stop here",
+    "text Dad I will stop soon", "reply with please stop the shipment", "play the album Stop Making Sense",
+    "set the lens f stop to eight", "I'll stop by tomorrow", "stop by the library on the way",
+])
+def test_content_before_stop_is_a_mention(text):
+    assert talk.sort_busy(text).kind != "stop"
+
+
+@pytest.mark.parametrize("text", [
+    "please quit playing now", "okay that's enough for now thanks", "that's enough for today",
+    "tell it to stop now please", "I really want you to stop", "stop the music now",
+])
+def test_end_activity(text):
+    assert talk.sort_busy(text).kind == "stop"
