@@ -25,18 +25,14 @@
 
 <!-- video -->
 https://github.com/user-attachments/assets/c0d1c0a0-4af9-4295-aa18-38690dfd3133
-
-<p align="center"><sub>An animated preview, not a screen recording.</sub></p>
 <!-- /video -->
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-say-dark.webp"><img src="assets/front-page/card-say-light.webp" width="408" alt="Say it, and Flick does it. Someone says: Open Notes and write milk, eggs and bread. Flick's cursor clicks into a note and types the list."></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-change-dark.webp"><img src="assets/front-page/card-change-light.webp" width="408" alt="Change your mind halfway. Someone says: No, make it twenty. Flick changes the number of guests from 12 to 20."></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-anywhere-dark.webp"><img src="assets/front-page/card-anywhere-light.webp" width="408" alt="Works in the apps you have. Flick fills in a form, with a music app and a calculator open behind it."></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-asks-dark.webp"><img src="assets/front-page/card-asks-light.webp" width="408" alt="Asks first. Or doesn't. Before it sends an email, Flick shows a countdown with Cancel and Do it."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-say-dark.webp"><img src="assets/front-page/card-say-light.webp" width="49%" alt="Say it, and Flick does it. Someone says: Open Notes and write milk, eggs and bread. Flick's cursor clicks into a note and types the list."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-change-dark.webp"><img src="assets/front-page/card-change-light.webp" width="49%" alt="Change your mind halfway. Someone says: No, make it twenty. Flick changes the number of guests from 12 to 20."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-anywhere-dark.webp"><img src="assets/front-page/card-anywhere-light.webp" width="49%" alt="Works in the apps you have. Flick fills in a form, with a music app and a calculator open behind it."></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/card-asks-dark.webp"><img src="assets/front-page/card-asks-light.webp" width="49%" alt="Asks first. Or doesn't. Before it sends an email, Flick shows a countdown with Cancel and Do it."></picture>
 </p>
-
-<p align="center"><sub>Drawings of Flick at work, not screenshots.</sub></p>
 
 <a name="install"></a>
 
@@ -100,7 +96,7 @@ On Mac, Windows or Linux, you can use an AI account you already have. Pick one o
 
 Open Flick and select the account in **Settings > Agent**. If you just signed in, click **Scan again**. You can also [choose another AI](#choose-your-ai).
 
-Finish setup on your computer. You can type requests if you prefer.
+Finish the setup:
 
 - **Permissions** (Mac): **Accessibility** to click and type, **Screen Recording** to see the screen, and **Microphone** to hear you.
 - **The Parakeet speech model** (about 670 MB), which turns your voice into text on your own computer. You can skip it and type instead.
@@ -145,11 +141,9 @@ On Mac, Windows and Linux with X11, press **Esc twice** to stop. To pause instea
 
 On GNOME and KDE with Wayland, moving the mouse or typing doesn't pause Flick. Click **Stop** or use the shortcut you approved.
 
-### When to say its name
+### When sound is playing
 
-Flick tries to tell when you're speaking to it. If it doesn't react, start with its name: "Flick, fill in this form".
-
-When a video or music is playing, start with Flick’s name. If you forget, the strip reminds you: **Say "Flick" first**. On Mac and Windows, say "Flick, stop" while Flick is idle to pause playback.
+Start with Flick's name while a video or music is playing: "Flick, fill in this form". On Mac and Windows, "Flick, stop" pauses the playback when Flick is idle.
 
 ## Things to say
 
@@ -162,7 +156,7 @@ Describe the result you want, in your own words:
 
 On Mac and Windows, Flick can choose menu commands by name, set a slider to an exact value and read it back, or play and pause media. On a Mac, it can also find a moment in a video file by what you see or hear.
 
-It helps to say the name of the app if it isn't in front, and the exact button or field when several look alike. Split a long job into parts with "after that".
+Name the app if it isn't in front, and the exact button or field when several look alike. Split a long job into parts with "after that".
 
 <details>
 <summary><b>Short commands that start almost at once</b></summary>
@@ -207,7 +201,7 @@ See [Linux shortcuts](docs/linux.md#x11) for X11 and Wayland.
 
 **Full access** skips confirmation. Flick can accept system prompts on your behalf. Passwords, fingerprints and passkeys are still up to you.
 
-Choose a mode in **Settings > Safety**. Flick is told to treat web pages and emails as information. The model can still make mistakes. Watch it work, especially in Full access.
+Choose a mode in **Settings > Safety**. The AI can make mistakes, so keep an eye on it in Full access.
 
 ## Choose your AI
 
@@ -231,7 +225,7 @@ Open **Settings > Agent**. Flick looks for the AI apps on your computer and show
 
 ## Settings
 
-Click the gear on the strip. The list below shows the Mac settings. Some options differ on Windows and [Linux](docs/linux.md).
+Click the gear on the strip. These are the Mac settings. Windows and [Linux](docs/linux.md) differ a little.
 
 <details>
 <summary><b>What's on each page</b></summary>
@@ -251,7 +245,9 @@ Click the gear on the strip. The list below shows the Mac settings. Some options
 
 ### Updates
 
-On Mac and Windows, Flick checks for updates and installs them while you’re away. On Mac, the idle strip shows the new version and a short summary. Choose **Update now** to download, verify and restart, or **Later** to hide that notice until tomorrow or the next launch. Automatic updates still work while you’re away. Open **Settings > Updates** and choose **Restart now** once an update is ready. On a metered connection, Windows waits for you to click **Install**. On Linux, choose **Check for updates**, then **Download and install** if an update is available. Quit and reopen Flick.
+Flick updates itself on Mac and Windows while you're away. To update right away, choose **Update now** on the strip (Mac) or **Restart now** in **Settings > Updates**. On a metered connection, Windows waits for you to click **Install**.
+
+On Linux, open **Settings > Updates**, choose **Check for updates**, then **Download and install**, and reopen Flick.
 
 ## Use your devices together
 
@@ -279,7 +275,7 @@ See [Security](SECURITY.md) for details about screenshots, logs and saved reques
 <summary><b>It hears you but does nothing</b></summary>
 <br>
 
-Start with its name, as in "Flick, open Safari". Check whether something is playing sound.
+If something is playing sound, start with its name: "Flick, open Safari".
 </details>
 
 <details>
