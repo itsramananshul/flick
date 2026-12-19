@@ -182,6 +182,13 @@ fn remove(p: &Path) {
 /// `gently`: nobody waits for it, so it leaves most of the network to what
 /// the user and Flick are doing.
 pub fn stage(found: &Found, f: &Folders, gently: bool) -> Result<Version, String> {
+    stage_with_step(found, f, gently, &mut "")
+}
+
+pub const DOWNLOAD_FAILED: &str = "The update didn't download. Try again.";
+
+pub fn stage_with_step(found: &Found, f: &Folders, gently: bool, failure: &mut &'static str) -> Result<Version, String> {
+    *failure = DOWNLOAD_FAILED;
     let Found::Available { version, zip, sums } = found else {
         return Err("Flick is up to date".into());
     };
@@ -193,11 +200,13 @@ pub fn stage(found: &Found, f: &Folders, gently: bool) -> Result<Version, String
     let mut args = vec!["--output", zip_path.as_str()];
     args.extend(if gently { ["--max-time", "3600", "--limit-rate", "1M"].as_slice() } else { &["--max-time", "900"] });
     curl(&args, &zip.url)?;
+    *failure = "Flick couldn't verify the download. Try again.";
     let actual = sha256(&f.zip)?;
     if let Err(e) = update::verify(&sums_text, &zip.name, &actual) {
         remove(&f.zip);
         return Err(e);
     }
+    *failure = "Flick couldn't unpack the update. Try again.";
     std::fs::create_dir_all(&f.staged).map_err(|e| format!("could not make {}: {e}", f.staged.display()))?;
     let out = Command::new(system32("tar.exe"))
         .arg("-xf")

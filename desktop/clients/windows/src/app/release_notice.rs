@@ -82,7 +82,7 @@ impl Notice {
         hover: bool,
         day: Day,
         now: Instant,
-    ) -> Option<(String, String, bool)> {
+    ) -> Option<(String, String, bool, bool)> {
         let (v, notes, failed) = offer?;
         if !idle || self.muted == Some((v, day)) {
             return None;
@@ -92,20 +92,7 @@ impl Notice {
         }
         self.hovered = hover;
         let compact = !hover && now.duration_since(self.shown?.2) >= Duration::from_secs(20);
-        let title = if failed {
-            format!("Could not update Flick to {v}")
-        } else {
-            format!("Flick {v} is out")
-        };
-        Some((
-            title,
-            if failed {
-                "Choose Update now to try again.".into()
-            } else {
-                notes
-            },
-            compact,
-        ))
+        Some((format!("Flick {v} is out"), notes, compact, failed))
     }
 }
 
@@ -131,8 +118,8 @@ mod tests {
         assert_eq!(n.display(offer(false), true, false, day, now).unwrap().0, "Flick 0.3.2 is out");
         let later = now + Duration::from_secs(40);
         assert!(n.display(offer(false), true, false, day, later).unwrap().2);
-        let (title, line, compact) = n.display(offer(true), true, false, day, later).unwrap();
-        assert!(!compact && title.contains("Could not") && line.contains("try again"));
+        let (title, line, compact, retry) = n.display(offer(true), true, false, day, later).unwrap();
+        assert!(!compact && retry && title == "Flick 0.3.2 is out" && line == "Changes");
     }
 
     #[test]

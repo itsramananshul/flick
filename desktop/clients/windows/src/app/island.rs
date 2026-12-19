@@ -381,7 +381,7 @@ fn running(v: &View) -> bool {
 
 /// The shape's size for what it shows, in DIPs.
 pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
-    if let Some((_, _, compact)) = &v.release {
+    if let Some((_, _, compact, _)) = &v.release {
         return if *compact {
             let (w,h) = idle_size(g,v);
             (w + 12.,h)
@@ -518,7 +518,12 @@ fn draw(
         cv.mark_in(Rect::new(IDLE_SIDE, cy - m / 2., m, m), style::TEXT_1.alpha(mark_alpha));
         live_dot(cv, v, IDLE_SIDE + m, cy);
         if v.release.is_some() {
-            cv.fill_circle(w - IDLE_SIDE, cy, 3.5, style::BLUE);
+            let x = w - IDLE_SIDE;
+            cv.fill_circle(x, cy, 7., style::TEXT_1);
+            cv.line((x, cy + 3.5), (x, cy - 3.5), style::INK, 1.5);
+            for side in [-1., 1.] {
+                cv.line((x, cy - 3.5), (x + side * 3., cy - 0.5), style::INK, 1.5);
+            }
         }
         let word = g.text(v.word(), style::STATE, 200., false)?;
         cv.text(&word, IDLE_SIDE + m + dot_room(v) + IDLE_GAP, cy - word.h / 2., style::TEXT_2);
@@ -536,12 +541,18 @@ fn draw(
         Ok(())
     };
 
-    if let Some((title, notes, false)) = &v.release {
+    if let Some((title, notes, false, retry)) = &v.release {
         if w < 390. { return Ok(()); }
-        for (label, hit) in [("Update now", Hit::UpdateNow), ("Later", Hit::Later)] {
+        let action = if *retry { "Try again" } else { "Update now" };
+        for (label, hit) in [(action, Hit::UpdateNow), ("Later", Hit::Later)] {
             let width = widgets::pill_w(g, label, style::PILL);
             let r = Rect::new(right - width, cy - 15., width, 30.);
-            widgets::pill(cv, g, r, label, style::PILL, hit == Hit::UpdateNow, p)?;
+            if hit == Hit::UpdateNow {
+                widgets::pill(cv, g, r, label, style::PILL, true, p)?;
+            } else {
+                let text = g.text(label, style::PILL, width, false)?;
+                cv.text(&text, r.x + (width - text.w) / 2., cy - text.h / 2., style::TEXT_2);
+            }
             push(r, hit);
             right = r.x - 7.;
         }

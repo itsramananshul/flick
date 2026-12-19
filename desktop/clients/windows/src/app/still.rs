@@ -159,7 +159,7 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut notice = super::release_notice::Notice::default();
     let now = std::time::Instant::now();
     for (name, seconds, failed) in [("notice", 0, false), ("mark", 21, false), ("failure", 22, true)] {
-        let offer = (flick_windows::update::Version(0, 3, 2), "Choose your own keyboard shortcuts.".into(), failed);
+        let offer = (flick_windows::update::Version(0, 3, 2), if failed { flick_windows::win::update::DOWNLOAD_FAILED } else { "Choose your own keyboard shortcuts." }.into(), failed);
         let release = notice.display(Some(offer), true, false, (2026, 12, 19), now + std::time::Duration::from_secs(seconds));
         scenes.push((name, View { release, ..View::default() }, Field::default(), None));
     }

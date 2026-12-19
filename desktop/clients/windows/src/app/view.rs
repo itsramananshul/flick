@@ -116,7 +116,7 @@ pub struct View {
     pub step_running: bool,
     pub sheet: Option<Sheet>,
     pub notice: Option<String>,
-    pub release: Option<(String, String, bool)>,
+    pub release: Option<(String, String, bool, bool)>,
     pub mic: Mic,
     /// Sound that may be speech is coming in.
     pub hearing: bool,

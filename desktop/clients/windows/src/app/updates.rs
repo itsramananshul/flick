@@ -195,8 +195,8 @@ impl Updates {
         let s = self.lock();
         let Some(Found::Available { version, .. }) = &s.found else { return None };
         match s.state {
-            State::Available(_) | State::Downloading(_) | State::Ready(_) | State::Failed(..) =>
-                Some((*version, s.notes.clone(), matches!(s.state, State::Failed(..)))),
+            State::Available(_) | State::Downloading(_) | State::Ready(_) => Some((*version, s.notes.clone(), false)),
+            State::Failed(ref step, _) => Some((*version, step.clone(), true)),
             _ => None,
         }
     }
@@ -231,7 +231,7 @@ impl Updates {
                 true
             }
             Err(why) => {
-                could_not(&self.shared, v, why);
+                could_not(&self.shared, v, "Flick couldn't start the update. Try again.", why);
                 false
             }
         }
@@ -369,16 +369,16 @@ fn later() -> Instant {
     Instant::now() + CHECK_EVERY + Duration::from_secs(dice % CHECK_SPREAD.as_secs())
 }
 
-fn could_not(shared: &Mutex<Shared>, v: Version, why: String) {
+fn could_not(shared: &Mutex<Shared>, v: Version, step: &str, why: String) {
     log(&format!("update to {v} failed: {why}"));
-    set(shared, State::Failed(format!("Could not install version {v}"), why));
+    set(shared, State::Failed(step.into(), why));
 }
 
 /// Download, check and unpack the version that was found, unless it is there
 /// already.
 fn fetch(shared: &Mutex<Shared>, found: &Found, v: Version, gently: bool) -> bool {
     let Some(root) = wu::install_root() else {
-        could_not(shared, v, NO_ROOT.into());
+        could_not(shared, v, "Flick can't update from this folder.", NO_ROOT.into());
         return false;
     };
     let f = update::folders(&root);
@@ -387,13 +387,14 @@ fn fetch(shared: &Mutex<Shared>, found: &Found, v: Version, gently: bool) -> boo
     }
     set(shared, if gently { State::Downloading(v) } else { State::Installing(v) });
     log(&format!("update: downloading {v} for {}", root.display()));
-    match wu::stage(found, &f, gently) {
+    let mut step = wu::DOWNLOAD_FAILED;
+    match wu::stage_with_step(found, &f, gently, &mut step) {
         Ok(_) => {
             log(&format!("update: {v} checked and unpacked"));
             true
         }
         Err(e) => {
-            could_not(shared, v, e);
+            could_not(shared, v, step, e);
             false
         }
     }
