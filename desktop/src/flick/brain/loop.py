@@ -720,6 +720,14 @@ class CommandSink(Protocol):
     def release_all(self) -> list[OSEvent]: ...
 
 
+def command_status(error: str | None) -> str:
+    """Recent commands also feed Auto. Keep capture diagnostics such as
+    'resumed sending the screen' in feedback and timing, outside that history."""
+    if error and error.startswith("held: "):
+        return "error: frame held"
+    return "ok" if error is None else f"error: {error}"
+
+
 class Brain:
     # A mutating line, or a line a `point` returns, that is denied, declined
     # or fails stops the run (public #296): the lines after it were planned
@@ -2179,7 +2187,7 @@ class Brain:
                     self._undos += 1
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
-        status = "ok" if res.error is None else f"error: {res.error}"
+        status = command_status(res.error)
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
         if verdict.action == "confirm":
@@ -3228,6 +3236,10 @@ class Brain:
                 return True
         return False
 
+    def _dismissed_panel(self) -> bool:
+        return any(line.startswith("press ") and parse_combo(line[6:]) == ["escape"]
+                   for line in self._turn_actions[:-1])
+
     def _result_unseen(self) -> bool:
         """The turn that wrote done also took a step whose effect only the
         next screen shows: a click, a listed control, Return, or typing no
@@ -3238,9 +3250,8 @@ class Brain:
             return False
         # Dismissing a menu or panel can change focus without applying
         # the next key to the intended object. Check the resulting screen.
-        for line in self._turn_actions[:-1]:
-            if line.startswith("press ") and parse_combo(line[6:]) == ["escape"]:
-                return True
+        if self._dismissed_panel():
+            return True
         steps = typed = 0
         for line in self._turn_actions:
             verb, _, rest = line.partition(" ")
@@ -4024,6 +4035,15 @@ class Brain:
                     result.status = "unverified"
                     result.summary = result.error = failure
                     break
+                if self._undos >= 2 and not self._edited and re.fullmatch(
+                    r"(?:undid|reversed) (?:both|(?:the )?(?:last )?two)(?: (?:changes|actions|steps|things))?[.!]?",
+                    summary.strip(), re.I,
+                ):
+                    # Repeating a count after the independent comparison says
+                    # nothing about which effects were actually reversed.
+                    result.status = "unverified"
+                    result.summary = result.error = "I couldn't verify which changes were reversed."
+                    break
                 if self._read_pending and not unsure:
                     if self._looks >= LOOKS_MAX or turn >= self.cfg.max_turns or GAVE_UP.search(summary):
                         result.status = "unverified"
@@ -4062,7 +4082,13 @@ class Brain:
                         if resumed else UNSEEN_LOOK
                     )
                     self.feedback.append(check + " " + PLAYBACK_LOOK if playback else check)
-                    self._looked_for = summary
+                    # A dismissed panel can conceal an unchanged object.
+                    # Compare both screens and require an explicit decision.
+                    if self._dismissed_panel():
+                        self._show_before = True
+                        self.feedback.append(RESULT_DETAIL + "Check the object itself after the panel closed.")
+                    else:
+                        self._looked_for = summary
                     if self._after_repeat(changes0, result) or self._done_refused(
                         result, summary, "nobody has seen what its last step did"
                     ):
