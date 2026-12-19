@@ -264,7 +264,11 @@ mod linux {
                     _ => None,
                 };
                 let mut session = portal_dbus::Portal::connect()?.start(target.is_some(), mode == Mode::Drive)?;
-                let frames = frame_source(session.fd.take().ok_or("no PipeWire remote")?, session.stream.node)?;
+                let frames = frame_source(
+                    session.fd.take().ok_or("no PipeWire remote")?,
+                    session.stream.node,
+                    session.cursor.clone().map(|w| (w, tx.clone())),
+                )?;
                 let (monitor, monitor_error) = if mode.posts_nothing() {
                     (Some(ChannelMonitor::idle()), None)
                 } else {
@@ -319,12 +323,20 @@ mod linux {
     }
 
     #[cfg(feature = "pipewire")]
-    fn frame_source(fd: zbus::zvariant::OwnedFd, node: u32) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
-        Ok(Box::new(pw::PipeWireFrames::start(fd, node)?))
+    fn frame_source(
+        fd: zbus::zvariant::OwnedFd,
+        node: u32,
+        watch: Option<monitor::CursorFeed>,
+    ) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
+        Ok(Box::new(pw::PipeWireFrames::start(fd, node, watch)?))
     }
 
     #[cfg(not(feature = "pipewire"))]
-    fn frame_source(_fd: zbus::zvariant::OwnedFd, _node: u32) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
+    fn frame_source(
+        _fd: zbus::zvariant::OwnedFd,
+        _node: u32,
+        _watch: Option<monitor::CursorFeed>,
+    ) -> Result<Box<dyn portal_dbus::FrameSource>, String> {
         Err("this build has no PipeWire support (Wayland capture); rebuild with --features pipewire".into())
     }
 }

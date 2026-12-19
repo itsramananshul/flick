@@ -283,3 +283,52 @@ mod tests {
         assert!(bound_trigger(&[]).is_err());
     }
 }
+
+/// Cursor metadata is a hint. Never turn a missing update into input.
+/// Ignore compositor echoes during a posted move and its settling time.
+#[derive(Clone, Default)]
+pub struct CursorWatch(std::sync::Arc<std::sync::Mutex<CursorState>>);
+#[derive(Default)]
+struct CursorState {
+    posted: Option<Instant>,
+    last: Option<(i32, i32)>,
+    start: Option<Instant>,
+}
+pub type CursorFeed = (CursorWatch, Sender<Signal>);
+impl CursorWatch {
+    pub fn posting(&self) {
+        if let Ok(mut state) = self.0.lock() {
+            state.posted = Some(Instant::now());
+        }
+    }
+    pub fn observe(&self, point: (i32, i32), tx: &Sender<Signal>) {
+        let Ok(mut state) = self.0.lock() else { return };
+        let now = Instant::now();
+        let before = state.last.replace(point);
+        if before == Some(point) {
+            return;
+        }
+        let ours = before.is_none() || state.posted.is_some_and(|at| now.duration_since(at).as_millis() < 350);
+        let t = now.duration_since(*state.start.get_or_insert(now)).as_secs_f64();
+        let _ = tx.send(Signal::User(UserEvent {
+            kind: UserEventKind::MouseMoveTo { x: point.0, y: point.1 },
+            tag: if ours { EVENT_TAG } else { 0 },
+            t,
+        }));
+    }
+}
+#[test]
+fn cursor_echoes_are_not_takeovers() {
+    let w = CursorWatch::default();
+    let (tx, rx) = channel();
+    w.observe((1, 1), &tx);
+    w.observe((1, 1), &tx);
+    w.observe((8, 1), &tx);
+    w.posting();
+    w.observe((700, 2), &tx);
+    let tags: Vec<_> = rx
+        .try_iter()
+        .filter_map(|s| if let Signal::User(u) = s { Some(u.tag) } else { None })
+        .collect();
+    assert_eq!(tags, [EVENT_TAG, 0, EVENT_TAG]);
+}

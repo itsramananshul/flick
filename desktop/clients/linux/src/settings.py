@@ -312,7 +312,7 @@ class Preferences(Gtk.Window):
         self.full.set_active(prefs.get("full", False))
         pack(safety, label("Flick can see your screen and use your keyboard and mouse.", width=62),
              self.mode, self.full, self.autostart, label("Auto asks before risky steps. Both modes keep the safety rules. "
-             + ("Wayland cannot pause on mouse or keyboard input. Use Stop or your portal stop shortcut. "
+             + ("On Wayland, pointer movement may pause Flick if your desktop shares the cursor. Keys won’t pause it. Use Stop or your shortcut. "
                 "Choose the primary screen. " + ("" if layer else "This desktop uses a regular window without a cursor overlay.")
                 if wayland else "Move the mouse or type to pause. Press Esc twice to stop."), "hint", 62))
         self.controls = Gtk.CheckButton(label="Include accessible controls from the active app")

@@ -169,9 +169,18 @@ impl Portal {
         o.insert("handle_token", Value::from(token.as_str()));
         o.insert("types", Value::from(portal::source_type(private)));
         o.insert("multiple", Value::from(false));
-        o.insert("cursor_mode", Value::from(portal::CURSOR_EMBEDDED));
+        // Metadata is optional. It reports cursor position, never the
+        // source device. Only monitor streams can be compared with motion.
+        let modes = zbus::blocking::Proxy::new(&self.conn, DESTINATION, OBJECT, SC)
+            .and_then(|p| p.get_property::<u32>("AvailableCursorModes"))
+            .unwrap_or(0);
+        let mut metadata = remote && !private && modes & 4 != 0;
+        o.insert(
+            "cursor_mode",
+            Value::from(if metadata { 4u32 } else { portal::CURSOR_EMBEDDED }),
+        );
         if self.request(SC, "SelectSources", &token, &(&handle, o)).is_err() {
-            // Some backends do not offer an embedded cursor: ask without it.
+            metadata = false;
             let token = self.token();
             let mut o = Options::new();
             o.insert("handle_token", Value::from(token.as_str()));
@@ -214,6 +223,7 @@ impl Portal {
             stream,
             fd: Some(fd),
             shortcut: None,
+            cursor: metadata.then(Default::default),
         })
     }
 }
@@ -287,6 +297,7 @@ pub struct PortalSession {
     /// The PipeWire remote; taken by the frame source.
     pub fd: Option<OwnedFd>,
     pub(crate) shortcut: Option<Connection>,
+    pub(crate) cursor: Option<monitor::CursorWatch>,
 }
 
 impl PortalSession {
@@ -476,16 +487,21 @@ impl Input for RemoteInput {
         let origin = s.stream.position.unwrap_or([0, 0]);
         for op in input::ops(events)? {
             match op {
-                Op::Motion { x, y } => s.notify(
-                    "NotifyPointerMotionAbsolute",
-                    &(
-                        &handle,
-                        Options::new(),
-                        s.stream.node,
-                        x - origin[0] as f64,
-                        y - origin[1] as f64,
-                    ),
-                )?,
+                Op::Motion { x, y } => {
+                    if let Some(watch) = &s.cursor {
+                        watch.posting();
+                    }
+                    s.notify(
+                        "NotifyPointerMotionAbsolute",
+                        &(
+                            &handle,
+                            Options::new(),
+                            s.stream.node,
+                            x - origin[0] as f64,
+                            y - origin[1] as f64,
+                        ),
+                    )?;
+                }
                 Op::Button { button, press } => s.notify(
                     "NotifyPointerButton",
                     &(&handle, Options::new(), keysyms::evdev_button(button), press as u32),

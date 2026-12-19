@@ -53,7 +53,11 @@ struct Negotiated {
 }
 
 impl PipeWireFrames {
-    pub fn start(fd: zbus::zvariant::OwnedFd, node: u32) -> Result<PipeWireFrames, String> {
+    pub fn start(
+        fd: zbus::zvariant::OwnedFd,
+        node: u32,
+        watch: Option<crate::monitor::CursorFeed>,
+    ) -> Result<PipeWireFrames, String> {
         let fd: std::os::fd::OwnedFd = fd.into();
         let latest: Latest = Arc::new(Mutex::new(None));
         let (stop, stop_rx) = pw::channel::channel::<()>();
@@ -91,29 +95,37 @@ impl PipeWireFrames {
                     Err(e) => return fail(&ready_tx, e),
                 };
                 let first_frame = ready_tx.clone();
+                let cursor = watch.is_some();
                 let listener = stream
                     .add_local_listener_with_user_data(Negotiated {
                         format: None,
                         size: [0, 0],
                     })
-                    .param_changed(|_, n, id, param| {
+                    .param_changed(move |stream, n, id, param| {
                         let Some(param) = param else { return };
                         if id != spa::param::ParamType::Format.as_raw() {
                             return;
                         }
                         let mut info = spa::param::video::VideoInfoRaw::default();
                         if info.parse(param).is_ok() {
+                            if cursor {
+                                request_cursor(stream);
+                            }
                             n.format = layout(info.format());
                             n.size = [info.size().width, info.size().height];
                         }
                     })
                     .process(move |stream, n| {
                         let Some(format) = n.format else { return };
-                        let Some(mut buffer) = stream.dequeue_buffer() else {
-                            return;
-                        };
-                        let datas = buffer.datas_mut();
-                        let Some(d) = datas.first_mut() else { return };
+                        // The safe Buffer wrapper in pipewire 0.9 exposes
+                        // pixels only. Hold the dequeue lease through both reads.
+                        let Some(mut lease) = Lease::take(stream) else { return };
+                        if let Some((tracker, tx)) = &watch
+                            && let Some(point) = lease.cursor()
+                        {
+                            tracker.observe(point, tx);
+                        }
+                        let Some(d) = lease.data() else { return };
                         let (offset, size, stride) = {
                             let c = d.chunk();
                             (c.offset() as usize, c.size() as usize, c.stride())
@@ -224,5 +236,77 @@ impl PipeWireFrames {
         let frames = PipeWireFrames { latest, stop };
         wait_for_first_frame(&ready_rx, FIRST_FRAME_TIMEOUT)?;
         Ok(frames)
+    }
+}
+
+fn request_cursor(stream: &pw::stream::Stream) {
+    use spa::{
+        pod::{Object, Property, Value},
+        sys,
+    };
+    let obj = Object {
+        type_: sys::SPA_TYPE_OBJECT_ParamMeta,
+        id: sys::SPA_PARAM_Meta,
+        properties: vec![
+            Property::new(
+                sys::SPA_PARAM_META_type,
+                Value::Id(spa::utils::Id(sys::SPA_META_Cursor)),
+            ),
+            Property::new(sys::SPA_PARAM_META_size, Value::Int(64 + 256 * 256 * 4)),
+        ],
+    };
+    if let Ok((out, _)) =
+        spa::pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &Value::Object(obj))
+        && let Some(pod) = Pod::from_bytes(out.get_ref())
+    {
+        let _ = stream.update_params(&mut [pod]);
+    }
+}
+
+struct Lease<'a>(&'a pw::stream::Stream, *mut pw::sys::pw_buffer);
+impl<'a> Lease<'a> {
+    fn take(stream: &'a pw::stream::Stream) -> Option<Self> {
+        // SAFETY: called only by the stream process callback. Drop returns
+        // this exact buffer once, even on a cursor-only frame.
+        let raw = unsafe { stream.dequeue_raw_buffer() };
+        (!raw.is_null()).then(|| Self(stream, raw))
+    }
+    fn cursor(&self) -> Option<(i32, i32)> {
+        // SAFETY: PipeWire owns the metadata array for the lease duration.
+        // Only copy the fixed header, never follow bitmap offsets.
+        unsafe {
+            let b = (*self.1).buffer.as_ref()?;
+            if b.metas.is_null() {
+                return None;
+            }
+            for i in 0..b.n_metas as usize {
+                let m = &*b.metas.add(i);
+                if m.type_ == spa::sys::SPA_META_Cursor
+                    && !m.data.is_null()
+                    && m.size as usize >= std::mem::size_of::<spa::sys::spa_meta_cursor>()
+                {
+                    let c = m.data.cast::<spa::sys::spa_meta_cursor>().read_unaligned();
+                    return (c.id != 0).then_some((c.position.x, c.position.y));
+                }
+            }
+        }
+        None
+    }
+    fn data(&mut self) -> Option<&mut spa::buffer::Data> {
+        // SAFETY: Data is transparent over spa_data. The unique borrow
+        // cannot escape this dequeued buffer and chunk() needs a valid chunk.
+        unsafe {
+            let b = (*self.1).buffer.as_mut()?;
+            if b.n_datas == 0 || b.datas.is_null() || (*b.datas).chunk.is_null() {
+                return None;
+            }
+            b.datas.cast::<spa::buffer::Data>().as_mut()
+        }
+    }
+}
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        // SAFETY: paired with the successful dequeue in take.
+        unsafe { self.0.queue_raw_buffer(self.1) }
     }
 }
