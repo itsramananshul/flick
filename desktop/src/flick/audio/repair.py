@@ -11,7 +11,7 @@ from .utterance import _COMMAND_VERBS, is_stop
 
 _PREFIX = re.compile(
     r"^(?:(?:hey|hi|okay|ok)[ ,]+)?(?:(?:(?:can|could|would|will|and|an|ould|ud|n) )?(?:you|ya|u)"
-    r"|couldja|wouldja|canja|and|lick|flik|flic|flick|click|hey|please)[ ,]+", re.I
+    r"|couldja|wouldja|canja|an|and|lick|flik|flic|flick|click|hey|please)[ ,]+", re.I
 )
 _LITERAL = re.compile(r"\b(?:type|write|dictate|spell|enter|say|search for|look up)\b", re.I)
 _RISK = re.compile(
@@ -100,7 +100,9 @@ def command(body):
 
 def repair(text, apps=(), controls=(), *, auto=True):
     original = Reading(text)
-    if not text or len(text) > 96 or _LITERAL.search(text) or is_stop(text) or (not auto and _RISK.search(text)):
+    if not text or len(text) > 96 or risky_opening(text) or _LITERAL.search(text) or is_stop(text):
+        return original
+    if not auto and _RISK.search(text):
         return original
     raw = text.strip().rstrip(".!?,").strip()
     if not re.fullmatch(r"[a-zA-Z ,'-]+", raw) or len(raw.split()) > 8:
@@ -115,7 +117,7 @@ def repair(text, apps=(), controls=(), *, auto=True):
         low = raw.lower()
         prefix = None
     if phrase := command(low):
-        if not auto and _RISK.search(phrase):
+        if (not auto or damaged_prefix(raw)) and _RISK.search(phrase):
             return original
         return Reading(phrase) if prefix or low != phrase else original
     # A clipped or joined launch verb still needs an exact known object.
@@ -183,6 +185,10 @@ _DEVICE = re.compile(
     r"\b(?:tabs?|windows?|pages?|folders?|files?|videos?|songs?|playlists?|text|brightness|volume|settings|"
     r"emails?|screen|links?|buttons?|comments?|browser|web|documents?|slides?|sidebar|inbox|toolbars?|"
     r"menus?|icons?|cursor|desktop|downloads?|checkbox|pdf|paragraph|spreadsheet|columns?|cells?|"
+    r"pictures?|images?|photos?|rows?|charts?|graphs?|titles?|headings?|headers?|footers?|"
+    r"presentations?|workbooks?|worksheets?|notes?|reminders?|messages?|drafts?|attachments?|"
+    r"bookmarks?|history|calculator|alarms?|timers?|meetings?|playback|subtitles?|captions?|audio|"
+    r"recordings?|camera|microphone|wifi|bluetooth|passwords?|notifications?|display|resolution|"
     r"font|wallpaper|clipboard|application|apps?|zoom|address bar|dark mode|search box)\b", re.I
 )
 _CHAT = re.compile(
@@ -194,8 +200,64 @@ _CHAT = re.compile(
     r"for (?:days|weeks|months|years)|day after day|night after night|"
     r"at work|kitchen|bedroom|living room|i|i'm|i'll|we|they|you|he|she)\b", re.I
 )
-_OPENING = re.compile(r"(?:an|ould|ud|n|and) (?:you|u|ya)|you|ya|u|and|lick|flik|flic|click", re.I)
-_EDIT = {"change", "move", "format", "resize", "sort", "add", "adjust", "highlight", "insert"}
+# Only a damaged address belongs here. Clear polite requests keep their usual path.
+_OPENING = re.compile(
+    r"(?:(?:can|could|would|will) (?:ya|u)|(?:an|ould|ud|n|and) (?:you|u|ya)|"
+    r"couldja|wouldja|canja|an|you|ya|u|and|lick|flik|flic|click)", re.I
+)
+_VERBS = _COMMAND_VERBS | set(
+    "change move format resize sort add adjust highlight insert rename duplicate edit update "
+    "expand collapse pin unpin refresh reload print export import crop rotate enlarge shrink "
+    "increase decrease raise lower brighten darken skip rewind jump focus arrange drag toggle "
+    "connect convert replace underline bold center mark organize split merge share".split()
+)
+_PHRASAL = re.compile(r"^(?:look (?:up|for|at)|bring up|fill (?:in|out)|pull up|fast forward)\b")
+_POINTING = re.compile(
+    r"\b(?:this|that|these|those|the|my|here|there|it|next|previous|last|first|selected|current|"
+    r"new|another|all|a|an)\b"
+)
+_STATEMENT = re.compile(
+    r"\b(?:too (?:many|much|few|little)|so (?:much|many|few|little)|a (?:lot|bunch|ton) of|lots of|"
+    r"really|such|pretty|quite|very|best|worst|most|least|the (?!newest|oldest|latest|earliest|cheapest|lowest|highest|smallest|largest|biggest|closest|nearest)\w+est|"
+    r"yesterday|ago|(?<!from )last (?:night|week|year|month|weekend)(?!\x27s)|earlier|back then|"
+    r"was|were|did|had|got|saw|went|made|told|said|couldn't|didn't|"
+    r"it(?:'s| is| was| gets)|that's|there's|because|but|though|until late|"
+    r"his|her|their|our|someone|everyone|anyone|nobody|(?!year|month|week|today|tomorrow)\w+'s|"
+    r"(?:from|with|for|to) (?:my |the )?(?:mom|mum|dad|mother|father|friends?|brother|sister|family|kids?|wife|husband|boss|neighbors?)"
+    r")\b"
+)
+_QUERY = re.compile(
+    r"\b(?:prices?|flights?|tickets?|weather|forecast|directions|trains?|hotels?|reservations?|"
+    r"exchange rate|definition|recipes?|news|scores?|restaurants? near me)\b"
+)
+
+
+def damaged_prefix(text):
+    match = _PREFIX.match(text)
+    if match and _OPENING.fullmatch(match[0].strip(" ,")):
+        # 'click Save' can itself be a literal command.
+        if match[0].lower().startswith("click") and text[match.end():].lower().split(" ", 1)[0] not in _VERBS:
+            return None
+        return match
+    return None
+
+
+def risky_opening(text):
+    return bool(_RISK.search(text) and damaged_prefix(text))
+
+
+def statement(obj):
+    if _CHAT.search(obj) or _STATEMENT.search(obj):
+        return True
+    # An instruction can continue with another imperative. A second subject
+    # and predicate instead describe what happens when someone does it.
+    for clause in re.split(r"\s+(?:and(?: then)?|then|so)\s+|[.!?;]+\s+", obj)[1:]:
+        words = clause.split()
+        if len(words) >= 2 and words[0] not in _VERBS and not _PHRASAL.match(clause):
+            return True
+    return False
+
+
 # No destructive verb, including the first word of a multi-word one.
 _RECOVER = ("open", "launch", "search", "find", "play", "scroll", "create", "select",
             "switch", "show", "press", "turn", "change", "move", "copy", "save", "read", "download")
@@ -207,6 +269,9 @@ def recover_verb(word):
         return None
 
     def similarity(verb):
+        # A weak initial h or a nasal ending can obscure a vowel onset.
+        if word.startswith("h") and word.endswith("ing") and sound(word[:-1]) == sound(verb):
+            return .85
         if word == verb[1:] or word == verb[:-1]:
             return .9
         # A final affricate can sound voiced, and a vowel can pick up a stop.
@@ -228,35 +293,33 @@ def named_object(obj, apps):
     return any(_key(re.sub(r"^(?:my|the) +", "", part.strip())) in names for part in parts if len(part.strip()) >= 3)
 
 
-def extended(text, apps=(), controls=(), *, auto=True):
+def extended(text, apps=(), controls=()):
     """Return only a corrected opening. The rest, including dictation, is literal."""
-    prefix = _PREFIX.match(text)
-    if prefix and not _OPENING.fullmatch(prefix[0].strip(" ,")):
-        return None
+    prefix = damaged_prefix(text)
     body = text[prefix.end():] if prefix else text
     first, _, tail = body.partition(" ")
     word = first.lower()
-    if not tail or len(text.split()) > 30 or _CHAT.search(tail.replace("’", "'")):
+    if not tail or len(text.split()) > 30 or _RISK.search(body):
         return None
-    if word in _COMMAND_VERBS or word in _EDIT:
+    if word in _VERBS or _PHRASAL.match(body.lower()):
         if not prefix or is_stop(body):
             return None
         verb = word
     else:
-        if prefix and prefix[0].lower().startswith("click"):
-            return None
         verb = recover_verb(word)
         if not verb:
             return None
-    obj = tail.lower().strip(" .,!?")
-    if not (_DEVICE.search(obj)
-            or verb == "scroll" and re.match(r"(?:up|down|left|right)\b", obj)
-            or verb in ("find", "search") and re.search(r"\b(?:cheap\w*|prices?|flights?|tickets?)\b", obj)
-            or verb in ("click", "press", "select") and any(
-                n and len(n) >= 3 and obj.removeprefix("the ") == n.lower() for n in controls)
-            or named_object(obj, apps)):
+    obj = tail.lower().strip(" .,!?").replace("’", "'")
+    if statement(obj):
         return None
-    candidate = verb + body[len(first):]
-    if _RISK.search(candidate) and (not auto or word != verb):
-        return text
-    return candidate
+    pointing = verb == "scroll" and re.match(r"(?:up|down|left|right)\b", obj)
+    query = verb in ("find", "search", "look", "show", "book", "check", "google") and _QUERY.search(obj)
+    control = verb in ("click", "press", "select") and any(
+        n and len(n) >= 3 and obj.removeprefix("the ") == n.lower() for n in controls
+    )
+    if not (pointing or control or query or named_object(obj, apps)):
+        if not _DEVICE.search(obj):
+            return None
+        if prefix and prefix[0].strip(" ,").lower() in ("you", "ya", "u") and not _POINTING.search(obj):
+            return None
+    return verb + body[len(first):]

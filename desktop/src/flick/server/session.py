@@ -1458,8 +1458,9 @@ class Session:
         return repair.repair(body, self.app_names(), self.speech_controls(body), auto=self.confirmations)
 
     def long_speech(self, text):
-        controls = self.speech_controls(repair._PREFIX.sub("", text))
-        return repair.extended(text, self.app_names(), controls, auto=self.confirmations)
+        prefix = repair.damaged_prefix(text)
+        controls = self.speech_controls(text[prefix.end():] if prefix else text)
+        return repair.extended(text, self.app_names(), controls)
 
     def as_request(self, heard):
         """Only speech takes this path. Keep an actual wake word for the sound gate."""

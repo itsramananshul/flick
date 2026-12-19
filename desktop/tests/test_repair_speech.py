@@ -179,7 +179,6 @@ def test_talk_with_computer_words_stays_local(monkeypatch, raw):
     ("u write Red Kite in the document", "write Red Kite in the document"),
     ("an you move the second window to the right", "move the second window to the right"),
     ("creat a file called Travel", "create a file called Travel"),
-    ("you send this email", "send this email"),
 ])
 def test_open_ended_speech(monkeypatch, raw, expected):
     s, events = make_session(monkeypatch, [])
@@ -200,9 +199,6 @@ def test_open_ended_speech(monkeypatch, raw, expected):
     assert talk.sort_idle(raw + " now" * 30).kind == "ignore"
     asyncio.run(s.heard(raw))
     assert held == [expected] and events[-1]["data"]["text"] == expected
-    if raw.startswith("you send"):
-        s.confirmations = False
-        assert s.sorted_idle(s.as_request(raw)).text == raw
 
 
 def test_no_task_for_dismissed_opening(monkeypatch):
@@ -224,3 +220,43 @@ def test_recovery_needs_a_device_object_and_never_invents_a_risky_verb():
     assert repair.extended("you press Follow along") is None
     for verb in ("deleet", "senn", "by", "cloze", "kwit", "sine"):
         assert not repair.extended(verb + " the file")
+
+
+@pytest.mark.parametrize("raw", [
+    "an open my downloads folder and sort the files by size", "an turn the volume up a bit",
+    "could ya rename this document Draft 2", "hoping safari and go to the previous page",
+    "you look up the weather in Paris", "you book a flight to Denver",
+    "you rename this folder to Maps", "you show me the latest email",
+    "you start a new spreadsheet", "you make this picture brighter",
+    "couldja open my downloads", "you go to the next slide and make the title bold",
+    "you show me the pictures on this page", "you look for the invoice in my inbox",
+    "you search the web for a recipe and open the first result",
+])
+def test_order_shape(raw):
+    assert talk.sort_idle(raw).kind == "start"
+
+
+@pytest.mark.parametrize("raw", [
+    "you play too many videos", "you send me the funniest emails", "you open the app and the neighbors get mad",
+    "you read that email from mom", "you open the window it's hot in here", "you play a lot of music on Spotify",
+    "you make the nicest slides", "you watch videos with friends", "you read this page and Tom laughed",
+    "you open the file you downloaded", "you read the email that arrived yesterday",
+    "you play the video and it makes us laugh", "you open a window and everyone complains",
+    "you move the folder and my files disappear", "you get so much email",
+    "you put the phone on the table", "you go to the movies on Friday",
+])
+def test_statement_beats_device_nouns(monkeypatch, raw):
+    s, _ = make_session(monkeypatch, [])
+    assert talk.sort_idle(raw).kind == s.sorted_idle(s.as_request(raw)).kind == "ignore"
+
+
+@pytest.mark.parametrize("raw", [
+    "you send this email", "an delete my file", "ould you buy the song", "lick close this tab",
+    "you close the window", "and quit the app", "you sign out of this app",
+    "u open my mail and send an email", "an you log out of the browser",
+])
+def test_no_risky_recovered_opening(monkeypatch, raw):
+    s, _ = make_session(monkeypatch, [])
+    for s.confirmations in (True, False):
+        assert s.as_request(raw) == raw
+        assert s.sorted_idle(raw).kind == talk.sort_idle(raw).kind == "ignore"

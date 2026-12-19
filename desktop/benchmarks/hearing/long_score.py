@@ -16,7 +16,7 @@ def measure(rows, details=False):
             result = talk.sort_idle(raw) if direct else session.sorted_idle(session.as_request(raw), playing=False)
             active = result.kind == "start"
             if verb:
-                tail = re.sub(r"^(?:(?:\w+ )?(?:you|u|ya)|and|lick|flik|flic|hey|click) ", "", raw, flags=re.I)
+                tail = re.sub(r"^(?:(?:\w+ )?(?:you|u|ya)|and|lick|couldja|flik|flic|hey|click) ", "", raw, flags=re.I)
                 expected = verb + " " + tail.partition(" ")[2]
                 started += active
                 ok = active and result.text == expected

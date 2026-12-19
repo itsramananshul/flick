@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .audio.repair import extended, repair
+from .audio.repair import extended, repair, risky_opening
 from .audio.utterance import (
     _ADDITIVE,
     _COMMAND_VERBS,
@@ -118,6 +118,8 @@ def is_command(text: str) -> bool:
 def is_request(text: str) -> bool:
     """A command, or asked of someone: "can you ...", "please ...", "I want you to ..."."""
     s = said(text)
+    if risky_opening(text):
+        return False
     if is_command(text) or _ASKED.match(_LEAD_FILLER.sub("", s + " ").strip()) or _ASKED.match(s):
         return True
     return repair(text, auto=False).text != text or (not talk(text) and extended(text) is not None)
@@ -361,6 +363,8 @@ def sort_idle(
     if (m := _LATER.match(body)) is not None and said(body[m.end() :]):
         # "After that, open Mail", said as the task ended: nothing to wait for.
         body = body[m.end() :].strip(" ,.;")
+    if risky_opening(body):
+        return Sorted("ignore", why="unclear opening for sensitive action")
     if (candidate := recover(body)) is not None:
         return Sorted("start", candidate, "possibly misheard")
     request = resolve(body)
