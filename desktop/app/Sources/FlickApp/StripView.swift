@@ -175,7 +175,7 @@ struct StripView: View {
                     .foregroundStyle(Theme.Strip.text)
                     .tint(Theme.Strip.signal)
                     .focused($askFocused)
-                    .onSubmit { state.ask(state.draft) }
+                    .onSubmit { strip.submit() }
                     .accessibilityLabel("Ask Flick")
             }
             if !state.draft.isEmpty { Keycap(text: "\u{21A9}", onInk: true).transition(.opacity) }
@@ -711,7 +711,7 @@ struct StripView: View {
                     .foregroundStyle(Theme.Strip.text)
                     .tint(Theme.Strip.signal)
                     .focused($askFocused)
-                    .onSubmit { state.ask(state.draft) }
+                    .onSubmit { strip.submit() }
                     .accessibilityLabel("Ask Flick")
             }
             if !state.draft.isEmpty {
@@ -1136,6 +1136,7 @@ final class StripPresenter: ObservableObject {
     /// The screen's notch (none: the Strip hangs under the menu bar).
     @Published var notch = NotchGeometry.none
     var hovering = false
+    var submit: () -> Void = {}
     var onToggle: () -> Void = {}
     var onCollapse: () -> Void = {}
 

@@ -24,6 +24,15 @@ final class StripController {
 
     init(state: AppState) {
         self.state = state
+        presenter.submit = { [weak self] in
+            guard let self else { return }
+            let text = self.state.draft
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            // A nonactivating panel can keep the keyboard while the target
+            // still looks frontmost. Give it back before sending the request.
+            self.returnKeyboard()
+            self.state.ask(text)
+        }
         presenter.onToggle = { [weak self] in self?.toggle(focus: true) }
         presenter.onCollapse = { [weak self] in self?.collapse() }
     }
@@ -102,7 +111,10 @@ final class StripController {
                 presenter.details = false
             }
         }
-        // Give the keyboard back to the app the user was in.
+        returnKeyboard()
+    }
+
+    private func returnKeyboard() {
         if let p = panel, p.isKeyWindow {
             p.orderOut(nil)
             p.orderFrontRegardless()
@@ -189,6 +201,12 @@ final class StripController {
             .sink { [weak self] on in self?.panel?.setVisibleToCapture(on) }
             .store(in: &bag)
         let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { note in
+                guard let window = note.object as? NSWindow else { return }
+                OwnWindows.setKey(ObjectIdentifier(window), active: note.name == NSWindow.didBecomeKeyNotification)
+            })
+        }
         observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil,
                                             queue: .main) { [weak self] _ in self?.place() })
         if let p = panel {

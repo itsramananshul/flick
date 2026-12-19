@@ -182,6 +182,31 @@ import Testing
         #expect(!Executor.isAddressField(role: "AXTextArea", above: ["AXWindow"]))
     }
 
+    @Test func driveRefusesKeysWhileFlickHasKeyboardFocus() {
+        let poster = RecordingPoster()
+        let e = Executor(mode: .drive, targetApp: nil, poster: poster)
+        e.frontmostPID = { 42 }  // a nonactivating panel can still own the keyboard
+        e.ownsKeyboard = { true }
+        for command in [Command.press(keys: ["cmd", "a"]), .type(text: "hello")] {
+            let result = e.execute(command, mapping: nil)
+            #expect(!result.ok && result.error == Executor.keyboardInFlick)
+            #expect(poster.log.isEmpty && e.held.isEmpty)
+        }
+        e.ownsKeyboard = { false }
+        #expect(e.execute(.press(keys: ["cmd", "a"]), mapping: nil).ok)
+        #expect(!poster.log.isEmpty)
+    }
+
+    @Test func driveReleasesModifiersWhenFlickTakesFocusDuringAChord() {
+        let poster = RecordingPoster()
+        let e = Executor(mode: .drive, targetApp: nil, poster: poster)
+        e.ownsKeyboard = { !poster.log.isEmpty }
+        let result = e.execute(.press(keys: ["cmd", "a"]), mapping: nil)
+        #expect(result.error == Executor.keyboardInFlick)
+        #expect(poster.log.map { $0.0.kind } == [.keyDown, .keyUp])
+        #expect(poster.log.allSatisfy { $0.0.key == "cmd" } && e.held.isEmpty)
+    }
+
     @Test func privateDriveStopsTypingWhenFocusMovesBetweenChunks() {
         // In front for the first two checks, then another app comes forward.
         var checks = 0

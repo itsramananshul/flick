@@ -7,6 +7,22 @@ import Foundation
 /// ask main. The overlay publishes here instead and the check reads a copy.
 public enum OwnWindows {
     private static let lock = NSLock()
+    // The input queue cannot synchronously ask AppKit which window is key.
+    private static var keyWindow: ObjectIdentifier?
+
+    public static func setKey(_ window: ObjectIdentifier, active: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if active { keyWindow = window }
+        else if keyWindow == window { keyWindow = nil }
+    }
+
+    static var ownsKeyboard: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return keyWindow != nil
+    }
+
     private static var clickThrough: Set<Int> = []
     private static var takingClicks: [String: [CGRect]] = [:]
 
