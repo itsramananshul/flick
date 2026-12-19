@@ -169,6 +169,27 @@ something. Everything else is `ignore`: with Full access a wrong action costs
 more than a missed one. More than 30 words in one utterance, with no "Flick"
 in front, is talk and is ignored too.
 
+A short command can still count when speech recognition cuts off its
+beginning or splits a word. Flick compares the whole line locally with
+commands, known apps and sites, and named controls on the current screen.
+For example, “you scroll down” can mean “scroll down”. The strip shows
+the interpretation. Say “no, …” to correct it. A sound-alike of “Flick”
+does not count as the name when the computer is playing sound.
+
+For longer requests with a clipped start or a misheard verb, Flick checks
+for a command and a computer-related object on the device first. A file,
+an app name or a control on the current screen can supply that evidence.
+Signs of conversation, like a habit or a comment about the speaker, count
+against it. Only the opening changes. The rest stays as heard.
+
+Only a line that passes the request rules can go to a model. For a
+recovered opening or a navigation request with an unclear direction, the model can use the raw
+words, front app, recent requests and available screen. If it finds no
+request, the line disappears without a task or reply. Two close matches
+for a name can prompt a short choice. Stop words take priority. Flick
+leaves dictated words alone. Auto still checks risky steps. In Full access
+Flick leaves risky wording for the planner to interpret as heard.
+
 Talk is kept out further by three rules, since a video or a person in the
 room also says sentences that begin with a verb:
 

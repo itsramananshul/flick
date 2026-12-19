@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .audio.repair import extended, repair
 from .audio.utterance import (
     _ADDITIVE,
     _COMMAND_VERBS,
@@ -117,7 +118,9 @@ def is_command(text: str) -> bool:
 def is_request(text: str) -> bool:
     """A command, or asked of someone: "can you ...", "please ...", "I want you to ..."."""
     s = said(text)
-    return is_command(text) or bool(_ASKED.match(_LEAD_FILLER.sub("", s + " ").strip()) or _ASKED.match(s))
+    if is_command(text) or _ASKED.match(_LEAD_FILLER.sub("", s + " ").strip()) or _ASKED.match(s):
+        return True
+    return repair(text, auto=False).text != text or (not talk(text) and extended(text) is not None)
 
 
 def bare(text: str) -> str:
@@ -320,6 +323,8 @@ def sort_idle(
     playing: bool = False,
     paused: bool = False,
     shelved: bool = False,
+    normalize=None,
+    recover=extended,
 ) -> Sorted:
     """An utterance said while nothing runs.
 
@@ -356,7 +361,10 @@ def sort_idle(
     if (m := _LATER.match(body)) is not None and said(body[m.end() :]):
         # "After that, open Mail", said as the task ended: nothing to wait for.
         body = body[m.end() :].strip(" ,.;")
+    if (candidate := recover(body)) is not None:
+        return Sorted("start", candidate, "possibly misheard")
     request = resolve(body)
+    request = normalize(request) if normalize else repair(request, auto=False).text
     if recent_task and _SCREEN_EDIT.fullmatch(said(request)):
         return Sorted("start", request, "a follow-up about the screen")
     if knows(body) or knows(request) or is_request(request):

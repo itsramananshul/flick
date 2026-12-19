@@ -91,7 +91,7 @@ public struct UtteranceDetector: Sendable {
         /// The same while Flick is speaking.
         public var bargeInOnsetMs = 280
         /// Kept from just before the onset.
-        public var prerollMs = 300
+        public var prerollMs = 500
         /// Quiet this long ends the utterance. Every millisecond here comes
         /// before anything happens ("open Safari" waited 1.2 s for it). The
         /// brain, which has the words, joins the pieces of a sentence said
@@ -230,7 +230,7 @@ public struct UtteranceDetector: Sendable {
         }
         let voiced = db >= threshold(speaking: speaking) && levels.count * ms >= tuning.warmUpMs
         history.append(frame)
-        let keep = max(1, (tuning.prerollMs + tuning.bargeInOnsetMs) / ms)
+        let keep = max(1, (tuning.prerollMs + max(tuning.onsetMs, tuning.bargeInOnsetMs) + ms - 1) / ms)
         if history.count > keep { history.removeFirst(history.count - keep) }
         // One quiet frame inside an onset is a gap between sounds, not the end.
         voicedRun = voiced ? voicedRun + ms : max(0, voicedRun - ms)
@@ -239,7 +239,7 @@ public struct UtteranceDetector: Sendable {
         inSpeech = true
         voicedRun = 0
         silentRun = 0
-        let prerollFrames = max(1, (tuning.prerollMs + onset) / ms)
+        let prerollFrames = max(1, (tuning.prerollMs + onset + ms - 1) / ms)
         let preroll = Array(history.suffix(prerollFrames).joined())
         speechLevel = history.suffix(prerollFrames).map(Self.dbfs).max() ?? db
         utteranceMs = preroll.count * 1000 / tuning.sampleRate

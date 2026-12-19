@@ -348,3 +348,20 @@ func audioSamples(_ events: [UtteranceDetector.Event]) -> Int {
     let opensAfterSwitch = p.ended(.locked)
     #expect(!opensAfterSwitch)
 }
+
+@Test func firstWordSurvivesQuietAndAbruptOnsets() {
+    for quietMs in [0, 440] {
+        var d = UtteranceDetector()
+        _ = feed(&d, noise(1000))
+        let first = tone(quietMs, dbfs: -54) + tone(240, dbfs: -22)
+        let events = feed(&d, first)
+        let audio = events.flatMap { event -> [Int16] in
+            switch event {
+            case .started(let p): return p
+            case .audio(let frame): return frame
+            case .ended: return []
+            }
+        }
+        #expect(audio.suffix(first.count).elementsEqual(first))
+    }
+}
