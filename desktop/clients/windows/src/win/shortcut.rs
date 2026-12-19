@@ -9,8 +9,8 @@ use windows::Win32::System::Com::{
     IPersistFile, STGM_READ,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
-    SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_PATHW,
+    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify,
+    SHGetKnownFolderPath, ShellLink,
 };
 use windows::core::{GUID, HSTRING, Interface};
 
@@ -107,6 +107,39 @@ fn write(lnk: &Path, exe: &Path, icon: &Path) -> Result<(), String> {
     save(&l, lnk, source, index).map_err(|e| format!("could not save {}: {e}", lnk.display()))
 }
 
+/// Change only the hotkey on our existing installed Start menu link.
+pub fn start_key(old: u16, new: u16) -> Result<(), String> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or("No local app data folder.")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    if shortcut::installed(&exe, &local).is_none() {
+        return Err("Start Flick needs the installed copy and its Start menu entry.".into());
+    }
+    let path = known(&FOLDERID_Programs).ok_or("No Start menu folder.")?.join(NAME);
+    if found(&path, &exe) != Found::Right {
+        return Err("Flick's Start menu entry is missing.".into());
+    }
+    set_key(&path, old, new)
+}
+
+fn set_key(path: &Path, old: u16, new: u16) -> Result<(), String> {
+    let l = link().map_err(|e| e.to_string())?;
+    let file = l.cast::<IPersistFile>().map_err(|e| e.to_string())?;
+    let path = HSTRING::from(path);
+    // SAFETY: the shell link and path remain live until the shell copies the event.
+    unsafe {
+        file.Load(&path, STGM_READ).map_err(|e| e.to_string())?;
+        if l.GetHotkey().map_err(|e| e.to_string())? != old {
+            return Err("Windows has a different shortcut on this Start menu entry.".into());
+        }
+        l.SetHotkey(new).map_err(|e| e.to_string())?;
+        file.Save(&path, true).map_err(|e| e.to_string())?;
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None);
+    }
+    Ok(())
+}
+
 /// Make or repair the shortcuts when this is the installed app. Returns
 /// what it did, for the log.
 pub fn ensure() -> Result<String, String> {
@@ -178,6 +211,9 @@ mod tests {
         write(&lnk, &exe, &exe).unwrap();
         assert!(shortcut::same(&target(&lnk).unwrap(), &exe));
         assert_eq!(found(&lnk, &exe), Found::Right);
+        set_key(&lnk, 0, 0x064b).unwrap();
+        assert!(set_key(&lnk, 0, 0x064c).is_err());
+        set_key(&lnk, 0x064b, 0).unwrap();
         let legacy = dir.join("flick.ico");
         let l = link().unwrap();
         // SAFETY: only the temporary link created above.

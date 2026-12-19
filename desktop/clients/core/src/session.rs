@@ -1235,6 +1235,18 @@ impl<T: Transport> Client<T> {
             );
         let busy = interrupts && working && !answering && !self.taken_over && !self.stopped;
         let d = self.arbiter.observe(e, busy);
+        self.apply_decision(d)
+    }
+
+    /// An explicit pause releases held input just like a user takeover.
+    pub fn pause(&mut self) -> Result<(), String> {
+        if !self.taken_over && !self.stopped {
+            self.apply_decision(Decision::Interrupt)?;
+        }
+        Ok(())
+    }
+
+    fn apply_decision(&mut self, d: Decision) -> Result<Decision, String> {
         let scope = match d {
             Decision::Ignore => return Ok(d),
             Decision::Interrupt => {

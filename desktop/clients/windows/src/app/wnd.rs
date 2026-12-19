@@ -38,6 +38,7 @@ pub const WM_APP_TRAY: u32 = WM_APP + 2;
 /// The tray callback re-posted for the loop.
 pub const WM_APP_TRAY_POSTED: u32 = WM_APP + 3;
 /// A window's close box: the loop decides.
+pub const WM_APP_BIND: u32 = WM_APP + 8;
 pub const WM_APP_CLOSE: u32 = WM_APP + 4;
 /// The PC was locked or unlocked, sleeps or is awake again (`Away`).
 pub const WM_APP_AWAY: u32 = WM_APP + 5;
@@ -124,6 +125,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_APP_TRAY => {
                 let _ = PostMessageW(Some(hwnd), WM_APP_TRAY_POSTED, wparam, lparam);
+                return LRESULT(0);
+            }
+            WM_COMMAND if (500..516).contains(&wparam.0) && lparam.0 != 0 => {
+                let _ = PostMessageW(Some(hwnd), WM_APP_BIND, WPARAM(wparam.0 - 500), LPARAM(0));
                 return LRESULT(0);
             }
             WM_CLOSE => {

@@ -295,7 +295,7 @@ impl Steps {
                 cy = self.title(cv, g, x, cy, w, "Meet Flick", "Ask out loud and Flick does it on your screen, with its own cursor.")?;
                 let key = d.s.hotkey.label();
                 let rows: [(&str, Vec<&str>); 3] = [
-                    ("Toggle the microphone. Turn it off to talk to others.", vec![key]),
+                    ("Microphone on or off. Turn it off to talk to others.", vec![&key]),
                     ("Your pointer stays yours. Move it and Flick pauses.", vec![]),
                     ("Stop everything, any time.", vec!["Esc", "Esc"]),
                 ];
@@ -454,7 +454,12 @@ impl Steps {
             }
             _ => {
                 let key = d.s.hotkey.label();
-                cy = self.title(cv, g, x, cy, w, "You're set", &format!("Press {key} to talk. Flick treats everything it hears as a request. Press {key} again before talking to others."))?;
+                let hint = if d.s.hotkey == super::bindings::OFF {
+                    "Use the tray menu to talk. Turn the microphone off before talking to others.".to_owned()
+                } else {
+                    format!("Press {key} to talk. Flick treats everything it hears as a request. Press {key} again before talking to others.")
+                };
+                cy = self.title(cv, g, x, cy, w, "You're set", &hint)?;
                 let agent = detect::CLIS.iter().find(|c| c.drives == Some(d.s.provider)).map_or("Your own endpoint", |c| c.name);
                 let model = if d.s.provider == Provider::Compatible {
                     d.fields[setup::MODEL].text().to_string()

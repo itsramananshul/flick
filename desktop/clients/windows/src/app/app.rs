@@ -49,13 +49,13 @@ use windows::{
         System::Threading::INFINITE,
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
-            Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE},
+            Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::*,
         },
     },
 };
 
-const HOTKEY: i32 = 1;
+use super::bindings::{Hotkey, LAUNCH, OFF};
 /// Sounds closer together than this are one, for an update that waits.
 const HEARD_JUST_NOW: Duration = Duration::from_secs(10);
 
@@ -159,7 +159,7 @@ struct App {
     brain_stt: bool,
     onboard: Option<Onboard>,
     /// The hotkey registered now, if any.
-    hotkey_on: Option<super::settings::Hotkey>,
+    hotkey_on: [Option<(i32, Hotkey)>; 4],
     view: View,
     settings: Settings,
     brain: Option<Brain>,
@@ -303,7 +303,7 @@ fn run(args: Args) -> Result<(), String> {
             Updates::fixed(State::NotChecked, None)
         },
         onboard: None,
-        hotkey_on: None,
+        hotkey_on: [None; 4],
         view: View {
             full_access: settings.full_access,
             ..View::default()
@@ -405,25 +405,109 @@ impl App {
         self.linger = Some(Instant::now() + Duration::from_secs_f32(style::LINGER * 2.));
     }
 
-    /// Space with the modifiers from Settings; again after they change.
+    fn reserve(id: i32, key: Hotkey) -> Result<(), String> {
+        let mods = HOT_KEY_MODIFIERS(key.mods) | MOD_NOREPEAT;
+        unsafe { RegisterHotKey(None, id, mods, key.vk) }
+            .map_err(|_| format!("{} is already in use. Choose another shortcut.", key.label()))
+    }
+
     fn register_hotkey(&mut self) {
-        let want = self.settings.hotkey;
-        if self.hotkey_on == Some(want) {
-            return;
-        }
-        // SAFETY: thread hotkeys (no window); unregistering one never set is harmless.
-        unsafe {
-            let _ = UnregisterHotKey(None, HOTKEY);
-            self.hotkey_on = None;
-            let mods = HOT_KEY_MODIFIERS(want.modifiers()) | MOD_NOREPEAT;
-            if RegisterHotKey(None, HOTKEY, mods, VK_SPACE.0 as u32).is_ok() {
-                self.hotkey_on = Some(want);
-            } else {
-                self.notice(&format!(
-                    "{} is taken by another app. Pick another in Settings, or click the island.",
-                    want.label()
-                ));
+        for (i, k) in self.settings.keys().into_iter().take(4).enumerate() {
+            if self.hotkey_on[i].is_none() && k != OFF {
+                let id = i as i32 + 1;
+                match Self::reserve(id, k) {
+                    Ok(()) => self.hotkey_on[i] = Some((id, k)),
+                    Err(e) => self.notice(&e),
+                }
             }
+        }
+        self.sync_shortcuts();
+    }
+
+    fn sync_shortcuts(&self) {
+        let mut active = self.settings.clone();
+        for (i, binding) in self.hotkey_on.iter().enumerate() {
+            if binding.is_none() {
+                let _ = active.bind(i, OFF);
+            }
+        }
+        flick_windows::win::monitor::set_own_shortcuts(active.own_keys());
+    }
+
+    fn change_key(&mut self, i: usize, key: Hotkey) -> Result<(), String> {
+        let mut next = self.settings.clone();
+        let old = next.keys()[i];
+        next.bind(i, key)?;
+        if key == old && (i == LAUNCH || self.hotkey_on[i].is_some()) {
+            return Ok(());
+        }
+        // Reserve before giving up the old registration, including on save failure.
+        let base = 1 + i as i32;
+        let id = if i != LAUNCH && self.hotkey_on[i].is_some_and(|(id, _)| id == base) {
+            base + 10
+        } else {
+            base
+        };
+        if key != OFF {
+            Self::reserve(id, key)?;
+        }
+        if i == LAUNCH {
+            if key != OFF {
+                unsafe {
+                    let _ = UnregisterHotKey(None, id);
+                }
+            }
+            flick_windows::win::shortcut::start_key(old.shell(), key.shell())?;
+        }
+        if let Err(e) = next.save() {
+            if i == LAUNCH {
+                flick_windows::win::shortcut::start_key(key.shell(), old.shell())?;
+            } else if key != OFF {
+                unsafe {
+                    let _ = UnregisterHotKey(None, id);
+                }
+            }
+            return Err(e.into());
+        }
+        if i != LAUNCH {
+            if let Some((old_id, _)) = self.hotkey_on[i] {
+                unsafe {
+                    let _ = UnregisterHotKey(None, old_id);
+                }
+            }
+            self.hotkey_on[i] = (key != OFF).then_some((id, key));
+        }
+        self.settings = next;
+        self.sync_shortcuts();
+        Ok(())
+    }
+
+    fn finish_key(&mut self, i: usize, key: Hotkey) {
+        let result = self.change_key(i, key);
+        if let Some(p) = &mut self.prefs {
+            match result {
+                Ok(()) => {
+                    let _ = p.page.d.s.bind(i, key);
+                    p.page.d.message = None;
+                }
+                Err(e) => p.page.d.message = Some(e),
+            }
+            p.redraw_keys();
+        }
+    }
+
+    fn shortcut(&mut self, i: usize) {
+        match i {
+            0 => self.hotkey_down(),
+            1 => self.on_island(Hit::Island, 0.),
+            2 if self.view.phase == Phase::Paused => self.submit("go on".into()),
+            2 if self.view.phase == Phase::Working => {
+                if let Some(s) = &self.session {
+                    s.send(Cmd::Pause);
+                }
+            }
+            3 => self.stop(),
+            _ => (),
         }
     }
 
@@ -1091,9 +1175,13 @@ impl App {
     fn on_tray(&mut self, event: u32) {
         if event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == 0x400 /* NIN_SELECT */ || event == WM_LBUTTONUP
         {
-            let choice = self.tray.menu(self.mode, self.settings.full_access, self.mic_wanted, self.settings.hotkey.label());
+            let choice = self
+                .tray
+                .menu(self.mode, self.settings.full_access, self.mic_wanted, &self.settings);
             match choice {
                 tray::ASK => self.on_island(Hit::Island, 0.),
+                tray::PAUSE => self.shortcut(2),
+                tray::STOP => self.stop(),
                 tray::MIC => self.mic_click(),
                 tray::GUIDE => self.set_mode(Mode::Guide),
                 tray::DRIVE => self.set_mode(Mode::Drive),
@@ -1108,8 +1196,23 @@ impl App {
     /// Returns false when the message should still be dispatched.
     fn on_message(&mut self, msg: &MSG) -> bool {
         match msg.message {
-            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY => {
-                self.hotkey_down();
+            WM_HOTKEY => {
+                if let Some(i) = self
+                    .hotkey_on
+                    .iter()
+                    .position(|h| h.is_some_and(|(id, _)| id == msg.wParam.0 as i32))
+                {
+                    if let Some(row) = self
+                        .prefs
+                        .as_mut()
+                        .filter(|p| unsafe { GetForegroundWindow() } == p.hwnd)
+                        .and_then(|p| p.page.recording.take())
+                    {
+                        self.finish_key(row, self.settings.keys()[i]);
+                    } else {
+                        self.shortcut(i);
+                    }
+                }
                 return true;
             }
             WM_APP_TRAY_POSTED if msg.hwnd == self.tray.hwnd() => {
@@ -1136,13 +1239,25 @@ impl App {
             _ => {}
         }
         if let Some(p) = &mut self.prefs
-            && msg.hwnd == p.hwnd
+            && p.owns(msg.hwnd)
+            && (msg.hwnd == p.hwnd || msg.message != WM_LBUTTONDOWN)
             && matches!(
                 msg.message,
-                WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT
+                WM_LBUTTONDOWN
+                    | WM_MOUSEWHEEL
+                    | wnd::WM_APP_BIND
+                    | WM_KEYDOWN
+                    | WM_SYSKEYDOWN
+                    | WM_CHAR
+                    | WM_APP_CLOSE
+                    | WM_APP_LAYOUT
             )
         {
-            match p.handle(&self.g, msg) {
+            let outcome = p.handle(&self.g, msg);
+            if let Some((i, key)) = p.page.pending.take() {
+                self.finish_key(i, key);
+            }
+            match outcome {
                 Outcome::Saved(s) => self.apply(s),
                 Outcome::Closed => self.prefs = None,
                 Outcome::Nothing => {}
@@ -1247,6 +1362,13 @@ impl App {
 
     /// One frame. Returns whether anything is moving.
     fn tick(&mut self) -> bool {
+        if let Some(p) = &mut self.prefs
+            && p.page.recording.is_some()
+            && unsafe { GetForegroundWindow() } != p.hwnd
+        {
+            p.page.recording = None;
+            p.redraw_keys();
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
         self.last_tick = now;
