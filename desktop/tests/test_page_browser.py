@@ -6,7 +6,10 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The disposable browser fixture is a POSIX shell script")
 def test_browser_exits_when_client_is_killed(tmp_path):
     owner = Path(__file__).resolve().parents[1] / "benchmarks" / "page_browser.py"
     browser = tmp_path / "browser"

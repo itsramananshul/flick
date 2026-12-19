@@ -46,6 +46,9 @@ pub enum Hit {
     Mic,
     /// Settings.
     Gear,
+    CopyAnswer,
+    UpdateNow,
+    Later,
 }
 
 /// Segoe Fluent Icons code points.
@@ -85,6 +88,7 @@ pub struct Island {
     pub field: Field,
     pub focused: bool,
     through: bool,
+    pub scroll_limit: f32,
     wave: VecDeque<f32>,
     born: Instant,
     caret_since: Instant,
@@ -110,7 +114,7 @@ fn open_look() -> PanelLook {
 
 /// Whether it is open (smoked glass, one line) or at rest (black).
 pub fn is_open(v: &View) -> bool {
-    v.asking || v.sheet.is_some() || v.notice.is_some() || v.phase != Phase::Ready || v.listening()
+    v.release.as_ref().is_some_and(|r| !r.2) || v.asking || v.sheet.is_some() || v.notice.is_some() || v.phase != Phase::Ready || v.listening()
 }
 
 /// The bottom corners for a height between idle and open.
@@ -144,6 +148,7 @@ impl Island {
             field: Field::default(),
             focused: false,
             through: true,
+            scroll_limit: 0.,
             wave: VecDeque::from(vec![0.; style::WAVE_BARS]),
             born: Instant::now(),
             caret_since: Instant::now(),
@@ -163,7 +168,7 @@ impl Island {
         let s = self.scale;
         let m = style::SHADOW_MARGIN;
         let w = ((style::ISLAND_NOTICE_W + 2. * m) * s).ceil() as i32;
-        let h = ((style::ISLAND_ROW_H + m) * s).ceil() as i32;
+        let h = ((self.answer_cap() + m) * s).ceil() as i32;
         let r = self.monitor.work;
         let left = match self.side {
             Side::Left => r.left + (style::SIDE_GAP * s) as i32 - (m * s) as i32,
@@ -173,6 +178,11 @@ impl Island {
         self.win = RECT { left, top: r.top, right: left + w, bottom: r.top + h };
         wnd::place(self.hwnd, self.win, true);
         self.drawn = None;
+    }
+
+    fn answer_cap(&self) -> f32 {
+        let r = self.monitor.work;
+        ((r.bottom - r.top) as f32 * 0.45 / self.scale).max(style::ISLAND_ROW_H)
     }
 
     /// Advance the motion and redraw when something changed. Returns whether
@@ -190,7 +200,10 @@ impl Island {
             }
             _ => self.asked = None,
         }
-        let (tw, th) = size_for(g, v);
+        let r = self.monitor.work;
+        let width = (r.right - r.left) as f32 / self.scale - 2. * style::SIDE_GAP;
+        let (tw, th, limit) = answer_size(g, v, width, self.answer_cap());
+        self.scroll_limit = limit;
         self.w.target = tw;
         self.h.target = th;
         self.w.step(dt);
@@ -215,6 +228,10 @@ impl Island {
         let key = (v.clone(), self.field.display() + &self.field.caret().to_string(), self.focused, blink, pw, ph);
         let same = self.drawn.as_ref().is_some_and(|d| {
             d.0.phase == key.0.phase
+                && d.0.answer_hover == key.0.answer_hover
+                && d.0.answer_scroll == key.0.answer_scroll
+                && d.0.reading() == key.0.reading()
+                && d.0.release == key.0.release
                 && d.0.line() == key.0.line()
                 && d.0.queue == key.0.queue
                 && d.0.asking == key.0.asking
@@ -265,10 +282,18 @@ impl Island {
     }
 
     /// Clicks reach the shape and pass through everywhere else.
+    pub fn hovered(&self) -> bool {
+        !self.through
+    }
+
     pub fn poll_through(&mut self) {
         let (x, y) = wnd::cursor();
         let r = self.shape_px();
-        let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+        let radius = radius_at(self.h.value) * self.scale;
+        let dx = (radius - (x - r.left).min(r.right - x) as f32).max(0.);
+        let dy = (radius - (r.bottom - y) as f32).max(0.);
+        let inside = x >= r.left && x < r.right && y >= r.top && y < r.bottom
+            && dx * dx + dy * dy <= radius * radius;
         if inside == self.through {
             self.through = !inside;
             wnd::set_through(self.hwnd, self.through);
@@ -372,8 +397,41 @@ fn running(v: &View) -> bool {
     matches!(v.phase, Phase::Working | Phase::Waiting | Phase::Paused)
 }
 
+fn answer_room(v: &View) -> f32 {
+    116. + dot_room(v) + if v.phase == Phase::Working { 70. } else { 0. }
+        + if v.full_access { 88. } else { 0. }
+}
+
+fn answer_layout(g: &Gfx, text: &str, width: f32) -> windows::core::Result<super::gfx::Text> {
+    let line = g.text(text, style::LINE, width, true)?;
+    if line.h <= style::ISLAND_ROW_H - 24. {
+        return Ok(line);
+    }
+    g.text(text, style::font(style::Face::Text, 13.5, 400), width, true)
+}
+
+pub fn answer_size(g: &Gfx, v: &View, max_width: f32, cap: f32) -> (f32, f32, f32) {
+    let Some(text) = v.reading() else {
+        let (w, h) = size_for(g, v);
+        return (w, h, 0.);
+    };
+    let mut w = style::ISLAND_OPEN_W.min(max_width);
+    let measure = |w: f32| answer_layout(g, text, w - answer_room(v)).map_or(0., |t| t.h);
+    if measure(w) > style::ISLAND_ROW_H - 24. {
+        w = 568f32.min(max_width);
+    }
+    let natural = (measure(w) + 24.).max(style::ISLAND_ROW_H);
+    (w, natural.min(cap), (natural - cap).max(0.))
+}
+
 /// The shape's size for what it shows, in DIPs.
 pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
+    if let Some((_, _, compact, _)) = &v.release {
+        return if *compact {
+            let (w,h) = idle_size(g,v);
+            (w + 12.,h)
+        } else { (620.,style::ISLAND_ROW_H) };
+    }
     if !is_open(v) {
         return idle_size(g, v);
     }
@@ -407,7 +465,7 @@ pub struct Ctx<'a> {
 /// One state of the island drawn on `cv` (stills), hanging from y = 0 with
 /// its centre at `cx`: the shape drawn here, then the content.
 pub fn still(cv: &Canvas, g: &Gfx, v: &View, ctx: &Ctx, cx: f32) -> windows::core::Result<()> {
-    let (w, h) = size_for(g, v);
+    let (w, h, _) = answer_size(g, v, 900., 270.);
     let x = (cx - w / 2.).round();
     let rad = radius_at(h);
     cv.translate(x, -rad);
@@ -498,12 +556,44 @@ fn draw(
     let mark_alpha = if v.cursor_out { style::MARK_OUT } else { 1. };
     let m = style::ISLAND_MARK;
 
+    if let Some(text) = v.reading() {
+        if w <= answer_room(v) + 12. || h <= 24. { return Ok(()); }
+        let row = top + style::ISLAND_ROW_H / 2.;
+        cv.mark_in(Rect::new(OPEN_LEFT, row - m / 2., m, m), style::TEXT_1.alpha(mark_alpha));
+        live_dot(cv, v, OPEN_LEFT + m, row);
+        let mut right = w - OPEN_RIGHT;
+        if v.phase == Phase::Working {
+            let r = stop(cv, g, right, row)?;
+            right = r.x - 6.;
+            hits.push((Rect::new(r.x, r.y - top, r.w, r.h), Hit::Stop));
+        }
+        if v.full_access { right = full_tag(cv, g, right, row)?.x - 6.; }
+        if v.answer_hover {
+            let copy = Rect::new(right - 52., row - 15., 52., 30.);
+            widgets::pill(cv, g, copy, "Copy", style::PILL, false, p)?;
+            hits.push((Rect::new(copy.x, copy.y - top, copy.w, copy.h), Hit::CopyAnswer));
+        }
+        let area = Rect::new(OPEN_LEFT + m + dot_room(v) + OPEN_GAP, top + 12., w - answer_room(v), h - 24.);
+        let body = answer_layout(g, text, area.w)?;
+        let offset = v.answer_scroll.min((body.h - area.h).max(0.));
+        cv.answer_text(&body, area, offset, p.text);
+        return Ok(());
+    }
+
     // At rest (and while closing): the mark and the state word in one row.
     let open = is_open(v);
     let room = ((h - style::ISLAND_IDLE_H) / (style::ISLAND_ROW_H - style::ISLAND_IDLE_H)).clamp(0., 1.);
     if !open {
         cv.mark_in(Rect::new(IDLE_SIDE, cy - m / 2., m, m), style::TEXT_1.alpha(mark_alpha));
         live_dot(cv, v, IDLE_SIDE + m, cy);
+        if v.release.is_some() {
+            let x = w - IDLE_SIDE;
+            cv.fill_circle(x, cy, 7., style::TEXT_1);
+            cv.line((x, cy + 3.5), (x, cy - 3.5), style::INK, 1.5);
+            for side in [-1., 1.] {
+                cv.line((x, cy - 3.5), (x + side * 3., cy - 0.5), style::INK, 1.5);
+            }
+        }
         let word = g.text(v.word(), style::STATE, 200., false)?;
         cv.text(&word, IDLE_SIDE + m + dot_room(v) + IDLE_GAP, cy - word.h / 2., style::TEXT_2);
         return Ok(());
@@ -519,6 +609,28 @@ fn draw(
         cv.text(&t, x, cy - t.h / 2., c);
         Ok(())
     };
+
+    if let Some((title, notes, false, retry)) = &v.release {
+        if w < 390. { return Ok(()); }
+        let action = if *retry { "Try again" } else { "Update now" };
+        for (label, hit) in [(action, Hit::UpdateNow), ("Later", Hit::Later)] {
+            let width = widgets::pill_w(g, label, style::PILL);
+            let r = Rect::new(right - width, cy - 15., width, 30.);
+            if hit == Hit::UpdateNow {
+                widgets::pill(cv, g, r, label, style::PILL, true, p)?;
+            } else {
+                let text = g.text(label, style::PILL, width, false)?;
+                cv.text(&text, r.x + (width - text.w) / 2., cy - text.h / 2., style::TEXT_2);
+            }
+            push(r, hit);
+            right = r.x - 7.;
+        }
+        let title = g.text(title, style::ROW_STRONG, right - x0, false)?;
+        let notes = g.text(notes, style::NOTE, right - x0, false)?;
+        cv.text(&title, x0, cy - title.h, p.text);
+        cv.text(&notes, x0, cy, style::TEXT_2);
+        return Ok(());
+    }
 
     // A question (Auto mode): the countdown ring, the question, Cancel. Do it
     // is in the capsule at the cursor; with no cursor out, both are here.

@@ -7,6 +7,7 @@
 //! their credential files are never read. The API key is kept with DPAPI.
 
 use super::{
+    bindings::{ACTIONS, DEFAULTS, OFF},
     comp::{Host, Panel, PanelLook},
     gfx::{Canvas, Gfx, Rect},
     onboard::mic_allowed,
@@ -25,7 +26,7 @@ use windows::{
         Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute},
         UI::{HiDpi::AdjustWindowRectExForDpi, WindowsAndMessaging::*},
     },
-    core::w,
+    core::{HSTRING, w},
 };
 
 pub enum Outcome {
@@ -51,6 +52,9 @@ pub const UPDATES: usize = 6;
 /// the stills (`--render`).
 pub struct Page {
     pub d: Draft,
+    pub recording: Option<usize>,
+    pub pending: Option<(usize, Hotkey)>,
+    selected: Option<usize>,
     pub scan: Scan,
     pub page: usize,
     pub scroll: f32,
@@ -73,6 +77,7 @@ enum Ctl<'a> {
     Switch(bool, Hit),
     Segments(Vec<&'a str>, Option<usize>, fn(usize) -> Hit),
     Value(String),
+    Binding(usize),
     Keys(Vec<String>, Option<(&'a str, Hit)>),
     Button(&'a str, Hit),
 }
@@ -118,7 +123,12 @@ pub fn centred_window(title: windows::core::PCWSTR, w: f32, h: f32) -> Result<HW
     }
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let (cx, cy) = ((m.work.left + m.work.right) / 2, (m.work.top + m.work.bottom) / 2);
-    let rect = RECT { left: cx - w / 2, top: cy - h / 2, right: cx - w / 2 + w, bottom: cy - h / 2 + h };
+    let rect = RECT {
+        left: cx - w / 2,
+        top: cy - h / 2,
+        right: cx - w / 2 + w,
+        bottom: cy - h / 2 + h,
+    };
     wnd::create(ex, style_, title, rect)
 }
 
@@ -130,6 +140,9 @@ impl Page {
     pub fn new(settings: &Settings) -> Self {
         Self {
             d: Draft::new(settings),
+            recording: None,
+            pending: None,
+            selected: None,
             scan: Scan::start(),
             page: 0,
             scroll: 0.,
@@ -198,9 +211,20 @@ impl Page {
                 cv.fill_round(r, r.h / 2., style::PRIMARY);
             }
             let c = if on { style::INK } else { style::TEXT_2 };
-            cv.glyph(g, *glyph, Rect::new(r.x + 10., r.y + (r.h - 18.) / 2., 18., 18.), 12.5, c);
+            cv.glyph(
+                g,
+                *glyph,
+                Rect::new(r.x + 10., r.y + (r.h - 18.) / 2., 18., 18.),
+                12.5,
+                c,
+            );
             let t = g.text(name, if on { style::NAV_ON } else { style::NAV }, r.w - 44., false)?;
-            cv.text(&t, r.x + 38., r.y + (r.h - t.h) / 2., if on { style::INK } else { style::TEXT_2 });
+            cv.text(
+                &t,
+                r.x + 38.,
+                r.y + (r.h - t.h) / 2.,
+                if on { style::INK } else { style::TEXT_2 },
+            );
             hits.push((r, Hit::Nav(i)));
             y += style::NAV_H + 2.;
         }
@@ -218,6 +242,9 @@ impl Page {
     }
 
     pub fn go_to(&mut self, page: usize) {
+        self.recording = None;
+        self.selected = None;
+        self.d.focus = None;
         self.page = page.min(PAGES.len() - 1);
         self.scroll = 0.;
         self.d.message = None;
@@ -270,6 +297,7 @@ impl Page {
         let (pad, vpad) = (10., 11.);
         let right = x + w - pad;
         let ctl_w = match &r.ctl {
+            Ctl::Binding(_) => 292.,
             Ctl::None => 0.,
             Ctl::Switch(..) => 40.,
             Ctl::Segments(l, ..) => widgets::segments_w(g, l, style::ROW, 64.),
@@ -284,6 +312,7 @@ impl Page {
         // Controls that sit on the title's line let the note run the full
         // width below them (as on the Mac); a switch stays beside the text.
         let ctl_h: f32 = match &r.ctl {
+            Ctl::Binding(_) => 36.,
             Ctl::Segments(..) => 28.,
             Ctl::Keys(..) | Ctl::Button(..) => 26.,
             _ => 0.,
@@ -291,7 +320,11 @@ impl Page {
         let note_w = if ctl_h > 0. { w - 2. * pad } else { tw };
         let title = if r.title.is_empty() { None } else { Some(g.text(r.title, style::ROW, tw, false)?) };
         let line_h = title.as_ref().map_or(0., |t| t.h.max(ctl_h));
-        let note = if r.note.is_empty() { None } else { Some(g.text(&r.note, style::NOTE, note_w, true)?) };
+        let note = if r.note.is_empty() {
+            None
+        } else {
+            Some(g.text(&r.note, style::NOTE, note_w, true)?)
+        };
         let body = line_h + note.as_ref().map_or(0., |n| n.h + if line_h > 0. { 4. } else { 0. });
         let h = (body + 2. * vpad).max(40.);
         let top = y + (h - body) / 2.;
@@ -303,6 +336,23 @@ impl Page {
             cv.text(n, x + pad, top + body - n.h, p.dim);
         }
         match &r.ctl {
+            Ctl::Binding(i) => {
+                let label = self.binding_label(*i);
+                let mut left = right - ctl_w;
+                for (j, (text, width)) in [(label.as_str(), 148.), ("Clear", 58.), ("Default", 74.)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let id = 3 * i + j;
+                    if !self.show_key_button(id) {
+                        continue;
+                    }
+                    let br = Rect::new(left, cy - 18., width, 36.);
+                    widgets::button(cv, g, br, text, style::ROW, self.selected == Some(id), p, 8.)?;
+                    hits.push((br, Hit::Hotkey(id)));
+                    left += width + 6.;
+                }
+            }
             Ctl::None => {}
             Ctl::Switch(on, hit) => {
                 let sr = Rect::new(right - 40., y + h / 2. - 12., 40., 24.);
@@ -424,35 +474,92 @@ impl Page {
                     Some(true) => "Allowed in Windows settings.",
                     None => "Windows decides when you turn it on.",
                 };
-                y = self.group(cv, g, gx, y, gw, Some("Voice"), &[
-                    row("Talk to Flick", "Off: you type, and the shortcut opens the text field.", Ctl::Switch(d.s.voice, Hit::Voice)),
-                    row("Microphone on or off", speech::MIC_NOTICE, Ctl::Keys(vec![d.s.hotkey.label().into()], None)),
-                    row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
-                    row("Windows permission", mic, if self.mic == Some(false) { Ctl::Button("Open settings", Hit::MicSettings) } else { Ctl::None }),
-                ], hits)?;
+                y = self.group(
+                    cv,
+                    g,
+                    gx,
+                    y,
+                    gw,
+                    Some("Voice"),
+                    &[
+                        row(
+                            "Talk to Flick",
+                            "Off: you type, and the shortcut opens the text field.",
+                            Ctl::Switch(d.s.voice, Hit::Voice),
+                        ),
+                        row(
+                            "Microphone on or off",
+                            speech::MIC_NOTICE,
+                            Ctl::Keys(vec![d.s.hotkey.label().into()], None),
+                        ),
+                        row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
+                        row(
+                            "Windows permission",
+                            mic,
+                            if self.mic == Some(false) {
+                                Ctl::Button("Open settings", Hit::MicSettings)
+                            } else {
+                                Ctl::None
+                            },
+                        ),
+                    ],
+                    hits,
+                )?;
                 let (note, ctl) = match self.speech.state() {
-                    speech::State::Ready => ("Parakeet v3 keeps the audio on this PC. Your chosen AI service receives the text.".to_string(), Ctl::Value("On this PC".into())),
+                    speech::State::Ready => (
+                        "Parakeet v3 keeps the audio on this PC. Your chosen AI service receives the text.".to_string(),
+                        Ctl::Value("On this PC".into()),
+                    ),
                     speech::State::Missing => (
-                        format!("Download Parakeet v3 ({}) to keep audio on this PC. Your chosen AI service still receives the text.", speech::SIZE),
+                        format!(
+                            "Download Parakeet v3 ({}) to keep audio on this PC. Your chosen AI service still receives the text.",
+                            speech::SIZE
+                        ),
                         Ctl::Button("Download", Hit::DownloadSpeech),
                     ),
                     speech::State::Downloading(p) => (
                         "Downloading and checking each file. Flick uses it as soon as it is done.".to_string(),
                         Ctl::Value(format!("{:.0}%", p * 100.)),
                     ),
-                    speech::State::Failed(why) => (format!("The download failed: {why}"), Ctl::Button("Try again", Hit::DownloadSpeech)),
+                    speech::State::Failed(why) => (
+                        format!("The download failed: {why}"),
+                        Ctl::Button("Try again", Hit::DownloadSpeech),
+                    ),
                 };
                 y = self.group(cv, g, gx, y, gw, Some("Speech recognition"), &[row("Parakeet v3", note, ctl)], hits)?;
             }
             3 => {
-                let words = if d.s.full_access { setup::FULL_WORDS } else { setup::AUTO_WORDS };
-                y = self.group(cv, g, gx, y, gw, Some("Safety"), &[
-                    row("Mode", words, Ctl::Segments(vec!["Auto", "Full access"], Some(d.s.full_access as usize), |i| Hit::Access(i == 1))),
-                    row("Stop", "", Ctl::Value("Esc twice, always on".into())),
-                ], hits)?;
+                let words = if d.s.full_access {
+                    setup::FULL_WORDS
+                } else {
+                    setup::AUTO_WORDS
+                };
+                y = self.group(
+                    cv,
+                    g,
+                    gx,
+                    y,
+                    gw,
+                    Some("Safety"),
+                    &[
+                        row(
+                            "Mode",
+                            words,
+                            Ctl::Segments(vec!["Auto", "Full access"], Some(d.s.full_access as usize), |i| {
+                                Hit::Access(i == 1)
+                            }),
+                        ),
+                        row("Stop", "", Ctl::Value("Esc twice, always on".into())),
+                    ],
+                    hits,
+                )?;
             }
             4 => {
-                let shares = if d.s.private_app { setup::PRIVATE_WORDS } else { setup::SHARED_WORDS };
+                let shares = if d.s.private_app {
+                    setup::PRIVATE_WORDS
+                } else {
+                    setup::SHARED_WORDS
+                };
                 let to = format!("{}. Nothing of the screen is sent while no task runs.", d.s.recipient());
                 y = self.group(cv, g, gx, y, gw, Some("What Flick sends"), &[
                     row("Share", shares, Ctl::Segments(vec!["Whole screen", "Private: one app"], Some(d.s.private_app as usize), |i| Hit::Private(i == 1))),
@@ -469,28 +576,35 @@ impl Page {
                 ], hits)?;
             }
             5 => {
-                let next = Hotkey::ALL.iter().position(|k| *k == d.s.hotkey).map_or(0, |i| (i + 1) % Hotkey::ALL.len());
-                let key = d.s.hotkey.label().to_string();
-                y = self.group(cv, g, gx, y, gw, Some("Keys"), &[
-                    row("Microphone on or off", "", Ctl::Keys(vec![key], Some(("Change", Hit::Hotkey(next))))),
-                    row("Stop everything", "", Ctl::Keys(vec!["Esc".into(), "Esc".into()], None)),
-                    row("Microphone, while typing", "", Ctl::Keys(vec!["Ctrl+D".into()], None)),
-                    row("Cancel a confirmation", "", Ctl::Value("Click Cancel".into())),
-                    row("", "Do it is a click only: no key confirms a risky step.", Ctl::None),
-                    row("", "Esc twice always stops everything and cannot be changed. Shortcuts Windows already uses are refused.", Ctl::None),
+                y = self.group(cv, g, gx, y, gw, Some("Choose a shortcut and press the keys. Esc cancels."), &[
+                    row(ACTIONS[0], "", Ctl::Binding(0)),
+                    row(ACTIONS[1], "", Ctl::Binding(1)),
+                    row(ACTIONS[2], "", Ctl::Binding(2)),
+                    row(ACTIONS[3], "Esc twice always stops Flick.", Ctl::Binding(3)),
+                    row(ACTIONS[4], "Use Ctrl+Alt with a key to start Flick from its Start menu entry.", Ctl::Binding(4)),
+                    row("", "Use Ctrl, Alt or Win with a key, with or without Shift, or an F key alone. Ctrl+D toggles the microphone while typing.", Ctl::None),
                 ], hits)?;
             }
             UPDATES => {
                 let (state, at) = self.updates.state();
                 let now = updates::running();
-                let every = "Flick checks when it starts, about every hour, when the PC wakes and when you open this page.";
+                let every =
+                    "Flick checks when it starts, about every hour, when the PC wakes and when you open this page.";
                 let checked = at.map_or(every.to_string(), |t| format!("Last checked at {t}. {every}"));
                 let auto = d.s.auto_update;
                 let away = "Flick restarts when you're away.";
                 let (title, note, ctl) = match &state {
-                    State::NotChecked => ("Updates".to_string(), every.to_string(), Ctl::Button("Check now", Hit::CheckUpdates)),
+                    State::NotChecked => (
+                        "Updates".to_string(),
+                        every.to_string(),
+                        Ctl::Button("Check now", Hit::CheckUpdates),
+                    ),
                     State::Checking => ("Checking for updates\u{2026}".to_string(), every.to_string(), Ctl::None),
-                    State::UpToDate => (format!("Flick is up to date (v{now})"), checked, Ctl::Button("Check now", Hit::CheckUpdates)),
+                    State::UpToDate => (
+                        format!("Flick is up to date (v{now})"),
+                        checked,
+                        Ctl::Button("Check now", Hit::CheckUpdates),
+                    ),
                     State::Available(v) => (
                         format!("Version {v} is available"),
                         if self.updates.failed() == Some(*v) {
@@ -513,7 +627,9 @@ impl Page {
                         "Downloading it and checking its SHA-256. Flick restarts on its own.".to_string(),
                         Ctl::None,
                     ),
-                    State::Failed(what, why) => (what.clone(), why.clone(), Ctl::Button("Check now", Hit::CheckUpdates)),
+                    State::Failed(what, why) => {
+                        (what.clone(), why.clone(), Ctl::Button("Check now", Hit::CheckUpdates))
+                    }
                 };
                 y = self.group(cv, g, gx, y, gw, Some("Updates"), &[
                     row(&title, note, ctl),
@@ -532,7 +648,12 @@ impl Page {
                 let t = g.text("Flick", style::font(style::Face::Display, 17., 600), 300., false)?;
                 let tx = card.x + 76.;
                 cv.text(&t, tx, card.y + 14., p.text);
-                let v = g.text(&format!("Version {}. Open source, model-agnostic.", updates::running()), style::ROW, gw - 90., false)?;
+                let v = g.text(
+                    &format!("Version {}. Open source, model-agnostic.", updates::running()),
+                    style::ROW,
+                    gw - 90.,
+                    false,
+                )?;
                 cv.text(&v, tx, card.y + 16. + t.h, p.dim);
                 let l = g.text("MIT licensed", style::ROW, 200., false)?;
                 cv.text(&l, tx, card.y + 18. + t.h + v.h, p.faint);
@@ -540,7 +661,8 @@ impl Page {
                 let head = g.text("Credits", style::SECTION, gw, false)?;
                 cv.text(&head, gx + 10., y, style::TEXT_3);
                 y += head.h + 8.;
-                let words = "Flick is built on MIT-licensed open source work; the full notices are in the LICENSE file.";
+                let words =
+                    "Flick is built on MIT-licensed open source work; the full notices are in the LICENSE file.";
                 let t = g.text(words, style::ROW, gw - 20., true)?;
                 let card = Rect::new(gx, y, gw, t.h + 22.);
                 cv.fill_round(card, style::CARD_RADIUS, style::CARD_FILL);
@@ -557,8 +679,18 @@ impl Page {
     /// change was made.
     pub fn click(&mut self, g: &Gfx, x: f32, y: f32) -> Option<Settings> {
         self.d.focus = None;
-        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h)?;
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(x, y))
+            .map(|(_, h)| *h)?;
+        self.recording = None;
         match hit {
+            Hit::Hotkey(id) => {
+                self.choose(id);
+                return None;
+            }
             Hit::Nav(i) => {
                 self.go_to(i);
                 return None;
@@ -637,8 +769,92 @@ impl Page {
         Some(next)
     }
 
+    fn show_key_button(&self, id: usize) -> bool {
+        let i = id / 3;
+        let key = self.d.s.keys()[i];
+        match id % 3 {
+            1 => key != OFF,
+            2 => key != DEFAULTS[i],
+            _ => true,
+        }
+    }
+
+    fn binding_label(&self, i: usize) -> String {
+        if self.recording == Some(i) {
+            "Press keys...".into()
+        } else {
+            self.d.s.keys()[i].label()
+        }
+    }
+
+    fn choose(&mut self, id: usize) {
+        if id == 15 {
+            self.go_to(5);
+            self.selected = Some(0);
+            return;
+        }
+        if !self.show_key_button(id) { return; }
+        let i = id / 3;
+        self.selected = Some(3 * i);
+        self.recording = None;
+        self.d.message = None;
+        match id % 3 {
+            0 => self.recording = Some(i),
+            1 => self.pending = Some((i, OFF)),
+            _ => self.pending = Some((i, DEFAULTS[i])),
+        }
+    }
+
     /// A key for the focused field; Esc with no field focused closes.
     pub fn key(&mut self, msg: &MSG) -> Outcome {
+        if matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN) && self.d.focus.is_none() {
+            let vk = msg.wParam.0 as u32;
+            let held = |v| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(v) < 0 };
+            let shift = held(16);
+            if let Some(row) = self.recording {
+                if vk == 27 {
+                    self.recording = None;
+                    self.d.message = None;
+                } else if !matches!(vk,16..=18|91|92|160..=165) && msg.lParam.0 & (1 << 30) == 0 {
+                    let mods = held(18) as u32
+                        | (held(17) as u32) << 1
+                        | (shift as u32) << 2
+                        | ((held(91) || held(92)) as u32) << 3;
+                    match Hotkey::new(mods, vk) {
+                        Ok(k) => {
+                            self.pending = Some((row, k));
+                            self.recording = None;
+                        }
+                        Err(e) => self.d.message = Some(e.into()),
+                    }
+                }
+                return Outcome::Nothing;
+            }
+            if vk == 0x36 && held(17) {
+                self.choose(15);
+                return Outcome::Nothing;
+            }
+            if vk == 9 {
+                self.selected = Some(if self.page != 5 {
+                    15
+                } else {
+                    let mut i = self.selected.unwrap_or(if shift { 0 } else { 14 });
+                    loop {
+                        i = (i + if shift { 14 } else { 1 }) % 15;
+                        if self.show_key_button(i) { break i; }
+                    }
+                });
+                return Outcome::Nothing;
+            }
+            if matches!(vk, 13 | 32)
+                && let Some(id) = self.selected
+            {
+                if msg.lParam.0 & (1 << 30) == 0 {
+                    self.choose(id);
+                }
+                return Outcome::Nothing;
+            }
+        }
         let Some(i) = self.d.focus else {
             if msg.message == WM_KEYDOWN && msg.wParam.0 == 0x1B {
                 return Outcome::Closed;
@@ -672,6 +888,7 @@ pub struct Prefs {
     scale: f32,
     pub page: Page,
     dirty: bool,
+    buttons: [HWND; 16],
 }
 
 impl Prefs {
@@ -691,7 +908,15 @@ impl Prefs {
         let mut page = Page::new(settings);
         page.updates = updates.clone();
         page.speech = speech.clone();
-        Ok(Self { hwnd, _host: host, panel, scale: wnd::scale_of(hwnd), page, dirty: true })
+        Ok(Self {
+            hwnd,
+            _host: host,
+            panel,
+            scale: wnd::scale_of(hwnd),
+            page,
+            dirty: true,
+            buttons: [HWND::default(); 16],
+        })
     }
 
     /// The model the running brain says it plans with.
@@ -738,13 +963,100 @@ impl Prefs {
             let (w, h) = (pw as f32 / s, ph as f32 / s);
             let page = &mut self.page;
             let _ = self.panel.drawing.draw(g, s, |cv| page.draw(cv, g, w, h));
+            self.sync_buttons();
             self.dirty = false;
         }
         self.page.scan.busy() || blink
     }
 
+    pub fn redraw_keys(&mut self) {
+        self.dirty = true;
+    }
+    pub fn owns(&self, h: HWND) -> bool {
+        h == self.hwnd || (!h.is_invalid() && self.buttons.contains(&h))
+    }
+
+    // Native button peers supply names, keyboard focus and Invoke to UI Automation.
+    // The existing Composition panel draws them, including the focus treatment.
+    fn sync_buttons(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        let mut visible = [false; 16];
+        for (r, hit) in &self.page.hits {
+            let id = match hit {
+                Hit::Hotkey(i) => *i,
+                Hit::Nav(5) => 15,
+                _ => continue,
+            };
+            let name = if id == 15 {
+                "Shortcuts".into()
+            } else {
+                let i = id / 3;
+                let action = match id % 3 {
+                    0 => self.page.binding_label(i),
+                    1 => "Clear".into(),
+                    _ => "Default".into(),
+                };
+                format!(
+                    "{}: {}. {}",
+                    ACTIONS[i],
+                    action,
+                    if self.page.selected == Some(id) {
+                        self.page.d.message.as_deref().unwrap_or("")
+                    } else {
+                        ""
+                    }
+                )
+            };
+            let title = HSTRING::from(name);
+            let px = |x: f32| (x * self.scale).round() as i32;
+            let h = &mut self.buttons[id];
+            visible[id] = true;
+            unsafe {
+                if h.is_invalid() {
+                    let Ok(child) = CreateWindowExW(
+                        WS_EX_TRANSPARENT,
+                        w!("BUTTON"),
+                        &title,
+                        WS_CHILD | WS_TABSTOP | WINDOW_STYLE(BS_OWNERDRAW as u32),
+                        0,
+                        0,
+                        1,
+                        1,
+                        Some(self.hwnd),
+                        Some(HMENU((500 + id) as _)),
+                        None,
+                        None,
+                    ) else {
+                        continue;
+                    };
+                    *h = child;
+                }
+                let _ = SetWindowTextW(*h, &title);
+                let _ = SetWindowPos(
+                    *h,
+                    None,
+                    px(r.x),
+                    px(r.y),
+                    px(r.w),
+                    px(r.h),
+                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+                );
+                if self.page.selected == Some(id) && GetForegroundWindow() == self.hwnd && GetFocus() != *h {
+                    let _ = SetFocus(Some(*h));
+                }
+            }
+        }
+        for (i, h) in self.buttons.iter().enumerate() {
+            if !visible[i] && !h.is_invalid() {
+                unsafe {
+                    let _ = ShowWindow(*h, SW_HIDE);
+                }
+            }
+        }
+    }
+
     pub fn handle(&mut self, g: &Gfx, msg: &MSG) -> Outcome {
-        if msg.hwnd != self.hwnd {
+        if !self.owns(msg.hwnd) {
             return Outcome::Nothing;
         }
         self.dirty = true;
@@ -763,7 +1075,8 @@ impl Prefs {
                     return Outcome::Saved(s);
                 }
             }
-            WM_KEYDOWN | WM_CHAR => return self.page.key(msg),
+            wnd::WM_APP_BIND if msg.wParam.0 < 16 => self.page.choose(msg.wParam.0),
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR => return self.page.key(msg),
             _ => self.dirty = false,
         }
         Outcome::Nothing

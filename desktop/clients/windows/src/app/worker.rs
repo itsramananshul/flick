@@ -223,6 +223,7 @@ impl Brain {
 
 /// What the UI tells a running session.
 pub enum Cmd {
+    Pause,
     /// Typed text: a new request, or an interruption mid-task.
     Text(String),
     /// The microphone on, always listening, or off.
@@ -428,12 +429,6 @@ impl Plan {
         };
         win::init()?;
         let monitor = win::monitor::Monitor::start()?;
-        // The talk key (Space with the hotkey's modifiers) is the user
-        // talking to Flick, never taking over.
-        win::monitor::set_own_shortcuts(vec![hooks::Shortcut {
-            modifiers: self.settings.hotkey.modifiers(),
-            vk: 0x20,
-        }]);
         let started = Instant::now();
         while !brain::listening(self.addr) {
             if started.elapsed() > brain::START_WAIT {
@@ -557,6 +552,7 @@ impl Plan {
                             quiet_since = Instant::now();
                         }
                     }
+                    Cmd::Pause => c.pause()?,
                     Cmd::Renew => renew = true,
                     Cmd::Answer(yes) => {
                         if let Some((id, _)) = pending.take() {

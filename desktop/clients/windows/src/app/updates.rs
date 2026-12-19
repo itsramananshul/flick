@@ -47,6 +47,7 @@ pub enum State {
 }
 
 struct Shared {
+    notes: String,
     state: State,
     /// Local time of the last answer, "14:05".
     checked_at: Option<String>,
@@ -112,6 +113,7 @@ impl Updates {
             auto: false,
             now: false,
             failed: None,
+            notes: String::new(),
             metered: false,
         };
         Self {
@@ -189,6 +191,16 @@ impl Updates {
 
     /// A version waits to be started: which, and whether the user asked for
     /// it. By itself only while Settings says so.
+    pub fn offer(&self) -> Option<(Version, String, bool)> {
+        let s = self.lock();
+        let Some(Found::Available { version, .. }) = &s.found else { return None };
+        match s.state {
+            State::Available(_) | State::Downloading(_) | State::Ready(_) => Some((*version, s.notes.clone(), false)),
+            State::Failed(ref step, _) => Some((*version, step.clone(), true)),
+            _ => None,
+        }
+    }
+
     pub fn ready(&self) -> Option<(Version, bool)> {
         let s = self.lock();
         match s.state {
@@ -219,7 +231,7 @@ impl Updates {
                 true
             }
             Err(why) => {
-                could_not(&self.shared, v, why);
+                could_not(&self.shared, v, "Flick couldn't start the update. Try again.", why);
                 false
             }
         }
@@ -279,6 +291,12 @@ fn guarded(shared: &Mutex<Shared>, step: impl FnOnce()) {
     }
 }
 
+pub fn local_day() -> (u16, u16, u16) {
+    let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    (t.wYear, t.wMonth, t.wDay)
+}
+
 fn local_time() -> String {
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
@@ -298,7 +316,15 @@ fn check(shared: &Mutex<Shared>, clicked: bool, seen: &mut Option<wu::Seen>) {
     if !keep {
         set(shared, State::Checking);
     }
-    checked(shared, keep, wu::check(running(), seen));
+    let mut notes = String::new();
+    let result = wu::check_with_notes(running(), seen, &mut notes);
+    if let Ok(Found::Available { version, .. }) = &result {
+        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(s.state, State::Ready(v) if v > *version) {
+            s.notes = super::release_notice::summary(&notes);
+        }
+    }
+    checked(shared, keep, result);
 }
 
 fn checked(shared: &Mutex<Shared>, keep: bool, result: Result<Found, String>) {
@@ -343,16 +369,16 @@ fn later() -> Instant {
     Instant::now() + CHECK_EVERY + Duration::from_secs(dice % CHECK_SPREAD.as_secs())
 }
 
-fn could_not(shared: &Mutex<Shared>, v: Version, why: String) {
+fn could_not(shared: &Mutex<Shared>, v: Version, step: &str, why: String) {
     log(&format!("update to {v} failed: {why}"));
-    set(shared, State::Failed(format!("Could not install version {v}"), why));
+    set(shared, State::Failed(step.into(), why));
 }
 
 /// Download, check and unpack the version that was found, unless it is there
 /// already.
 fn fetch(shared: &Mutex<Shared>, found: &Found, v: Version, gently: bool) -> bool {
     let Some(root) = wu::install_root() else {
-        could_not(shared, v, NO_ROOT.into());
+        could_not(shared, v, "Flick can't update from this folder.", NO_ROOT.into());
         return false;
     };
     let f = update::folders(&root);
@@ -361,13 +387,14 @@ fn fetch(shared: &Mutex<Shared>, found: &Found, v: Version, gently: bool) -> boo
     }
     set(shared, if gently { State::Downloading(v) } else { State::Installing(v) });
     log(&format!("update: downloading {v} for {}", root.display()));
-    match wu::stage(found, &f, gently) {
+    let mut step = wu::DOWNLOAD_FAILED;
+    match wu::stage_with_step(found, &f, gently, &mut step) {
         Ok(_) => {
             log(&format!("update: {v} checked and unpacked"));
             true
         }
         Err(e) => {
-            could_not(shared, v, e);
+            could_not(shared, v, step, e);
             false
         }
     }

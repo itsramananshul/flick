@@ -34,6 +34,8 @@ mod pointer;
 #[cfg(windows)]
 mod prefs;
 #[cfg(windows)]
+mod bindings;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod setup;
@@ -45,6 +47,8 @@ mod still;
 mod style;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod release_notice;
 #[cfg(windows)]
 mod updates;
 #[cfg(windows)]

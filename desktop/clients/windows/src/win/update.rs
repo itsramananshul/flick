@@ -81,6 +81,10 @@ pub struct Seen {
 /// and so is a newer one whose checksums do not list the Windows zip yet
 /// (or cannot be read): the next check looks again.
 pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String> {
+    check_with_notes(running, seen, &mut String::new())
+}
+
+pub fn check_with_notes(running: Version, seen: &mut Option<Seen>, notes: &mut String) -> Result<Found, String> {
     let known = seen.as_ref().map(|s| format!("If-None-Match: {}", s.etag));
     let mut args = vec!["--include", "--max-time", "20", "--header", "Accept: application/vnd.github+json"];
     if let Some(k) = &known {
@@ -94,6 +98,7 @@ pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String>
     let answer = update::last_answer(&String::from_utf8_lossy(&out)).ok_or("GitHub sent an answer Flick cannot read")?;
     let (etag, body) = match (answer.status, seen.take()) {
         (304, Some(s)) if matches!(s.found, Found::Available { .. }) => {
+            *notes = release_body(&s.body);
             let found = s.found.clone();
             *seen = Some(s);
             return Ok(found);
@@ -111,8 +116,14 @@ pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String>
         }
         none => none,
     };
+    *notes = release_body(&body);
     *seen = etag.map(|etag| Seen { etag, body, found: found.clone() });
     Ok(found)
+}
+
+fn release_body(json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(json).ok()
+        .and_then(|v| v.get("body")?.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 /// SHA-256 of a file, lower-case hex.
@@ -171,6 +182,13 @@ fn remove(p: &Path) {
 /// `gently`: nobody waits for it, so it leaves most of the network to what
 /// the user and Flick are doing.
 pub fn stage(found: &Found, f: &Folders, gently: bool) -> Result<Version, String> {
+    stage_with_step(found, f, gently, &mut "")
+}
+
+pub const DOWNLOAD_FAILED: &str = "The update didn't download. Try again.";
+
+pub fn stage_with_step(found: &Found, f: &Folders, gently: bool, failure: &mut &'static str) -> Result<Version, String> {
+    *failure = DOWNLOAD_FAILED;
     let Found::Available { version, zip, sums } = found else {
         return Err("Flick is up to date".into());
     };
@@ -182,11 +200,13 @@ pub fn stage(found: &Found, f: &Folders, gently: bool) -> Result<Version, String
     let mut args = vec!["--output", zip_path.as_str()];
     args.extend(if gently { ["--max-time", "3600", "--limit-rate", "1M"].as_slice() } else { &["--max-time", "900"] });
     curl(&args, &zip.url)?;
+    *failure = "Flick couldn't verify the download. Try again.";
     let actual = sha256(&f.zip)?;
     if let Err(e) = update::verify(&sums_text, &zip.name, &actual) {
         remove(&f.zip);
         return Err(e);
     }
+    *failure = "Flick couldn't unpack the update. Try again.";
     std::fs::create_dir_all(&f.staged).map_err(|e| format!("could not make {}: {e}", f.staged.display()))?;
     let out = Command::new(system32("tar.exe"))
         .arg("-xf")

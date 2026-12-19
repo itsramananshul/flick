@@ -239,6 +239,30 @@ mod tests {
     }
 
     #[test]
+    fn remapped_keys_and_repeats_do_not_interrupt() {
+        let own = [
+            Shortcut {
+                modifiers: 12,
+                vk: 0x37,
+            },
+            Shortcut { modifiers: 0, vk: 0x77 },
+        ];
+        let mut a = InputArbiter::new();
+        for (vk, mods) in [(0x37, 12), (0x77, 0)] {
+            for t in [0.1, 0.6] {
+                let event = keyboard(WM_KEYDOWN, vk, 0, mods, &own, t).unwrap();
+                assert_eq!(event.kind, UserEventKind::OwnShortcut);
+                assert!(!counts_as_user_input(&event));
+                assert_eq!(a.observe(event, true), Decision::Ignore);
+            }
+        }
+        assert_eq!(
+            a.observe(keyboard(WM_KEYDOWN, 0x37, 0, 4, &own, 1.).unwrap(), true),
+            Decision::Interrupt
+        );
+    }
+
+    #[test]
     fn holding_and_letting_go_of_the_talk_key_never_takes_over() {
         // Ctrl+Alt+Space held while a command runs, Space auto-repeating,
         // then let go in any order: the "open Safari" said twice (Mac).

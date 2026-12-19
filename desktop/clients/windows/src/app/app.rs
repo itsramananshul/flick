@@ -49,13 +49,13 @@ use windows::{
         System::Threading::INFINITE,
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
-            Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_SPACE},
+            Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
             WindowsAndMessaging::*,
         },
     },
 };
 
-const HOTKEY: i32 = 1;
+use super::bindings::{Hotkey, LAUNCH, OFF};
 /// Sounds closer together than this are one, for an update that waits.
 const HEARD_JUST_NOW: Duration = Duration::from_secs(10);
 
@@ -152,6 +152,7 @@ struct App {
     tray: Tray,
     prefs: Option<Prefs>,
     updates: Updates,
+    release_notice: super::release_notice::Notice,
     speech: Speech,
     /// The model the running brain says it plans with, for Settings.
     model_used: Option<String>,
@@ -159,7 +160,7 @@ struct App {
     brain_stt: bool,
     onboard: Option<Onboard>,
     /// The hotkey registered now, if any.
-    hotkey_on: Option<super::settings::Hotkey>,
+    hotkey_on: [Option<(i32, Hotkey)>; 4],
     view: View,
     settings: Settings,
     brain: Option<Brain>,
@@ -186,7 +187,6 @@ struct App {
     front: Option<String>,
     /// Its window: it gets the keyboard back once a request is typed, so
     /// Flick's keys never land in the strip.
-    front_window: isize,
     /// A typed request that waits until the sharing text is accepted.
     after_share: Option<String>,
     last_step: String,
@@ -303,7 +303,7 @@ fn run(args: Args) -> Result<(), String> {
             Updates::fixed(State::NotChecked, None)
         },
         onboard: None,
-        hotkey_on: None,
+        hotkey_on: [None; 4],
         view: View {
             full_access: settings.full_access,
             ..View::default()
@@ -322,7 +322,6 @@ fn run(args: Args) -> Result<(), String> {
         mode: args.mode.unwrap_or(Mode::Drive),
         args: args.clone(),
         front: None,
-        front_window: 0,
         after_share: None,
         last_step: String::new(),
         linger: None,
@@ -331,6 +330,7 @@ fn run(args: Args) -> Result<(), String> {
         quit_at: args.quit_after.map(|s| Instant::now() + Duration::from_secs_f32(s)),
         used_at: Instant::now(),
         noise: (Instant::now(), Instant::now()),
+        release_notice: Default::default(),
         waits: None,
         restarting: false,
         proven_at: None,
@@ -405,25 +405,109 @@ impl App {
         self.linger = Some(Instant::now() + Duration::from_secs_f32(style::LINGER * 2.));
     }
 
-    /// Space with the modifiers from Settings; again after they change.
+    fn reserve(id: i32, key: Hotkey) -> Result<(), String> {
+        let mods = HOT_KEY_MODIFIERS(key.mods) | MOD_NOREPEAT;
+        unsafe { RegisterHotKey(None, id, mods, key.vk) }
+            .map_err(|_| format!("{} is already in use. Choose another shortcut.", key.label()))
+    }
+
     fn register_hotkey(&mut self) {
-        let want = self.settings.hotkey;
-        if self.hotkey_on == Some(want) {
-            return;
-        }
-        // SAFETY: thread hotkeys (no window); unregistering one never set is harmless.
-        unsafe {
-            let _ = UnregisterHotKey(None, HOTKEY);
-            self.hotkey_on = None;
-            let mods = HOT_KEY_MODIFIERS(want.modifiers()) | MOD_NOREPEAT;
-            if RegisterHotKey(None, HOTKEY, mods, VK_SPACE.0 as u32).is_ok() {
-                self.hotkey_on = Some(want);
-            } else {
-                self.notice(&format!(
-                    "{} is taken by another app. Pick another in Settings, or click the island.",
-                    want.label()
-                ));
+        for (i, k) in self.settings.keys().into_iter().take(4).enumerate() {
+            if self.hotkey_on[i].is_none() && k != OFF {
+                let id = i as i32 + 1;
+                match Self::reserve(id, k) {
+                    Ok(()) => self.hotkey_on[i] = Some((id, k)),
+                    Err(e) => self.notice(&e),
+                }
             }
+        }
+        self.sync_shortcuts();
+    }
+
+    fn sync_shortcuts(&self) {
+        let mut active = self.settings.clone();
+        for (i, binding) in self.hotkey_on.iter().enumerate() {
+            if binding.is_none() {
+                let _ = active.bind(i, OFF);
+            }
+        }
+        flick_windows::win::monitor::set_own_shortcuts(active.own_keys());
+    }
+
+    fn change_key(&mut self, i: usize, key: Hotkey) -> Result<(), String> {
+        let mut next = self.settings.clone();
+        let old = next.keys()[i];
+        next.bind(i, key)?;
+        if key == old && (i == LAUNCH || self.hotkey_on[i].is_some()) {
+            return Ok(());
+        }
+        // Reserve before giving up the old registration, including on save failure.
+        let base = 1 + i as i32;
+        let id = if i != LAUNCH && self.hotkey_on[i].is_some_and(|(id, _)| id == base) {
+            base + 10
+        } else {
+            base
+        };
+        if key != OFF {
+            Self::reserve(id, key)?;
+        }
+        if i == LAUNCH {
+            if key != OFF {
+                unsafe {
+                    let _ = UnregisterHotKey(None, id);
+                }
+            }
+            flick_windows::win::shortcut::start_key(old.shell(), key.shell())?;
+        }
+        if let Err(e) = next.save() {
+            if i == LAUNCH {
+                flick_windows::win::shortcut::start_key(key.shell(), old.shell())?;
+            } else if key != OFF {
+                unsafe {
+                    let _ = UnregisterHotKey(None, id);
+                }
+            }
+            return Err(e.into());
+        }
+        if i != LAUNCH {
+            if let Some((old_id, _)) = self.hotkey_on[i] {
+                unsafe {
+                    let _ = UnregisterHotKey(None, old_id);
+                }
+            }
+            self.hotkey_on[i] = (key != OFF).then_some((id, key));
+        }
+        self.settings = next;
+        self.sync_shortcuts();
+        Ok(())
+    }
+
+    fn finish_key(&mut self, i: usize, key: Hotkey) {
+        let result = self.change_key(i, key);
+        if let Some(p) = &mut self.prefs {
+            match result {
+                Ok(()) => {
+                    let _ = p.page.d.s.bind(i, key);
+                    p.page.d.message = None;
+                }
+                Err(e) => p.page.d.message = Some(e),
+            }
+            p.redraw_keys();
+        }
+    }
+
+    fn shortcut(&mut self, i: usize) {
+        match i {
+            0 => self.hotkey_down(),
+            1 => self.on_island(Hit::Island, 0.),
+            2 if self.view.phase == Phase::Paused => self.submit("go on".into()),
+            2 if self.view.phase == Phase::Working => {
+                if let Some(s) = &self.session {
+                    s.send(Cmd::Pause);
+                }
+            }
+            3 => self.stop(),
+            _ => (),
         }
     }
 
@@ -643,6 +727,10 @@ impl App {
             self.waits = None;
             return;
         };
+        // A task may have started while a requested download was running.
+        if clicked && !self.view.can_restart_now(self.busy().is_some()) {
+            return;
+        }
         let why = if clicked {
             None
         } else {
@@ -864,37 +952,30 @@ impl App {
         // SAFETY: a plain query.
         let h = unsafe { GetForegroundWindow() };
         if flick_windows::win::probe::pid_of(h) != std::process::id() {
-            (self.front, self.front_window) = (wnd::front_app(), h.0 as isize);
+            self.front = wnd::front_app();
+            flick_windows::win::front::remember(h.0 as isize);
         }
     }
 
     fn give_back(&mut self) {
         // SAFETY: plain queries; a stale handle only fails.
-        if unsafe { GetForegroundWindow() } == self.island.hwnd && self.front_window != 0 {
-            flick_windows::win::front::activate(self.front_window);
+        if unsafe { GetForegroundWindow() } == self.island.hwnd {
+            flick_windows::win::front::restore();
         }
     }
 
     /// A click on the strip's microphone, or Ctrl+D while typing.
     fn mic_click(&mut self) {
         let on = !self.mic_wanted;
-        if on && self.voice() {
-            // From typing to talking.
-            self.view.asking = false;
-            self.island.focused = false;
-            self.give_back();
-        }
+        self.view.asking = false;
+        self.island.focused = false;
+        self.give_back();
         self.set_mic(on);
     }
 
     fn hotkey_down(&mut self) {
         self.remember_front();
-        if self.voice() {
-            self.set_mic(!self.mic_wanted);
-        } else {
-            // Voice is off: the hotkey opens the field to type instead.
-            self.on_island(Hit::Island, 0.);
-        }
+        self.mic_click();
     }
 
     fn on_update(&mut self, u: Update) {
@@ -922,7 +1003,7 @@ impl App {
                 if ack {
                     self.view.ack(&s);
                 } else if self.view.answer(&s) {
-                    self.heard_until = Some(Instant::now() + Duration::from_secs_f32(view::ANSWER_STAY));
+                    self.heard_until = Some(Instant::now() + Duration::from_secs_f32(self.view.reading_time(view::ANSWER_STAY)));
                 } else {
                     self.view.say(Who::Flick, &s);
                 }
@@ -1001,6 +1082,7 @@ impl App {
                 log(&format!("task done: {r:?}"));
                 let stay = if r.is_ok() { style::LINGER } else { style::LINGER_ERROR };
                 self.view.finish(r);
+                let stay = self.view.reading_time(stay);
                 self.capsule.hide();
                 self.pointer.go_home(self.island.home());
                 self.linger = Some(Instant::now() + Duration::from_secs_f32(stay));
@@ -1066,7 +1148,7 @@ impl App {
     fn on_island(&mut self, hit: Hit, x: f32) {
         match hit {
             Hit::Island | Hit::Field => {
-                if !self.view.asking {
+                if !self.island.focused {
                     self.remember_front();
                 }
                 self.view.asking = true;
@@ -1074,6 +1156,22 @@ impl App {
                 wnd::activate(self.island.hwnd);
                 if hit == Hit::Field {
                     self.island.click_field(&self.g, x);
+                }
+            }
+            Hit::CopyAnswer => {
+                if let Some(text) = self.view.reading() {
+                    wnd::copy(self.island.hwnd, text);
+                }
+            }
+            Hit::UpdateNow | Hit::Later => {
+                self.give_back();
+                if self.view.release.is_some() && self.busy().is_none() {
+                    if hit == Hit::Later {
+                        self.release_notice.later(updates::local_day());
+                    } else {
+                        self.release_notice.reopen();
+                        self.updates.install();
+                    }
                 }
             }
             Hit::Access => self.set_full_access(!self.settings.full_access),
@@ -1091,9 +1189,13 @@ impl App {
     fn on_tray(&mut self, event: u32) {
         if event == WM_CONTEXTMENU || event == WM_RBUTTONUP || event == 0x400 /* NIN_SELECT */ || event == WM_LBUTTONUP
         {
-            let choice = self.tray.menu(self.mode, self.settings.full_access, self.mic_wanted, self.settings.hotkey.label());
+            let choice = self
+                .tray
+                .menu(self.mode, self.settings.full_access, self.mic_wanted, &self.settings);
             match choice {
                 tray::ASK => self.on_island(Hit::Island, 0.),
+                tray::PAUSE => self.shortcut(2),
+                tray::STOP => self.stop(),
                 tray::MIC => self.mic_click(),
                 tray::GUIDE => self.set_mode(Mode::Guide),
                 tray::DRIVE => self.set_mode(Mode::Drive),
@@ -1108,8 +1210,23 @@ impl App {
     /// Returns false when the message should still be dispatched.
     fn on_message(&mut self, msg: &MSG) -> bool {
         match msg.message {
-            WM_HOTKEY if msg.wParam.0 as i32 == HOTKEY => {
-                self.hotkey_down();
+            WM_HOTKEY => {
+                if let Some(i) = self
+                    .hotkey_on
+                    .iter()
+                    .position(|h| h.is_some_and(|(id, _)| id == msg.wParam.0 as i32))
+                {
+                    if let Some(row) = self
+                        .prefs
+                        .as_mut()
+                        .filter(|p| unsafe { GetForegroundWindow() } == p.hwnd)
+                        .and_then(|p| p.page.recording.take())
+                    {
+                        self.finish_key(row, self.settings.keys()[i]);
+                    } else {
+                        self.shortcut(i);
+                    }
+                }
                 return true;
             }
             WM_APP_TRAY_POSTED if msg.hwnd == self.tray.hwnd() => {
@@ -1136,13 +1253,25 @@ impl App {
             _ => {}
         }
         if let Some(p) = &mut self.prefs
-            && msg.hwnd == p.hwnd
+            && p.owns(msg.hwnd)
+            && (msg.hwnd == p.hwnd || msg.message != WM_LBUTTONDOWN)
             && matches!(
                 msg.message,
-                WM_LBUTTONDOWN | WM_MOUSEWHEEL | WM_KEYDOWN | WM_CHAR | WM_APP_CLOSE | WM_APP_LAYOUT
+                WM_LBUTTONDOWN
+                    | WM_MOUSEWHEEL
+                    | wnd::WM_APP_BIND
+                    | WM_KEYDOWN
+                    | WM_SYSKEYDOWN
+                    | WM_CHAR
+                    | WM_APP_CLOSE
+                    | WM_APP_LAYOUT
             )
         {
-            match p.handle(&self.g, msg) {
+            let outcome = p.handle(&self.g, msg);
+            if let Some((i, key)) = p.page.pending.take() {
+                self.finish_key(i, key);
+            }
+            match outcome {
                 Outcome::Saved(s) => self.apply(s),
                 Outcome::Closed => self.prefs = None,
                 Outcome::Nothing => {}
@@ -1209,9 +1338,21 @@ impl App {
         }
         if msg.hwnd == self.island.hwnd {
             match msg.message {
+                WM_MOUSEWHEEL if self.view.reading().is_some() => {
+                    let delta = (msg.wParam.0 >> 16) as i16 as f32 / 120.;
+                    self.view.answer_scroll = (self.view.answer_scroll - delta * 48.).clamp(0., self.island.scroll_limit);
+                    return true;
+                }
                 WM_LBUTTONDOWN => {
                     if let Some((hit, x)) = self.island.hit(msg) {
-                        self.on_island(hit, x);
+                        if hit == Hit::Island && self.view.reading().is_some() {
+                            return true;
+                        }
+                        if hit == Hit::Island && self.view.release.as_ref().is_some_and(|r| r.2) {
+                            self.release_notice.reopen();
+                        } else {
+                            self.on_island(hit, x);
+                        }
                     }
                     return true;
                 }
@@ -1232,6 +1373,7 @@ impl App {
                             self.submit(text);
                         }
                         Edit::Cancel => {
+                            self.give_back();
                             self.view.asking = false;
                             self.island.focused = false;
                         }
@@ -1247,6 +1389,13 @@ impl App {
 
     /// One frame. Returns whether anything is moving.
     fn tick(&mut self) -> bool {
+        if let Some(p) = &mut self.prefs
+            && p.page.recording.is_some()
+            && unsafe { GetForegroundWindow() } != p.hwnd
+        {
+            p.page.recording = None;
+            p.redraw_keys();
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.05);
         self.last_tick = now;
@@ -1272,7 +1421,19 @@ impl App {
                 self.view.asking = false;
             }
         }
+        self.island.poll_through();
+        let reading = self.view.reading().is_some();
+        let hover = reading && self.island.hovered();
+        self.view.answer_hover = hover;
+        if reading {
+            // Read only dismissal keys. Never consume the other app's click or Esc.
+            let down = |vk| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) < 0 };
+            if down(27) || (!hover && (down(1) || down(2) || down(4))) {
+                self.view.dismiss_answer();
+            }
+        }
         if let Some(t) = self.linger
+            && !hover
             && now >= t
             && !matches!(self.view.phase, Phase::Working | Phase::Waiting)
             && self.view.sheet.is_none()
@@ -1280,7 +1441,7 @@ impl App {
             self.linger = None;
             self.view.rest();
         }
-        if !self.view.hearing && self.heard_until.is_some_and(|t| now >= t) {
+        if !hover && !self.view.hearing && self.heard_until.is_some_and(|t| now >= t) {
             self.heard_until = None;
             self.view.heard = None;
         }
@@ -1303,7 +1464,13 @@ impl App {
             // SAFETY: ends this thread's loop.
             unsafe { PostQuitMessage(0) };
         }
-        self.island.poll_through();
+        let offer = self.updates.offer();
+        self.view.release = if offer.is_some() {
+            let idle = self.view.phase == Phase::Ready && !self.view.asking && !self.view.listening()
+                && self.view.notice.is_none() && !self.away() && self.busy().is_none()
+                && !self.pointer.busy() && self.prefs.is_none();
+            self.release_notice.display(offer, idle, self.island.hovered(), updates::local_day(), now)
+        } else { None };
         let level = self.level.take();
         self.pointer.speed = self.settings.cursor_speed.factor();
         let mut moving = self.pointer.frame(&self.g);

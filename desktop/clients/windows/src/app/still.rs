@@ -156,6 +156,13 @@ fn working(task: &str) -> View {
 fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let mut scenes: Vec<(&str, View, Field, Option<f32>)> = Vec::new();
     scenes.push(("island-idle", View::default(), Field::default(), None));
+    let mut notice = super::release_notice::Notice::default();
+    let now = std::time::Instant::now();
+    for (name, seconds, failed) in [("notice", 0, false), ("mark", 21, false), ("failure", 22, true)] {
+        let offer = (flick_windows::update::Version(0, 3, 2), if failed { flick_windows::win::update::DOWNLOAD_FAILED } else { "Choose your own keyboard shortcuts." }.into(), failed);
+        let release = notice.display(Some(offer), true, false, (2026, 12, 19), now + std::time::Duration::from_secs(seconds));
+        scenes.push((name, View { release, ..View::default() }, Field::default(), None));
+    }
     scenes.push(("island-ask", View { asking: true, ..View::default() }, Field::default(), None));
     scenes.push(("island-ask-typed", View { asking: true, ..View::default() }, field("Add 47 and 38 in Calculator"), None));
     scenes.push(("island-ask-full-access", View { asking: true, full_access: true, ..View::default() }, Field::default(), None));
@@ -211,6 +218,30 @@ fn islands(g: &Gfx, dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     v.phase = Phase::Waiting;
     v.cursor_out = true;
     scenes.push(("island-confirm", v, Field::default(), Some(4.)));
+    let short = "The train leaves at 4:15.";
+    let five = "The garden opens at nine. Take the path along the river to the old bridge, then follow the signs for the glasshouse. The cafe is just beyond the fountain. If you want a quieter place to sit, there are benches under the trees on the far side of the lawn, a short walk from the south gate. The last bus back leaves at six.";
+    let long = (1..=10).map(|i| format!("Walk {i}\n{five}")).collect::<Vec<_>>().join("\n\n");
+    for (name, text) in [("answer-1", short), ("answer-5", five), ("answer-long", long.as_str())] {
+        let mut v = View::default();
+        v.say(Who::Flick, text);
+        v.finish(Ok(()));
+        let (width, height, limit) = island::answer_size(g, &v, DESK.0, DESK.1 * 0.45);
+        v.answer_scroll = limit / 2.;
+        v.answer_hover = limit > 0.;
+        let wave = wave();
+        let field = Field::default();
+        for (scale, suffix) in [(1., "-100"), (1.5, "-150"), (2., "")] {
+            let (w,h) = (width + 96., height + 48.);
+            let (pw,ph) = ((w * scale).round() as i32,(h * scale).round() as i32);
+            let px = g.render(pw, ph, scale, |cv| {
+                wallpaper(cv, w, h);
+                island::still(cv, g, &v, &ctx(&field, &wave, None), w / 2.)
+            }).map_err(|e| e.to_string())?;
+            let path = dir.join(format!("{name}{suffix}.png"));
+            write_png(&path,pw as u32,ph as u32,&px).map_err(|e| e.to_string())?;
+            out.push(path);
+        }
+    }
     let (w, h) = (DESK.0, 120.);
     let wave = wave();
     for (name, v, f, asked) in scenes {
