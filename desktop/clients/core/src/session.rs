@@ -605,6 +605,11 @@ impl<T: Transport> Client<T> {
             Some(Incoming::Text(t)) => t,
         };
         let event = BrainEvent::parse(&text)?;
+        // The strip consumes the returned event too. Hide a late question
+        // or batch there as well as in the command executor.
+        if self.taken_over && matches!(event, BrainEvent::Commands(_) | BrainEvent::ConfirmRequest(_)) {
+            return Ok(None);
+        }
         self.handle(&event)?;
         Ok(Some(event))
     }
