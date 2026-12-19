@@ -1,5 +1,7 @@
 # Flick for Linux (beta)
 
+The download comes shortly. The steps below work once it is there.
+
 Download one AppImage for a 64-bit Intel or AMD computer (x86_64). You can type your first request without setting up a microphone.
 
 This is a beta. So far it has been tested in virtual machines, not on real computers or with a real microphone. If something doesn't work, [tell us](https://github.com/itsramananshul/flick/issues).
