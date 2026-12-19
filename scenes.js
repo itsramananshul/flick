@@ -120,11 +120,12 @@
     { rootMargin: "-5% 0px -5% 0px", threshold: 0.53 },
   );
   for (const scene of scenes) {
+    if (scene.id === "hands") continue;
     const target =
       scene.id === "home"
         ? scene
         : one(
-            ".marks,.surface,.theater,.object,.stage,.preview,.gallery,.outbox,.pair,.devices2,.repo,.build",
+            ".marks,.surface,.theater,.object,.stage,.preview,.outbox,.pair,.devices2,.repo,.build",
             scene,
           ) || one("h2", scene);
     target.classList.add("flightstage");
@@ -410,43 +411,42 @@
     );
     replay(one(".preview"));
   });
-  let current = 0,
-    startX;
-  const gallery = one(".gallery");
-  function slide(n) {
-    const count = all("button", gallery).length;
-    current = (n + count) % count;
-    if (gallery.closest(".live")) flick(gallery, [0.06, 0.74], [0.85, 0.35]);
-    all("button", gallery).forEach((b, i) => {
-      b.setAttribute("aria-pressed", current === i);
-      if (i === current) delete b.dataset.side;
-      else
-        b.dataset.side =
-          (i + 1) % count === current
-            ? "left"
-            : (current + 1) % count === i
-              ? "right"
-              : "far";
+  // Keep every example in reading order on small screens and without scripts.
+  const situations = one(".situations");
+  const examples = all(".voice-case", situations);
+  const audience = all("h3", situations);
+  const wide = matchMedia("(min-width: 761px)");
+  let picked = 0;
+  function selectExample(index) {
+    picked = index;
+    examples.forEach((example, i) => {
+      example.hidden = wide.matches && i !== picked;
+      one("button", audience[i])?.setAttribute("aria-pressed", i === picked);
     });
   }
-  all("button", gallery).forEach((b, i) => (b.onclick = () => slide(i)));
-  all(".arrows button").forEach(
-    (b, i) => (b.onclick = () => slide(current + (i ? 1 : -1))),
-  );
-  gallery.addEventListener(
-    "touchstart",
-    (e) => (startX = e.touches[0].clientX),
-    { passive: true },
-  );
-  gallery.addEventListener(
-    "touchend",
-    (e) => {
-      const dx = e.changedTouches[0].clientX - startX;
-      if (Math.abs(dx) > 40) slide(current - Math.sign(dx));
-    },
-    { passive: true },
-  );
-  slide(0);
+  function arrangeExamples() {
+    situations.classList.toggle("picker", wide.matches);
+    audience.forEach((heading, i) => {
+      const button = one("button", heading);
+      if (wide.matches && !button) {
+        const trigger = document.createElement("button");
+        trigger.append(...heading.childNodes);
+        trigger.setAttribute("aria-controls", examples[i].id);
+        const words = one(".heard", examples[i]);
+        const outcome = one("figcaption", examples[i]);
+        words.id = examples[i].id + "-words";
+        outcome.id = examples[i].id + "-outcome";
+        trigger.setAttribute("aria-describedby", words.id + " " + outcome.id);
+        trigger.onclick = () => selectExample(i);
+        heading.append(trigger);
+      } else if (!wide.matches && button) {
+        heading.replaceChildren(...button.childNodes);
+      }
+    });
+    selectExample(picked);
+  }
+  wide.addEventListener("change", arrangeExamples);
+  arrangeExamples();
   const safety = $("safety"),
     gate = one(".gate"),
     send = one(".letter .action");

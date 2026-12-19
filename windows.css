@@ -655,46 +655,6 @@
 .spoken .voice {
   flex: none;
 }
-/* A print screen made of dots, with one large instruction per photograph. */
-#hands .gallery {
-  height: clamp(420px, 45vw, 680px);
-}
-#hands .gallery button {
-  width: min(71vw, 1000px);
-  background: black;
-}
-#hands .gallery button:after {
-  background: radial-gradient(#000 18%, #fff 73%) center/9px 9px;
-  opacity: 0.57;
-  mix-blend-mode: hard-light;
-}
-#hands .gallery span {
-  left: 0;
-  bottom: 0;
-  width: 100%;
-  max-width: none;
-  transform: none;
-  border-radius: 0;
-  text-align: left;
-  background: linear-gradient(transparent, #000d 66%);
-  padding: 12% 6% 5%;
-  font-size: clamp(36px, 5.1vw, 74px);
-  line-height: 1;
-  letter-spacing: -0.045em;
-  font-weight: 670;
-  text-wrap: balance;
-}
-#hands [data-side="far"] {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-#hands [aria-pressed="true"] {
-  z-index: 1;
-}
-#hands .flight {
-  z-index: 2;
-}
 #safety {
   border: 0;
   padding-block: 74px;
@@ -1237,22 +1197,6 @@ body.stopped #open-source:before {
     right: 1%;
     padding: 10px;
   }
-  #hands .gallery {
-    height: 405px;
-  }
-  #hands .gallery button {
-    width: 79vw;
-  }
-  #hands .gallery span {
-    font-size: 35px;
-  }
-  #hands .gallery button:after {
-    background-size: 7px 7px;
-    opacity: 0.49;
-  }
-  #hands .gallery button:first-child img {
-    object-position: 51% top;
-  }
   #safety .outbox {
     margin: 24px auto 15px;
     padding-bottom: 61px;
@@ -1488,16 +1432,6 @@ body.stopped #open-source:before {
   #askmore .preview {
     height: clamp(540px, 64vh, 690px);
   }
-  #hands .gallery {
-    height: min(56vh, 615px);
-  }
-  #hands {
-    padding-block: 65px;
-  }
-  #hands h2 {
-    font-size: clamp(42px, 4.1vw, 62px);
-    max-width: 1120px;
-  }
   #how .pin {
     top: 94px;
   }
@@ -1708,12 +1642,6 @@ body.stopped #open-source:before {
 #safety .outbox:has(.gate:not([hidden])) .action {
   font-size: 16px;
 }
-#hands .gallery button[aria-pressed="true"] {
-  cursor: default;
-}
-#hands .gallery button:focus-visible {
-  outline-offset: -5px;
-}
 #cinema .theater video {
   cursor: pointer;
 }
@@ -1815,8 +1743,7 @@ body.stopped #open-source:before {
   #compare h2,
   #install h2,
   #questions h2,
-  #how h2,
-  #hands h2 {
+  #how h2 {
     font-size: clamp(38px, 4.2vw, 60px);
   }
 }
@@ -1824,4 +1751,290 @@ body.stopped #open-source:before {
   :root {
     --zoom: 0.9;
   }
+}
+
+/* Voice examples. The window stays put until the reader chooses another. */
+#hands {
+  width: 100%;
+  padding: 34px 4%;
+  background: #f4f4f5;
+  overflow-wrap: anywhere;
+}
+#hands h2 {
+  font-size: calc(3rem / var(--zoom, 1));
+  margin: 0 auto 16px;
+  max-width: 1350px;
+}
+#hands p {
+  font-size: 1.35rem;
+  line-height: 1.4;
+  max-width: 1130px;
+  margin: auto;
+  text-wrap: balance;
+}
+#hands .hands-help {
+  color: #434348;
+  font-size: 1.22rem;
+  max-width: 920px;
+}
+.situations {
+  position: relative;
+  max-width: 1290px;
+  margin: 30px auto;
+}
+.situations.picker {
+  display: grid;
+  grid-template-columns: 40% minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 3%;
+}
+.situations h3 {
+  grid-column: 1;
+  font-size: 1.67rem;
+  letter-spacing: -0.035em;
+  line-height: 1.17;
+}
+.situations h3 span {
+  display: block;
+  margin-top: 4px;
+  color: #515158;
+  font-size: 1.2rem;
+  font-weight: 430;
+  letter-spacing: -0.015em;
+}
+#hands button {
+  position: relative;
+  border-radius: 16px;
+  width: 100%;
+  text-align: left;
+  font-weight: 640;
+  padding: 14px 45px 14px 23px;
+}
+#hands button:hover {
+  opacity: 1;
+  background: #e5e5e7;
+}
+#hands button[aria-pressed="true"] {
+  background: #151517;
+  color: white;
+}
+#hands button[aria-pressed="true"] span {
+  color: #e2e2e5;
+}
+#hands button[aria-pressed="true"]::after {
+  content: "→" / "";
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.voice-case {
+  grid-area: 1 / 2 / 6 / 3;
+  width: 100%;
+  margin: 0;
+  position: relative;
+  isolation: isolate;
+}
+.voice-case::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4% -3% 14%;
+  background: radial-gradient(#222 1.4px, transparent 1.7px) center/8px 8px;
+  mask-image: radial-gradient(ellipse, black 14%, transparent 71%);
+  transform: skewY(-7deg);
+}
+.heard {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: 96%;
+  margin: auto;
+  padding: 14px 27px 14px 14px;
+  color: white;
+  background: linear-gradient(175deg, #363638, #111113);
+  box-shadow:
+    inset 0 1px 1px #fff5,
+    0 6px 16px #0002;
+  border-radius: 24px;
+  font-size: 1.65rem;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  font-weight: 560;
+  text-align: left;
+}
+.heard svg {
+  width: 36px;
+  flex: none;
+}
+.voice-desk {
+  margin: 20px auto 26px;
+  width: min(80%, 505px);
+  font-size: 1.36rem;
+  line-height: 1.32;
+}
+.voice-desk .appframe {
+  position: relative;
+  box-shadow:
+    0 12px 23px #0002,
+    0 0 0 1px #0002;
+}
+.voice-desk .chrome {
+  font-size: 1.05rem;
+  background: #fafafa;
+}
+.voice-desk .appframe > div + div {
+  padding: 19px 8%;
+  min-height: 190px;
+  display: grid;
+  gap: 5px;
+  align-content: center;
+}
+.groceries b,
+.reader-demo b,
+.agenda-demo b,
+.recipe-demo b {
+  font-size: 1.75rem;
+  letter-spacing: -0.04em;
+}
+.groceries span {
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 3px;
+}
+.groceries span::before {
+  content: "";
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  margin-right: 0.6em;
+  border: 2px solid #888;
+}
+.details-demo {
+  font-size: 1rem;
+}
+.details-demo b,
+.agenda-demo span {
+  padding: 5px 12px;
+  font-size: 1.3rem;
+  border: 1px solid #aaa;
+  border-radius: 7px;
+  font-weight: 500;
+}
+.details-demo b:last-child {
+  border-color: black;
+}
+.agenda-demo span {
+  background: #eee;
+  border: 0;
+  border-left: 5px solid;
+}
+.reader-demo {
+  font-family: Georgia, serif;
+}
+.reader-demo span {
+  font: 1rem system-ui;
+  text-align: center;
+}
+#hands .recipe-demo {
+  grid-template-columns: 40% 1fr;
+  gap: 5%;
+  padding: 0 5% 0 0;
+  align-content: stretch;
+  align-items: center;
+}
+.recipe-demo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(1);
+}
+.recipe-demo b {
+  display: block;
+}
+.case-tip {
+  position: absolute;
+  width: 44px;
+  bottom: 5%;
+  right: 2%;
+  filter: drop-shadow(0 2px 2px #0004);
+}
+.voice-case figcaption {
+  display: block;
+  margin: auto;
+  max-width: 620px;
+  font-size: 1.4rem;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+@media (max-width: 1000px) {
+  .situations h3 {
+    font-size: 1.48rem;
+  }
+  .situations h3 span {
+    font-size: 1.18rem;
+  }
+  .voice-desk {
+    width: 92%;
+  }
+}
+@media (max-width: 760px) {
+  #hands h2 {
+    font-size: 2.25rem;
+  }
+  #hands p,
+  #hands .hands-help,
+  .voice-case figcaption {
+    font-size: 1.08rem;
+  }
+  .situations h3 span {
+    font-size: 1.02rem;
+  }
+  .heard {
+    font-size: 1.18rem;
+    border-radius: 18px;
+    padding: 12px 16px 12px 8px;
+    gap: 6px;
+  }
+  .heard svg {
+    width: 28px;
+  }
+  .voice-desk {
+    font-size: 1.1rem;
+  }
+  .case-tip {
+    width: 32px;
+  }
+  .voice-desk .appframe > div + div {
+    min-height: 156px;
+    padding-block: 10px;
+  }
+  .voice-desk {
+    margin: 15px auto 18px;
+  }
+  .voice-case figcaption {
+    min-height: 0;
+  }
+  #hands .recipe-demo {
+    padding-block: 0;
+  }
+  .voice-desk .chrome {
+    height: auto;
+    min-height: 38px;
+  }
+  .voice-desk .chrome b {
+    max-width: 50vw;
+  }
+  .situations h3 {
+    scroll-margin-top: 12px;
+  }
+}
+.situations:not(.picker) h3 {
+  margin: 32px 0 18px;
+}
+.situations:not(.picker) .voice-case {
+  margin-bottom: 52px;
 }

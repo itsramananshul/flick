@@ -737,7 +737,6 @@ details[open] {
         .music,
         .calc,
         .seg,
-        .arrows,
         .switches,
         .build button,
         .gate,
@@ -746,9 +745,6 @@ details[open] {
         }
         #install article {
           margin-bottom: 45px;
-        }
-        .gallery button:not(:first-child) {
-          display: none;
         }
         .scene * {
           animation: none !important;
@@ -1405,79 +1401,6 @@ output {
 #interrupt > * {
   position: relative;
 }
-#hands {
-  width: 100%;
-  overflow: hidden;
-  background: #f2f2f3;
-}
-#hands h2 {
-  font-size: clamp(34px, 4.5vw, 67px);
-  padding: 0 4%;
-}
-.gallery {
-  height: clamp(340px, 40vw, 540px);
-  position: relative;
-  touch-action: pan-y;
-}
-.gallery button {
-  position: absolute;
-  width: min(65vw, 820px);
-  height: 100%;
-  top: 0;
-  left: 50%;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 12px;
-  transform: translateX(-50%);
-  transition:
-    transform 0.55s cubic-bezier(0.2, 0.8, 0.25, 1),
-    opacity 0.4s;
-  isolation: isolate;
-  background: #111;
-}
-.gallery [data-side="left"] {
-  transform: translateX(-146%) scale(0.84);
-  opacity: 0.65;
-}
-.gallery [data-side="right"] {
-  transform: translateX(46%) scale(0.84);
-  opacity: 0.65;
-}
-.gallery img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.gallery button:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle, #000 16%, #fff 74%) center/5px 5px;
-  mix-blend-mode: hard-light;
-  opacity: 0.56;
-}
-.gallery span {
-  position: absolute;
-  bottom: 8%;
-  left: 50%;
-  transform: translateX(-50%);
-  border-radius: 32px;
-  background: #111e;
-  color: white;
-  padding: 12px 22px;
-  width: max-content;
-  max-width: 92%;
-  font-size: clamp(18px, 2vw, 28px);
-  z-index: 1;
-}
-.gallery [data-side] span {
-  display: none;
-}
-.arrows button {
-  font-size: 30px;
-  padding: 8px 20px;
-}
 .sea {
   position: relative;
   overflow: hidden;
@@ -2061,12 +1984,6 @@ footer small {
     padding: 5px;
     font-size: 20px;
   }
-  .gallery button {
-    width: 77vw;
-  }
-  .gallery img {
-    object-position: 45% 50%;
-  }
   .letter {
     padding: 0 14px 18px;
     font-size: 21px;
@@ -2334,15 +2251,6 @@ footer small {
 .preview .pointer {
   left: 69%;
   top: 79%;
-}
-#hands .gallery button:after {
-  opacity: 0.36;
-}
-.gallery [aria-pressed="true"]:hover {
-  opacity: 1;
-}
-#hands .gallery img {
-  filter: contrast(1.23);
 }
 #safety .outbox {
   height: 230px;
@@ -3412,46 +3320,6 @@ footer small {
 .spoken .voice {
   flex: none;
 }
-/* A print screen made of dots, with one large instruction per photograph. */
-#hands .gallery {
-  height: clamp(420px, 45vw, 680px);
-}
-#hands .gallery button {
-  width: min(71vw, 1000px);
-  background: black;
-}
-#hands .gallery button:after {
-  background: radial-gradient(#000 18%, #fff 73%) center/9px 9px;
-  opacity: 0.57;
-  mix-blend-mode: hard-light;
-}
-#hands .gallery span {
-  left: 0;
-  bottom: 0;
-  width: 100%;
-  max-width: none;
-  transform: none;
-  border-radius: 0;
-  text-align: left;
-  background: linear-gradient(transparent, #000d 66%);
-  padding: 12% 6% 5%;
-  font-size: clamp(36px, 5.1vw, 74px);
-  line-height: 1;
-  letter-spacing: -0.045em;
-  font-weight: 670;
-  text-wrap: balance;
-}
-#hands [data-side="far"] {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-#hands [aria-pressed="true"] {
-  z-index: 1;
-}
-#hands .flight {
-  z-index: 2;
-}
 #safety {
   border: 0;
   padding-block: 74px;
@@ -3994,22 +3862,6 @@ body.stopped #open-source:before {
     right: 1%;
     padding: 10px;
   }
-  #hands .gallery {
-    height: 405px;
-  }
-  #hands .gallery button {
-    width: 79vw;
-  }
-  #hands .gallery span {
-    font-size: 35px;
-  }
-  #hands .gallery button:after {
-    background-size: 7px 7px;
-    opacity: 0.49;
-  }
-  #hands .gallery button:first-child img {
-    object-position: 51% top;
-  }
   #safety .outbox {
     margin: 24px auto 15px;
     padding-bottom: 61px;
@@ -4245,16 +4097,6 @@ body.stopped #open-source:before {
   #askmore .preview {
     height: clamp(540px, 64vh, 690px);
   }
-  #hands .gallery {
-    height: min(56vh, 615px);
-  }
-  #hands {
-    padding-block: 65px;
-  }
-  #hands h2 {
-    font-size: clamp(42px, 4.1vw, 62px);
-    max-width: 1120px;
-  }
   #how .pin {
     top: 94px;
   }
@@ -4465,12 +4307,6 @@ body.stopped #open-source:before {
 #safety .outbox:has(.gate:not([hidden])) .action {
   font-size: 16px;
 }
-#hands .gallery button[aria-pressed="true"] {
-  cursor: default;
-}
-#hands .gallery button:focus-visible {
-  outline-offset: -5px;
-}
 #cinema .theater video {
   cursor: pointer;
 }
@@ -4572,8 +4408,7 @@ body.stopped #open-source:before {
   #compare h2,
   #install h2,
   #questions h2,
-  #how h2,
-  #hands h2 {
+  #how h2 {
     font-size: clamp(38px, 4.2vw, 60px);
   }
 }
@@ -4581,6 +4416,292 @@ body.stopped #open-source:before {
   :root {
     --zoom: 0.9;
   }
+}
+
+/* Voice examples. The window stays put until the reader chooses another. */
+#hands {
+  width: 100%;
+  padding: 34px 4%;
+  background: #f4f4f5;
+  overflow-wrap: anywhere;
+}
+#hands h2 {
+  font-size: calc(3rem / var(--zoom, 1));
+  margin: 0 auto 16px;
+  max-width: 1350px;
+}
+#hands p {
+  font-size: 1.35rem;
+  line-height: 1.4;
+  max-width: 1130px;
+  margin: auto;
+  text-wrap: balance;
+}
+#hands .hands-help {
+  color: #434348;
+  font-size: 1.22rem;
+  max-width: 920px;
+}
+.situations {
+  position: relative;
+  max-width: 1290px;
+  margin: 30px auto;
+}
+.situations.picker {
+  display: grid;
+  grid-template-columns: 40% minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 3%;
+}
+.situations h3 {
+  grid-column: 1;
+  font-size: 1.67rem;
+  letter-spacing: -0.035em;
+  line-height: 1.17;
+}
+.situations h3 span {
+  display: block;
+  margin-top: 4px;
+  color: #515158;
+  font-size: 1.2rem;
+  font-weight: 430;
+  letter-spacing: -0.015em;
+}
+#hands button {
+  position: relative;
+  border-radius: 16px;
+  width: 100%;
+  text-align: left;
+  font-weight: 640;
+  padding: 14px 45px 14px 23px;
+}
+#hands button:hover {
+  opacity: 1;
+  background: #e5e5e7;
+}
+#hands button[aria-pressed="true"] {
+  background: #151517;
+  color: white;
+}
+#hands button[aria-pressed="true"] span {
+  color: #e2e2e5;
+}
+#hands button[aria-pressed="true"]::after {
+  content: "→" / "";
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.voice-case {
+  grid-area: 1 / 2 / 6 / 3;
+  width: 100%;
+  margin: 0;
+  position: relative;
+  isolation: isolate;
+}
+.voice-case::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 4% -3% 14%;
+  background: radial-gradient(#222 1.4px, transparent 1.7px) center/8px 8px;
+  mask-image: radial-gradient(ellipse, black 14%, transparent 71%);
+  transform: skewY(-7deg);
+}
+.heard {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: 96%;
+  margin: auto;
+  padding: 14px 27px 14px 14px;
+  color: white;
+  background: linear-gradient(175deg, #363638, #111113);
+  box-shadow:
+    inset 0 1px 1px #fff5,
+    0 6px 16px #0002;
+  border-radius: 24px;
+  font-size: 1.65rem;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  font-weight: 560;
+  text-align: left;
+}
+.heard svg {
+  width: 36px;
+  flex: none;
+}
+.voice-desk {
+  margin: 20px auto 26px;
+  width: min(80%, 505px);
+  font-size: 1.36rem;
+  line-height: 1.32;
+}
+.voice-desk .appframe {
+  position: relative;
+  box-shadow:
+    0 12px 23px #0002,
+    0 0 0 1px #0002;
+}
+.voice-desk .chrome {
+  font-size: 1.05rem;
+  background: #fafafa;
+}
+.voice-desk .appframe > div + div {
+  padding: 19px 8%;
+  min-height: 190px;
+  display: grid;
+  gap: 5px;
+  align-content: center;
+}
+.groceries b,
+.reader-demo b,
+.agenda-demo b,
+.recipe-demo b {
+  font-size: 1.75rem;
+  letter-spacing: -0.04em;
+}
+.groceries span {
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 3px;
+}
+.groceries span::before {
+  content: "";
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  margin-right: 0.6em;
+  border: 2px solid #888;
+}
+.details-demo {
+  font-size: 1rem;
+}
+.details-demo b,
+.agenda-demo span {
+  padding: 5px 12px;
+  font-size: 1.3rem;
+  border: 1px solid #aaa;
+  border-radius: 7px;
+  font-weight: 500;
+}
+.details-demo b:last-child {
+  border-color: black;
+}
+.agenda-demo span {
+  background: #eee;
+  border: 0;
+  border-left: 5px solid;
+}
+.reader-demo {
+  font-family: Georgia, serif;
+}
+.reader-demo span {
+  font: 1rem system-ui;
+  text-align: center;
+}
+#hands .recipe-demo {
+  grid-template-columns: 40% 1fr;
+  gap: 5%;
+  padding: 0 5% 0 0;
+  align-content: stretch;
+  align-items: center;
+}
+.recipe-demo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(1);
+}
+.recipe-demo b {
+  display: block;
+}
+.case-tip {
+  position: absolute;
+  width: 44px;
+  bottom: 5%;
+  right: 2%;
+  filter: drop-shadow(0 2px 2px #0004);
+}
+.voice-case figcaption {
+  display: block;
+  margin: auto;
+  max-width: 620px;
+  font-size: 1.4rem;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+@media (max-width: 1000px) {
+  .situations h3 {
+    font-size: 1.48rem;
+  }
+  .situations h3 span {
+    font-size: 1.18rem;
+  }
+  .voice-desk {
+    width: 92%;
+  }
+}
+@media (max-width: 760px) {
+  #hands h2 {
+    font-size: 2.25rem;
+  }
+  #hands p,
+  #hands .hands-help,
+  .voice-case figcaption {
+    font-size: 1.08rem;
+  }
+  .situations h3 span {
+    font-size: 1.02rem;
+  }
+  .heard {
+    font-size: 1.18rem;
+    border-radius: 18px;
+    padding: 12px 16px 12px 8px;
+    gap: 6px;
+  }
+  .heard svg {
+    width: 28px;
+  }
+  .voice-desk {
+    font-size: 1.1rem;
+  }
+  .case-tip {
+    width: 32px;
+  }
+  .voice-desk .appframe > div + div {
+    min-height: 156px;
+    padding-block: 10px;
+  }
+  .voice-desk {
+    margin: 15px auto 18px;
+  }
+  .voice-case figcaption {
+    min-height: 0;
+  }
+  #hands .recipe-demo {
+    padding-block: 0;
+  }
+  .voice-desk .chrome {
+    height: auto;
+    min-height: 38px;
+  }
+  .voice-desk .chrome b {
+    max-width: 50vw;
+  }
+  .situations h3 {
+    scroll-margin-top: 12px;
+  }
+}
+.situations:not(.picker) h3 {
+  margin: 32px 0 18px;
+}
+.situations:not(.picker) .voice-case {
+  margin-bottom: 52px;
 }
 </style>
   </head>
@@ -4592,6 +4713,7 @@ body.stopped #open-source:before {
       <nav>
         <a href="#demo">Demo</a>
         <a href="#how">How it works</a>
+        <a href="#hands">Who it’s for</a>
         <a href="#privacy">Privacy</a>
         <a href="#questions">Questions</a>
       </nav>
@@ -5465,54 +5587,189 @@ body.stopped #open-source:before {
           </div>
         </div>
       </section>
-      <section class="scene" id="hands">
-        <h2>For busy hands, tired hands, and hands that can’t use a mouse.</h2>
-        <div class="gallery" role="group" aria-label="Voice examples">
-          <button>
-            <img
-              loading="lazy"
-              src="assets/kitchen.webp"
-              alt="A chef preparing a meal"
-            />
-            <span>Scroll down a little</span>
-          </button>
-          <button>
-            <img
-              loading="lazy"
-              src="assets/mural.webp"
-              alt="An artist painting a mural"
-            />
-            <span>Zoom in</span>
-          </button>
-          <button>
-            <img
-              loading="lazy"
-              src="assets/headphones.webp"
-              alt="A man wearing headphones"
-            />
-            <span>Play the next video</span>
-          </button>
-          <button>
-            <img
-              loading="lazy"
-              src="assets/court.webp"
-              alt="A wheelchair basketball game"
-            />
-            <span>Pause the video</span>
-          </button>
-          <button>
-            <img
-              loading="lazy"
-              src="assets/gallery.webp"
-              alt="A visitor looking at a wall of photographs"
-            />
-            <span>Make this black and white</span>
-          </button>
+      <section class="scene" id="hands" aria-labelledby="hands-title">
+        <h2 id="hands-title">When you can’t use a mouse or keyboard.</h2>
+        <p class="hands-lead">
+          On Mac and Windows, turn on the mic and talk without holding a key.
+          Say “Flick, stop” to stop a task.
+        </p>
+        <div class="situations">
+          <h3>
+            You can’t use your hands
+            <span>Paralysis, a spinal cord injury or ALS</span>
+          </h3>
+          <figure id="voice-case-0" class="voice-case">
+            <div class="heard">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <use href="#sail" fill="white" />
+              </svg>
+              “Open Notes and write milk, eggs and bread.”
+            </div>
+            <div class="voice-desk" aria-hidden="true">
+              <div class="appframe">
+                <div class="chrome">
+                  <i></i>
+                  <b>Notes</b>
+                  <span>···</span>
+                </div>
+                <div class="groceries">
+                  <b>Shopping list</b>
+                  <span>Milk</span>
+                  <span>Eggs</span>
+                  <span>Bread</span>
+                </div>
+                <svg class="case-tip" viewBox="0 0 100 100">
+                  <use href="#sail" />
+                  <use href="#sail" style="stroke: #111; stroke-width: 6" />
+                </svg>
+              </div>
+            </div>
+            <figcaption>
+              Flick opens a note and types your shopping list.
+            </figcaption>
+          </figure>
+          <h3>
+            Limb loss or a limb difference
+            <span>Use your voice to move between fields</span>
+          </h3>
+          <figure id="voice-case-1" class="voice-case">
+            <div class="heard">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <use href="#sail" fill="white" />
+              </svg>
+              “Fill in this form with my name, Sam, and the city Rome.”
+            </div>
+            <div class="voice-desk" aria-hidden="true">
+              <div class="appframe">
+                <div class="chrome">
+                  <i></i>
+                  <b>Registration</b>
+                  <span>···</span>
+                </div>
+                <div class="details-demo">
+                  Name
+                  <b>Sam</b>
+                  City
+                  <b>Rome</b>
+                </div>
+                <svg class="case-tip" viewBox="0 0 100 100">
+                  <use href="#sail" />
+                  <use href="#sail" style="stroke: #111; stroke-width: 6" />
+                </svg>
+              </div>
+            </div>
+            <figcaption>
+              Flick clicks each field and types your details.
+            </figcaption>
+          </figure>
+          <h3>
+            Your hands hurt or shake
+            <span>Typing or clicking can hurt with RSI or arthritis</span>
+          </h3>
+          <figure id="voice-case-2" class="voice-case">
+            <div class="heard">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <use href="#sail" fill="white" />
+              </svg>
+              “Zoom in.”
+            </div>
+            <div class="voice-desk" aria-hidden="true">
+              <div class="appframe">
+                <div class="chrome">
+                  <i></i>
+                  <b>Reader</b>
+                  <span>···</span>
+                </div>
+                <div class="reader-demo">
+                  <span>−　 125%　 ＋</span>
+                  <b>Along the coast</b>
+                  The path follows the shore all the way to the lighthouse.
+                </div>
+                <svg class="case-tip" viewBox="0 0 100 100">
+                  <use href="#sail" />
+                  <use href="#sail" style="stroke: #111; stroke-width: 6" />
+                </svg>
+              </div>
+            </div>
+            <figcaption>Flick makes the text on the page bigger.</figcaption>
+          </figure>
+          <h3>
+            Computers feel confusing
+            <span>You’d rather just say what you want</span>
+          </h3>
+          <figure id="voice-case-3" class="voice-case">
+            <div class="heard">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <use href="#sail" fill="white" />
+              </svg>
+              “What’s on my screen?”
+            </div>
+            <div class="voice-desk" aria-hidden="true">
+              <div class="appframe">
+                <div class="chrome">
+                  <i></i>
+                  <b>Calendar</b>
+                  <span>···</span>
+                </div>
+                <div class="agenda-demo">
+                  <b>Friday</b>
+                  <span>10 am　 Coffee with Sam</span>
+                  <span>2 pm　　 Book club</span>
+                </div>
+                <svg class="case-tip" viewBox="0 0 100 100">
+                  <use href="#sail" />
+                  <use href="#sail" style="stroke: #111; stroke-width: 6" />
+                </svg>
+              </div>
+            </div>
+            <figcaption>
+              Flick describes the screen. On Mac, turn on
+              <b>Speak replies</b>
+              in Settings → Voice to hear the answer.
+            </figcaption>
+          </figure>
+          <h3>
+            Your hands are busy
+            <span>Cooking, drawing or holding a baby</span>
+          </h3>
+          <figure id="voice-case-4" class="voice-case">
+            <div class="heard">
+              <svg viewBox="0 0 100 100" aria-hidden="true">
+                <use href="#sail" fill="white" />
+              </svg>
+              “Scroll down.”
+            </div>
+            <div class="voice-desk" aria-hidden="true">
+              <div class="appframe">
+                <div class="chrome">
+                  <i></i>
+                  <b>Recipe</b>
+                  <span>···</span>
+                </div>
+                <div class="recipe-demo">
+                  <img loading="lazy" alt="" src="assets/kitchen.webp" />
+                  <div>
+                    <b>Tomato soup</b>
+                    Stir in the tomatoes and simmer until soft.
+                  </div>
+                </div>
+                <svg class="case-tip" viewBox="0 0 100 100">
+                  <use href="#sail" />
+                  <use href="#sail" style="stroke: #111; stroke-width: 6" />
+                </svg>
+              </div>
+            </div>
+            <figcaption>
+              Flick scrolls to the next part of the recipe.
+            </figcaption>
+          </figure>
         </div>
-        <div class="arrows">
-          <button aria-label="Previous picture">←</button>
-          <button aria-label="Next picture">→</button>
-        </div>
+        <p class="hands-help">
+          Setup takes a few clicks. In Auto, Flick asks before it sends,
+          deletes or buys. Click
+          <b>Do it</b>
+          to approve. You handle passwords and fingerprints.
+        </p>
       </section>
       <section id="safety" class="scene">
         <h2>You’re in charge.</h2>
@@ -6880,11 +7137,12 @@ requestAnimationFrame(frame);
     { rootMargin: "-5% 0px -5% 0px", threshold: 0.53 },
   );
   for (const scene of scenes) {
+    if (scene.id === "hands") continue;
     const target =
       scene.id === "home"
         ? scene
         : one(
-            ".marks,.surface,.theater,.object,.stage,.preview,.gallery,.outbox,.pair,.devices2,.repo,.build",
+            ".marks,.surface,.theater,.object,.stage,.preview,.outbox,.pair,.devices2,.repo,.build",
             scene,
           ) || one("h2", scene);
     target.classList.add("flightstage");
@@ -7170,43 +7428,42 @@ requestAnimationFrame(frame);
     );
     replay(one(".preview"));
   });
-  let current = 0,
-    startX;
-  const gallery = one(".gallery");
-  function slide(n) {
-    const count = all("button", gallery).length;
-    current = (n + count) % count;
-    if (gallery.closest(".live")) flick(gallery, [0.06, 0.74], [0.85, 0.35]);
-    all("button", gallery).forEach((b, i) => {
-      b.setAttribute("aria-pressed", current === i);
-      if (i === current) delete b.dataset.side;
-      else
-        b.dataset.side =
-          (i + 1) % count === current
-            ? "left"
-            : (current + 1) % count === i
-              ? "right"
-              : "far";
+  // Keep every example in reading order on small screens and without scripts.
+  const situations = one(".situations");
+  const examples = all(".voice-case", situations);
+  const audience = all("h3", situations);
+  const wide = matchMedia("(min-width: 761px)");
+  let picked = 0;
+  function selectExample(index) {
+    picked = index;
+    examples.forEach((example, i) => {
+      example.hidden = wide.matches && i !== picked;
+      one("button", audience[i])?.setAttribute("aria-pressed", i === picked);
     });
   }
-  all("button", gallery).forEach((b, i) => (b.onclick = () => slide(i)));
-  all(".arrows button").forEach(
-    (b, i) => (b.onclick = () => slide(current + (i ? 1 : -1))),
-  );
-  gallery.addEventListener(
-    "touchstart",
-    (e) => (startX = e.touches[0].clientX),
-    { passive: true },
-  );
-  gallery.addEventListener(
-    "touchend",
-    (e) => {
-      const dx = e.changedTouches[0].clientX - startX;
-      if (Math.abs(dx) > 40) slide(current - Math.sign(dx));
-    },
-    { passive: true },
-  );
-  slide(0);
+  function arrangeExamples() {
+    situations.classList.toggle("picker", wide.matches);
+    audience.forEach((heading, i) => {
+      const button = one("button", heading);
+      if (wide.matches && !button) {
+        const trigger = document.createElement("button");
+        trigger.append(...heading.childNodes);
+        trigger.setAttribute("aria-controls", examples[i].id);
+        const words = one(".heard", examples[i]);
+        const outcome = one("figcaption", examples[i]);
+        words.id = examples[i].id + "-words";
+        outcome.id = examples[i].id + "-outcome";
+        trigger.setAttribute("aria-describedby", words.id + " " + outcome.id);
+        trigger.onclick = () => selectExample(i);
+        heading.append(trigger);
+      } else if (!wide.matches && button) {
+        heading.replaceChildren(...button.childNodes);
+      }
+    });
+    selectExample(picked);
+  }
+  wide.addEventListener("change", arrangeExamples);
+  arrangeExamples();
   const safety = $("safety"),
     gate = one(".gate"),
     send = one(".letter .action");
