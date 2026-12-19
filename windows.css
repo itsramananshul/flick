@@ -2126,3 +2126,7 @@ body.stopped #open-source:before {
     opacity: 0.5;
   }
 }
+
+#hands-title {
+  word-spacing: 0.06em;
+}
