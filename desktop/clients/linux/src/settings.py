@@ -522,7 +522,7 @@ class Preferences(Gtk.Window):
             self.voice_note.set_text("No PulseAudio or PipeWire Pulse server. Check your sound settings.")
             return
         if speech_ready():
-            self.voice_note.set_text("Parakeet v3 is installed and runs on this computer.")
+            self.voice_note.set_text("Parakeet v3 is installed. Say “Flick” before commands while other audio plays.")
 
     def install(self):
         self.voice_note.set_text("Preparing the download…")
