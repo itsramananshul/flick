@@ -47,6 +47,7 @@ pub enum State {
 }
 
 struct Shared {
+    notes: String,
     state: State,
     /// Local time of the last answer, "14:05".
     checked_at: Option<String>,
@@ -112,6 +113,7 @@ impl Updates {
             auto: false,
             now: false,
             failed: None,
+            notes: String::new(),
             metered: false,
         };
         Self {
@@ -189,6 +191,16 @@ impl Updates {
 
     /// A version waits to be started: which, and whether the user asked for
     /// it. By itself only while Settings says so.
+    pub fn offer(&self) -> Option<(Version, String, bool)> {
+        let s = self.lock();
+        let Some(Found::Available { version, .. }) = &s.found else { return None };
+        match s.state {
+            State::Available(_) | State::Downloading(_) | State::Ready(_) | State::Failed(..) =>
+                Some((*version, s.notes.clone(), matches!(s.state, State::Failed(..)))),
+            _ => None,
+        }
+    }
+
     pub fn ready(&self) -> Option<(Version, bool)> {
         let s = self.lock();
         match s.state {
@@ -279,6 +291,12 @@ fn guarded(shared: &Mutex<Shared>, step: impl FnOnce()) {
     }
 }
 
+pub fn local_day() -> (u16, u16, u16) {
+    let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    (t.wYear, t.wMonth, t.wDay)
+}
+
 fn local_time() -> String {
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
@@ -298,7 +316,15 @@ fn check(shared: &Mutex<Shared>, clicked: bool, seen: &mut Option<wu::Seen>) {
     if !keep {
         set(shared, State::Checking);
     }
-    checked(shared, keep, wu::check(running(), seen));
+    let mut notes = String::new();
+    let result = wu::check_with_notes(running(), seen, &mut notes);
+    if let Ok(Found::Available { version, .. }) = &result {
+        let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(s.state, State::Ready(v) if v > *version) {
+            s.notes = super::release_notice::summary(&notes);
+        }
+    }
+    checked(shared, keep, result);
 }
 
 fn checked(shared: &Mutex<Shared>, keep: bool, result: Result<Found, String>) {

@@ -46,6 +46,8 @@ pub enum Hit {
     Mic,
     /// Settings.
     Gear,
+    UpdateNow,
+    Later,
 }
 
 /// Segoe Fluent Icons code points.
@@ -110,7 +112,7 @@ fn open_look() -> PanelLook {
 
 /// Whether it is open (smoked glass, one line) or at rest (black).
 pub fn is_open(v: &View) -> bool {
-    v.asking || v.sheet.is_some() || v.notice.is_some() || v.phase != Phase::Ready || v.listening()
+    v.release.as_ref().is_some_and(|r| !r.2) || v.asking || v.sheet.is_some() || v.notice.is_some() || v.phase != Phase::Ready || v.listening()
 }
 
 /// The bottom corners for a height between idle and open.
@@ -215,6 +217,7 @@ impl Island {
         let key = (v.clone(), self.field.display() + &self.field.caret().to_string(), self.focused, blink, pw, ph);
         let same = self.drawn.as_ref().is_some_and(|d| {
             d.0.phase == key.0.phase
+                && d.0.release == key.0.release
                 && d.0.line() == key.0.line()
                 && d.0.queue == key.0.queue
                 && d.0.asking == key.0.asking
@@ -265,6 +268,10 @@ impl Island {
     }
 
     /// Clicks reach the shape and pass through everywhere else.
+    pub fn hovered(&self) -> bool {
+        !self.through
+    }
+
     pub fn poll_through(&mut self) {
         let (x, y) = wnd::cursor();
         let r = self.shape_px();
@@ -374,6 +381,12 @@ fn running(v: &View) -> bool {
 
 /// The shape's size for what it shows, in DIPs.
 pub fn size_for(g: &Gfx, v: &View) -> (f32, f32) {
+    if let Some((_, _, compact)) = &v.release {
+        return if *compact {
+            let (w,h) = idle_size(g,v);
+            (w + 12.,h)
+        } else { (620.,style::ISLAND_ROW_H) };
+    }
     if !is_open(v) {
         return idle_size(g, v);
     }
@@ -504,6 +517,9 @@ fn draw(
     if !open {
         cv.mark_in(Rect::new(IDLE_SIDE, cy - m / 2., m, m), style::TEXT_1.alpha(mark_alpha));
         live_dot(cv, v, IDLE_SIDE + m, cy);
+        if v.release.is_some() {
+            cv.fill_circle(w - IDLE_SIDE, cy, 3.5, style::BLUE);
+        }
         let word = g.text(v.word(), style::STATE, 200., false)?;
         cv.text(&word, IDLE_SIDE + m + dot_room(v) + IDLE_GAP, cy - word.h / 2., style::TEXT_2);
         return Ok(());
@@ -519,6 +535,22 @@ fn draw(
         cv.text(&t, x, cy - t.h / 2., c);
         Ok(())
     };
+
+    if let Some((title, notes, false)) = &v.release {
+        if w < 390. { return Ok(()); }
+        for (label, hit) in [("Update now", Hit::UpdateNow), ("Later", Hit::Later)] {
+            let width = widgets::pill_w(g, label, style::PILL);
+            let r = Rect::new(right - width, cy - 15., width, 30.);
+            widgets::pill(cv, g, r, label, style::PILL, hit == Hit::UpdateNow, p)?;
+            push(r, hit);
+            right = r.x - 7.;
+        }
+        let title = g.text(title, style::ROW_STRONG, right - x0, false)?;
+        let notes = g.text(notes, style::NOTE, right - x0, false)?;
+        cv.text(&title, x0, cy - title.h, p.text);
+        cv.text(&notes, x0, cy, style::TEXT_2);
+        return Ok(());
+    }
 
     // A question (Auto mode): the countdown ring, the question, Cancel. Do it
     // is in the capsule at the cursor; with no cursor out, both are here.

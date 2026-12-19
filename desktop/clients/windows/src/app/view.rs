@@ -116,6 +116,7 @@ pub struct View {
     pub step_running: bool,
     pub sheet: Option<Sheet>,
     pub notice: Option<String>,
+    pub release: Option<(String, String, bool)>,
     pub mic: Mic,
     /// Sound that may be speech is coming in.
     pub hearing: bool,
@@ -141,6 +142,7 @@ impl Default for View {
             step_running: false,
             sheet: None,
             notice: None,
+            release: None,
             mic: Mic::Off,
             hearing: false,
             heard: None,
@@ -163,6 +165,11 @@ pub const WORDS_WAIT: f32 = 8.;
 pub const ANSWER_STAY: f32 = 6.;
 
 impl View {
+    pub fn can_restart_now(&self, busy: bool) -> bool {
+        !busy && !self.asking && !self.listening()
+            && !matches!(self.phase, Phase::Working | Phase::Waiting | Phase::Paused)
+    }
+
     /// Back to rest: what the last task left goes, the microphone stays.
     pub fn rest(&mut self) {
         *self = Self {
@@ -517,6 +524,18 @@ mod tests {
         v.ack("Opening Notes");
         v.finish(Err("Stopped".into()));
         assert!(v.transcript.iter().all(|l| l.text != "Opening Notes"));
+    }
+
+    #[test]
+    fn a_clicked_download_waits_for_work_and_speech() {
+        let mut v = View { mic: Mic::On, ..View::default() };
+        assert!(v.can_restart_now(false));
+        assert!(!v.can_restart_now(true));
+        v.hear(true);
+        assert!(!v.can_restart_now(false));
+        v.hear(false);
+        v.begin_task(Some("a task started during the download"));
+        assert!(!v.can_restart_now(false));
     }
 
     #[test]

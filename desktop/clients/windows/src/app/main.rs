@@ -46,6 +46,8 @@ mod style;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod release_notice;
+#[cfg(windows)]
 mod updates;
 #[cfg(windows)]
 use flick_client_core::vad;

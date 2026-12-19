@@ -81,6 +81,10 @@ pub struct Seen {
 /// and so is a newer one whose checksums do not list the Windows zip yet
 /// (or cannot be read): the next check looks again.
 pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String> {
+    check_with_notes(running, seen, &mut String::new())
+}
+
+pub fn check_with_notes(running: Version, seen: &mut Option<Seen>, notes: &mut String) -> Result<Found, String> {
     let known = seen.as_ref().map(|s| format!("If-None-Match: {}", s.etag));
     let mut args = vec!["--include", "--max-time", "20", "--header", "Accept: application/vnd.github+json"];
     if let Some(k) = &known {
@@ -94,6 +98,7 @@ pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String>
     let answer = update::last_answer(&String::from_utf8_lossy(&out)).ok_or("GitHub sent an answer Flick cannot read")?;
     let (etag, body) = match (answer.status, seen.take()) {
         (304, Some(s)) if matches!(s.found, Found::Available { .. }) => {
+            *notes = release_body(&s.body);
             let found = s.found.clone();
             *seen = Some(s);
             return Ok(found);
@@ -111,8 +116,14 @@ pub fn check(running: Version, seen: &mut Option<Seen>) -> Result<Found, String>
         }
         none => none,
     };
+    *notes = release_body(&body);
     *seen = etag.map(|etag| Seen { etag, body, found: found.clone() });
     Ok(found)
+}
+
+fn release_body(json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(json).ok()
+        .and_then(|v| v.get("body")?.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 /// SHA-256 of a file, lower-case hex.

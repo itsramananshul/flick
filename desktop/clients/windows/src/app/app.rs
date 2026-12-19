@@ -152,6 +152,7 @@ struct App {
     tray: Tray,
     prefs: Option<Prefs>,
     updates: Updates,
+    release_notice: super::release_notice::Notice,
     speech: Speech,
     /// The model the running brain says it plans with, for Settings.
     model_used: Option<String>,
@@ -331,6 +332,7 @@ fn run(args: Args) -> Result<(), String> {
         quit_at: args.quit_after.map(|s| Instant::now() + Duration::from_secs_f32(s)),
         used_at: Instant::now(),
         noise: (Instant::now(), Instant::now()),
+        release_notice: Default::default(),
         waits: None,
         restarting: false,
         proven_at: None,
@@ -643,6 +645,10 @@ impl App {
             self.waits = None;
             return;
         };
+        // A task may have started while a requested download was running.
+        if clicked && !self.view.can_restart_now(self.busy().is_some()) {
+            return;
+        }
         let why = if clicked {
             None
         } else {
@@ -1076,6 +1082,16 @@ impl App {
                     self.island.click_field(&self.g, x);
                 }
             }
+            Hit::UpdateNow | Hit::Later => {
+                if self.view.release.is_some() && self.busy().is_none() {
+                    if hit == Hit::Later {
+                        self.release_notice.later(updates::local_day());
+                    } else {
+                        self.release_notice.reopen();
+                        self.updates.install();
+                    }
+                }
+            }
             Hit::Access => self.set_full_access(!self.settings.full_access),
             Hit::Stop => self.stop(),
             Hit::Gear => self.open_settings(),
@@ -1211,7 +1227,11 @@ impl App {
             match msg.message {
                 WM_LBUTTONDOWN => {
                     if let Some((hit, x)) = self.island.hit(msg) {
-                        self.on_island(hit, x);
+                        if hit == Hit::Island && self.view.release.as_ref().is_some_and(|r| r.2) {
+                            self.release_notice.reopen();
+                        } else {
+                            self.on_island(hit, x);
+                        }
                     }
                     return true;
                 }
@@ -1304,6 +1324,13 @@ impl App {
             unsafe { PostQuitMessage(0) };
         }
         self.island.poll_through();
+        let offer = self.updates.offer();
+        self.view.release = if offer.is_some() {
+            let idle = self.view.phase == Phase::Ready && !self.view.asking && !self.view.listening()
+                && self.view.notice.is_none() && !self.away() && self.busy().is_none()
+                && !self.pointer.busy() && self.prefs.is_none();
+            self.release_notice.display(offer, idle, self.island.hovered(), updates::local_day(), now)
+        } else { None };
         let level = self.level.take();
         self.pointer.speed = self.settings.cursor_speed.factor();
         let mut moving = self.pointer.frame(&self.g);
