@@ -92,7 +92,6 @@
         active.add(section);
       } else {
         active.delete(section);
-        if (section.id === "cinema") movie.pause();
         if (section.id === "askmore") quiet();
       }
     }
@@ -133,24 +132,50 @@
   }
   const movie = one(".theater video"),
     play = one(".theater button");
-  play.hidden = false;
+  // The film plays by itself, silently, whenever it is on screen. One click adds the sound.
+  let rolling = !reduced.matches,
+    onScreen = false;
   movie.controls = false;
-  play.onclick = async () => {
-    movie.controls = true;
+  movie.muted = true;
+  function label(text) {
+    one("span", play).textContent = text;
+    play.hidden = false;
+  }
+  async function roll() {
+    if (frozen || !onScreen || !rolling) return;
     try {
       await movie.play();
-    } catch {
-      play.hidden = true;
+    } catch (error) {
+      // Some phones refuse to start a film by themselves, for example to save power.
+      if (error.name === "NotAllowedError") label("Play with sound");
     }
+  }
+  label(rolling ? "Sound on" : "Play with sound");
+  play.onclick = () => {
+    movie.muted = false;
+    movie.controls = true;
+    movie.currentTime = 0;
+    rolling = true;
+    play.hidden = true;
+    movie.play().catch(() => label("Play with sound"));
   };
   movie.addEventListener("click", () => {
     if (!movie.controls) play.click();
   });
-  movie.onplay = () => (play.hidden = true);
-  movie.onended = () => {
-    movie.controls = false;
-    play.hidden = false;
-  };
+  new IntersectionObserver(
+    ([e]) => {
+      if (e.intersectionRatio >= 0.35 && !onScreen) {
+        onScreen = true;
+        roll();
+      } else if (!e.isIntersecting && onScreen) {
+        // Someone who paused the film finds it paused when they come back.
+        rolling = !movie.paused;
+        onScreen = false;
+        movie.pause();
+      }
+    },
+    { threshold: [0, 0.35] },
+  ).observe(movie);
   function later(scene, ms, fn, key = scene) {
     timers.set(key, { scene, ms, fn });
   }
@@ -461,6 +486,7 @@
     clearTimeout(escTimer);
     first = false;
     frozen = true;
+    if (onScreen) rolling = !movie.paused;
     movie.pause();
     quiet();
     priorFocus = document.activeElement;
@@ -482,6 +508,7 @@
   one("#restart button").onclick = () => {
     frozen = false;
     document.body.classList.remove("stopped");
+    roll();
     for (const a of blocked.splice(0)) a.play();
     for (const control of sceneControls) control.inert = false;
     $("demo").inert = false;

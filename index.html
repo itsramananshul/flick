@@ -2896,12 +2896,14 @@ footer small {
   padding: 72px 4%;
 }
 #cinema h2 {
-  font-size: clamp(50px, 8.2vw, 122px);
+  font-size: clamp(42px, 5vw, 76px);
   letter-spacing: -0.065em;
+  margin-bottom: 30px;
 }
+/* The heading and the whole film fit on the screen together. */
 .theater {
   margin: auto;
-  max-width: 1040px;
+  max-width: clamp(300px, calc((100svh - 330px) * 16 / 9), 860px);
   position: relative;
   border-radius: 18px;
   overflow: hidden;
@@ -2914,21 +2916,21 @@ footer small {
 }
 .theater button {
   position: absolute;
-  left: 50%;
-  bottom: 3.5%;
-  transform: translateX(-50%);
+  right: 14px;
+  bottom: 14px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   border-radius: 40px;
-  padding: 14px 28px;
+  padding: 9px 16px;
+  font-size: 15px;
   background: #111;
   color: white;
   box-shadow: 0 8px 24px #0003;
   white-space: nowrap;
 }
 .theater svg {
-  width: 22px;
+  width: 18px;
 }
 #cinema small {
   color: #ccc;
@@ -3823,15 +3825,6 @@ body.stopped #open-source:before {
   #cinema {
     padding: 48px 4%;
   }
-  .theater button {
-    font-size: 14px;
-    bottom: 7%;
-    padding: 9px 15px;
-    gap: 6px;
-  }
-  .theater svg {
-    width: 16px;
-  }
   #askmore {
     padding: 52px 0;
   }
@@ -4229,9 +4222,6 @@ body.stopped #open-source:before {
 #how .people .newcontact {
   font-weight: 600;
 }
-.theater video:not([controls]) {
-  filter: grayscale(1);
-}
 #safety .letter:has(+ .gate) .mailtools {
   color: #555;
 }
@@ -4269,12 +4259,14 @@ body.stopped #open-source:before {
   }
 }
 @media (max-width: 760px) {
+  .theater {
+    max-width: none;
+  }
   .theater button {
-    position: relative;
-    bottom: auto;
-    margin: 8px 0;
-    background: #fff;
-    color: #111;
+    right: 8px;
+    bottom: 8px;
+    padding: 7px 12px;
+    font-size: 13px;
   }
   #how [data-field="Save"]:after {
     display: none;
@@ -4819,6 +4811,8 @@ body.stopped #open-source:before {
           <video
             controls
             playsinline
+            muted
+            loop
             preload="none"
             src="assets/flick-video.mp4"
             poster="assets/flick-video-poster.png"
@@ -4826,9 +4820,10 @@ body.stopped #open-source:before {
           ></video>
           <button hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 3L21 12 6 21Z" fill="currentColor" />
+              <path d="M3 9v6h4l6 5V4L7 9Z" fill="currentColor" />
+              <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
             </svg>
-            Play preview
+            <span>Sound on</span>
           </button>
         </div>
         <small>Animated preview</small>
@@ -6724,7 +6719,6 @@ requestAnimationFrame(frame);
         active.add(section);
       } else {
         active.delete(section);
-        if (section.id === "cinema") movie.pause();
         if (section.id === "askmore") quiet();
       }
     }
@@ -6765,24 +6759,50 @@ requestAnimationFrame(frame);
   }
   const movie = one(".theater video"),
     play = one(".theater button");
-  play.hidden = false;
+  // The film plays by itself, silently, whenever it is on screen. One click adds the sound.
+  let rolling = !reduced.matches,
+    onScreen = false;
   movie.controls = false;
-  play.onclick = async () => {
-    movie.controls = true;
+  movie.muted = true;
+  function label(text) {
+    one("span", play).textContent = text;
+    play.hidden = false;
+  }
+  async function roll() {
+    if (frozen || !onScreen || !rolling) return;
     try {
       await movie.play();
-    } catch {
-      play.hidden = true;
+    } catch (error) {
+      // Some phones refuse to start a film by themselves, for example to save power.
+      if (error.name === "NotAllowedError") label("Play with sound");
     }
+  }
+  label(rolling ? "Sound on" : "Play with sound");
+  play.onclick = () => {
+    movie.muted = false;
+    movie.controls = true;
+    movie.currentTime = 0;
+    rolling = true;
+    play.hidden = true;
+    movie.play().catch(() => label("Play with sound"));
   };
   movie.addEventListener("click", () => {
     if (!movie.controls) play.click();
   });
-  movie.onplay = () => (play.hidden = true);
-  movie.onended = () => {
-    movie.controls = false;
-    play.hidden = false;
-  };
+  new IntersectionObserver(
+    ([e]) => {
+      if (e.intersectionRatio >= 0.35 && !onScreen) {
+        onScreen = true;
+        roll();
+      } else if (!e.isIntersecting && onScreen) {
+        // Someone who paused the film finds it paused when they come back.
+        rolling = !movie.paused;
+        onScreen = false;
+        movie.pause();
+      }
+    },
+    { threshold: [0, 0.35] },
+  ).observe(movie);
   function later(scene, ms, fn, key = scene) {
     timers.set(key, { scene, ms, fn });
   }
@@ -7093,6 +7113,7 @@ requestAnimationFrame(frame);
     clearTimeout(escTimer);
     first = false;
     frozen = true;
+    if (onScreen) rolling = !movie.paused;
     movie.pause();
     quiet();
     priorFocus = document.activeElement;
@@ -7114,6 +7135,7 @@ requestAnimationFrame(frame);
   one("#restart button").onclick = () => {
     frozen = false;
     document.body.classList.remove("stopped");
+    roll();
     for (const a of blocked.splice(0)) a.play();
     for (const control of sceneControls) control.inert = false;
     $("demo").inert = false;
