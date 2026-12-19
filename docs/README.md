@@ -47,4 +47,3 @@ Start with the [developer guide](../desktop/README.md). It covers building the M
 |---|---|
 | [Contributing](../CONTRIBUTING.md) | Set up, the rules and the checks to run |
 | [Accounts and saved files](../desktop/docs/README.md) | How Flick runs the AI apps on your computer, and where it keeps its files |
-| [Benchmarks](../desktop/BENCHMARKS.md) | Measured delays, without a model |

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping. You don't need to write code to be useful.
+You can help without writing code.
 
 - **Something went wrong?** [Open an issue](https://github.com/itsramananshul/flick/issues/new) with what you said, what Flick did, and your system version. Check screenshots and logs for private details first.
 - **An idea or a question?** Post it in [Discussions](https://github.com/itsramananshul/flick/discussions).
@@ -88,8 +88,6 @@ For platform-specific test skips, see `tests/conftest.py`. Explain why the test 
 **Change the safety gate or the command grammar.** Parts of both also exist in Rust. Run `make test-gate-parity` or `make test-lines-parity` to see where they differ.
 
 **Change how the apps look.** Follow [docs/design.md](docs/design.md).
-
-**Change a benchmark.** [BENCHMARKS.md](desktop/BENCHMARKS.md) is generated from `benchmarks/*.json`. Run `make bench-report` instead of editing it.
 
 ## Style
 

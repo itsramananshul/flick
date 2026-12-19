@@ -2,8 +2,6 @@
 
 Say what you want, and Flick taps, types and scrolls on your phone for you.
 
-**On this page:** [What you need](#what-you-need) · [Install](#install) · [Set it up](#set-it-up) · [Use it](#use-it) · [What is sent](#what-is-sent) · [Build it yourself](#build-it-yourself)
-
 <p align="center"><img src="../docs/screenshots/android/home.webp" width="260" alt="Flick on an Android phone, turned off, with a round button to turn it on"></p>
 
 ## What you need

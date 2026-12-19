@@ -236,25 +236,16 @@ holds a heard output open in silence does the same on the Mac. On Windows
 an app that takes an output for itself alone (exclusive mode) has no level
 the system can read, and so does not count.
 
-What this cannot do: tell his voice from another voice. A short command
+What this cannot do: tell your voice from another voice. A short command
 said by a video after a few seconds of quiet ("open the door") still
 starts a task.
 
 ### The model that sorts
 
 The one model call of loop 2 goes to the fast model when one is set, else
-to the planner's provider as a request of its own. Measured on the Mac
-with the ChatGPT plan (one shared app-server process): a sorting turn
-started one second into a planner turn of 4.2 s ended after 1.5 s, inside
-the planner's turn; alone it took 1.9 to 2.9 s. So that provider runs the
-two side by side and neither waits for the other. When the answer is unclear or takes longer than 4 s,
+to the planner's provider as a request of its own. The two run side by
+side, so neither waits for the other. When the answer is unclear or takes longer than 4 s,
 Flick adds the words to the current task.
-
-## Checked
-
-- `desktop/tests/test_one_mic_mode.py`: the clauses, the sorting, never
-  twice, and a planner that takes 5 s per call: the words keep coming and
-  "stop" cancels that call within 0.3 s of being recognised.
 
 ## After a pause
 
@@ -281,23 +272,3 @@ Flick itself sends. Input another program sends (a remote desktop, a macro
 tool) counts as the user's.
 
 A task the user did not start here, and Guide mode, are not continued.
-
-## For the Windows client
-
-- Declare `talk.continuous` only once `LiveTranscript` in
-  `clients/protocol/src/brain.rs` takes the optional `decision` string (it
-  denies unknown fields). Done.
-- `sound_playing` by the rule under "While the computer itself plays
-  sound": only outputs that can be heard, the hold as long as the sound
-  lasted (1 to 3 s), `client.state` twice a second while the mic is on.
-  Done, with the peak level of each app in place of "has its output open".
-- Declare `talk.hint` once `LiveTranscript` takes the optional `hint`
-  string, and show `Say “Flick” first` for `hint: "name"`. Done.
-- One mic control: on or off. No push to talk, no one-request button, no
-  separate Live choice.
-- Speech detection on the client, an utterance ends after about 0.7 s of
-  quiet; frames and `input.audio.end {"hands_free": true}` as above.
-- Show the three states and the partial words.
-- "Go on" after a pause needs nothing from the client: keep showing the
-  `Paused` line while the label is `Paused`, and send what is said or typed
-  as always.

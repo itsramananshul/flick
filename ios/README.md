@@ -2,8 +2,6 @@
 
 Say what you want, and Flick taps and types on your iPhone for you.
 
-**On this page:** [What you need](#what-you-need) · [Install](#install) · [Use it](#use-it) · [What is sent](#what-is-sent) · [When the runner is offline](#when-the-runner-is-offline)
-
 <p align="center"><img src="../docs/screenshots/ios/home.webp" width="260" alt="Flick on an iPhone, turned off, with a round button to turn it on"></p>
 
 Flick on the iPhone has two parts. The **Flick** app listens, talks and asks the model. **Flick Runner** does the tapping and typing. You build both with Xcode and put them on your phone.

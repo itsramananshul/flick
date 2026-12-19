@@ -385,7 +385,7 @@ make test-all      # all three suites on a Mac
 
 The unit tests use simulated input. Installing their dependencies can require network access. [CONTRIBUTING.md](../CONTRIBUTING.md) has the checks to run before you send a change.
 
-`make bench-speed` measures Flick's own delays without a model. See [BENCHMARKS.md](BENCHMARKS.md) for results.
+`make bench-speed` measures Flick's own delays without a model.
 
 ## Licence
 

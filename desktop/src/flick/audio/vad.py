@@ -9,7 +9,7 @@ at least `noise_escape_db` under its loudest part and within
 anyway. Speech rises and falls by more than that from syllable to syllable,
 so it is never taken for that noise.
 A shorter hangover was measured and dropped: below 500 ms it cut off words
-said after a short pause (BENCHMARKS.md, end-of-speech replay).
+said after a short pause.
 """
 
 from __future__ import annotations
