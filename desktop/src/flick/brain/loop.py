@@ -724,7 +724,7 @@ def command_status(error: str | None) -> str:
     """Recent commands also feed Auto. Keep capture diagnostics such as
     'resumed sending the screen' in feedback and timing, outside that history."""
     if error and error.startswith("held: "):
-        return "error: frame held"
+        return "error: held: frame unavailable"
     return "ok" if error is None else f"error: {error}"
 
 
