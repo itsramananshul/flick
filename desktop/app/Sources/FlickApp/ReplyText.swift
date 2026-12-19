@@ -1,4 +1,5 @@
 import AppKit
+import FlickClient
 import SwiftUI
 
 /// A short reply has the original footprint. Measure the actual text, so
@@ -16,20 +17,21 @@ struct ReplyLayout {
 }
 
 private struct ReplyBottom: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
 struct ReplyText: View {
     let text: String
     let size: CGFloat
+    let multiline: Bool
     let limit: CGFloat
     var scrolled: () -> Void
-    @ViewState private var bottom: CGFloat = 0
+    @ViewState private var bounds: CGRect = .zero
 
     private var words: some View {
         Text(verbatim: text)
-            .font(.system(size: size, weight: .medium))
+            .font(.system(size: size, weight: multiline ? .regular : .medium))
             .foregroundStyle(Theme.Strip.text)
             .lineSpacing(3)
             .lineLimit(nil)
@@ -42,22 +44,21 @@ struct ReplyText: View {
         ViewThatFits(in: .vertical) {
             words
             ScrollView {
-                words.background(GeometryReader { g in
-                    Color.clear.preference(key: ReplyBottom.self, value: g.frame(in: .named("reply")).maxY)
+                words.padding(.vertical, 22).background(GeometryReader { g in
+                    Color.clear.preference(key: ReplyBottom.self, value: g.frame(in: .named("reply")))
                 })
             }
             .coordinateSpace(name: "reply")
             .onPreferenceChange(ReplyBottom.self) { value in
-                if bottom != 0 && value != bottom { scrolled() }
-                bottom = value
+                if !bounds.isEmpty && value.minY != bounds.minY { scrolled() }
+                bounds = value
             }
             .scrollIndicators(.automatic)
             .mask {
                 VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 22)
                     Color.black
-                    if bottom > limit + 1 {
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
-                    }
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 22)
                 }
             }
         }

@@ -157,8 +157,8 @@ struct StripView: View {
                         .padding(.bottom, 4)
                 }
             } else if open {
-                HStack(spacing: 10) {
-                    markView
+                HStack(alignment: visibleReply == nil ? .center : .top, spacing: 10) {
+                    markView.padding(.top, visibleReply == nil ? 0 : 11)
                     if island == .update && state.handsFree { LiveDot(hearing: false) }
                     updateMark
                     islandRow
@@ -169,7 +169,7 @@ struct StripView: View {
                 plainHeader
             }
             if expanded && showNotice { updateRow.padding(.horizontal, 12) }
-            if island == .ask { notices.padding(.horizontal, 12).padding(.bottom, 10) }
+            if island == .ask && visibleReply == nil { notices.padding(.horizontal, 12).padding(.bottom, 10) }
             if island == .details {
                 card.transition(.opacity.combined(with: .offset(y: -6)))
             }
@@ -337,10 +337,8 @@ struct StripView: View {
 
     func replyRow(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "text.bubble.fill").font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.Strip.signal)
-                .frame(width: 14).padding(.top, 2)
             ReplyText(text: text, size: islandWidth > StripMetrics.islandWidth ? replySize + 1 : replySize,
+                      multiline: islandWidth > StripMetrics.islandWidth,
                       limit: ReplyLayout.height(screen: strip.screenSize.height, header: notch.present ? notch.height : 0),
                       scrolled: state.replyScrolled)
             if !notch.present { trailingControls }
