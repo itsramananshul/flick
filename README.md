@@ -5,7 +5,7 @@
 
 <h3 align="center">Tell your computer what to do.</h3>
 
-<p align="center">Say it or type it, and Flick does the clicking and typing in the apps you already use.<br>Free and open source.</p>
+<p align="center">Say it or type it, and Flick does the clicking and typing in the apps you already use.<br>Free and source available under <a href="https://github.com/the-shop/mitnc">MITNC-1.0</a>.</p>
 
 <p align="center">
   <a href="https://github.com/itsramananshul/flick/releases/latest/download/Flick-mac.zip"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/front-page/download-mac-dark.svg"><img src="assets/front-page/download-mac-light.svg" width="144" alt="Download for Mac"></picture></a>
