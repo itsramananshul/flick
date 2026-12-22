@@ -983,7 +983,7 @@ impl Page {
                     false,
                 )?;
                 cv.text(&v, tx, card.y + 16. + t.h, p.dim);
-                let l = g.text("MIT licensed", style::ROW, 200., false)?;
+                let l = g.text("MITNC-1.0 licensed", style::ROW, 200., false)?;
                 cv.text(&l, tx, card.y + 18. + t.h + v.h, p.faint);
                 y = card.bottom() + 24.;
                 let head = g.text("Credits", style::SECTION, gw, false)?;

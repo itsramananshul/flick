@@ -7,14 +7,14 @@ name = "flick"
 dynamic = ["version"]
 description = "The Flick brain: a voice and screen agent that uses your computer for you, on macOS and Windows, with any model"
 readme = "README.md"
-license = { text = "MIT" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Flick contributors" }]
 classifiers = [
   "Operating System :: MacOS :: MacOS X",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
 ]
 # Exact pins on purpose: this tool injects input into your computer, so the
 # dependency set is fixed and reviewed. Bump deliberately.

@@ -15,7 +15,7 @@ You can help without writing code.
 3. Run the checks that match your change (see [Checks before a pull request](#checks-before-a-pull-request)).
 4. In the pull request, say what changed, why, and on which system you tried it. Add a picture if it changes how something looks.
 
-Your change is published under the [MIT licence](LICENSE), like the rest of Flick.
+Your change is published under the [MITNC-1.0 licence](LICENSE), like the rest of Flick.
 
 Run the commands below from `desktop/`. The Mac, Windows and [Linux](desktop/clients/README.md) apps share a Python program called the brain. The [developer guide](desktop/README.md) explains how the parts fit together. For the phone apps, see [Android](android/README.md#build-it-yourself) and [iPhone](ios/README.md).
 

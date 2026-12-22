@@ -389,4 +389,4 @@ The unit tests use simulated input. Installing their dependencies can require ne
 
 ## Licence
 
-[MIT](LICENSE).
+[MITNC-1.0](../LICENSE).

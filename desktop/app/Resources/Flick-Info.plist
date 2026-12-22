@@ -41,6 +41,6 @@
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Flick uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>MIT License</string>
+	<string>MITNC-1.0</string>
 </dict>
 </plist>
