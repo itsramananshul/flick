@@ -16,15 +16,51 @@ import time
 from pathlib import Path
 
 
+XCODE = "/Applications/Xcode.app/Contents/Developer"
+SETUP_FRESH_S = 300.0  # how long an answer from _xcode_ready holds for the same Xcode
+_setup: tuple[tuple | None, float, bool] = (None, 0.0, False)  # Xcode asked about, when, ready
+
+
 def _run(*args: str) -> bytes:
     env = {k: v for k, v in os.environ.items() if not k.startswith("DEVICECTL_CHILD_")}
-    env.setdefault("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Developer")
+    env["DEVELOPER_DIR"] = env.get("DEVELOPER_DIR") or XCODE
     return subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, timeout=10, check=True).stdout
 
 
+def _xcode_ready() -> bool:
+    """Whether Xcode is there and its first-launch setup is finished.
+
+    Until it is (after every Xcode update), xcrun asks for the Mac password to
+    install Apple's packages. This check only reads the state and never asks.
+    A changed Xcode is checked again at once.
+    """
+    global _setup
+    developer = Path(os.environ.get("DEVELOPER_DIR") or XCODE)
+    if (developer / "Contents/Developer").is_dir():  # DEVELOPER_DIR may name the app itself
+        developer /= "Contents/Developer"
+    try:
+        version = (developer.parent / "version.plist").stat()
+    except OSError:
+        return False  # no Xcode here
+    xcode = (str(developer), version.st_ino, version.st_mtime_ns, version.st_size)
+    known, at, ready = _setup
+    if known == xcode and time.monotonic() - at < SETUP_FRESH_S:
+        return ready
+    try:
+        _run(str(developer / "usr/bin/xcodebuild"), "-checkFirstLaunchStatus")
+        ready = True
+    except (OSError, subprocess.SubprocessError):  # not finished, or no answer in time
+        ready = False
+    _setup = (xcode, time.monotonic(), ready)
+    return ready
+
+
 def _ensure(udid: str, bundle: str) -> bool:
     if sys.platform == "darwin":
+        if not _xcode_ready():
+            return False
+
         def device(group, op, *args):
             raw = _run("/usr/bin/xcrun", "devicectl", "device", group, op, "--device", udid,
                        "--timeout", "8", "--json-output", "-", *args)

@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import subprocess
 from unittest.mock import Mock
 
 import pytest
@@ -18,6 +20,71 @@ def configured(tmp_path):
     return service
 
 
+@pytest.fixture
+def xcode(tmp_path, monkeypatch):
+    """A Mac with an Xcode of its own; .setup is what the setup check does, .calls what ran."""
+    developer = tmp_path / "Xcode.app" / "Contents" / "Developer"
+    developer.mkdir(parents=True)
+    (developer.parent / "version.plist").write_text("27.2")
+
+    def run(args, **options):
+        assert options["env"]["DEVELOPER_DIR"] == os.environ["DEVELOPER_DIR"]
+        fake.calls.append(args[1])
+        if args[0] == str(developer / "usr/bin/xcodebuild"):
+            assert args[1:] == ("-checkFirstLaunchStatus",)
+            if isinstance(fake.setup, Exception):
+                raise fake.setup
+            return Mock(stdout=b"")
+        assert args[:2] == ("/usr/bin/xcrun", "devicectl")
+        result = dict(runningProcesses=[{"executable": "file:///a/iCTRLUITests-Runner"}])
+        return Mock(stdout=json.dumps(dict(info=dict(outcome="success"), result=result)).encode())
+
+    fake = Mock(developer=developer, setup=None, calls=[], now=1000.0)
+    monkeypatch.setenv("DEVELOPER_DIR", str(developer))
+    monkeypatch.setattr(keeper.sys, "platform", "darwin")
+    monkeypatch.setattr(keeper.subprocess, "run", run)
+    monkeypatch.setattr(keeper, "time", Mock(monotonic=lambda: fake.now))
+    monkeypatch.setattr(keeper, "_setup", (None, 0.0, False))
+    return fake
+
+
+UNFINISHED = subprocess.CalledProcessError(69, "xcodebuild")
+
+
+@pytest.mark.parametrize("problem", [UNFINISHED, subprocess.TimeoutExpired("xcodebuild", 10), FileNotFoundError()])
+def test_no_xcrun_until_xcode_setup_is_finished(tmp_path, xcode, problem):
+    service = configured(tmp_path)
+    xcode.setup = problem
+    for _ in range(5):  # the periodic check, every 30 s
+        assert not asyncio.run(service.ensure())
+        xcode.now += 30
+    assert xcode.calls == ["-checkFirstLaunchStatus"]
+    xcode.setup = None
+    xcode.now += keeper.SETUP_FRESH_S
+    assert asyncio.run(service.ensure())
+    assert xcode.calls == ["-checkFirstLaunchStatus"] * 2 + ["devicectl"]
+
+
+@pytest.mark.parametrize("named", ["Contents/Developer", ""])
+def test_finished_setup_is_checked_once_until_xcode_changes(tmp_path, monkeypatch, xcode, named):
+    monkeypatch.setenv("DEVELOPER_DIR", str(tmp_path / "Xcode.app" / named))
+    service = configured(tmp_path)
+    for _ in range(3):
+        assert asyncio.run(service.ensure())
+        xcode.now += 30
+    assert xcode.calls == ["-checkFirstLaunchStatus"] + ["devicectl"] * 3
+    (xcode.developer.parent / "version.plist").write_text("27.3 updated")
+    xcode.setup = UNFINISHED
+    assert not asyncio.run(service.ensure())
+    assert xcode.calls[4:] == ["-checkFirstLaunchStatus"]
+
+
+def test_missing_xcode_runs_nothing(tmp_path, monkeypatch, xcode):
+    monkeypatch.setenv("DEVELOPER_DIR", str(tmp_path / "gone" / "Contents" / "Developer"))
+    assert not asyncio.run(configured(tmp_path).ensure())
+    assert xcode.calls == []
+
+
 @pytest.mark.parametrize("running", [True, False])
 def test_device_check_and_request_share_one_launch(tmp_path, monkeypatch, running):
     def device(*args):
@@ -32,6 +99,7 @@ def test_device_check_and_request_share_one_launch(tmp_path, monkeypatch, runnin
 
     run = Mock(side_effect=device)
     monkeypatch.setattr(keeper.sys, "platform", "darwin")
+    monkeypatch.setattr(keeper, "_xcode_ready", lambda: True)
     monkeypatch.setattr(keeper, "_run", run)
     service = configured(tmp_path)
 
@@ -45,6 +113,7 @@ def test_device_check_and_request_share_one_launch(tmp_path, monkeypatch, runnin
 def test_missing_config_and_unavailable_device_never_launch(tmp_path, monkeypatch):
     run = Mock(return_value=b'{"info":{"outcome":"failed"}}')
     monkeypatch.setattr(keeper.sys, "platform", "darwin")
+    monkeypatch.setattr(keeper, "_xcode_ready", lambda: True)
     monkeypatch.setattr(keeper, "_run", run)
     service = keeper.PhoneKeeper(tmp_path)
     assert not asyncio.run(service.ensure())
