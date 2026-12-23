@@ -6,8 +6,8 @@ plugins {
 }
 
 // Release signing: storeFile and keyAlias come from keystore.properties (next to settings.gradle.kts),
-// which stays out of git. The two passwords come from varlock as RELEASE_STORE_PASSWORD and
-// RELEASE_KEY_PASSWORD (run the build through `vl-sign <app>`), so they are never stored in plain text.
+// which stays out of git. The two passwords come from RELEASE_STORE_PASSWORD and RELEASE_KEY_PASSWORD
+// in the environment, or else from storePassword and keyPassword in the same file.
 // Without them, assembleRelease still builds, just unsigned.
 val releaseKeystoreProperties = rootProject.file("keystore.properties")
     .takeIf { it.exists() }

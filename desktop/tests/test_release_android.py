@@ -155,7 +155,7 @@ def test_two_signatures_of_one_build_are_told_from_two_builds(tmp_path):
 
 class Publish:
     """The script's second step in a repository of its own, with stand-ins for
-    the Android tools, varlock and gh. The build of the first step is there."""
+    the Android tools and gh. The build of the first step is there."""
 
     def __init__(self, tmp: Path) -> None:
         self.root, self.gh, self.cert = tmp / "repo", tmp / "gh", re.search(r"^CERT=(\w+)$", SCRIPT.read_text(), re.M).group(1)
@@ -186,25 +186,20 @@ class Publish:
         self.gh.mkdir()
         (self.gh / "SHA256SUMS.txt").write_text("a" * 64 + "  Flick-mac-0.2.10.zip\n")
         (tmp / "key.jks").write_text("key")
-        (tmp / "keystore.properties").write_text(f"storeFile={tmp}/key.jks\nkeyAlias=flick\n")
-        (tmp / "varlock-folder").mkdir()
+        self.keystore = tmp / "keystore.properties"
+        self.properties(r"storePassword=store\\pass", r"keyPassword=key\\pass")
         tools = tmp / "sdk/build-tools/36.0.0"
         self.tool(tools / "aapt2", "echo \"package: name='dev.flick.android' versionCode='2010' versionName='0.2.10'\"")
         self.tool(
             tools / "apksigner",
             f"""case "$1" in
 verify) echo "Signer #1 certificate SHA-256 digest: $FAKE_CERT" ;;
-sign) [ "$RELEASE_STORE_PASSWORD" = from-varlock ] || exit 1
+sign) [ "$RELEASE_STORE_PASSWORD" = "$STORE" ] && [ "$RELEASE_KEY_PASSWORD" = "$KEY" ] || exit 1
   echo signed >> '{tmp}/signatures'
   while [ "$1" != --out ]; do shift; done; cp '{tmp}/signed.apk' "$2" ;;
 esac""",
         )
         self.tool(tmp / "jdk/bin/java", ":")
-        self.tool(
-            tmp / "bin/varlock",
-            "[ -z \"${NOBODY_THERE:-}\" ] || exec sleep 60\nshift 4\n"
-            'RELEASE_STORE_PASSWORD=from-varlock RELEASE_KEY_PASSWORD=from-varlock exec "$@"',
-        )
         self.tool(
             tmp / "bin/gh",
             f"""cd '{self.gh}'
@@ -222,10 +217,15 @@ esac""",
             "HOME": str(tmp),
             "ANDROID_HOME": str(tmp / "sdk"),
             "JAVA_HOME": str(tmp / "jdk"),
-            "FLICK_KEYSTORE_PROPERTIES": str(tmp / "keystore.properties"),
-            "FLICK_SIGNING_VARLOCK": str(tmp / "varlock-folder"),
+            "FLICK_KEYSTORE_PROPERTIES": str(self.keystore),
+            "STORE": r"store\pass",
+            "KEY": r"key\pass",
             "FAKE_CERT": self.cert,
         }
+
+    def properties(self, *passwords: str) -> None:
+        lines = [f"storeFile={self.keystore.parent}/key.jks", "keyAlias=flick", *passwords]
+        self.keystore.write_bytes("\n".join([*lines, ""]).encode())
 
     @staticmethod
     def tool(path: Path, body: str) -> None:
@@ -254,7 +254,7 @@ def test_publishing_signs_once_and_uploads_both_names(publish):
     sums = (publish.gh / "SHA256SUMS.txt").read_text().splitlines()
     digest = hashlib.sha256((publish.gh / "Flick-android.apk").read_bytes()).hexdigest()
     assert sums == ["a" * 64 + "  Flick-mac-0.2.10.zip", f"{digest}  Flick-android-0.2.10.apk", f"{digest}  Flick-android.apk"]
-    # A second call, after an upload that failed half way, needs no second Touch ID.
+    # A second call, after an upload that failed half way, does not sign again.
     assert publish().returncode == 0
     assert publish.signatures.read_text() == "signed\n"
 
@@ -272,13 +272,44 @@ def test_an_apk_that_is_not_the_tried_out_one_is_never_uploaded(publish, tmp_pat
     assert not publish.uploaded
 
 
-def test_an_unanswered_touch_id_stops_without_a_retry(publish):
-    r = publish(NOBODY_THERE="1", FLICK_SIGN_TIMEOUT="1")
-    assert r.returncode == 1 and "Touch ID was not answered" in r.stderr
+def test_passwords_in_the_environment_come_before_the_file(publish):
+    r = publish(RELEASE_STORE_PASSWORD="env store", RELEASE_KEY_PASSWORD="env\\\\key", STORE="env store", KEY="env\\\\key")
+    assert r.returncode == 0, r.stderr
+    # Each one by itself, like in build.gradle.kts.
+    (publish.out / "signed").unlink()
+    r = publish(RELEASE_KEY_PASSWORD="env key", KEY="env key")
+    assert r.returncode == 0, r.stderr
+    assert publish.signatures.read_text() == "signed\nsigned\n"
+
+
+@pytest.mark.parametrize(
+    ("written", "password"),
+    [
+        (r"storePassword=a\\b", r"a\b"),
+        (r"storePassword = \\\\n\=\:\#\!$x`'\"", "\\\\n=:#!$x`'\""),
+        (r"  storePassword: a=b c", "a=b c"),
+        ("storePassword=caf\\u00e9\\\n   more", "caf\u00e9more"),
+        ("#storePassword=no\nstorePassword=first\r\nstorePassword=last\r", "last"),
+    ],
+)
+def test_the_file_is_read_like_java_reads_it(publish, written, password):
+    publish.properties(written, "keyPassword=k")
+    r = publish(STORE=password, KEY="k")
+    assert r.returncode == 0, r.stderr
+
+
+def test_without_passwords_or_with_wrong_ones_nothing_is_uploaded(publish):
+    publish.properties("storePassword=only-one")
+    r = publish()
+    assert r.returncode == 1 and "no signing passwords" in r.stderr
+    publish.properties("storePassword=wrong-one", "keyPassword=wrong-two")
+    r = publish()
+    assert r.returncode == 1 and "was not signed" in r.stderr
+    assert "wrong-" not in r.stdout + r.stderr
     assert not publish.uploaded and not publish.signatures.exists()
 
 
-def test_what_can_fail_without_the_key_fails_before_it_is_asked_for(publish):
+def test_what_can_fail_without_the_key_fails_before_it_is_used(publish):
     r = publish(NO_RELEASE="1")
     assert r.returncode == 1 and "there is no release v0.2.10 yet" in r.stderr
     (publish.out / "unsigned.apk").write_bytes(b"changed")

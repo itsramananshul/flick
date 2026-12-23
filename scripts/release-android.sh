@@ -15,11 +15,11 @@
 #
 # Publish, which takes a few seconds:
 # 4. The same unsigned build signed with Flick's key. android/keystore.properties
-#    names the key file and its alias; the two passwords come from the environment
-#    (RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD) or, when they are not there,
-#    from varlock, which asks for Touch ID once. After FLICK_SIGN_TIMEOUT seconds
-#    (120) without an answer it stops. Called again, an APK that is signed and
-#    checked is not signed again.
+#    (not in git) names the key file and its alias: storeFile, keyAlias. The two
+#    passwords come from the environment (RELEASE_STORE_PASSWORD,
+#    RELEASE_KEY_PASSWORD) or, when they are not there, from storePassword and
+#    keyPassword in the same file. Called again, an APK that is signed and checked
+#    is not signed again.
 # 5. Checked again: the certificate must be the one below (Android only updates an
 #    app signed with the same key, so any other key is refused), and the APK must be
 #    the tried-out one in every byte but the signature.
@@ -67,7 +67,23 @@ fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 
 [ "$PUBLISH" = 0 ] || [ -z "$REF" ] || fail "only a build of the tag can be published"
 PROPS="${FLICK_KEYSTORE_PROPERTIES:-$ROOT/android/keystore.properties}"
-prop() { sed -n "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*//p" "$1" 2>/dev/null | tail -1; }
+# prop FILE NAME: a value as Java and Gradle read it, where \\ in the file is one backslash.
+prop() {
+  python3 - "$1" "$2" <<'EOF'
+import re, sys
+try:
+    text = open(sys.argv[1], encoding="latin-1").read()
+except OSError:
+    sys.exit()
+def plain(raw):
+    def one(m):
+        return chr(int(m[1], 16)) if m[1] else {"t": "\t", "n": "\n", "r": "\r", "f": "\f"}.get(m[2], m[2] or "")
+    return re.sub(r"\\(?:u([0-9a-fA-F]{4})|\n[ \t\f]*|(.))", one, raw)
+line = r"^[ \t\f]*(?![#!])((?:\\.|[^\\\s=:])+)[ \t\f]*[=:]?[ \t\f]*((?:\\[\s\S]|[^\\\n])*)"
+found = {plain(name): value for name, value in re.findall(line, text, re.M)}
+sys.stdout.buffer.write(plain(found.get(sys.argv[2], "")).encode())
+EOF
+}
 SDK="${ANDROID_HOME:-$(prop "$ROOT/android/local.properties" sdk.dir)}"
 [ -n "$SDK" ] || SDK="$HOME/Library/Android/sdk"
 [ -d "$SDK/build-tools" ] || fail "no Android SDK: set ANDROID_HOME"
@@ -86,12 +102,10 @@ fi
 SRCVER="$(git -C "$ROOT" show "$SHA:VERSION" | tr -d ' \n\r')"
 [ "$SRCVER" = "$VER" ] || fail "VERSION at $SHA says $SRCVER, not $VER"
 # No JAR signature (Android 11 doesn't need one): it would put files named after the key into the APK.
-# The passwords go from the environment to apksigner: never into a file, an argument or the output.
-sign() { # KEYSTORE ALIAS OUT [command in front]
-  ks="$1" ks_alias="$2" to="$3"
-  shift 3
-  "$@" "$APKSIGNER" sign --ks "$ks" --ks-key-alias "$ks_alias" --ks-pass env:RELEASE_STORE_PASSWORD \
-    --key-pass env:RELEASE_KEY_PASSWORD --v1-signing-enabled false --v4-signing-enabled false --out "$to" "$UNSIGNED"
+# The passwords go from the environment to apksigner: never into an argument or the output.
+sign() { # KEYSTORE ALIAS OUT
+  "$APKSIGNER" sign --ks "$1" --ks-key-alias "$2" --ks-pass env:RELEASE_STORE_PASSWORD \
+    --key-pass env:RELEASE_KEY_PASSWORD --v1-signing-enabled false --v4-signing-enabled false --out "$3" "$UNSIGNED"
 }
 check() { python3 "$ROOT/scripts/check_apk.py" "$@" --version "$VER" --sdk "$SDK"; }
 
@@ -111,7 +125,7 @@ if [ "$PUBLISH" = 0 ]; then
   export RELEASE_STORE_PASSWORD RELEASE_KEY_PASSWORD
   "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$OUT/throwaway.jks" -alias test -keyalg RSA -keysize 2048 -validity 30 \
     -dname "CN=Flick test key" -storepass:env RELEASE_STORE_PASSWORD -keypass:env RELEASE_KEY_PASSWORD 2>/dev/null
-  sign "$OUT/throwaway.jks" test "$TESTED" env
+  sign "$OUT/throwaway.jks" test "$TESTED"
   rm -f "$OUT/throwaway.jks"
   check "$TESTED"
   printf '%s %s %s\n' "$SHA" "$(sha "$UNSIGNED")" "$(sha "$TESTED")" > "$OUT/tested"
@@ -120,7 +134,7 @@ if [ "$PUBLISH" = 0 ]; then
   exit 0
 fi
 
-# Everything that can fail without the key is checked before the key is asked for.
+# Everything that can fail without the key is checked before the key is used.
 step "1/3 the build and the release"
 [ -f "$OUT/tested" ] && [ "$(cat "$OUT/tested")" = "$SHA $(sha "$UNSIGNED") $(sha "$TESTED")" ] ||
   fail "there is no checked build of $TAG ($SHA) here: run scripts/release-android.sh $VER first"
@@ -134,31 +148,12 @@ else
   rm -f "$APK" "$OUT/signed"
   KEYSTORE="$(prop "$PROPS" storeFile)" ALIAS="$(prop "$PROPS" keyAlias)"
   [ -f "$KEYSTORE" ] || fail "the key named in keystore.properties is not there"
-  if [ -n "${RELEASE_STORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
-    sign "$KEYSTORE" "$ALIAS" "$APK" env
-  else
-    VARLOCK_DIR="${FLICK_SIGNING_VARLOCK:-$HOME/.config/varlock/signing/flick}"
-    [ -d "$VARLOCK_DIR" ] || fail "no RELEASE_STORE_PASSWORD and RELEASE_KEY_PASSWORD, and no varlock folder for them"
-    helpers() { pgrep -x varlock-local-encrypt 2>/dev/null | sort || true; }
-    helpers > "$OUT/helpers"
-    echo "waiting for Touch ID"
-    sign "$KEYSTORE" "$ALIAS" "$APK" exec varlock run -p "$VARLOCK_DIR" -- &
-    SIGNER=$!
-    left="${FLICK_SIGN_TIMEOUT:-120}"
-    while kill -0 "$SIGNER" 2>/dev/null; do
-      if [ "$left" -le 0 ]; then
-        # Only what this call started: a helper that was there before belongs to another session.
-        kill "$SIGNER" 2>/dev/null || true
-        helpers | comm -13 "$OUT/helpers" - | while read -r pid; do kill "$pid" 2>/dev/null || true; done
-        rm -f "$APK" "$OUT/helpers"
-        fail "Touch ID was not answered: nothing was signed or uploaded"
-      fi
-      left=$((left - 1))
-      sleep 1
-    done
-    rm -f "$OUT/helpers"
-    wait "$SIGNER" || { rm -f "$APK"; fail "the APK was not signed: nothing was uploaded"; }
-  fi
+  STOREPASS="${RELEASE_STORE_PASSWORD:-$(prop "$PROPS" storePassword)}" KEYPASS="${RELEASE_KEY_PASSWORD:-$(prop "$PROPS" keyPassword)}"
+  [ -n "$STOREPASS" ] && [ -n "$KEYPASS" ] ||
+    fail "no signing passwords: set RELEASE_STORE_PASSWORD and RELEASE_KEY_PASSWORD, or storePassword and keyPassword in keystore.properties"
+  # In a subshell, so that only apksigner gets them.
+  ( export RELEASE_STORE_PASSWORD="$STOREPASS" RELEASE_KEY_PASSWORD="$KEYPASS"
+    sign "$KEYSTORE" "$ALIAS" "$APK" ) || { rm -f "$APK"; fail "the APK was not signed: nothing was uploaded"; }
 fi
 check "$APK" --cert "$CERT" --same-as "$TESTED" || { rm -f "$APK" "$OUT/signed"; fail "this APK cannot be released: nothing was uploaded"; }
 HASH="$(sha "$APK")"
